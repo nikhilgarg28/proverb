@@ -24,6 +24,7 @@ mod pointers;
 pub(crate) mod props;
 pub(crate) mod strategy;
 mod type_applications;
+use type_applications::Applications;
 mod unsized_types;
 mod unused;
 pub(crate) mod usefulness;
@@ -976,6 +977,9 @@ struct Fcx<'c, 'r> {
     /// the expression of each statement of running code whose value nothing
     /// uses, with its type (`ops.statement.value`)
     ignored: Vec<(Span, Ty)>,
+    /// the types of the values in running code, each with the first
+    /// expression of it that was checked
+    running: FastMap<Ty, Span>,
     closure_initializers: FastMap<u32, Node<'r>>,
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
@@ -1445,6 +1449,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             locals: FastMap::default(),
             open_known: Vec::new(),
             ignored: Vec::new(),
+            running: FastMap::default(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
             loops: Vec::new(),
@@ -1863,7 +1868,7 @@ fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
         ..item_scope(item, ty)
     };
     let mut fcx = Fcx::new(cx, &scope);
-    fcx.type_application(ty, written.span(), &mut Vec::new());
+    fcx.type_application(ty, written.span(), &mut Applications::default());
     for p in found {
         fcx.proposition(p);
     }
@@ -1887,8 +1892,10 @@ fn check_enum(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ..item_scope(cx.reader.item(item), first)
     };
     let mut fcx = Fcx::new(cx, &scope);
+    let mut visited = Applications::default();
     for variant in &adt.variants {
         for &ty in &variant.payload {
+            fcx.type_application(ty, variant.span, &mut visited);
             fcx.sized(ty, variant.span, "what a variant holds");
         }
     }
@@ -1935,7 +1942,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // field taking an earlier one as a logical argument
     // (`types.param.index`)
     fcx.field_tys = adt.fields.iter().map(|f| f.ty).collect();
-    let mut visited = Vec::new();
+    let mut visited = Applications::default();
     for field in &adt.fields {
         fcx.type_application(field.ty, field.span, &mut visited);
         fcx.sized(field.ty, field.span, "the type of a field");
@@ -5613,6 +5620,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
+        self.running_types(&calls);
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
         for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
@@ -6701,6 +6709,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             t = self.error_ty();
         }
 
+        self.note_running(n, t);
         if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
@@ -8603,6 +8612,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
         }
+        self.note_running(n, t);
         if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
@@ -9502,6 +9512,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn unsaid(&mut self, t: Ty) -> bool {
         let t = self.shallow(t);
         matches!(self.kind(t), Kind::Unknown | Kind::Error)
+    }
+
+    /// The expression `n` of type `t` is a value in running code. In logical
+    /// code a type stands for its model, which has every class.
+    fn note_running(&mut self, n: Node<'r>, t: Ty) {
+        if !self.logic {
+            self.running.entry(t).or_insert(n.span());
+        }
     }
 
     /// Whether the type of `n`, and the call it is, are kept.

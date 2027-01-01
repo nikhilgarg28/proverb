@@ -4,6 +4,14 @@
 use super::*;
 use crate::queries::{CallEvidence, RequirementFailure as Failure};
 
+/// The type applications that were looked at, and those that were refused:
+/// a type that holds a refused one is refused for the same reason.
+#[derive(Default)]
+pub(super) struct Applications {
+    seen: crate::FastSet<Ty>,
+    refused: Vec<Ty>,
+}
+
 impl Fcx<'_, '_> {
     /// Only demand evidence at the declaration for fully determined
     /// applications. A type parameter anywhere in the receiver or trait
@@ -53,7 +61,7 @@ impl Fcx<'_, '_> {
     }
 
     pub(super) fn signature_arguments(&mut self) {
-        let mut visited = Vec::new();
+        let mut visited = Applications::default();
         for i in 0..self.f.params.len() {
             let p = &self.f.params[i];
             self.type_application(p.ty, p.span, &mut visited);
@@ -63,7 +71,42 @@ impl Fcx<'_, '_> {
         }
     }
 
-    pub(super) fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Vec<Ty>) {
+    /// The type of every value in running code, and every type that it gives
+    /// to a parameter of a call, is an application its declarations admit
+    /// (`types.param.discard`, `types.param.copy`). However a value comes about, by a literal, a
+    /// constructor or a call whose types were inferred, its type is looked
+    /// at here.
+    pub(super) fn running_types(&mut self, calls: &[(u32, FnId, Vec<Ty>)]) {
+        let running = std::mem::take(&mut self.running);
+        if self.diags.iter().any(|(_, d)| !d.is_warning()) {
+            return;
+        }
+        let mut found: Vec<(Ty, Span)> = running.into_iter().collect();
+        for (node, callee, arguments) in calls {
+            if self.cx.sigs.fns[callee.0 as usize].logic {
+                continue;
+            }
+            let span = self.cx.reader.node(self.file, *node).span();
+            found.extend(arguments.iter().map(|&ty| (ty, span)));
+        }
+        // the first and smallest expression of each type is the one to show
+        let mut first: FastMap<Ty, Span> = FastMap::default();
+        for (ty, span) in found {
+            let ty = self.final_type(ty);
+            let kept = first.entry(ty).or_insert(span);
+            if (span.start, span.end) < (kept.start, kept.end) {
+                *kept = span;
+            }
+        }
+        let mut types: Vec<(Span, Ty)> = first.into_iter().map(|(ty, span)| (span, ty)).collect();
+        types.sort_by_key(|(span, ty)| (span.start, span.end, *ty));
+        let mut visited = Applications::default();
+        for (span, ty) in types {
+            self.type_application(ty, span, &mut visited);
+        }
+    }
+
+    pub(super) fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Applications) {
         let kind = self.tys.kind(ty);
         let list = match kind {
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
@@ -80,10 +123,12 @@ impl Fcx<'_, '_> {
             }
             _ => return,
         };
-        if self.tys.len(list) == 0 || visited.contains(&ty) {
+        if self.tys.len(list) == 0 || !visited.seen.insert(ty) {
             return;
         }
-        visited.push(ty);
+        if visited.refused.iter().any(|&t| self.contains_ty(ty, t)) {
+            return;
+        }
         let before = self.diags.len();
         for i in 0..self.tys.len(list) {
             self.type_application(self.tys.at(list, i), span, visited);
@@ -91,13 +136,19 @@ impl Fcx<'_, '_> {
         if self.diags.len() != before {
             return;
         }
-        let id = match kind {
-            Kind::Adt(id, _) => id,
-            Kind::Std(Std::Static, _) => {
-                return self.static_target(ty, self.tys.at(list, 0), span);
-            }
-            _ => return,
-        };
+        match kind {
+            Kind::Adt(id, _) => self.nominal_application(ty, id, list, span),
+            Kind::Std(Std::Static, _) => self.static_target(ty, self.tys.at(list, 0), span),
+            _ => {}
+        }
+        if self.diags.len() != before {
+            visited.refused.push(ty);
+        }
+    }
+
+    /// The arguments of a struct, enum or union meet what its declaration
+    /// asks of them.
+    fn nominal_application(&mut self, ty: Ty, id: ItemId, list: crate::ty::List, span: Span) {
         crate::record::record(crate::record::Dep::Item(id));
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
@@ -110,9 +161,7 @@ impl Fcx<'_, '_> {
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
-        if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
-        {
+        if data.generics.len() != self.tys.len(list) {
             return;
         }
         let actual = self.tys.list(list).to_vec();

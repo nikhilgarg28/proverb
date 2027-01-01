@@ -3538,6 +3538,64 @@ def classCases : List TraitCase :=
     at_ "a trait value that hides a type with Send" send (any_ {}) "ok",
     at_ "a trait value that may hide a type without Send" send (any_ { maybeLocal := true }) no ]
 
+/-- A value is built only of a type whose arguments have the classes that its
+declaration asks for (`core.check.instance`), in each way that builds one:
+`struct Keep<T: ..> { v: T }`, and an enum and a union with one. A `drop` of
+`Keep<T: Copy>` may copy what it holds. -/
+def appliedCases : List TraitCase :=
+  let T : Ty := .param "T"
+  let at_ (n : String) (A : Ty) : Ty := .named n [A] [] []
+  let one : Ty := .named "OneThread" [] [] []
+  let once : Ty := .named "Once" [] [] []
+  let linTok : Ty := .named "LinTok" [] [] []
+  let plain : TyParam := { name := "T" }
+  let copy : TyParam := { name := "T", copy := true }
+  let any : TyParam := { name := "T", maybeLinear := true, maybeLocal := true }
+  let phantom : TyParam := { name := "T", phantom := true }
+  let no := "core.check.instance"
+  -- `fn main<..>(x: A) -> N<A>`, which builds the value in one of these ways
+  let literal (T : Ty) (x : Operand KTm KTy) : S := .assign (loc "r") (.struct T [("v", x)] []) (.ret (.move (loc "r")) [])
+  let parts (_ : Ty) (x : Operand KTm KTy) : S :=
+    .unpack (loc "r") (.assign (.field (loc "r") "v") (.use x) (.pack (loc "r") [] (.ret (.move (loc "r")) [])))
+  let variant (T : Ty) (x : Operand KTm KTy) : S := .assign (loc "r") (.variant T "Yes" [x] []) (.ret (.move (loc "r")) [])
+  let decls (q : TyParam) : List StructDecl × List EnumDecl :=
+    ([ { name := "OneThread", fields := [], plain := true, copy := true },
+       { name := "Once", fields := [("v", .bool)], plain := true },
+       { name := "Keep", typeParams := [q], fields := [("v", T)], plain := true } ],
+     [ { name := "May", typeParams := [q], variants := [("No", []), ("Yes", [T])], plain := true },
+       { name := "Either", typeParams := [q], variants := [("No", [.bool]), ("Yes", [T])], plain := true, union := true } ])
+  let build (name : String) (q : TyParam) (n : String) (way : Ty → Operand KTm KTy → S) (A : Ty) (expect : String)
+      (scope : List TyParam := []) : TraitCase :=
+    let x := if A matches .bool | .named "OneThread" .. || scope.any (·.copy) then .copy (loc "x") else .move (loc "x")
+    { name, structs := (decls q).1, enums := (decls q).2, oneThread := some "OneThread"
+      sig := { typeParams := scope, params := [("x", .val, A)], ret := .owned (at_ n A) }
+      body := .var "r" (at_ n A) (way (at_ n A) x), expect }
+  -- `static S: Keep<Once> = Keep { v: Once { v: true } }`
+  let static_ (name : String) (q : TyParam) (n : String) (init : Datum) (expect : String) : TraitCase :=
+    { name, structs := (decls q).1, enums := (decls q).2, sig := callerSig, body := retBool true
+      statics := [{ name := "KEPT", ty := at_ n once, init }], expect }
+  let onceIs : Datum := .fields [.const (.bool true)]
+  [ build "a struct whose argument isn't Copy" copy "Keep" literal once no,
+    build "a struct whose argument is Copy" copy "Keep" literal .bool "ok",
+    build "a struct at a parameter that isn't Copy" copy "Keep" literal T no [plain],
+    build "a struct at a parameter that is Copy" copy "Keep" literal T "ok" [copy],
+    build "a struct at a linear argument" plain "Keep" literal linTok no,
+    build "a struct marked ?Discard at a linear argument" any "Keep" literal linTok "ok",
+    build "a struct at an argument without Send" plain "Keep" literal one no,
+    build "a struct marked ?Send at an argument without Send" any "Keep" literal one "ok",
+    build "a struct that asks for Phantom" phantom "Keep" literal .bool no,
+    build "a struct in parts whose argument isn't Copy" copy "Keep" parts once no,
+    build "a struct in parts whose argument is Copy" copy "Keep" parts .bool "ok",
+    build "an enum whose argument isn't Copy" copy "May" variant once no,
+    build "an enum whose argument is Copy" copy "May" variant .bool "ok",
+    build "an enum at a linear argument" plain "May" variant linTok no,
+    build "a union whose argument isn't Copy" copy "Either" variant once no,
+    build "a union whose argument is Copy" copy "Either" variant .bool "ok",
+    static_ "a static struct whose argument isn't Copy" copy "Keep" (.fields [onceIs]) "core.check.static",
+    static_ "a static struct at an argument it takes" plain "Keep" (.fields [onceIs]) "ok",
+    static_ "a static enum whose argument isn't Copy" copy "May" (.variant "Yes" [onceIs]) "core.check.static",
+    static_ "a static enum at an argument it takes" plain "May" (.variant "Yes" [onceIs]) "ok" ]
+
 /-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
 sealed to the module `perm`. -/
@@ -4887,7 +4945,8 @@ def foreignCases : List TraitCase :=
       with structs := pair :: own :: box :: list :: rights, enums := [maybe] }
   -- results that C sees as a tag and a union
   let either : EnumDecl :=
-    { name := "Either", typeParams := [{ name := "T" }, { name := "E" }],
+    { name := "Either"
+      typeParams := [{ name := "T", maybeLinear := true }, { name := "E", maybeLinear := true }],
       variants := [("Ok", [.param "T"]), ("Err", [.param "E"])] }
   let enums (maybe either : EnumDecl) (t : TraitCase) : TraitCase :=
     { t with structs := pair :: own :: box :: list :: rights, enums := [maybe, either] }
@@ -6700,6 +6759,7 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
   classCases.map (fun t => (s!"classes, {t.name}", traitProgram P t)) ++
+  appliedCases.map (fun t => (s!"built types, {t.name}", traitProgram P t)) ++
   transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++

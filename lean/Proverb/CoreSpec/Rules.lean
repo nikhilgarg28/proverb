@@ -555,7 +555,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- A struct value; its logical fields are terms of their declared types
   (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
-      D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module → ¬ D.lentOnly ty →
+      D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module → ¬ D.lentOnly ty → D.applied ty →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
@@ -567,6 +567,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.struct ty rf lf) ty (K.struct ty ((rf.map Prod.fst).zip ts ++ lf)) S1
   | variant {S S1 ty vs v Us os lts Ts ts} :
       (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some Us →
+      D.applied ty →
       OperandsOk K D S os Ts ts S1 →
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
       Forall₂ (fun t U => ∃ A F, U = .logical A F ∧ K.hasType S.logic t A)
@@ -1051,7 +1052,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
   its declared type at the fields' values, given the proofs. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :
-      PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
+      PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs → D.applied T →
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →

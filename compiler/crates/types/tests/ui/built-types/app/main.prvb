@@ -1,0 +1,93 @@
+use std::lifetime::Alive;
+
+// A value is built only of a type whose arguments meet what its declaration
+// asks for, in each way that a body builds one.
+struct Own { v: u32 }
+
+#[derive(!Discard)]
+struct Linear { v: u32 }
+
+struct D<T: Copy> { t: T }
+
+struct P<T: Copy>(T);
+
+enum E<T: Copy> { A(T), B }
+
+enum F<T> { A(T), B }
+
+union U<T: Copy> { A(T), B(u32) }
+
+struct L<k: Lifetime, T: Copy> { t: T }
+
+struct S<T: Shown> { t: T }
+
+trait Shown { fn shown(&self) -> u32; }
+
+impl Shown for u32 { fn shown(&self) -> u32 { self } }
+
+trait Make { type Out; fn make(self) -> Self::Out; }
+
+fn own() -> Own { Own { v: 1 } }
+
+fn literal() { let _d = D { t: own() }; }
+
+fn constructor() { let _d = P(own()); }
+
+fn variant() { let _d = E::A(own()); }
+
+fn variant_alone() { let _d: E<Own> = E::B; }
+
+fn inferred_later() {
+    let mut d = E::B;
+    d = E::A(own());
+}
+
+fn in_a_union() { let _d = U::A(own()); }
+
+fn in_another_type() { let _d = (1u32, Option::Some(D { t: own() })); }
+
+fn in_an_array() { let _d = [D { t: own() }]; }
+
+fn in_a_closure() { let _f = || D { t: own() }; }
+
+fn in_a_match() {
+    match (D { t: own() }) { D { t } => {} };
+}
+
+fn at_a_parameter<T>(t: T) { let _d = D { t }; }
+
+fn beside_a_lifetime<k: Lifetime>(_a: &Alive<k>, t: Own) { let _l: L<k, Own> = L { t }; }
+
+fn in_a_signature<k: Lifetime>(_l: &L<k, Own>) {}
+
+fn without_a_trait() { let _s = S { t: own() }; }
+
+fn linear(l: Linear) { let _f = F::A(l); }
+
+impl<T> D<T> { fn new(t: T) -> Self { D { t } } }
+
+impl<T> Make for (T, u32) {
+    type Out = D<T>;
+
+    fn make(self) -> Self::Out { D { t: self.0 } }
+}
+
+enum Holds<T> { One(D<T>), None }
+
+struct Keeps<T> { d: D<T> }
+
+// Each of these meets the bounds.
+fn accepted<T: Copy, k: Lifetime>(_a: &Alive<k>, t: T) {
+    let _a = D { t };
+    let _b = P(t);
+    let _c = E::A(t);
+    let _d: E<u32> = E::B;
+    let _e: L<k, T> = L { t };
+    let _f = S { t: 1u32 };
+    let _g = F::A(own());
+}
+
+// In a proof, a type stands for its model.
+fn in_logic<T>(t: &T) gives(@(E::A(t) === E::A(t))) {}
+
+fn main() {}

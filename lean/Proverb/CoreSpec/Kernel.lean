@@ -5530,6 +5530,13 @@ def isSend (P : Program) (t : Ty) : Bool :=
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
   q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
+/-- `Decls.applied`. -/
+def isApplied (P : Program) (T : Ty) : Bool :=
+  match normTy P T with
+  | .named nm args _ _ => ((P.typeParamsOf nm).zip args).all fun (q, t) =>
+    hasClasses P q t && (!q.phantom || isPhantom P t)
+  | _ => true
+
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
 partial def evidenceClasses (P : Program) : Ev → Bool
@@ -6066,6 +6073,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
     return K.const c
   | .fields xs => do
     let some fs := fieldsOf P T | throw "the initializer has another type"
+    if !isApplied P T then throw "the initializer's type lacks a class its declaration asks for"
     if isSealedFrom P T m then throw "the initializer builds a sealed struct"
     let ts ← each (fs.map (·.2)) xs
     return if T matches .tuple .. then K.tuple T ts else K.struct T ((fs.map (·.1)).zip ts)
@@ -6075,6 +6083,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
         (·.variantsAt P (image P) (modelImage P) (modelFn P) ts es)
       | throw "the initializer has another type"
     let some Us := vs.lookup v | throw "the initializer's type has no such variant"
+    if !isApplied P T then throw "the initializer's type lacks a class its declaration asks for"
     return K.variant T v (← each Us xs)
   | .array xs => do
     let .array U (.lit n) := T | throw "the initializer has another type"
@@ -6141,6 +6150,7 @@ def decls (P : Program) : Decls KTm KTy where
   sides := sidesOf P
   lentOnly T := isLentOnly P T = true
   classes q T := hasClasses P q T = true
+  applied T := isApplied P T = true
   exact L T := hasExact P L T = true
   norm := normTy P
 
@@ -6230,6 +6240,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   unsized := isUnsized P
   lentOnly := isLentOnly P
   classes := hasClasses P
+  applied := isApplied P
   exact := hasExact P
   norm := normTy P
   holes := KTm.holes

@@ -742,6 +742,10 @@ structure Decls (Tm LT : Type) where
   (`core.check.instance`): `Copy` where it is bounded so, `Discard` unless
   it is marked `?Discard`, and `Send` unless it is marked `?Send`. -/
   classes : TyParam Tm LT → CTy Tm LT → Prop := fun _ _ => True
+  /-- The type may have values: each argument of a struct, an enum or a union
+  has the classes that the declaration's parameter asks for, as at a call
+  (`core.check.instance`). Its bounds hold where it has fields or variants. -/
+  applied : CTy Tm LT → Prop := fun _ => True
   /-- A type argument, given the logical context, has an exact type
   (`core.type.exact`). -/
   exact : List (String × LT) → CTy Tm LT → Prop := fun _ _ => True

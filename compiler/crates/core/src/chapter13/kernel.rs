@@ -9959,6 +9959,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<Tm, &'static str> {
         use super::Datum;
         const OTHER: &str = "the initializer has another type";
+        const UNAPPLIED: &str = "the initializer's type lacks a class its declaration asks for";
         let t = self.norm_ty(st, t);
         let mut each = |st: &mut Store, us: &[Ty], xs: &'a [Datum]| {
             if us.len() != xs.len() {
@@ -9982,6 +9983,9 @@ impl<'p> Kernel<'p> {
             }
             Datum::Fields { xs } => {
                 let fs = self.fields_of(st, &t).ok_or(OTHER)?;
+                if !self.applied(st, &t) {
+                    return Err(UNAPPLIED);
+                }
                 if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
                     return Err("the initializer builds a sealed struct");
                 }
@@ -10007,6 +10011,9 @@ impl<'p> Kernel<'p> {
                     .iter()
                     .find(|(w, _)| w == v)
                     .ok_or("the initializer's type has no such variant")?;
+                if !self.applied(st, &t) {
+                    return Err(UNAPPLIED);
+                }
                 let ts = each(st, us, xs)?;
                 let at = self.enum_at(st, &t);
                 Ok(self.variant(st, at, v, ts))

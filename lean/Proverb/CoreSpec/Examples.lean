@@ -372,6 +372,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   apply Checks.pack (ts := ["b.v", "b.own"])
   · exact PlaceOk.loc rfl
   · rfl
+  · trivial
   · rfl
   · exact .cons (by simp; rfl) (.cons (by simp; rfl) .nil)
   · intro c hc U hU
@@ -441,7 +442,7 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
   cases h with
-  | pack hp _ _ hall _ _ _ _ =>
+  | pack hp _ _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
     simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
       RPlace.prefixOf] at hl

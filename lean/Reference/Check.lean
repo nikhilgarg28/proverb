@@ -107,6 +107,9 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- the types of the expressions of running code, each with its node
+  (`types.param.copy`) -/
+  running : Array (Nat × Ty) := #[]
   /-- The last `model!(x)` of a declared model, and the type of `x`. -/
   modelOperand : Option (Nat × Ty) := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
@@ -221,7 +224,9 @@ def unsupported (why : String) : B Unit :=
   modify fun s => if s.unsupported.isSome then s else { s with unsupported := some why }
 
 def record (n : Nat) (t : Ty) : B Unit :=
-  modify fun s => { s with exprs := s.exprs.push (n, t) }
+  modify fun s => { s with
+    exprs := s.exprs.push (n, t)
+    running := if s.logic then s.running else s.running.push (n, t) }
 
 def fresh (k : VKind := .any) : B Ty := do
   let s ← get
@@ -7837,6 +7842,39 @@ def partsSized (w : World) (a : Adt) : BSt :=
       for t in payload do sized n t
   (run { w, fi := a.file, sig := s, sc }).run {} |>.2
 
+/-- For a type that no source writes, that of a value or of a type argument:
+whether some struct, enum or union in it lacks what its declaration asks,
+and whether that is to be reported here. `looked` holds each type seen, with
+the first answer. A type that holds a refused one is refused for the same
+reason, and only the innermost one is reported, once. -/
+private partial def applicationRefused (w : World) (sc : TyScope)
+    (declared : Array TraitApplication) (t : Ty) :
+    StateM (List (Ty × Bool)) (Bool × Bool) := do
+  if let some (_, refused) := (← get).find? (·.1 == t) then return (refused, false)
+  let parts := match t with
+    | .tuple parts | .adt _ parts | .assoc _ _ parts => parts
+    | .array a _ | .slice a | .ptr a | .static a | .snap a | .lent a _ | .entry a _ => [a]
+    | .arrow a b => [a, b]
+    | .fnPtr params result _ => result :: params
+    | _ => []
+  let mut inner := false
+  let mut report := false
+  for p in parts do
+    let (refused, here) ← applicationRefused w sc declared p
+    inner := inner || refused
+    report := report || here
+  let lacking := !inner && match t with
+    | .adt key args =>
+      match w.adts[key]? with
+      | some a =>
+        let answer := Queries.nominalRequirements w sc declared a args.toArray
+        !args.isEmpty && (answer matches .ok (some _))
+      | none => false
+    | .static target => Queries.literalType w (Queries.literalParams w sc) target == some false
+    | _ => false
+  modify ((t, inner || lacking) :: ·)
+  return (inner || lacking, report || lacking)
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -8032,6 +8070,20 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let p ← resolvedType (e.projection.subst actual)
       let v ← resolvedType (e.value.subst actual)
       if !(← unify p v) then report "P0225" n
+  -- Every value of running code, and every type that a call of running code
+  -- gives a parameter, has a type that its declarations admit
+  -- (`types.param.copy`, `types.param.discard`). A body with another error is
+  -- left at that.
+  if (← get).errors.isEmpty then
+    let mut found := (← get).running
+    for (n, callee, arguments) in (← get).requirements do
+      if !callee.logic then found := found ++ arguments.map (n, ·)
+    let mut visited : List (Ty × Bool) := []
+    for (n, t) in found do
+      let t ← resolvedType t
+      let ((_, here), looked) := (applicationRefused w (← scope) (← bounds) t).run visited
+      visited := looked
+      if here then report "P0225" n
 
 /-- Whether a value of a type may be used without being named: a proof,
 which search may use (`names.unused`). -/
@@ -10209,6 +10261,22 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let missed := (i.node, stop, f.line i.node, f.line (stop - 1),
         "what a derived `drop` borrows from a field's logical arguments is not represented", false)
       out := out.modify i.file fun r => { r with skipped := r.skipped.push missed }
+  -- each payload type of an enum or union is one too
+  for (_, a) in w.adts.toList do
+    if skipped a.file || a.kind == "StructItem" then continue
+    let f := w.files[a.file]!.src
+    let sc : TyScope := { file := a.file, generics := a.generics, selfTy := none }
+    let declared := boundsOf w sc
+    let mut visited := []
+    for list in (f.child a.node "VariantList").toList do
+      for variant in f.nodes list do
+        for t in ((f.child variant "TupleType").map f.nodes).getD #[] do
+          if !isType (f.kind t) then continue
+          let (failed, seen) := (checkWrittenApplications w sc declared t).run visited
+          visited := seen
+          if failed then
+            out := out.modify a.file fun r =>
+              { r with errors := r.errors.push ("P0225", f.line variant) }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (_, a) in w.adts.toList do

@@ -1,0 +1,117 @@
+error[P0225]: `Own` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:32:25
+   |
+32 | fn literal() { let _d = D { t: own() }; }
+   |                         ^^^^^^^^^^^^^^ `D<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `P`
+  --> app/main.prvb:34:29
+   |
+34 | fn constructor() { let _d = P(own()); }
+   |                             ^^^^^^^^ `P<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `E`
+  --> app/main.prvb:36:25
+   |
+36 | fn variant() { let _d = E::A(own()); }
+   |                         ^^^^^^^^^^^ `E<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `E`
+  --> app/main.prvb:38:39
+   |
+38 | fn variant_alone() { let _d: E<Own> = E::B; }
+   |                                       ^^^^ `E<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `E`
+  --> app/main.prvb:41:17
+   |
+41 |     let mut d = E::B;
+   |                 ^^^^ `E<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `U`
+  --> app/main.prvb:45:28
+   |
+45 | fn in_a_union() { let _d = U::A(own()); }
+   |                            ^^^^^^^^^^^ `U<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:47:33
+   |
+47 | fn in_another_type() { let _d = (1u32, Option::Some(D { t: own() })); }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `D<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:49:29
+   |
+49 | fn in_an_array() { let _d = [D { t: own() }]; }
+   |                             ^^^^^^^^^^^^^^^^ `D<Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:54:12
+   |
+54 |     match (D { t: own() }) { D { t } => {} };
+   |            ^^^^^^^^^^^^^^ `D<Own>` requires `Own: Copy`
+
+warning[W0003]: `t` is never used
+  --> app/main.prvb:54:34
+   |
+54 |     match (D { t: own() }) { D { t } => {} };
+   |                                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+54 |     match (D { t: own() }) { D { t: _t } => {} };
+
+error[P0225]: `T` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:57:39
+   |
+57 | fn at_a_parameter<T>(t: T) { let _d = D { t }; }
+   |                                       ^^^^^^^ `D<T>` requires `T: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `L`
+  --> app/main.prvb:59:80
+   |
+59 | fn beside_a_lifetime<k: Lifetime>(_a: &Alive<k>, t: Own) { let _l: L<k, Own> = L { t }; }
+   |                                                                                ^^^^^^^ `L<k, Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Copy` required by `L`
+  --> app/main.prvb:61:36
+   |
+61 | fn in_a_signature<k: Lifetime>(_l: &L<k, Own>) {}
+   |                                    ^^^^^^^^^^ `L<k, Own>` requires `Own: Copy`
+
+error[P0225]: `Own` does not satisfy `Shown` required by `S`
+  --> app/main.prvb:63:33
+   |
+63 | fn without_a_trait() { let _s = S { t: own() }; }
+   |                                 ^^^^^^^^^^^^^^ `S<Own>` requires `Own: Shown`
+
+error[P0225]: `Linear` does not satisfy `Discard` required by `F`
+  --> app/main.prvb:65:33
+   |
+65 | fn linear(l: Linear) { let _f = F::A(l); }
+   |                                 ^^^^^^^ `F<Linear>` requires `Linear: Discard`
+
+error[P0225]: `T` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:67:32
+   |
+67 | impl<T> D<T> { fn new(t: T) -> Self { D { t } } }
+   |                                ^^^^ `D<T>` requires `T: Copy`
+
+error[P0225]: `T` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:72:34
+   |
+72 |     fn make(self) -> Self::Out { D { t: self.0 } }
+   |                                  ^^^^^^^^^^^^^^^ `D<T>` requires `T: Copy`
+
+error[P0225]: `T` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:75:17
+   |
+75 | enum Holds<T> { One(D<T>), None }
+   |                 ^^^ `D<T>` requires `T: Copy`
+
+error[P0225]: `T` does not satisfy `Copy` required by `D`
+  --> app/main.prvb:77:19
+   |
+77 | struct Keeps<T> { d: D<T> }
+   |                   ^ `D<T>` requires `T: Copy`
+

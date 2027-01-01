@@ -1126,6 +1126,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         s.open_names().all(|x| !self.k.occurs_tm(self.st, x, t))
     }
 
+    /// A value is built only of a type that may have values
+    /// (`Decls.applied`).
+    fn applied(&mut self, t: &Ty) -> Chk<()> {
+        need!(
+            self.k.applied(self.st, t),
+            Rule::CheckInstance,
+            "a type argument lacks a class that the type's declaration asks for"
+        );
+        Ok(())
+    }
+
     /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
     fn closed_args(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
         need!(
@@ -3642,6 +3653,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckMerged,
                     "a type that is only lent has no values"
                 );
+                self.applied(ty)?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -3749,6 +3761,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
                 };
+                self.applied(ty)?;
                 let (types, terms, s1) = self.operands(s.clone(), fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                 let logic: Vec<&Ty> = us.iter().filter(|u| u.is_logical()).collect();
@@ -4784,6 +4797,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckPack, "not a struct")
                 };
+                self.applied(&t)?;
                 need!(
                     cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
                     Rule::CheckPack,

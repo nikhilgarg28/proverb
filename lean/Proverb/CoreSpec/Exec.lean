@@ -116,6 +116,8 @@ structure Oracle (Tm LT : Type) where
   unsized : CTy Tm LT → Bool := CTy.unsized
   /-- `Decls.classes`. -/
   classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
+  /-- `Decls.applied`. -/
+  applied : CTy Tm LT → Bool := fun _ => true
   /-- `Decls.exact`. -/
   exact : List (String × LT) → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
@@ -250,6 +252,10 @@ def elemTy : CTy Tm LT → Option (CTy Tm LT)
   | .array U _ => some U
   | .slice U => some U
   | _ => none
+
+/-- A value is built of a type that `Decls.applied` refuses. -/
+def unapplied : CoreError :=
+  err "core.check.instance" "a type argument lacks a class that the type's declaration asks for"
 
 /-- The payload of a variant of an enum or a union type. -/
 def payloadOf (T : CTy Tm LT) (v : String) : Option (List (CTy Tm LT)) :=
@@ -1362,6 +1368,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
+    need (O.applied ty) unapplied
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1382,6 +1389,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .variant ty v os lts => do
     need (ty != .bool) (err "core.syntax.statements" "a bool is a constant")
     let some Us := payloadOf D ty v | throw (err "core.syntax.statements" s!"no variant {v}")
+    need (O.applied ty) unapplied
     let (Ts, ts, S1) ← operands K D O S os
     let runtime := Us.filter fun U => !U.isLogical
     let logical := Us.filter fun U => U.isLogical
@@ -1845,6 +1853,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     else do
       let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
       let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
+      need (O.applied T) unapplied
       need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
       let ts ← cs.mapM fun e =>
         match e.2.2 with
