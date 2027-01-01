@@ -1,0 +1,19 @@
+{
+  "question": "May a function promise the final value of a pair when it returns one half and keeps the other for its caller?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn split<'a>(p: &'a mut Pair, s: &mut Option<&'a mut u32>) -> (r: &'a mut u32)\n    gives(@(final!(p) === Pair { a: final!(r), b: p.b }))\n{\n    *s = Some(&mut p.b);\n    &mut p.a\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

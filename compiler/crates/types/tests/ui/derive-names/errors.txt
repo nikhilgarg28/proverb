@@ -1,0 +1,145 @@
+error[P0339]: a type cannot derive `!Send`
+ --> app/main.prvb:7:10
+  |
+7 | #[derive(!Send)]
+  |          ^^^^^ does not take `Send` away
+  |
+  = a type lacks `Send` when one of its parts does, and `std::marker::OneThread` is a part of no size that lacks it
+help: give the type a part of the type `std::marker::OneThread`, such as a field `_stays: OneThread`; a type parameter that may stand for such a type is marked `T: ?Send`
+
+error[P0339]: a type cannot derive `!Send`
+  --> app/main.prvb:10:16
+   |
+10 | #[derive(Copy, !Send)]
+   |                ^^^^^ does not take `Send` away
+   |
+   = a type lacks `Send` when one of its parts does, and `std::marker::OneThread` is a part of no size that lacks it
+help: give the type a part of the type `std::marker::OneThread`, such as a field `_stays: OneThread`; a type parameter that may stand for such a type is marked `T: ?Send`
+
+error[P0339]: `Send` cannot be derived
+  --> app/main.prvb:13:10
+   |
+13 | #[derive(Send)]
+   |          ^^^^ follows from the parts of the type
+   |
+   = the compiler works out from the parts of a type whether it is `Send`
+help: remove it
+
+error[P0339]: `Closed` cannot be derived
+  --> app/main.prvb:16:10
+   |
+16 | #[derive(!Closed)]
+   |          ^^^^^^^ follows from the parts of the type
+   |
+   = the compiler works out from the parts of a type whether it is `Closed`
+help: remove it
+
+error[P0339]: a type cannot derive `!Copy`
+  --> app/main.prvb:19:10
+   |
+19 | #[derive(!Copy)]
+   |          ^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Copy` only where a declaration says so
+help: remove `!Copy`
+
+error[P0339]: a type cannot derive `!Logical`
+  --> app/main.prvb:22:10
+   |
+22 | #[derive(!Logical, !Phantom, !Literal)]
+   |          ^^^^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Logical` only where a declaration says so
+help: remove `!Logical`
+
+error[P0339]: a type cannot derive `!Phantom`
+  --> app/main.prvb:22:20
+   |
+22 | #[derive(!Logical, !Phantom, !Literal)]
+   |                    ^^^^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Phantom` only where a declaration says so
+help: remove `!Phantom`
+
+error[P0339]: a type cannot derive `!Literal`
+  --> app/main.prvb:22:30
+   |
+22 | #[derive(!Logical, !Phantom, !Literal)]
+   |                              ^^^^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Literal` only where a declaration says so
+help: remove `!Literal`
+
+error[P0339]: `Discard` cannot be derived
+  --> app/main.prvb:25:10
+   |
+25 | #[derive(Discard)]
+   |          ^^^^^^^ a type has it without saying so
+   |
+   = a type is `Discard` unless it derives `!Discard`
+help: remove `Discard`
+
+error[P0339]: a type cannot derive `!Shape`
+  --> app/main.prvb:28:10
+   |
+28 | #[derive(!Shape)]
+   |          ^^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Shape` only where a declaration says so
+help: remove `!Shape`
+
+error[P0339]: a type cannot derive `!Drop`
+  --> app/main.prvb:31:10
+   |
+31 | #[derive(!Drop)]
+   |          ^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Drop` only where a declaration says so
+help: remove `!Drop`
+
+error[P0339]: `Plain` is not a trait, so it cannot be derived
+  --> app/main.prvb:34:10
+   |
+34 | #[derive(Plain)]
+   |          ^^^^^ not a trait
+help: name a trait, or remove it
+
+error[P0339]: `u32` is not a trait, so it cannot be derived
+  --> app/main.prvb:37:10
+   |
+37 | #[derive(u32, (u32, u32))]
+   |          ^^^ not a trait
+help: name a trait, or remove it
+
+error[P0339]: `(u32, u32)` is not a trait, so it cannot be derived
+  --> app/main.prvb:37:15
+   |
+37 | #[derive(u32, (u32, u32))]
+   |               ^^^^^^^^^^ not a trait
+help: name a trait, or remove it
+
+error[P0339]: `T` is not a trait, so it cannot be derived
+  --> app/main.prvb:40:10
+   |
+40 | #[derive(T)]
+   |          ^ not a trait
+help: name a trait, or remove it
+
+error[P0339]: a type cannot derive `!Copy`
+  --> app/main.prvb:43:23
+   |
+43 | #[derive(Model(derive(!Copy)))]
+   |                       ^^^^^ only `Discard` takes a `!` here
+   |
+   = a type is `Copy` only where a declaration says so
+help: remove `!Copy`
+
+error[P0339]: a type cannot derive `!Send`
+  --> app/main.prvb:46:10
+   |
+46 | #[derive(!Send)]
+   |          ^^^^^ does not take `Send` away
+   |
+   = a type lacks `Send` when one of its parts does, and `std::marker::OneThread` is a part of no size that lacks it
+help: give the type a part of the type `std::marker::OneThread`, such as a field `_stays: OneThread`; a type parameter that may stand for such a type is marked `T: ?Send`
+

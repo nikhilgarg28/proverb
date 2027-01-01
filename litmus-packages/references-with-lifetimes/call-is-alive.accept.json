@@ -1,0 +1,15 @@
+{
+  "question": "Does a function with a lifetime have to list `&Alive`?",
+  "spec": [
+    "refs.alive"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn read<'a>(r: Option<&'a u32>) -> u32 {\n    match r { Some(n) => *n, None => 0 }\n}\n\nfn f(n: u32) -> u32 { read(Some(&n)) }\n\n// f(42) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

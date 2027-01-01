@@ -1,0 +1,14 @@
+//~ question: May a trait's member without a default name a type that needs the member's own `where` condition?
+//~ spec: core.check.instance
+
+struct Held<T> { x: T }
+
+trait Look {
+    fn look(x: &Held<Self>) -> bool where Self: Discard;
+}
+
+impl Look for u32 {
+    fn look(x: &Held<u32>) -> bool { x.x == 3 }
+}
+
+fn main() {}
