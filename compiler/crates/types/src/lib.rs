@@ -42,6 +42,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
@@ -4195,6 +4196,27 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
+                // a variant is named as the constant is, `Level::Low`
+                if what == "constant"
+                    && let Some(a) = sigs.adts.get(adt)
+                    && a.kind == AdtKind::Enum
+                    && let Some(variant) = a.variants.iter().find(|v| v.name == name)
+                {
+                    let item = world.item(*adt);
+                    let d = Diagnostic::new(
+                        codes::METHOD_CLASH,
+                        format!("`{}` already has a variant `{name}`", item.name),
+                        span,
+                        "a constant of the same name",
+                    );
+                    let d = if item.file == file {
+                        d.also(variant.span, "the variant")
+                    } else {
+                        d.related(&world.file(item.file).source(), variant.span, "the variant")
+                    };
+                    out.push((file, d.help("rename the constant")));
+                    continue;
+                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {
@@ -4204,10 +4226,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a {first} named `{name}`",
-                                world.item(*adt).name
-                            ),
+                            format!("`{}` already has a {first} `{name}`", world.item(*adt).name),
                             span,
                             second,
                         );

@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`x0` is a register of aarch64, and this code is for x86_64"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

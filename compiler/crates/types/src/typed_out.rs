@@ -137,7 +137,8 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
 /// Module and name identify visible items. Private declarations in
 /// sibling files may share a spelling. Mark each colliding private item
 /// by its source identity so declarations and references agree regardless
-/// of the order in which the files were read.
+/// of the order in which the files were read. So is each constant and static
+/// of a block, whose name another block may use again.
 pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
@@ -145,12 +146,9 @@ pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
-    if item.vis == proverb_resolve::Vis::File
-        && module
-            .names
-            .get(&item.name)
-            .is_some_and(|ids| ids.iter().any(|&other| other != id))
-    {
+    let names = || module.names.get(&item.name);
+    let clashes = || names().is_some_and(|ids| ids.iter().any(|&other| other != id));
+    if item.local || item.vis == proverb_resolve::Vis::File && clashes() {
         path.push('#');
         path.push_str(&sigs.identities.mark(item.file, item.node));
     }
@@ -4245,7 +4243,8 @@ impl<'a> Emit<'a> {
             Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
             Some(Def::Member) => {
                 let reader = crate::items::Reader::new(self.resolved);
-                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+                let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                cx.member(self.file, n).is_some()
             }
             _ => false,
         }
@@ -4338,6 +4337,8 @@ impl<'a> Emit<'a> {
                 | K::TraitItem
                 | K::ImplItem
                 | K::TypeItem
+                | K::ConstItem
+                | K::StaticItem
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}
@@ -4974,7 +4975,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(values), Kind::Array(elem, _)) => {
                 t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
             }
-            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+            (ConstValue::Repeat(value, _), Kind::Array(elem, _)) => {
                 let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -5075,7 +5076,7 @@ impl<'a> Emit<'a> {
                     .map(|v| self.constant_expr(at, v, elem, scope))
                     .collect::<R<_>>()?,
             ),
-            ConstValue::Repeat(value) => {
+            ConstValue::Repeat(value, _) => {
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -5098,9 +5099,13 @@ impl<'a> Emit<'a> {
         };
         let target = self.view.list(target)[0];
         let reader = crate::items::Reader::new(self.resolved);
-        let of = (self.file, n);
-        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
-        {
+        let within = crate::constants::Within {
+            reader: &reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        };
+        match within.handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
             _ => unsupported(n, "a handle to this value"),
         }
@@ -5148,7 +5153,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(vs), Kind::Array(elem, _)) => {
                 (vs.iter().collect(), vec![elem; vs.len()])
             }
-            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Repeat(v, _), Kind::Array(elem, _)) => (vec![v], vec![elem]),
             (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
                 vs.iter().collect(),
                 self.sigs.adts[&item].variants[*i as usize].payload.clone(),
@@ -6022,13 +6027,11 @@ impl<'a> Emit<'a> {
                     // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let sigs = self.sigs;
-                        let named =
-                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
-                        let Some((imp, k)) = named else {
+                        let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                        let Some(constant) = cx.member(self.file, n) else {
                             return unsupported(n, "this name as a value");
                         };
-                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
+                        let value = crate::constants::associated_value(cx, &constant);
                         self.constant_use(n, value)?
                     }
                     Some(Def::Variant(id, v)) => {

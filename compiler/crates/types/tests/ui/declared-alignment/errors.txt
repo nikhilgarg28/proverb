@@ -22,7 +22,7 @@ error[P0296]: a value cannot be aligned to 536870912
    |
    = an alignment is a power of two of at most 268435456, which is 2^28
 
-error[P0294]: a constant expression cannot use the const parameter `A`
+error[P0294]: cannot compute with the const parameter `A` in a type
   --> app/main.prvb:25:14
    |
 25 | #[repr(align(A + 1))]
