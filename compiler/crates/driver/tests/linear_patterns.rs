@@ -213,3 +213,25 @@ fn f(m: E) -> u32 {{ {body} }}"
         );
     }
 }
+
+#[test]
+fn failed_patterns_account_for_remaining_variants() {
+    for body in [
+        "fn f(x: Option<Ticket>) { if let Some(t) = x { eat(t); } }",
+        "fn f(x: Option<Ticket>) { let Some(t) = x else { return; }; eat(t); }",
+        "fn f(x: Option<Ticket>) { match x { Some(t) => eat(t), _ => {} } }",
+        "enum E<X: ?Discard> { A(X), B(u32), C } fn f(x: E<Ticket>) { if let E::A(t) = x { eat(t); } }",
+        "fn f<X: ?Discard>(x: Option<X>) -> Option<X> { if let Some(t) = x { Some(t) } else { None } }",
+    ] {
+        check(body, None);
+    }
+    for body in [
+        "enum Tri<X: ?Discard> { A(X), B(X), C } fn f(x: Tri<Ticket>) { if let Tri::A(t) = x { eat(t); } }",
+        "fn f(x: Option<Ticket>, c: bool) { match x { Some(t) if c => eat(t), _ => {} } }",
+        "fn f(x: Option<Ticket>, c: bool) { if let Some(t) = x && c { eat(t); } }",
+        "fn f(x: Option<Option<Ticket>>) { if let Some(Some(t)) = x { eat(t); } }",
+        "fn f(x: Option<Ticket>) { let mut m = x; if let Some(t) = m { eat(t); } else { m = Some(Ticket { id: 1 }); } }",
+    ] {
+        check(body, Some("P0311"));
+    }
+}
