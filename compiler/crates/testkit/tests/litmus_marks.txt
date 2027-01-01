@@ -1267,6 +1267,11 @@ static-mut-cell/page-unaligned.reject.prvb:14 P0312: reported
 static-mut-cell/static-past-the-limit.reject.prvb:9 P0901: reported
 static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
+static-shared/cell-of-one-thread.reject.prvb:5 P0225: reported
+static-shared/in-a-proposition.reject.prvb:7 P0230: reported
+static-shared/start-of-another-type.reject.prvb:5 P0200: reported
+static-shared/way-to-an-abort.reject.prvb:8 P0225: reported
+static-shared/written.reject.prvb:10 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 transmute/align-to-bool.reject.prvb:10 P0225: reported
