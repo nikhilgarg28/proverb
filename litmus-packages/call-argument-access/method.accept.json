@@ -1,0 +1,12 @@
+{
+  "question": "May an argument write the receiver before method entry?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct P { a: u32, b: u32 }\nimpl P { fn add(&mut self, v: u32) { self.a = v; } }\nfn f(p: P) { let mut p = p; p.add({ p.a = 9; p.a }); }\n"
+  }
+}
