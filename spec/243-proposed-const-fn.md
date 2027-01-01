@@ -58,11 +58,12 @@ r[const.fn.bounds]
 A constant expression is an error if running it
 
 - aborts, or an operation in it has no result, as in `const.eval`;
-- takes more than 10 million steps, more than 256 MiB or more than 512 nested calls;
+- takes more than 10 million steps, more than 256 MiB, more than 512 nested calls, or more than 16,384 statements nested in one another, those of all nested calls together;
 - computes a NaN other than by a negation or `from_bits`;
 - reaches code that a proof says can't be reached, which means that an assumption is false.
 
-The error is at the constant and shows the calls that were in progress. The limits are counted in steps and not
+The error is at the constant and shows the calls that were in progress. A step is a call, a turn of a loop, or a part of a
+struct, an enum or an array that is copied. The limits are counted in steps and not
 in time, so they are the same on every machine. They hold for each
 constant expression by itself. `proverb check` runs every constant expression of the package, those of statics included, so
 these errors don't wait for a build.
@@ -172,12 +173,16 @@ The list, which a later function of std can join if it runs nothing of the progr
 - `size_of` and `align_of`;
 - making the empty value of a container, as in `Vec::new`, and unwritten memory;
 - making a cell from a value, and taking the value out of a cell that `f` owns whole;
-- moving, reading and writing memory that `f` owns or has borrowed with `&mut`.
+- moving, reading and writing memory that `f` owns or has borrowed with `&mut`, and turning a pointer to it into one of another type;
+- reading what a handle to a plain static leads to;
+- making and ending a lifetime of `f` itself, and lending and reading through a reference in it.
 
 So all runs of a program can be put in an order in which each rests only on earlier ones.
 
 r[core.check.static.made]
-For the content `run f = d` of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the static (for a `ThreadLocal<T>`, `T`). It also checks that `d` has the
+For the content `run f = d` of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the static (for a `ThreadLocal<T>`, `T`).
+It checks itself that the type of the static is one that `static.class`, `static.shared.class` or `static.thread` allows. So the type of a shared static has to be `Send`, since a run makes the value in no
+particular thread. It also checks that `d` has the
 shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;

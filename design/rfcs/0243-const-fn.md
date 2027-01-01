@@ -147,7 +147,7 @@ exist, and proof fields where the compiler could supply a proof. So one thing is
 > memory. The program with all statics in place, started at `f` with no permission but `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
 
 Why that is enough: take any execution of the whole program, so the machine and the placement are fixed. Compare it with the execution in which each use of the data is a call of `f` in its
-place: at the statement that makes an array, for each element, or where the static, a thread's value or a simulated machine's copy comes into being. The call has a run that returns the same bytes. It has one at any time, since `f` reads nothing
+place: at the statement that makes an array, for each element, or where the static, a thread's value or a simulated machine's copy comes into being. The value of a shared static is made before any thread can use it, and may go to all of them because its type is `Send`. The call has a run that returns the same bytes. It has one at any time, since `f` reads nothing
 that can change, and the steps it takes are finite and touch nothing else. So the two executions do the same. No run stands in erased code, so each use is a point in an execution. In the second one each cell and each right is made by a call of its own. What the core's rules promise
 holds for it, step by step: the calls inside `f` and the facts they give come from functions that rest on less, and by the order of runs this ends. That `f` has `&Abort` and the function around it
 perhaps not makes no difference, because this call doesn't abort.
@@ -210,6 +210,7 @@ The build adds these programs to the Lean model's examples first, and then to th
 - An `f` that calls an erased function, which reads the static's proof field (review with RFC 0241).
 - An `f` with an entry `@(false)`, whose result has a field of that type, shown as `absent` (review with RFC 0241).
 - `run f<T>` in a function with the parameter `T`, where `f` returns only for some types (fourth review). Also where `T` has the bound `Closed` (fifth review).
+- A shared static of a type that isn't `Send`, such as `Cell<Option<Box<u32>>>` (eighth review).
 - A block that calls nothing, but whose value holds a permission or a cell (sixth review).
 - An `f` that calls a function without a body, whose bound has an erased member with the block (seventh review).
 - An `f` that calls a C function or `has_avx2` (fifth and sixth review).
