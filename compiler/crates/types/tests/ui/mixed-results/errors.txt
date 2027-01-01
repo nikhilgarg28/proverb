@@ -96,7 +96,7 @@ error[P0245]: the `Ticket` is linear, and the pattern would drop it
 108 |     let (_x, _) = &mut open(&mut p, t);
     |              ^ left unbound here
     |
-    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+    = a value of a `!Discard` type must be used exactly once, and this part will no longer be available
 help: bind it and use it, or match by `&` to leave it in place
 
 error[P0210]: `x` is held by `&`, so `x` cannot be assigned

@@ -1,0 +1,56 @@
+// The types of the values beside places, where a signature or a body writes
+// them, have arguments with the classes that their parameters ask for
+// (`fn.accessor.mixed`, `core.check.instance`).
+#[derive(!Discard)]
+struct Once {
+    n: u32,
+}
+
+struct Plain {
+    n: u32,
+}
+
+struct Sent<T: Copy> {
+    x: T,
+}
+
+struct Kept<T> {
+    x: T,
+}
+
+fn copied<T: Copy>(p: &mut u32, x: T) -> (a: &mut u32, s: Sent<T>) {
+    (p, Sent { x })
+}
+
+fn any<T>(p: &mut u32, x: T) -> (a: &mut u32, x: T) {
+    (p, x)
+}
+
+fn used(p: &mut u32) -> u32 {
+    let (a, s) = &mut copied(&mut p, 5u32);
+    a = s.x;
+    s.x
+}
+
+fn not_copy(p: &mut u32, n: u32) -> (a: &mut u32, s: Sent<Plain>) {
+    (p, Sent { x: Plain { n } })
+}
+
+fn linear(p: &mut u32, o: Once) -> (a: &mut u32, k: Kept<Once>) {
+    (p, Kept { x: o })
+}
+
+fn generic<T>(p: &mut u32, x: T) -> (a: &mut u32, s: Sent<T>) {
+    (p, Sent { x })
+}
+
+fn in_the_body(p: &mut u32, n: u32) -> (a: &mut u32, n: u32) {
+    (p, Sent { x: Plain { n } }.x.n)
+}
+
+fn in_a_call(p: &mut u32) {
+    let (a, s) = &mut any(&mut p, Sent { x: Plain { n: 2 } });
+    a = s.x.n;
+}
+
+fn main() {}

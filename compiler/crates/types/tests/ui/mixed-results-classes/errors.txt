@@ -1,0 +1,30 @@
+error[P0225]: `Plain` does not satisfy `Copy` required by `Sent`
+  --> app/main.prvb:35:37
+   |
+35 | fn not_copy(p: &mut u32, n: u32) -> (a: &mut u32, s: Sent<Plain>) {
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Sent<Plain>` requires `Plain: Copy`
+
+error[P0225]: `Once` does not satisfy `Discard` required by `Kept`
+  --> app/main.prvb:39:36
+   |
+39 | fn linear(p: &mut u32, o: Once) -> (a: &mut u32, k: Kept<Once>) {
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Kept<Once>` requires `Once: Discard`
+
+error[P0225]: `T` does not satisfy `Copy` required by `Sent`
+  --> app/main.prvb:43:37
+   |
+43 | fn generic<T>(p: &mut u32, x: T) -> (a: &mut u32, s: Sent<T>) {
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^ `Sent<T>` requires `T: Copy`
+
+error[P0225]: `Plain` does not satisfy `Copy` required by `Sent`
+  --> app/main.prvb:48:9
+   |
+48 |     (p, Sent { x: Plain { n } }.x.n)
+   |         ^^^^ `Sent<Plain>` requires `Plain: Copy`
+
+error[P0225]: `Plain` does not satisfy `Copy` required by `Sent`
+  --> app/main.prvb:52:35
+   |
+52 |     let (a, s) = &mut any(&mut p, Sent { x: Plain { n: 2 } });
+   |                                   ^^^^ `Sent<Plain>` requires `Plain: Copy`
+
