@@ -2297,11 +2297,26 @@ def partialBreakCases : List TraitCase :=
     body := .var "r" .bool (.loop "l" [] [] [] listed [] (.unpack o body) rest)
     expect } : TraitCase)
   [test "keeps a sibling" (spend stop) sibling "ok" [],
+   -- Source labels are still proposed (RFC 0097). Exercise an outer
+   -- break directly in Core, both from the inner loop and after it.
+   test "targets the outer loop"
+     (.loop "inner" [] [] [] [] []
+       (.case (.copy (loc "c")) "h"
+         [("true", none, spend stop), ("false", none, .break "inner" [])])
+       (spend stop)) sibling "ok" [],
    test "has the same shape on both paths" (split (spend stop)) sibling "ok" [],
    test "lists a missing field" (spend stop) sibling "core.check.join"
      [{place := "o", fields := ["0"], var := "claimed"}],
    test "disagrees without a drop" (split (.assign (loc "r") (.use (.const (.bool true))) stop))
      sibling "core.check.join" [],
+   { name := "partial break leaves a linear field on one path"
+     structs := [{name := "Ticket", fields := [("id", u8)], linear := true}]
+     fns := [("pair_get", pairGetSig), ("sink", sinkSig (.named "Ticket" [] [] []))]
+     bodies := [("pair_get", pairGetBody)]
+     sig := spendSig (.tuple [.named "Ticket" [] [] [], .bool])
+     body := .var "r" .bool (.loop "l" [] [] [] [] []
+       (.unpack o (split (.assign (loc "r") (.use (.const (.bool true))) stop))) sibling)
+     expect := "core.check.join" },
    test "uses a missing field after exit" (spend stop)
      (.var "z" .bool (.assign (loc "z")
        (.call {callee := .fn "sink"} [.val (.move first)] [] [] []) sibling)) "core.check.move" []]

@@ -537,6 +537,41 @@ fn attempt(s: S, o: Option<u32>) {
     let _ = putchar(46i32);
     take(s.b);
 }
+struct W { s: S, c: G }
+fn wrap() -> W { W { s: pair(), c: G { tag: 67i32 } } }
+fn nested(w: W, c: bool) {
+    loop { loop { if c { take(w.s.a); } break; } break; }
+    let _ = putchar(46i32);
+    take(w.s.b);
+    take(w.c);
+}
+fn tuple(s: (G, G), c: bool) {
+    while c { take(s.0); break; }
+    let _ = putchar(46i32);
+    take(s.1);
+}
+fn reverse(s: S, c: bool) {
+    loop { if c { take(s.b); take(s.a); break; } break; }
+    let _ = putchar(46i32);
+}
+fn whole(_s: S) {}
+fn subtree(w: W, c: bool) {
+    loop { if c { take(w.s.a); break; } whole(w.s); break; }
+    let _ = putchar(46i32);
+    take(w.c);
+}
+fn again(mut s: S) {
+    loop { take(s.a); break; }
+    s.a = G { tag: 97i32 };
+    loop { take(s.a); break; }
+    let _ = putchar(46i32);
+    take(s.b);
+}
+fn early(s: S, o: Option<u32>) {
+    let _x: Option<u32> = try { take(s.a); let v = o?; v };
+    let _ = putchar(46i32);
+    take(s.b);
+}
 fn main() -> u32 {
     split(pair(), true);
     split(pair(), false);
@@ -544,6 +579,17 @@ fn main() -> u32 {
     opposite(pair(), false);
     attempt(pair(), Some(1u32));
     attempt(pair(), None);
+    nested(wrap(), true);
+    nested(wrap(), false);
+    tuple((G { tag: 65i32 }, G { tag: 66i32 }), true);
+    tuple((G { tag: 65i32 }, G { tag: 66i32 }), false);
+    reverse(pair(), true);
+    reverse(pair(), false);
+    subtree(wrap(), true);
+    subtree(wrap(), false);
+    again(pair());
+    early(pair(), Some(1u32));
+    early(pair(), None);
     0
 }"#,
     );
@@ -554,7 +600,19 @@ fn main() -> u32 {
             "{profile}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(out.stdout, b"A.BA.BAB.BA.A.BA.B", "{profile}");
+        // A dot marks the first statement after each exit.
+        let expected = concat!(
+            "A.BA.B",   // split
+            "AB.BA.",   // opposite fields
+            "A.BA.B",   // ? before the move
+            "A.BCA.BC", // nested loops
+            "A.BA.B",   // while, including zero iterations
+            "BA.AB.",   // explicit moves vs declaration order
+            "AB.CAB.C", // part vs whole
+            "Aa.B",     // two exits, with a refill
+            "A.BA.B",   // ? after the move
+        );
+        assert_eq!(out.stdout, expected.as_bytes(), "{profile}");
     }
 }
 
