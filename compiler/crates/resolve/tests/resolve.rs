@@ -537,6 +537,37 @@ fn spelling_suggestions_count_characters_on_both_sides() {
 }
 
 #[test]
+fn numbered_comparison_requires_the_registered_producers_opt_in() {
+    let client = r#"use std::logical::PartialEquiv;
+        use std::cmp::PartialEq as Same;
+        #[derive(Model(derive(PartialEquiv)), Same)]
+        enum Signal { A, B, C, D }"#;
+    for opt_in in [false, true] {
+        let mut library = proverb_resolve::foundation();
+        if !opt_in {
+            let (_, text) = library
+                .files
+                .iter_mut()
+                .find(|(path, _)| path.ends_with("cmp/mod.prvb"))
+                .unwrap();
+            *text = text.replace("derive PartialEq using attach;", "derive PartialEq using replacement;\nmacro fn replacement<S>(s: Decl<S>) -> Impl<S: PartialEq> { attach(s) }").into();
+        }
+        let mut packages = vec![library, proverb_resolve::standard()];
+        packages.extend(PackageSource::from_example(client));
+        let r = resolve(packages);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let (_, signal) = r
+            .world
+            .items
+            .iter()
+            .find(|(_, item)| item.name == "Signal" && !r.world.beside_std(item.file))
+            .unwrap();
+        let f = r.world.file(signal.file);
+        assert_eq!(f.expanded_derives.len(), if opt_in { 2 } else { 1 });
+    }
+}
+
+#[test]
 fn comparison_macro_follows_a_renamed_language_item() {
     use proverb_syntax::Kind;
     let source = "use foundation::cmp::Same as Equal;

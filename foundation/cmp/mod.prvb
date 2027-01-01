@@ -134,6 +134,9 @@ fn checked<S: ?Discard>(f: Field) -> Some<|T: ?Discard + PartialEq| -> FieldOf<S
     f.require()
 }
 
+// For enums with many fieldless variants and a derived model relation,
+// also supply the linear numbered comparison from the token expander.
+#[attr(Lang { item: "cmp.partial_eq.numbered" })]
 macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
     match subject.as_struct() {
         Some(record) => {

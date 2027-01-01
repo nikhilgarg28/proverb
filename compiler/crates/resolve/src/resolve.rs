@@ -573,6 +573,15 @@ fn find_cycle(
 /// imports and its module alone: no other declaration of the file is
 /// resolved, so a file whose derives generate nothing costs little.
 pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> Vec<Def> {
+    derive_names(w, id, paths, true)
+}
+
+pub(crate) fn derive_names<'w>(
+    w: &'w World,
+    id: FileId,
+    paths: &[Node<'w>],
+    types: bool,
+) -> Vec<Def> {
     let root = w.file(id).parsed.tree.root();
     let mut r = R::new(w, id);
     for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
@@ -581,7 +590,7 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
     paths
         .iter()
         .map(|&n| {
-            r.type_namespace = true;
+            r.type_namespace = types;
             r.path_type(n)
         })
         .collect()

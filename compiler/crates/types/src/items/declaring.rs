@@ -515,6 +515,7 @@ fn template<'r>(
         || s.default.is_some()
         || decl.children().any(|n| {
             !n.is_token()
+                && !(n.kind() == K::Attr && numbered_producer(reader, file, decl))
                 && !matches!(
                     n.kind(),
                     K::Vis | K::MacroWord | K::Generics | K::Params | K::Ret | K::Block
@@ -1369,6 +1370,16 @@ pub(super) fn prepare(
             else {
                 continue;
             };
+            // The registered comparison may have already supplied its
+            // numbered implementation at token expansion.
+            if world
+                .file(file)
+                .expanded_derives
+                .binary_search(&bound.index())
+                .is_ok()
+            {
+                continue;
+            }
             let (id, interface, (shared, shape, imp, construction, source)) =
                 if let Some(producer) = sigs.registered_derives.get(&id) {
                     if let Some(output) = &producer.output {

@@ -414,7 +414,7 @@ pub struct World {
     pub(crate) record_inputs: FastSet<(FileId, u32)>,
     /// Library trait owners that supply a derive. Retain their resolved
     /// identities in the prefix so client files need no library scan.
-    pub(crate) library_derives: std::collections::BTreeSet<ItemId>,
+    pub(crate) library_derives: std::collections::BTreeMap<ItemId, Option<ItemId>>,
     /// Resolved type names in module templates, relative to the final
     /// suffix. They move with it during a body edit.
     #[serde(skip)]
