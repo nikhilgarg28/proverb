@@ -162,7 +162,7 @@ fn ordinary_helpers_choose_the_result_before_placement() {
 #[test]
 fn declaration_options_leave_hidden_arguments_and_field_handles_intact() {
     use proverb_typed::place::Scalar;
-    use proverb_types::typed_out::macro_code::StructInput;
+    use proverb_types::typed_out::macro_code::{RecordValue, StructInput};
     let guest = compile(2).unwrap();
     let run = |options| {
         guest.evaluate(
@@ -182,13 +182,13 @@ fn declaration_options_leave_hidden_arguments_and_field_handles_intact() {
         )
     };
     for (flag, order) in [(false, [3, 4, 5]), (true, [5, 4, 3])] {
-        let expansion = run(Some(vec![Some(Scalar::Bool(flag))])).unwrap();
+        let expansion = run(Some(vec![Some(RecordValue::Scalar(Scalar::Bool(flag)))])).unwrap();
         assert_eq!(expansion.inputs, 6);
         assert_eq!(fields(&expansion), order);
     }
     assert!(run(None).is_err());
     assert!(run(Some(vec![None])).is_err());
-    assert!(run(Some(vec![Some(Scalar::Int(1))])).is_err());
+    assert!(run(Some(vec![Some(RecordValue::Scalar(Scalar::Int(1)))])).is_err());
 }
 
 fn fields(expansion: &Expansion) -> Vec<u32> {
