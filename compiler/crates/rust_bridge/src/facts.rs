@@ -1328,7 +1328,8 @@ impl<'tcx> Reader<'tcx> {
         let named = self
             .named
             .iter()
-            .filter(|(_, name)| handles.contains(*name));
+            // one with type parameters is among the generic types below
+            .filter(|(t, name)| handles.contains(*name) && !t.has_param());
         types.extend(named.map(|(t, name)| (*t, name.clone())));
         let mut generic: Vec<_> = self.generic.clone().into_iter().collect();
         types.sort_by(|a, b| a.1.cmp(&b.1));

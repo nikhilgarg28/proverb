@@ -1136,6 +1136,30 @@ impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend
     f.fails(&["check"], "seen");
 }
 
+/// A trait that Rust implements for every type is told for a generic type with
+/// its parameters, as for the numbers of `typenum`.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_generic_type_has_a_trait_that_all_types_have() {
+    let f = Fixture::new(
+        "pub trait Digit { fn worth(&self) -> u32; }
+         impl Digit for u8 { fn worth(&self) -> u32 { *self as u32 } }
+         pub struct Next<D: Digit>(D);
+         impl<D: Digit> Next<D> { pub fn new(d: D) -> Self { Next(d) } }
+         impl<D: Digit> Digit for Next<D> { fn worth(&self) -> u32 { self.0.worth() * 10 + 1 } }
+         pub fn worth<D: Digit>(d: &D) -> u32 { d.worth() }
+         pub trait Same {}
+         impl<T> Same for T {}
+         pub fn same<T: Same + Digit>(d: &T) -> u32 { d.worth() }",
+        "use rust::helpers::{same, worth, Next};",
+        "    let a = Next::new(7u8);
+    check(worth(&a) == 71);
+    let b = Next::new(a);
+    check(same(&b) == 711);",
+    );
+    f.succeeds(&["run"]);
+}
+
 /// Traits of a crate with types of their own, as serde has them
 /// (`rust.generic.picked`). Each value that Rust picks counts itself.
 const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
