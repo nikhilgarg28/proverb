@@ -969,9 +969,9 @@ impl B {
 }
 
 /// `fn get(s: Shape) -> i32 { match s { Shape::Dot(n) => n, Shape::Empty => 0 } }`,
-/// the scrutinee moved: a `case` by value binds the payload.
+/// a by-value match whose only binding copies an integer (`values.match.move`).
 #[test]
-fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
+fn a_match_by_value_keeps_the_scrutinee_when_it_only_copies() {
     let mut decls = point_and_shape();
     let mut b = B::default();
     let (i32, shape) = (b.i32(), b.adt("app::Shape"));
@@ -1008,18 +1008,22 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     let c::Stmt::Join { rest, .. } = st else {
         panic!("the end of the match: {st:?}")
     };
-    let c::Stmt::Case { arms, .. } = &**rest else {
-        panic!("a case by value: {rest:?}")
+    let c::Stmt::CasePlace {
+        p: c::Place::Loc { x },
+        arms,
+        ..
+    } = &**rest
+    else {
+        panic!("expected to test the tag in place: {rest:?}")
     };
-    assert_eq!(
-        arms[0].1.0.as_ref().map(Vec::len),
-        Some(1),
-        "Dot binds its payload"
-    );
-    assert!(arms[1].1.0.is_none(), "Empty binds nothing");
-    // `s` is moved in the `Dot` arm only; its enum is plain, so the join
-    // after the match takes it as unavailable (`values.open.join`).
-    fill_check(&p.after(c::prelude())).expect("a plain scrutinee merges at the join");
+    assert_eq!(x, "s");
+    let c::Stmt::Var { rest, .. } = &arms[0].1 else {
+        panic!("expected the Dot binding")
+    };
+    assert!(matches!(&**rest, c::Stmt::Assign {
+        r: c::RVal::Use { o: c::Operand::Copy { p: c::Place::Field { p, f } } }, ..
+    } if f == "0" && matches!(&**p, c::Place::Payload { variant, .. } if variant == "Dot")));
+    fill_check(&p.after(c::prelude())).expect("the payload copy leaves the enum intact");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.

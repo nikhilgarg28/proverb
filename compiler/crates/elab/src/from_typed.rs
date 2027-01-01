@@ -15249,9 +15249,8 @@ impl<'a> Body<'a> {
     /// the value whole for the next arm. Now the value moves: a `case` by
     /// value at the variant the tree tested, every other variant refuted
     /// by that test, and the arm's names bound by value from the tested
-    /// variant's payload. A Copy name was already copied out, but still
-    /// moves the value, as it does in a match without a guard; the rest
-    /// of the payload drops when the arm ends.
+    /// variant's payload. Copy bindings have already read their values.
+    /// This commit is needed only when some arm moves a payload.
     fn commit_arm(
         &mut self,
         node: t::NodeId,
@@ -22454,6 +22453,20 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// A Copy binding observes the payload in place, unless a hidden
+    /// source type still requires a move.
+    fn binding_moves(&mut self, x: t::LocalId) -> bool {
+        let node = self.locals[x.0 as usize].node;
+        self.source_use(node).is_some_and(|u| u.by_move)
+            || !self.binder_ty(node, x).is_ok_and(|ty| self.copy(&ty))
+    }
+
+    fn pattern_moves(&mut self, pat: &t::Pat) -> bool {
+        pat_bindings(pat)
+            .into_iter()
+            .any(|(x, mode)| mode == t::BindMode::ByValue && self.binding_moves(x))
+    }
+
     /// [`Self::match_stating`] once the scrutinee is a place.
     fn match_held(
         &mut self,
@@ -22503,6 +22516,7 @@ impl<'a> Body<'a> {
             && !self.kept_whole(&place, &ty)
             && let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, &name).is_some()
+            && arms.iter().any(|a| self.pattern_moves(&a.pat))
         {
             commit = Some((place.clone(), name, args));
         }
@@ -22754,6 +22768,25 @@ impl<'a> Body<'a> {
                 } else {
                     (self.place(place)?, owned)
                 }
+            }
+            // An owned product field is itself a place. Moving it into
+            // a temporary here would lose any fields the pattern leaves.
+            K::Use {
+                mode: t::UseMode::Move,
+                place,
+            } if matches!(place.kind, K::Field { .. })
+                && (matches!(self.tys.d.ty(place.ty), t::Ty::Tuple(_))
+                    || matches!(self.tys.d.ty(place.ty), t::Ty::Adt { path, .. }
+                            if declared(&self.tys.env.adts.0, self.tys.d.path_of(*path)).is_some()))
+                && {
+                    let mut root = place.as_ref();
+                    while let K::Field { base, .. } = &root.kind {
+                        root = base;
+                    }
+                    matches!(root.kind, K::Local(x) if self.owned.contains_key(&self.names[x.0 as usize]))
+                } =>
+            {
+                (self.place(place)?, true)
             }
             K::Call { .. } if self.dependent_call(scrutinee) => {
                 match self.dependent_call_temp(scrutinee)? {
@@ -23801,17 +23834,17 @@ impl<'a> Body<'a> {
                                 x: binds[i].clone(),
                             })
                             .is_ok_and(|sub| {
-                                // a row reads the payload where it binds a
-                                // part of it now, or a pattern still to be
-                                // tested inside it binds by value
+                                // Only moves consume the payload. Check both
+                                // current bindings and untested subpatterns.
                                 sub.iter().any(|r| {
-                                    r.binds
-                                        .iter()
-                                        .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
-                                        || r.cols.iter().any(|c| {
-                                            binds.iter().any(|b| mentions(&c.place, b))
-                                                && !pat_locals(c.pat).is_empty()
-                                        })
+                                    r.binds.iter().any(|c| {
+                                        binds.iter().any(|b| mentions(&c.1, b))
+                                            && c.2 == Binding::Value
+                                            && self.binding_moves(c.0)
+                                    }) || r.cols.iter().any(|c| {
+                                        binds.iter().any(|b| mentions(&c.place, b))
+                                            && self.pattern_moves(c.pat)
+                                    })
                                 })
                             });
                     plans.push((v, *n, binds, read));

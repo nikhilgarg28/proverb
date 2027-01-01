@@ -121,3 +121,36 @@ fn f(p: (Envelope, u32)) -> Envelope { let (Envelope { n: _n, .. }, _) = p; p.0 
         None,
     );
 }
+
+#[test]
+fn a_projected_record_keeps_its_unmoved_fields() {
+    check(
+        "fn f(p: (Pair, Ticket)) { let Pair { a, .. } = p.0; eat(a); eat((p.0).b); eat(p.1); }",
+        None,
+    );
+    check(
+        "fn f(p: (Pair, Ticket)) { let Pair { a, .. } = p.0; eat(a); eat(p.1); }",
+        Some("P0311"),
+    );
+    // Field moves alone do not discharge Pair's enclosing obligation.
+    check(
+        "fn f(p: (Pair, Ticket)) { let a = (p.0).a; eat(a); eat((p.0).b); eat(p.1); }",
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn copying_a_payload_keeps_the_enum() {
+    for guard in ["", " if n < 3"] {
+        check(
+            &format!(
+                "#[derive(!Discard)] enum E {{ A(Ticket, u32), B(Ticket), C }}
+fn f(e: E) -> E {{
+    match e {{ E::A(_, n){guard} => {{}}, _ => {{}} }}
+    e
+}}"
+            ),
+            None,
+        );
+    }
+}

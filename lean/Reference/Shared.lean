@@ -352,6 +352,7 @@ def World.cleanupAt (w : World) : Nat → String → Bool
 mutual
   def World.cleanup (w : World) : CTy T L → Bool
     | .named x [] [] [] => w.cleanupAt (w.records.length + w.enums.length) x
+    | .array t _ => w.cleanup t
     | .tuple ts _ => w.cleanupFields ts
     | _ => false
   def World.cleanupFields (w : World) : List (CTy T L) → Bool
@@ -361,10 +362,19 @@ end
 
 -- A linear declaration has no cleanup glue. It still cannot be discarded
 -- as a plain value by either the executable checker or a certificate.
-def World.nonPlain (w : World) (ty : CTy T L) : Bool :=
-  w.cleanup ty || match ty with
+mutual
+  def World.containsLinear (w : World) : CTy T L → Bool
+    | .array t _ => w.containsLinear t
+    | .tuple ts _ => w.linearFields ts
     | .named x [] [] [] => w.linearNames.contains x
     | _ => false
+  def World.linearFields (w : World) : List (CTy T L) → Bool
+    | [] => false
+    | t::ts => w.containsLinear t || w.linearFields ts
+end
+
+def World.nonPlain (w : World) (ty : CTy T L) : Bool :=
+  w.cleanup ty || w.containsLinear ty
 
 def World.glueSigs (w : World) : List (String × Header) :=
   let declared := w.records.map (fun (x,_) => (x,Ty.record x)) ++
