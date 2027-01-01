@@ -32,8 +32,8 @@ mod prim;
 
 use proverb_codegen::native_layout::{self, SelectedLayouts};
 use proverb_erase::{
-    Arg, Index, IntegerValue, LocalId, Mode, Op, Operand, Overflow, Place, Program, Proj, Root,
-    Stmt, StmtId, Type, TypeId, Value,
+    Arg, Function, Index, IntegerValue, LocalId, Mode, Op, Operand, Overflow, Place, Program, Proj,
+    Root, Stmt, StmtId, Type, TypeId, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -217,22 +217,30 @@ fn shape(
 
 /// What is fixed for a function: the bytes of its locals, and which of
 /// them are parameters passed by reference.
-struct Shape {
+struct Shape<'p> {
+    function: &'p Function,
     bytes: u64,
     by_reference: Vec<bool>,
 }
 
 #[derive(Clone, Copy)]
-struct Frame {
-    function: usize,
+struct Frame<'p> {
+    /// Look up the function once on entry, not at every local access.
+    shape: &'p Shape<'p>,
     /// The cell of the function's first local.
     base: usize,
+}
+
+impl Frame<'_> {
+    fn local_type(self, l: LocalId) -> TypeId {
+        self.shape.function.locals[l.0].ty
+    }
 }
 
 /// What a call is given: the arguments written at a call in the program,
 /// with the frame they are read in, or values from the compiler.
 enum Given<'p> {
-    Args(&'p [Arg], Frame),
+    Args(&'p [Arg], Frame<'p>),
     Values(Vec<Val>),
 }
 
@@ -247,8 +255,8 @@ struct Machine<'p, 'h> {
     p: &'p Program,
     host: &'h mut dyn Host,
     layouts: &'p SelectedLayouts,
-    slots: &'p BTreeMap<usize, usize>,
-    shapes: &'p BTreeMap<usize, Shape>,
+    static_ids: &'p [usize],
+    shapes: &'p BTreeMap<usize, Shape<'p>>,
     allowed: Option<&'p BTreeSet<usize>>,
     /// The statics, then the locals of each call in progress.
     cells: Vec<Val>,
@@ -267,15 +275,15 @@ pub struct Prepared<'p> {
     p: &'p Program,
     entry: usize,
     allowed: Option<BTreeSet<usize>>,
-    plan: Plan,
+    plan: Plan<'p>,
 }
 
 /// Metadata for one immutable program. Per-entry authority and mutable
 /// machine state are kept separate from layout and initializer work.
-struct Plan {
+struct Plan<'p> {
     layouts: SelectedLayouts,
-    slots: BTreeMap<usize, usize>,
-    shapes: BTreeMap<usize, Shape>,
+    static_ids: Vec<usize>,
+    shapes: BTreeMap<usize, Shape<'p>>,
     statics: Vec<Val>,
     static_nodes: u64,
 }
@@ -336,15 +344,15 @@ impl<'p> Prepared<'p> {
             m.left.bytes -= bytes;
             m.low.bytes = m.left.bytes;
             m.cells.clone_from(&self.plan.statics);
-            m.identities.extend(self.plan.slots.keys().copied());
+            m.identities.extend_from_slice(&self.plan.static_ids);
             m.call(self.entry, args)
         })();
         (result, m.used(budget))
     }
 }
 
-impl Plan {
-    fn new(p: &Program, reach: &prepare::Reach) -> Run<Self> {
+impl<'p> Plan<'p> {
+    fn new(p: &'p Program, reach: &prepare::Reach) -> Run<Self> {
         let mut known = BTreeMap::new();
         let mut shapes = BTreeMap::new();
         for &i in &reach.functions {
@@ -364,20 +372,19 @@ impl Plan {
             shapes.insert(
                 i,
                 Shape {
+                    function: f,
                     bytes,
                     by_reference,
                 },
             );
         }
         let mut count = 0u64;
-        let mut slots = BTreeMap::new();
         for &i in &reach.statics {
             let (n, _) = shape(p, p.statics[i].ty, &mut known, 0)?;
             count = count.saturating_add(n);
             if count.saturating_mul(NODE_BYTES) > Budget::default().bytes {
                 return Err(Stop::Over(Bound::Bytes));
             }
-            slots.insert(i, slots.len());
         }
         for &i in &reach.types {
             shape(p, TypeId(i), &mut known, 0)?;
@@ -386,7 +393,7 @@ impl Plan {
             .map_err(Stop::Stuck)?;
         let mut prepared = Self {
             layouts,
-            slots,
+            static_ids: reach.statics.iter().copied().collect(),
             shapes,
             statics: Vec::new(),
             static_nodes: count,
@@ -418,7 +425,7 @@ impl Plan {
             p,
             host,
             layouts: &self.layouts,
-            slots: &self.slots,
+            static_ids: &self.static_ids,
             shapes: &self.shapes,
             allowed,
             cells: Vec::new(),
@@ -522,6 +529,18 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
+    /// Reached statics occupy consecutive slots in increasing ID order.
+    /// A contiguous range needs only an offset. Gaps cost a binary search,
+    /// never storage proportional to the number of unrelated statics.
+    fn static_slot(&self, id: usize) -> usize {
+        let offset = id - self.static_ids[0];
+        if self.static_ids.get(offset) == Some(&id) {
+            offset
+        } else {
+            self.static_ids.binary_search(&id).expect("reached static")
+        }
+    }
+
     /// A constant operand's value and kind.
     fn constant(&self, o: &Operand) -> Run<(Val, Kind)> {
         // `usize` is the target's: `u32` on a 32-bit target.
@@ -534,7 +553,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Operand::Address(s) => (
                 Val::Ref(Arc::new(Ref {
                     cell: *s,
-                    slot: self.slots[s],
+                    slot: self.static_slot(*s),
                     path: vec![],
                 })),
                 Kind::Other,
@@ -675,9 +694,9 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// Where a local is: its own cell, or for a parameter passed by
     /// reference the caller's place.
-    fn local(&self, fr: Frame, l: LocalId) -> Run<Ref> {
+    fn local(&self, fr: Frame<'p>, l: LocalId) -> Run<Ref> {
         let cell = fr.base + l.0;
-        if self.shapes[&fr.function].by_reference[l.0] {
+        if fr.shape.by_reference[l.0] {
             match &self.cells[cell] {
                 Val::Ref(r) => Ok((**r).clone()),
                 _ => stuck("a parameter by reference that was not passed"),
@@ -689,10 +708,6 @@ impl<'p, 'h> Machine<'p, 'h> {
                 path: Vec::new(),
             })
         }
-    }
-
-    fn local_type(&self, fr: Frame, l: LocalId) -> TypeId {
-        self.p.functions[fr.function].locals[l.0].ty
     }
 
     /// A count held in an integer of a type.
@@ -708,14 +723,12 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    fn index(&self, fr: Frame, ix: &Index) -> Run<u64> {
+    fn index(&self, fr: Frame<'p>, ix: &Index) -> Run<u64> {
         match ix {
             Index::Literal(n) => Ok(*n),
-            Index::Local(l) => {
-                self.count(self.part(&self.local(fr, *l)?)?, self.local_type(fr, *l))
-            }
+            Index::Local(l) => self.count(self.part(&self.local(fr, *l)?)?, fr.local_type(*l)),
             Index::Deref(l) => {
-                let Type::Pointer(t) = self.p.types[self.local_type(fr, *l).0] else {
+                let Type::Pointer(t) = self.p.types[fr.local_type(*l).0] else {
                     return stuck("an index through a value that is not a pointer");
                 };
                 match self.part(&self.local(fr, *l)?)? {
@@ -740,13 +753,13 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     /// Where a place is, and its type.
-    fn place(&self, fr: Frame, p: &Place) -> Run<(Ref, TypeId)> {
+    fn place(&self, fr: Frame<'p>, p: &Place) -> Run<(Ref, TypeId)> {
         let (mut r, mut t) = match p.root {
-            Root::Local(l) => (self.local(fr, l)?, self.local_type(fr, l)),
+            Root::Local(l) => (self.local(fr, l)?, fr.local_type(l)),
             Root::Static(s) => (
                 Ref {
                     cell: s,
-                    slot: self.slots[&s],
+                    slot: self.static_slot(s),
                     path: Vec::new(),
                 },
                 self.p.statics[s].ty,
@@ -807,15 +820,15 @@ impl<'p, 'h> Machine<'p, 'h> {
     // --- values ---
 
     /// Charge the full tree before cloning any part of it.
-    fn operand(&mut self, fr: Frame, o: &Operand) -> Run<(Val, Kind)> {
+    fn operand(&mut self, fr: Frame<'p>, o: &Operand) -> Run<(Val, Kind)> {
         let Operand::Read(p) = o else {
             return self.constant(o);
         };
         // A read of a local that is not a parameter by reference, the
         // common case, makes no path.
         let (v, t) = match (p.root, p.path.is_empty()) {
-            (Root::Local(l), true) if !self.shapes[&fr.function].by_reference[l.0] => {
-                (&self.cells[fr.base + l.0], self.local_type(fr, l))
+            (Root::Local(l), true) if !fr.shape.by_reference[l.0] => {
+                (&self.cells[fr.base + l.0], fr.local_type(l))
             }
             _ => {
                 let (r, t) = self.place(fr, p)?;
@@ -841,7 +854,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    fn value(&mut self, fr: Frame, dest: TypeId, v: &'p Value) -> Run<Val> {
+    fn value(&mut self, fr: Frame<'p>, dest: TypeId, v: &'p Value) -> Run<Val> {
         match v {
             Value::StartThread(..) | Value::JoinThread(_) => refused("thread"),
             Value::Use(o) | Value::FloatBitConversion(o) => Ok(self.operand(fr, o)?.0),
@@ -958,9 +971,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Value::Slot(..) => refused("slot"),
             Value::SlotMark => refused("slotMark"),
             Value::Offset(..) => refused("offset"),
-            Value::PointerCast(o, t)
-                if prepare::same_pointer(self.p, &self.p.functions[fr.function], o, *t) =>
-            {
+            Value::PointerCast(o, t) if prepare::same_pointer(self.p, fr.shape.function, o, *t) => {
                 Ok(self.operand(fr, o)?.0)
             }
             Value::PointerCast(..) => stuck("pointerCast"),
@@ -977,7 +988,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    fn operands(&mut self, fr: Frame, os: &[Operand]) -> Run<Vec<Val>> {
+    fn operands(&mut self, fr: Frame<'p>, os: &[Operand]) -> Run<Vec<Val>> {
         os.iter().map(|o| Ok(self.operand(fr, o)?.0)).collect()
     }
 
@@ -1034,7 +1045,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                 None => stuck(format!("a call of {}, which has no body", f.name)),
             };
         };
-        let bytes = self.shapes[&g].bytes;
+        let shape = &self.shapes[&g];
+        let bytes = shape.bytes;
         if self.left.depth == 0 {
             return Err(Stop::Over(Bound::Depth));
         }
@@ -1046,7 +1058,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         self.low.depth = self.low.depth.min(self.left.depth);
         self.low.bytes = self.low.bytes.min(self.left.bytes);
         let fr = Frame {
-            function: g,
+            shape,
             base: self.cells.len(),
         };
         self.identities
@@ -1089,7 +1101,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    fn exec(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
+    fn exec(&mut self, fr: Frame<'p>, id: StmtId) -> Run<Flow> {
         if self.nesting == 0 {
             return Err(Stop::Over(Bound::Depth));
         }
@@ -1099,9 +1111,8 @@ impl<'p, 'h> Machine<'p, 'h> {
         flow
     }
 
-    fn exec_stmt(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
-        let p = self.p;
-        match &p.functions[fr.function].statements[id.0] {
+    fn exec_stmt(&mut self, fr: Frame<'p>, id: StmtId) -> Run<Flow> {
+        match &fr.shape.function.statements[id.0] {
             Stmt::Block(ids) => {
                 for id in ids {
                     match self.exec(fr, *id)? {
@@ -1115,9 +1126,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // A whole local that is not a parameter by reference, the
                 // common case, makes no path.
                 if let Some(l) = place.as_local()
-                    && !self.shapes[&fr.function].by_reference[l.0]
+                    && !fr.shape.by_reference[l.0]
                 {
-                    let v = self.value(fr, self.local_type(fr, l), v)?;
+                    let v = self.value(fr, fr.local_type(l), v)?;
                     self.cells[fr.base + l.0] = v;
                     return Ok(Flow::Normal);
                 }

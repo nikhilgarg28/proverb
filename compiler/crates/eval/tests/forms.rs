@@ -1035,3 +1035,29 @@ fn storing_a_callback_does_not_admit_its_body() {
         );
     }
 }
+
+#[test]
+fn static_slots_keep_their_identities_across_gaps() {
+    use proverb_erase::Static;
+    let mut p = program(
+        vec![Type::Pointer(TypeId(0))],
+        vec![],
+        vec![Stmt::Return(Operand::Read(
+            Place::static_(1).then(Proj::Deref),
+        ))],
+    );
+    for i in 0..4 {
+        p.statics.push(Static {
+            name: format!("s{i}"),
+            ty: TypeId(0),
+            init: vec![Operand::U32(39 + i)],
+            variants: vec![],
+        });
+    }
+    p.statics[1].ty = TypeId(1);
+    // Only IDs 1 and 3 are reached, in slots 0 and 1 respectively.
+    p.statics[1].init = vec![Operand::Address(3)];
+    assert_eq!(run_main(&p, Budget::default()), "returns 42");
+    p.statics[1].init = vec![Operand::Address(2)];
+    assert_eq!(run_main(&p, Budget::default()), "returns 41");
+}
