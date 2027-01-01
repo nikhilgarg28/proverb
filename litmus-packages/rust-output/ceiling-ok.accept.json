@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::vec::Vec;\nuse std::perm::{Heap, Abort};\npub fn save(n: u32) -> usize needs(&Heap, &Abort) {\n    let mut v: Vec<u32, Malloc> = Vec::new();\n    v.push(n).or_abort();\n    let size = v.len();\n    v.clear();\n    v.deinit();\n    size\n}\n",
-    "app/request.txt": "proverb build --emit rust --rust-library std -o out\n"
+    "app/src/lib.prvb": "use std::vec::Vec;\nuse std::perm::{Heap};\npub fn save(n: u32) -> usize needs(&Heap) {\n    let mut v: Vec<u32, Malloc> = Vec::new();\n    match v.push(n) { Ok(_) => (), Err(_) => () }\n    let size = v.len();\n    v.clear();\n    v.deinit();\n    size\n}\n",
+    "app/request.txt": "proverb build --emit rust --rust-library alloc -o out\nAssume a reviewed fallible alloc mapping with matching allocator for this target.\n"
   }
 }

@@ -1081,9 +1081,11 @@ rustout.abort	outside the fragment
 rustout.atomic	outside the fragment
 rustout.callback	outside the fragment
 rustout.case	outside the fragment
+rustout.cleanup	outside the fragment
 rustout.command	outside the fragment
 rustout.construct	outside the fragment
 rustout.crates	outside the fragment
+rustout.environment	outside the fragment
 rustout.feature	outside the fragment
 rustout.files	outside the fragment
 rustout.forget	outside the fragment
@@ -1091,6 +1093,7 @@ rustout.generic	outside the fragment
 rustout.harness	outside the fragment
 rustout.hook	outside the fragment
 rustout.import	outside the fragment
+rustout.inputs	outside the fragment
 rustout.language	outside the fragment
 rustout.layout	outside the fragment
 rustout.library	outside the fragment
@@ -1110,6 +1113,7 @@ rustout.source	outside the fragment
 rustout.spelling	outside the fragment
 rustout.stable	outside the fragment
 rustout.symbol	outside the fragment
+rustout.test-selection	outside the fragment
 rustout.tests	outside the fragment
 rustout.types	outside the fragment
 rustout.unsafe	outside the fragment

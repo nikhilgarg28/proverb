@@ -19,6 +19,14 @@ a symlink escape or an unmanaged file in the way. For example,
 `generated/src/lib.rs was edited. Save your changes and restore the file or choose another -o directory.`
 An unchanged file keeps its timestamp, including the inventory itself.
 
+r[rustout.inputs]
+An unmanaged file may not join the generated build.
+
+For example, refuse a newly added `generated/build.rs` that Cargo
+would run. Declare targets and build scripts explicitly. Disable
+implicit discovery and reject unmanaged configuration or source paths
+that would change the checked build.
+
 r[rustout.atomic]
 If generation or validation fails, the previous output stays intact.
 
@@ -207,15 +215,29 @@ symbol. The adapter for `read_code` calls the safe function. For
 `retained` it calls a private body. Neither path exposes a raw entry
 to safe Rust. This switch does not remove internal callbacks needed by
 a C import. A collision in a known link is an error. A host linking
-the archive must reserve the names. A panic reaching this ABI aborts.
+the archive must reserve the names. Only a validated final link may
+supply a required allocator or panic implementation. A panic reaching this ABI aborts.
+
+r[rustout.environment]
+Every foreign entry and callback establishes and restores the controls in `ops.float.env`.
+
+For example, save a C caller's upward rounding mode, compute with ties
+to even and restore upward rounding before returning. Use reviewed
+target support or refuse the target. A Rust platform guarantee can
+discharge this check only where it covers the entire entry.
 
 r[rustout.projection]
-A valid named C entry has a safe Rust function exactly when the Rust types and checked implementation enforce all its caller obligations.
+A valid named C entry has a safe Rust function exactly when the Rust interface and checked implementation discharge all obligations specific to the call.
 
 For example, `&str` guarantees UTF-8. A raw pointer cannot establish
-a live loan. Report the C-only reason in that case. Check all six
-parts of `foreign.caller` including thread affinity, process lifetime
-and kept callbacks. The separate C adapter relies on those promises.
+a live loan. Require a safe wrapper for a kept callback with restricted
+effects or report it as C-only. Enforce object identity, aliasing,
+thread affinity and synchronization as well as argument validity.
+The ambient conditions of `foreign.caller` parts 5 and 6 remain host
+assumptions, including no asynchronous cancellation, signal-handler
+entry, unloading in use or re-entry after fork before exec. No safe
+Rust call may need a special precaution to satisfy them. The C adapter
+relies on all six promises.
 
 r[rustout.rustabi]
 An unrestricted `pub extern "Rust" fn` definition or inherent method requests a safe Rust entry whose signature can cross under RFCs 0228, 0232 and 0234 in reverse.
@@ -300,7 +322,10 @@ alignments, offsets and tags against the target.
 r[rustout.library]
 Select the least sufficient target library among `core`, `alloc` and `std` within the requested ceiling.
 
-Report the first requirement for each increase. A core library uses
+Report the first requirement for each increase. For example a core-only
+library can export `id`. The optional C static library is a final link.
+It may require `std` to supply a panic implementation. Account for that
+separately and reject an unavailable or forbidden tier. A core library uses
 `#![no_std]`. Alloc adds `extern crate alloc`. A library supplies neither
 the final allocator nor a panic handler. Count target dependencies with
 unknown requirements as std. Exclude host tools and test harnesses.
@@ -343,6 +368,8 @@ provenance, lifetime, alignment, initialization and aliasing evidence.
 A `trusted` reason alone cannot supply an implementation. Use safe memory
 operations and atomics with the required ordering where equivalent.
 A rejected borrow or a proved index never justifies unsafe code.
+Every unsafe operation and attribute needs a local safety justification.
+For `no_mangle` name the reserved symbol and who checks uniqueness.
 
 r[rustout.unwind]
 Outside the guarded calls below, every generated production operation must have a checked reason it cannot unwind.
@@ -416,10 +443,21 @@ Unsafe adapters must remain memory-safe even with the exception.
 r[rustout.tests]
 Emit each selected unit test in its original module as a Rust `#[test]`.
 
-Keep test-only modules under `#[cfg(test)]`. A test build selects only
-that package's test code. Give each integration root the normal library
-selection under `test.integration`. Keep examples as their own targets.
-Do not treat fenced Proverb text as a Rust doc test.
+Keep test-only modules under `#[cfg(test)]`. Keep examples as separate
+targets. Do not treat fenced Proverb text as a Rust doc test.
+
+r[rustout.test-selection]
+Each Cargo test target must see exactly the source declarations selected for it under `test.integration`.
+
+For example, an integration test can call `pub fn ordinary` while its
+library's unit tests stay absent. Generate a test root that loads the
+integration module and the normal library modules by path in the same
+test binary. The Proverb checker determines access first. Do not publish
+`ordinary`. Use a root per distinct selection, reusing the same files.
+Where `cfg(test)` alone would also enable a dependency's tests, use a
+root-local macro to include just the selected items. Disable Cargo's
+automatic discovery for targets supplied explicitly. Keep production
+feature checks separate. Refuse a selection that cannot be represented.
 
 r[rustout.harness]
 Run printed tests under Cargo's test harness, where cases in one binary share a process.
@@ -452,9 +490,20 @@ a consumer's own tests can bypass it. In an unwinding test a caught
 dependency panic could reveal `x == 0` if the dependency was called
 between the two writes in `replace`.
 
+r[rustout.cleanup]
+Only mark a test assertion if failure can return to the harness without skipping any obligation under `test.cleanup`.
+
+A live registration ticket, an invariant awaiting restoration or a
+pending `using` exit requires the aborting assertion. If in doubt, abort.
+After normal cleanup an ordinary assertion can be marked. This exception
+to `ops.assert` applies only to Cargo tests. `rust.panic` still governs
+the bridge. Generated tests call Rust directly and cannot promise to
+contain unwinding when the hook is bypassed.
+
 r[rustout.callback]
 An assertion inside a callback, worker or production helper always uses the aborting form.
 
 For example, emit `with_callback(|| assert(ok))`. A marked `assert!`
-there could unwind across a partial write. Only direct assertions of
-the generated test body get the test exception to `ops.assert`.
+there could unwind across a partial write. Only direct assertions returning straight to the harness get the test
+exception to `ops.assert`. A test function called as a helper must
+use the aborting form on that path.

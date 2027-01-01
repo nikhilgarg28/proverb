@@ -1,7 +1,8 @@
 {
   "question": "Which assertion belongs in a callback that a checked operation invokes?",
   "spec": [
-    "rustout.callback"
+    "rustout.callback",
+    "ops.assert"
   ],
   "rfc": "0248",
   "entry": "app",
