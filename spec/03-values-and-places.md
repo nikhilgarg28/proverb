@@ -296,7 +296,8 @@ method would never run.
 
 r[values.drop.union]
 A union value cannot be dropped implicitly unless its variant is known at
-that point ([ops.union](06-operations.md)).
+that point, or dropping does nothing in every variant
+([ops.union](06-operations.md)).
 
 ## Naming a place
 

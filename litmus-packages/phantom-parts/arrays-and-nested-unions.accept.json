@@ -1,0 +1,11 @@
+{
+ "question": "Are an array of permissions and a union inside a union `Phantom`?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n// The token lies here, or is away.\n#[derive(Phantom)]\nunion Place<D: Phantom> {\n    Here(D),\n    Away,\n}\n\n#[derive(Phantom)]\nstruct Row { tokens: [Token; 3], nested: Place<Place<Token>> }\n\nstruct Held { n: u32, row: Row }\n\nfn main() -> u32 {\n    if size_of<Held>() == 4 { 4 } else { 0 }\n}\n"
+ }
+}
