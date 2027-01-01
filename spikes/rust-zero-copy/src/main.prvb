@@ -1,0 +1,81 @@
+use rust::side::here;
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+#[derive(!Discard)]
+struct Nums {
+    v: Vec<u32, Malloc>,
+}
+
+import c "side.h" {
+    trusted "takes a box and frees it"
+    fn box_take(p: Box<u32, Malloc>) -> u32;
+
+    trusted "a box that Rust's allocator made"
+    fn box_give(x: u32) -> Box<u32, Malloc>;
+}
+
+// These change what is lent with `&`. The compiler refuses `&mut` here, since only
+// `foundation::corp` may say that a claim changes. This is for the spike only.
+import c "nums.h" {
+    trusted "sorts in place, whether the elements stayed where they were"
+    fn nums_sort(v: &Nums) -> u32;
+
+    trusted "appends 0 to n"
+    fn nums_grow(v: &Nums, n: u32);
+
+    trusted "leaves an empty vector"
+    fn nums_empty(v: &Nums);
+
+    trusted "takes the elements and leaves an empty vector"
+    fn nums_take(v: &Nums) -> u32;
+}
+
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    let _ = here();
+    let mut bad = 0u32;
+    let mut n = Nums { v: Vec<u32, Malloc>::new() };
+    let _ = n.v.push(7);
+    let _ = n.v.push(3);
+    let _ = n.v.push(7);
+    if nums_sort(&n) != 1 {
+        bad = bad | 1;
+    }
+    if n.v.len() != 2 {
+        bad = bad | 2;
+    }
+    // Rust grows the block, Proverb goes on with it and grows it again
+    nums_grow(&n, 100000);
+    if n.v.len() != 100002 {
+        bad = bad | 4;
+    }
+    let _ = n.v.push(5);
+    if n.v.len() != 100003 {
+        bad = bad | 8;
+    }
+    let _ = nums_take(&n);
+    if n.v.len() != 0 {
+        bad = bad | 16;
+    }
+    let _ = n.v.push(1);
+    nums_empty(&n);
+    nums_grow(&n, 10);
+    let Nums { v: _v } = n;
+    match Box<u32, Malloc>::new(40) {
+        Ok(b) => {
+            if box_take(b) != 40 {
+                bad = bad | 32;
+            }
+        },
+        Err(_) => {
+            bad = bad | 64;
+        },
+    }
+    let c = box_give(2);
+    if *c.get() != 2 {
+        bad = bad | 128;
+    }
+    bad
+}

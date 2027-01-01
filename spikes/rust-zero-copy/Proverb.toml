@@ -1,0 +1,6 @@
+[package]
+name = "zc"
+version = "0.1.0"
+
+[dependencies.rust]
+side = { path = "r" }
