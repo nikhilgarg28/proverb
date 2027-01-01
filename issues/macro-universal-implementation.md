@@ -1,4 +1,4 @@
-# Universal implementations after retiring derive impl
+# Blanket implementations after retiring derive impl
 
 - **Kind:** decision
 - **Status:** closed
@@ -14,18 +14,15 @@ The lifetime library needs this for Lend and LendMut. The decided
 also uses it for a user trait Relay. Rejecting the spelling at parse time
 would mask the P0237 recursion error that the example requires.
 
-One option is to spell the existing exception `universal impl<T> Relay for T`
-in the trait's module. Preserve the single-implementation restriction,
-direct dispatch and recursion check. This is independent of macro derives,
-which apply only on request. A second option is to reserve universal
-implementations for the lifetime library and replace the user example
-with an alternative that still exercises open dispatch.
-
 ## Log
 
 ### 2027-01-01
 Found while reconciling the RFC 0016 handoff with landed RFC 0124.
 
 ### 2027-01-01 08:24Z
-The owner chose `universal impl` for the unique implementation in the
-trait's module. Migrate Relay, Lend and LendMut and preserve P0237.
+The owner asked to preserve the single implementation for Relay, Lend
+and LendMut and the recursion error P0237.
+
+### 2027-01-01 17:06Z
+The owner superseded the proposed keyword. Use `impl<T> Trait for T`
+under RFC 0244. The macro draft leaves that rule to its own RFC.
