@@ -1,8 +1,8 @@
 # 247. Proposed: change the type of stored values (RFC 0247)
 
-**Every rule in this chapter is proposed by
-[RFC 0247](../design/rfcs/0247-change-cells-for-any-corp.md), which Nikhil has
-not decided. None is implemented.** It builds on `reinterprets`
+**Every rule in this chapter is from
+[RFC 0247](../design/rfcs/0247-change-cells-for-any-corp.md), which Nikhil
+accepted on 2027-01-01. None is implemented.** It builds on `reinterprets`
 ([chapter 187](187-proposed-proof-directed-reinterpretation.md)) and on
 `Corp` ([chapter 82](82-proposed-machine-model.md)).
 

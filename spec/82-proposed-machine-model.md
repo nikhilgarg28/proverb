@@ -137,8 +137,8 @@ claimed as raw or as part of a run of cells, and where a byte is part of a run,
 all of that run is claimed as part of it, with each of its cells claimed whole.
 So no exchange gives up a value stored in the Heap. At a Corp's asset, a claim
 is created only by a birth, given up only by a retire, and otherwise split,
-joined, or changed by an access the books allow or by an exchange that keeps
-the books for every rest; `update` is refused there. The claim to the empty
+joined, or changed by an access the books allow, by a conversion
+(`corp.convert`) or by an exchange that keeps the books for every rest; `update` is refused there. The claim to the empty
 stake is an exception: `no_claim` makes one and `end_claim` gives one up, at
 any time. `exchange_beside` exchanges a claim to `x` for one to `y` while a
 claim to `b` in the same books is lent to it. The caller proves that the

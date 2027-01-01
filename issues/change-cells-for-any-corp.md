@@ -1,7 +1,8 @@
 # Change the type of stored values for any `Corp`
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0247, accepted 2027-01-01
 - **Blocks:** `reinterpret_inner` on `Box` and `Vec`
 - **Rules:** `corp.convert`, `corp.convert.values`, `heap.convert`, `reprchange.inner`
 
@@ -25,3 +26,8 @@ Nikhil chose the methods with a field map. They then asked which trusted
 operation is needed, why it is unique to `Heap`, and that `Box` and `Vec` are no
 special case. To the proposal of one function for any `Corp`: "Yes let's do the
 more general corp rule". The precise rules are for Nikhil to accept.
+
+### 2027-01-01 20:22Z, accepted
+
+Nikhil chose "Accept it" on the card for RFC 0247. The build starts with the
+Lean proof of `convert_at`.

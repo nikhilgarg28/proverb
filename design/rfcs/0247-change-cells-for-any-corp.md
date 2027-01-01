@@ -1,6 +1,6 @@
 # RFC 0247: Change the type of stored values for any `Corp`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/change-cells-for-any-corp.md
 - **Supersedes:** none
 
@@ -277,7 +277,7 @@ them today (`replace_cell_ok`). Nothing was tried in Lean.
 
 The examples are written by hand, and run only once the functions exist.
 
-Three rules keep their examples and get new words on acceptance. In
+Three rules keep their examples. Two of them get new words. In
 `corp.trait`, the sentence "At a Corp's asset, a claim is created only by a
 birth, given up only by a retire, and otherwise split, joined, or changed by an
 access the books allow or by an exchange that keeps the books for every rest"
