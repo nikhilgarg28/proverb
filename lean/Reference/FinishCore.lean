@@ -491,14 +491,15 @@ macro "enterOwnedProof" : tactic => `(tactic| (
 
 -- The reference fragment uses declared field types. Supply the
 -- instantiations at both records, including nested opened records.
-syntax "joinedContentProof" : tactic
-macro_rules
-  | `(tactic| joinedContentProof) => `(tactic| first
+-- Match the constructor to the goal before elaborating any children.
+-- This fixes the record types and field lists before reducing substitutions.
+macro "joinedContentProof" : tactic => `(tactic| (
+  repeat' first
     | exact JoinContent.whole
-    | exact JoinContent.opened rfl (by joinedContentProof)
+    | (apply JoinContent.opened; · rfl)
     | exact JoinFields.nil
-    | exact JoinFields.moved (Or.inl rfl) (by joinedContentProof)
-    | exact JoinFields.keep (Or.inl ⟨rfl, rfl⟩) (by joinedContentProof) (by joinedContentProof))
+    | (apply JoinFields.moved; · exact Or.inl rfl)
+    | (apply JoinFields.keep; · exact Or.inl ⟨rfl, rfl⟩)))
 
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
