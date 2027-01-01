@@ -179,6 +179,7 @@ fn members(
             continue;
         }
         let mut cx = Cx {
+            test: false,
             world: cx.world,
             decl: d,
             uses: &mut *cx.uses,
@@ -371,6 +372,10 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
         vis
     };
     let body = match &f.body {
+        Some(body) if code.in_test => {
+            code.body(body)?
+                .replacen('{', "{\ncrate::testing::strict();", 1)
+        }
         Some(body) => code.body(body)?,
         None => ";".into(),
     };

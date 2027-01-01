@@ -17,12 +17,10 @@ to publish a safe API or to tell that the Rust means the same thing.
 A different crate can call `lookup(b"", usize::MAX)` and gets 999. Calling
 either `at` or `byte` directly failed with E0603.
 
-Read [the latest trials](DIRECTION.md) for external entries, shared types
+Read [abort, test markers and one edit](FAILURE.md), [the previous trials](DIRECTION.md) for external entries, shared types
 and panic hooks, [the self-printing files](SELF.md) for the four checks on
 each module, and [the first follow-up](FOLLOWUP.md) for mixed Cargo builds,
-the comment audit and how the samples were produced. These revise the
-first report. The publication of `!Discard` results and the implementation
-of test isolation and panic policy remain open.
+the comment audit and how the samples were produced. The latest trials revise the first report.
 
 The first report for RFC 0248 has three parts.
 
@@ -41,7 +39,7 @@ The first report for RFC 0248 has three parts.
 |---|---|
 | [LevelDB](../leveldb-migration/leveldb/util/hash.prvb) `let mut h = seed ^ u32::truncate(n).wrapping_mul(m);` | [util/hash.rs](samples/leveldb/util/hash.rs) `let mut h = seed ^ (n as u32).wrapping_mul(m);` |
 | `h = h.wrapping_add(fixed32(&data, i)).wrapping_mul(m);` | `h = h.wrapping_add(fixed32(data, i)).wrapping_mul(m);` |
-| [Block builder](../leveldb-migration/leveldb/table/block_builder.prvb) `restarts.push(0).or_abort();` | [table/block_builder.rs](samples/leveldb/table/block_builder.rs) `restarts.push(0);` |
+| [Block builder](../leveldb-migration/leveldb/table/block_builder.prvb) `restarts.push(0).or_abort();` | [table/block_builder.rs](samples/leveldb/table/block_builder.rs) `or_abort(restarts.try_push(0));` |
 | [Crates](tests/words/src/main.prvb) `use rust::memchr::memchr;` | [src/main.rs](samples/words/src/main.rs) `use memchr::memchr;` |
 | `Some(i) => answer(u32::truncate(i)),` | `Some(i) => answer(i as u32),` |
 | [Dependency](tests/packages/shapes/src/lib.prvb) `pub fn square(n: u32) -> Area needs(@(n <= 1000))` | [shapes/lib.rs](samples/packages/src/shapes/lib.rs) `pub(crate) fn square(n: u32) -> Area` |
@@ -157,6 +155,10 @@ python3 test_shape.py
 python3 inputs.py && python3 output.py && python3 compare.py
 RUST_MIN_STACK=33554432 python3 shared.py
 python3 hooks.py
+python3 marked.py
+python3 failed_operations.py
+python3 edit_cost.py
+RUST_MIN_STACK=33554432 python3 cabi.py
 RUST_MIN_STACK=33554432 python3 selfprint.py
 RUST_MIN_STACK=33554432 python3 obstacles.py
 ```

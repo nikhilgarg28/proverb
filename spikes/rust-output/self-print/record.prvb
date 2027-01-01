@@ -4,9 +4,6 @@ struct Pair {
 }
 
 fn eval(x: u32) -> u32 {
-    let pair = Pair {
-        left: x,
-        right: 42u32,
-    };
+    let pair = Pair { left: x, right: 42 };
     pair.left ^ pair.right
 }

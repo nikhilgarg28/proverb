@@ -175,16 +175,21 @@ also checks the documentation sits immediately above that field.
 
 | Input | Files | Source comments | In Rust | In report |
 |---|---:|---:|---:|---:|
-| LevelDB | 16 | 122 | 120 | 2 |
+| LevelDB | 16 | 122 | 122 | 0 |
 | proof | 1 | 5 | 5 | 0 |
 | packages | 4 | 2 | 2 | 0 |
 | floats | 1 | 2 | 2 | 0 |
 | words and native | 2 | 0 | 0 | 0 |
-| Total | 24 | 131 | 129 | 2 |
+| Total | 24 | 131 | 131 | 0 |
 
-**Zero unaccounted for.** The [two displaced comments](samples/leveldb/comments.txt)
-document `HEADER` and `DONE`. The spike folded their values into uses.
-A printer keeping the constant definitions should keep those docs there.
+**Zero unaccounted for.** The printer retains the declarations and
+documentation of [HEADER](samples/leveldb/db/log_writer.rs) and
+[DONE](samples/leveldb/db/write_batch.rs). The displacement report is empty.
+[testing.rs](samples/packages/src/testing.rs) is a copied helper from
+`marked/src/testing.rs`. The printer adds the test hook and assertion
+import. It also writes [runtime.rs](samples/leveldb/runtime.rs) for
+aborting operations. The two additional database modules are printer
+output with the same hand-written foreign adapters described above.
 
 The rerun with optimization disabled overflowed the Proverb daemon stack.
 With the repository's usual optimized dev profile, all six inputs checked,

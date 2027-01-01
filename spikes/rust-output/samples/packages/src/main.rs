@@ -1,5 +1,7 @@
 use crate::shapes::side::equal;
 use crate::shapes::{Area, square};
+#[cfg(test)]
+use crate::testing::assert;
 
 fn sum(a: &Area, b: &Area) -> u32 {
     a.size().wrapping_add(b.size())
@@ -20,8 +22,11 @@ fn main() -> std::process::ExitCode {
 
 #[test]
 fn areas() {
+    crate::testing::strict();
     assert!(square(3).size() == 9);
 }
 
 #[path = "shapes/lib.rs"]
 mod shapes;
+#[cfg(test)]
+mod testing;

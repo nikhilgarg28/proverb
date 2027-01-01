@@ -44,7 +44,7 @@ def package(name,d):
         change(d/"Cargo.toml","[lib]",'[[bin]]\nname = "leveldb_checks"')
         write(d/"checks.rs",(HERE/"tests/leveldb.rs").read_text())
         with (d/"leveldb.rs").open("a") as f: f.write("\nmod checks;\nfn main() { checks::check() }\n")
-        assert len(list(d.rglob("*.rs")))==18
+        assert len(list(d.rglob("*.rs")))==20
     if name=="proof":
         file=d/"src/lib.rs"
         write(file,"#![no_std]\n"+file.read_text())

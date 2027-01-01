@@ -16,6 +16,9 @@ def compare(src, dst):
         raise ValueError("text " + " ".join(delta[2:])[:300])
 
 def one(source):
+    original_case = HERE / "candidates" / source.name
+    if original_case.exists():
+        assert source.read_bytes() == original_case.read_bytes(), source.name
     d = BASE / source.stem
     if d.exists(): shutil.rmtree(d)
     pkg, out = d/"input", d/"out"

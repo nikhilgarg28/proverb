@@ -56,7 +56,9 @@ pub fn write(world: &World, out: &Path) -> R<()> {
         )?;
         put(
             &out.join("support/Cargo.toml"),
-            include_str!("../support/Cargo.toml"),
+            include_str!("../support/Cargo.toml")
+                .trim_end()
+                .trim_end_matches("[workspace]"),
         )?;
     }
     if world.packages.iter().any(|p| p.rust) {
@@ -115,6 +117,37 @@ pub fn write(world: &World, out: &Path) -> R<()> {
     } else {
         format!("[lib]\npath = \"{base}{file}.rs\"\n")
     };
+    let uses = |name: &str| {
+        output.values().any(|text| {
+            text.lines().any(|line| {
+                line.starts_with("use crate::runtime::")
+                    && line
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|part| part == name)
+            })
+        })
+    };
+    if uses("assert") || uses("abort") || uses("or_abort") {
+        let mut helper = String::from("pub(crate) use std::process::abort;\n");
+        if uses("assert") {
+            helper += "pub(crate) fn assert(ok: bool) { if !ok { abort() } }\n";
+        }
+        if uses("or_abort") {
+            helper += "pub(crate) fn or_abort<T, E>(result: Result<T, E>) -> T { match result { Ok(v) => v, Err(_) => abort() } }\n";
+        }
+        modules += "mod runtime;\n";
+        put(&out.join(format!("{base}runtime.rs")), &helper)?;
+    }
+    if output
+        .values()
+        .any(|s| s.contains("crate::testing::strict();"))
+    {
+        modules += "#[cfg(test)]\nmod testing;\n";
+        put(
+            &out.join(format!("{base}testing.rs")),
+            include_str!("../marked/src/testing.rs"),
+        )?;
+    }
     for (path, mut text) in output {
         if path == format!("{file}.rs") {
             text += &modules;
@@ -266,6 +299,35 @@ impl<'w> Walk<'w, '_> {
                     }
                     body.push_str(&printed);
                 }
+                Kind::ConstItem => {
+                    // This spike handles the unsigned scalar constants in the
+                    // fixtures. Rebuild the declaration from its parts.
+                    let declaration = text(item);
+                    let scalar = declaration
+                        .strip_prefix("const ")
+                        .and_then(|s| s.strip_suffix(';'))
+                        .and_then(|s| s.split_once('='))
+                        .and_then(|(head, rhs)| {
+                            let (name, ty) = head.split_once(':')?;
+                            let (name, ty, digits) = (name.trim(), ty.trim(), rhs.trim());
+                            (matches!(ty, "u8" | "u16" | "u32" | "u64" | "usize")
+                                && digits.bytes().all(|c| c.is_ascii_digit() || c == b'_'))
+                            .then_some((name, ty, digits))
+                        });
+                    let Some((name, ty, digits)) = scalar else {
+                        self.errors
+                            .push(format!("{}: unsupported constant {declaration}", self.name));
+                        continue;
+                    };
+                    let spans = parse_module(&whole).comments;
+                    body += &items::Source {
+                        text: &whole,
+                        node: item,
+                        comments: &spans,
+                    }
+                    .comments_above();
+                    body += &format!("{attributes}const {name}: {ty} = {digits};\n");
+                }
                 Kind::UseItem => {
                     if item.child(Kind::Vis).is_some() {
                         exports.push_str(&format!(
@@ -304,6 +366,7 @@ impl<'w> Walk<'w, '_> {
                         continue;
                     };
                     let mut cx = Cx {
+                        test: attributes.lines().any(|line| line == "#[test]"),
                         world,
                         decl: d,
                         uses: &mut uses,
@@ -343,6 +406,9 @@ impl<'w> Walk<'w, '_> {
             .collect();
         uses.0
             .retain(|name, _| !(exports.contains("pub use") && public.contains(&name.as_str())));
+        if body.contains("crate::testing::strict();") && body.contains("assert!(") {
+            exports.push_str("#[cfg(test)]\nuse crate::testing::assert;\n");
+        }
         let lines = uses.lines();
         format!(
             "{lines}{exports}{}{body}",

@@ -54,6 +54,7 @@ impl Uses {
 
 /// What printing one declaration needs.
 pub struct Cx<'a> {
+    pub test: bool,
     pub world: &'a World,
     pub decl: &'a TypedDecl,
     pub uses: &'a mut Uses,

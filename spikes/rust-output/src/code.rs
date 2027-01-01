@@ -4,7 +4,7 @@
 //! place of type `T`, read as `x`. So each expression is printed in one of
 //! three ways: its value, the place it names, or a reference to that place.
 
-use proverb_syntax::Span;
+use proverb_syntax::{Kind, Span};
 use proverb_typed::{
     Arm, BindMode, Block, Callee, DeclKind, Expr, ExprKind, FnDecl, IntTy, Link, Lit, LocalId,
     Mode, Pat, PatKind, PrimOp, Role, Stmt, Ty, TyId,
@@ -62,6 +62,7 @@ pub struct Code<'c, 'w> {
     comment: usize,
     /// Whether nothing around the expression fixes a literal's type.
     free: bool,
+    pub in_test: bool,
 }
 
 impl<'c, 'w> Code<'c, 'w> {
@@ -72,12 +73,13 @@ impl<'c, 'w> Code<'c, 'w> {
         }
         let source = source(cx.world, cx.decl);
         Code {
+            in_test: cx.test,
             cx,
             f,
-            source,
             refs,
             comment: 0,
             free: false,
+            source,
         }
     }
 
@@ -171,7 +173,7 @@ impl<'c, 'w> Code<'c, 'w> {
         for s in &b.stmts {
             let (start, end) = self.extent(s);
             let before = self.comments_before(start);
-            match self.stmt(s)? {
+            match self.stmt(s, b.tail.as_deref())? {
                 Some(s) => {
                     out.push_str(&before);
                     out.push_str(&s);
@@ -222,7 +224,7 @@ impl<'c, 'w> Code<'c, 'w> {
     }
 
     /// A statement, or none when it is only a proof.
-    fn stmt(&mut self, s: &Stmt) -> R<Option<String>> {
+    fn stmt(&mut self, s: &Stmt, tail: Option<&Expr>) -> R<Option<String>> {
         match s {
             Stmt::Expr(e) => {
                 if self.is_ghost(e) {
@@ -262,13 +264,21 @@ impl<'c, 'w> Code<'c, 'w> {
                         None => Ok(None),
                     };
                 }
+                // A direct return fixes the type of this binding, as does
+                // a written annotation. Other inferred locals stay conservative.
+                let end = self.span(pat.node.0).end as usize;
+                let annotated = self.source.text[end..].trim_start().starts_with(':');
+                let returned = matches!((&pat.kind,tail.map(|e| &unused(e).kind)),
+                    (PatKind::Bind {local,..},Some(ExprKind::Local(l))) if local == l);
                 let init = match init {
-                    Some(init) => format!(" = {}", self.freely(|c| c.scrutinee(init, &[pat]))?.0),
+                    Some(init) => format!(
+                        " = {}",
+                        self.with_free(!annotated && !returned, |c| c.scrutinee(init, &[pat]))?
+                            .0
+                    ),
                     None => String::new(),
                 };
-                let end = self.span(pat.node.0).end as usize;
-                let annotated =
-                    self.source.text[end..].trim_start().starts_with(':') || init.is_empty();
+                let annotated = annotated || init.is_empty();
                 let reference = binds_reference(pat);
                 let ty = if annotated {
                     format!(": {}{}", sigil(reference), self.cx.ty(pat.ty)?)
@@ -548,6 +558,31 @@ impl<'c, 'w> Code<'c, 'w> {
     }
 
     fn value(&mut self, e: &Expr) -> R<Text> {
+        let mut value = self.bare_value(e)?;
+        // Source parentheses are separate nodes in the parsed tree.
+        // Enclose the translated operation, never paste the source expression.
+        if matches!(e.kind, ExprKind::Prim { .. } | ExprKind::If { .. }) {
+            let file = self
+                .cx
+                .world
+                .resolved
+                .world
+                .file(proverb_resolve::FileId(self.cx.decl.file));
+            let node = file.parsed.tree.node(e.node.0);
+            let mut parent = if node.kind() == Kind::ParenExpr {
+                Some(node)
+            } else {
+                node.parent()
+            };
+            while let Some(n) = parent.filter(|n| n.kind() == Kind::ParenExpr) {
+                value = Text::atom(format!("({})", value.0));
+                parent = n.parent();
+            }
+        }
+        Ok(value)
+    }
+
+    fn bare_value(&mut self, e: &Expr) -> R<Text> {
         Ok(match &e.kind {
             ExprKind::Lit(lit) => self.lit(e, lit)?,
             ExprKind::Local(_)
@@ -711,8 +746,11 @@ impl<'c, 'w> Code<'c, 'w> {
                     }
                 }
                 let by = if c.is_move { "move " } else { "" };
+                let was_test = std::mem::replace(&mut self.in_test, false);
+                let body = self.value(&c.body)?.0;
+                self.in_test = was_test;
                 Text(
-                    format!("{by}|{}| {}", params.join(", "), self.value(&c.body)?.0),
+                    format!("{by}|{}| {body}", params.join(", ")),
                     Binds::Loosest,
                 )
             }
@@ -726,6 +764,23 @@ impl<'c, 'w> Code<'c, 'w> {
             Lit::Int(digits) => {
                 let span = self.span(e.node.0);
                 let written = &self.source.text[span.start as usize..span.end as usize];
+                // In these fixtures the type checker replaces a use of
+                // a file-local scalar constant with a typed literal.
+                if written.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && written
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && self.source.node.parent().is_some_and(|list| {
+                        list.children().any(|item| {
+                            item.kind() == Kind::ConstItem
+                                && item
+                                    .child(Kind::Ident)
+                                    .is_some_and(|name| name.text(self.source.text) == written)
+                        })
+                    })
+                {
+                    return Ok(Text::atom(ident(written)));
+                }
                 let numeral = written.starts_with(|c: char| c.is_ascii_digit())
                     && written
                         .chars()
@@ -780,7 +835,15 @@ impl<'c, 'w> Code<'c, 'w> {
                 continue;
             }
             let field = ident(field);
-            let value = self.value(value)?.0;
+            // A concrete record fixes the type of a field literal.
+            let inferred = self
+                .cx
+                .world
+                .struct_decl(&path)
+                .is_some_and(|(_, s)| s.type_params.is_empty());
+            let value = self
+                .with_free(self.free && !inferred, |c| c.value(value))?
+                .0;
             out.push(if tuple || value == field {
                 value
             } else {
@@ -1049,8 +1112,8 @@ impl<'c, 'w> Code<'c, 'w> {
         ))))
     }
 
-    /// `match v.push(x) { Ok(_) => {} Err(_) => abort() }` is what Rust's
-    /// own `push` does.
+    /// Reserve fallibly even on the aborting path. The fixture vectors
+    /// hold bytes or integers, so element copies cannot call user code.
     fn sure(&mut self, call: &Expr) -> R<Option<Text>> {
         let ExprKind::Call { callee, args, .. } = &unused(call).kind else {
             return Ok(None);
@@ -1058,8 +1121,10 @@ impl<'c, 'w> Code<'c, 'w> {
         Ok(match self.cx.path(callee.item) {
             path @ ("std::vec::Vec::push" | "std::vec::Vec::extend_from_slice") => {
                 let name = path.rsplit("::").next().unwrap_or_default().to_string();
+                self.cx.uses.name("proverb_support::TryPush");
+                let or_abort = self.cx.uses.name("crate::runtime::or_abort");
                 Some(Text::atom(format!(
-                    "{}.{name}({})",
+                    "{or_abort}({}.try_{name}({}))",
                     self.receiver(&args[0])?,
                     self.value(&args[1])?.0
                 )))
@@ -1494,8 +1559,9 @@ impl<'c, 'w> Code<'c, 'w> {
                     return Ok(sure);
                 }
                 Text::atom(format!(
-                    "{}.unwrap_or_else(|_| std::process::abort())",
-                    self.value(args[0])?.at(Binds::Postfix)
+                    "{}({})",
+                    self.cx.uses.name("crate::runtime::or_abort"),
+                    self.value(args[0])?.0
                 ))
             }
             StdFn::Through | StdFn::Element => return self.unsupported(e, "a place of `std`"),
@@ -1504,8 +1570,15 @@ impl<'c, 'w> Code<'c, 'w> {
                 Text(format!("{value} as {}", self.cx.ty(e.ty)?), Binds::Cast)
             }
             StdFn::Unreachable => Text::atom("unreachable!()"),
-            StdFn::Assert => Text::atom(format!("assert!({})", self.value(args[0])?.0)),
-            StdFn::Abort => Text::atom("std::process::abort()"),
+            StdFn::Assert => {
+                let name = if self.in_test {
+                    "assert!".to_string()
+                } else {
+                    self.cx.uses.name("crate::runtime::assert")
+                };
+                Text::atom(format!("{name}({})", self.value(args[0])?.0))
+            }
+            StdFn::Abort => Text::atom(format!("{}()", self.cx.uses.name("crate::runtime::abort"))),
             StdFn::Inside => Text::atom(format!("{}.as_ref().unwrap()", self.receiver(args[0])?)),
         })
     }

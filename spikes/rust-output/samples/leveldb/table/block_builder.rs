@@ -1,6 +1,9 @@
 //! `table/block_builder.cc`: a block of a table while it is being built. C++
 //! holds a `BlockBuilder` by its address and never looks inside.
 
+use crate::runtime::or_abort;
+use proverb_support::TryPush;
+
 /// What a block will hold. Keys share the start of the key before them, but
 /// every `interval` entries one is written out in full, at a restart point.
 #[must_use]
@@ -21,22 +24,22 @@ fn end<T>(v: Vec<T>) {
 }
 
 fn append(to: &mut Vec<u8>, from: &[u8]) {
-    to.extend_from_slice(from)
+    or_abort(to.try_extend_from_slice(from))
 }
 
 fn put_varint32(to: &mut Vec<u8>, v: u32) {
     let mut rest = v;
     while rest >= 128 {
-        to.push(rest as u8 | 128);
+        or_abort(to.try_push(rest as u8 | 128));
         rest = rest >> 7;
     }
-    to.push(rest as u8);
+    or_abort(to.try_push(rest as u8));
 }
 
 pub fn block_builder_new(interval: usize) -> Box<BlockBuilder> {
     let mut restarts: Vec<u32> = Vec::new();
     // the first entry starts at 0 and is written in full
-    restarts.push(0);
+    or_abort(restarts.try_push(0));
     Box::new(BlockBuilder {
         interval,
         counter: 0,
@@ -62,7 +65,7 @@ pub fn block_builder_free(b: Box<BlockBuilder>) {
 pub fn block_builder_reset(b: &mut BlockBuilder) {
     b.buffer.clear();
     b.restarts.clear();
-    b.restarts.push(0);
+    or_abort(b.restarts.try_push(0));
     b.counter = 0;
     b.last_key.clear();
 }
@@ -82,7 +85,7 @@ fn shared(last: &[u8], key: &[u8]) -> usize {
 pub fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8]) {
     if b.counter >= b.interval {
         // a restart point: the entry shares nothing with the one before
-        b.restarts.push(b.buffer.len() as u32);
+        or_abort(b.restarts.try_push(b.buffer.len() as u32));
         b.counter = 0;
         b.last_key.clear();
     }
@@ -110,10 +113,10 @@ pub fn block_builder_is_empty(b: &BlockBuilder) -> bool {
 }
 
 fn put_fixed32(to: &mut Vec<u8>, v: u32) {
-    to.push(v as u8);
-    to.push((v >> 8) as u8);
-    to.push((v >> 16) as u8);
-    to.push((v >> 24) as u8);
+    or_abort(to.try_push(v as u8));
+    or_abort(to.try_push((v >> 8) as u8));
+    or_abort(to.try_push((v >> 16) as u8));
+    or_abort(to.try_push((v >> 24) as u8));
 }
 
 /// Ends the block with its restart points. Its bytes stay valid until the

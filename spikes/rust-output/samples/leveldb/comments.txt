@@ -1,2 +1,0 @@
-db/log_writer.prvb:20	/// A checksum in 4 bytes, a length in 2 and a type in 1.
-db/write_batch.prvb:18	/// How reading a batch ended: 0 for the end of it, else what was wrong.

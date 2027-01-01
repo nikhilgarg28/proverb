@@ -59,35 +59,34 @@ inside the compared file would fail this test.
   [hex literals](self-print/hex.prvb), [complement](self-print/complement.prvb)
   and [shifts with a line comment](self-print/shift.prvb).
 
-## What stopped other candidates
+## Differences from Rust
 
-[obstacles.py](obstacles.py) tries source accepted by rustc. Each row
-gives the first difference. These are probes, outside the passing count.
+[obstacles.py](obstacles.py) records the first difference from a candidate
+rustc accepted. These probes are separate from the 25 execution tests.
 
-| Candidate | Observation | What could change |
+| Candidate | Result on the spike revision | Rule or work |
 |---|---|---|
-| [Two](candidates/iterate.prvb) [groupings](candidates/logic.prvb) | Printer removed redundant parentheses in a loop and a predicate | Preserve source parentheses where harmless |
-| [Record](candidates/record.prvb), `let n = 7;` | Inferred `42` became `42u32`, which also wrapped the record over multiple lines. `7` became `7u32` | Preserve the literal spelling when Rust infers the selected type |
-| `const MASK: u32 = 15;` | Folded away the name and substituted 15 | Print the declaration and refer to it |
-| `#[derive(Clone, Copy)]` | P0300 on deriving `Clone` | Compiler support |
-| `pub extern "Rust" fn` | P0010, expected `fn` | The new entry syntax is open |
-| `pub fn` | Becomes `pub(crate) fn` | Intended API boundary |
-| `x + 1`, `data[i]` or `x as u8` without a bound | P0312, missing proof | Supply facts or guard. These checks matter |
-| `x >> n` for a variable count | Printed `x.unbounded_shr(n)` | Keep the defined result for large counts |
-| [Reference operand](candidates/operand.prvb) | `x & 255` became `*x & 255` | RFC 0229 permits reference operands. Check selection before dropping the dereference |
-| [Stored lifetime](candidates/stored.prvb) | P0005 on `'a` | RFC 0227 lifetime syntax |
-| [Tuple of mutable references](candidates/tuple_loan.prvb) | P0225 dereferencing `u32`, then a mutability error | RFC 0227 reference values |
+| [Loop condition](candidates/iterate.prvb) and [boolean grouping](candidates/logic.prvb) | Lost parentheses, now byte-identical and executed | RFC 0248. Preserve source groups around typed operations, including short-circuit conditions |
+| [Record](candidates/record.prvb) | Added a suffix that wrapped the record. Now identical and executed | RFC 0248. Use concrete field types to guide inference |
+| `let n = 7; n` | No added suffix now. Bytes checked | RFC 0248. The return type fixes this binding |
+| `const MASK: u32 = 15;` | Name retained at declaration and use. Bytes checked | RFC 0248 for printing. RFC 0243 covers constant evaluation |
+| `#[derive(Clone, Copy)]` | P0300 on deriving Clone | Existing `gen.derive.impl`, revised by RFC 0044. No dedicated compiler fix identified |
+| [Stored lifetime](candidates/stored.prvb) | P0005 on `'a` | RFC 0227 |
+| [Tuple of mutable loans](candidates/tuple_loan.prvb) | P0225 on dereferencing `u32`, then P0210 | RFC 0227 |
+| [Reference operand](candidates/operand.prvb) | `x & 255` became `*x & 255` | RFC 0229 permits the operand. RFC 0248 needs matching printer support |
+| `pub extern "Rust" fn` | P0010, expected `fn` | RFC 0248 |
+| Ordinary `pub fn` | Becomes `pub(crate)` | Intended visibility under RFC 0248 |
+| `x + 1`, `data[i]`, `x as u8` without bounds | P0312 | Intentional proof checks |
+| `x >> n` | `x.unbounded_shr(n)` | Intentional difference for large counts |
 
-The initial byte comparison rejected the two groupings and the short
-record literal. Their original files stay under [candidates](candidates).
-The versions under `self-print` use the printer's spelling as **new
-inputs**. They ran again from the start. The first probes also checked
-a trailing comment, `*x`, a returned reference and a slice length.
-They matched bytes but had no runtime launcher in that probe.
+The three files that first failed are back in [self-print](self-print)
+with their **original bytes**. Their counterparts in [candidates](candidates)
+are retained to check that no test input was rewritten. The first probes
+also matched a trailing comment, a dereference, a returned reference and
+a slice length without runtime launchers.
 
-As RFCs 0227 and 0229 are implemented, extend this set to lifetime-bearing
-fields, returned and captured loans, tuples of independent borrows, last-use
-reborrows, chained field lookup, argument coercions and arithmetic on
-references. Admit each spelling only after the four checks. The subset
-is deliberately small. Neither arbitrary Rust nor every valid Proverb
-program should print unchanged.
+This printer recognizes private unsigned constants written as decimal
+literals in the current module. It still lacks general constant expression
+printing, cross-module resolution of folded names and general Rust type
+inference. Extend the suite to captured loans, reborrows, chained lookups
+and argument coercions as RFCs 0227 and 0229 land.
