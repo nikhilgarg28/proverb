@@ -151,6 +151,18 @@ def anyBinderDepth? (x : String) : Option Nat :=
     | [d, i] => if i.toNat?.isSome then d.toNat? else none
     | _ => none
 
+/-- A binder of a trait value type, or a variable of one such as
+`anyBinder 0 1 ++ "::model"`. `inside` says how many type and logical
+binders each trait value type around the name has, innermost first. -/
+def anyBound (inside : List (Nat × Nat)) (x : String) : Bool :=
+  let logical := x.startsWith "%anyl"
+  (logical || x.startsWith "%any") &&
+    match ((x.drop (if logical then 5 else 4)).toString.splitOn "::").head?.map (·.splitOn ".") with
+    | some [d, i] => match d.toNat?, i.toNat? with
+      | some d, some i => (inside[d]?).any fun n => i < if logical then n.2 else n.1
+      | _, _ => false
+    | _ => false
+
 /-- The name of type binder `i` of the trait value type `d` levels out, as
 seen from one level further in: `anyBinder (d + 1) i`; any other name
 unchanged. -/

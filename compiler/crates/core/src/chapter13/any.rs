@@ -418,6 +418,79 @@ impl Ty {
         self.any_part(&|_| false, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
     }
 
+    /// Gives `name` every type and const parameter that the type names, and
+    /// `var` every variable of a term or logical type in it, except for the
+    /// binders of the trait value types around it, `inside` the outer ones
+    /// (`tyScoped`).
+    pub(super) fn free_names(
+        &self,
+        st: &Store,
+        inside: &[(usize, usize)],
+        name: &dyn Fn(&str),
+        var: &dyn Fn(&str),
+    ) {
+        let read = |inside: &[(usize, usize)], f: &dyn Fn(&str), x: &str| {
+            if !super::any_bound(inside, x) {
+                f(x);
+            }
+            // never satisfied, so that every name is read
+            false
+        };
+        let all = |ts: &[Ty]| ts.iter().for_each(|t| t.free_names(st, inside, name, var));
+        match self {
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                t.free_names(st, inside, name, var);
+            }
+            Ty::Array { elem, len } => {
+                len.param().is_some_and(|x| read(inside, name, x));
+                elem.free_names(st, inside, name, var);
+            }
+            Ty::Const { arg } => {
+                arg.param().is_some_and(|x| read(inside, name, x));
+            }
+            Ty::Tuple { elems, .. } => all(elems),
+            Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+                all(args);
+                for t in indices {
+                    t.any_var(st, &|x| read(inside, var, x));
+                }
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(params);
+                ret.free_names(st, inside, name, var);
+            }
+            Ty::Param { name: a } => {
+                read(inside, name, a);
+            }
+            Ty::Logical { ty, form } => {
+                ty.any_var(st, &|x| read(inside, var, x));
+                form.any(&mut |t| {
+                    t.free_names(st, inside, name, var);
+                    false
+                });
+            }
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                let inside = &[inside, &[(binders.len(), logicals.len())]].concat()[..];
+                for t in binders
+                    .iter()
+                    .flat_map(|b| b.0.iter())
+                    .flat_map(|e| e.types())
+                {
+                    t.free_names(st, inside, name, var);
+                }
+                for a in logicals {
+                    a.any_var(st, &|x| read(inside, var, x));
+                }
+                body.free_names(st, inside, name, var);
+            }
+            _ => {}
+        }
+    }
+
     /// The type mentions an earlier element of a tuple type that it stands in,
     /// or is a tuple type with an element that does.
     pub(super) fn names_element(&self, st: &Store) -> bool {

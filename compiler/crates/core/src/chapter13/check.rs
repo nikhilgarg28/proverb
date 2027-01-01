@@ -6480,7 +6480,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             signature_levels(
                 k,
                 st,
-                m,
+                &format!("{}::{m}", t.name),
                 &[lead.as_slice(), sig.type_params.as_slice()].concat(),
                 &t.indices,
                 sig,
@@ -10323,6 +10323,102 @@ fn in_rest(e: CoreError, n: u32) -> CoreError {
     e
 }
 
+/// The types of a signature name only what it declares
+/// (`core.syntax.functions`): one of its type parameters `params` or a variable
+/// of one, or a name it binds before the type (`Kernel.signatureScoped`). Any other name
+/// would mean one thing in the body, which may bind it, and another where the
+/// function is called. Each `final x` is known once all the parameters are,
+/// and the result's own name only after its type.
+fn signature_scoped(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    params: &[TyParam],
+    indices: &[(String, LogicalTy)],
+    sig: &FnSig,
+) -> Chk<()> {
+    let found = std::cell::RefCell::new(vec![]);
+    let unknown_type = std::cell::RefCell::new(vec![]);
+    {
+        let st = &*st;
+        let mut known = crate::intern::FxSet::<std::borrow::Cow<'_, str>>::default();
+        // never satisfied, so that every name is read
+        let collect = |known: &crate::intern::FxSet<_>, x: &str| {
+            if !known.contains(x) {
+                found.borrow_mut().push(x.to_owned());
+            }
+            false
+        };
+        let read = |known: &crate::intern::FxSet<_>, t: &Ty| {
+            let name = |x: &str| {
+                if !params.iter().any(|q| q.name == *x) {
+                    unknown_type.borrow_mut().push(x.to_owned());
+                }
+            };
+            t.free_names(st, &[], &name, &|x| {
+                collect(known, x);
+            });
+        };
+        for (x, a) in indices.iter().chain(&sig.generic) {
+            a.any_var(st, &|y| collect(&known, y));
+            known.insert(x.as_str().into());
+        }
+        for b in params.iter().flat_map(|q| &q.bounds) {
+            for t in b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)) {
+                read(&known, t);
+            }
+            for t in &b.indices {
+                t.any_var(st, &|y| collect(&known, y));
+            }
+        }
+        for (x, (_, t)) in &sig.params {
+            read(&known, t);
+            known.insert(x.as_str().into());
+        }
+        for q in &sig.needs {
+            q.ty.any_var(st, &|y| collect(&known, y));
+            known.insert(q.name.as_str().into());
+        }
+        for (x, (m, _)) in &sig.params {
+            if *m == Mode::Mut {
+                known.insert(super::kernel::final_name(x).into());
+            }
+        }
+        let (results, rest) = sig.gives.split_at(sig.results.min(sig.gives.len()));
+        for (x, a) in results {
+            a.any_var(st, &|y| collect(&known, y));
+            known.insert(x.as_str().into());
+        }
+        match &sig.ret {
+            FnResult::Owned { ty } => {
+                read(&known, ty);
+            }
+            FnResult::Places { components } => {
+                for (_, t) in components {
+                    read(&known, t);
+                }
+                known.insert(super::kernel::final_name(&sig.result).into());
+            }
+        }
+        known.insert(sig.result.as_str().into());
+        for (x, a) in rest {
+            a.any_var(st, &|y| collect(&known, y));
+            known.insert(x.as_str().into());
+        }
+    }
+    let found = found.into_inner();
+    let declared = unknown_type.into_inner().is_empty()
+        && (found.is_empty() || {
+            let scope = k.scoped(params.to_vec()).scope_context(st);
+            (found.iter()).all(|x| scope.iter().any(|e| e.0 == *x))
+        });
+    need!(
+        declared,
+        Rule::SyntaxFunctions,
+        "a type of the signature mentions a name that it doesn't declare before it"
+    );
+    Ok(())
+}
+
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
 /// `indices` are the logical parameters of the trait that a member is in.
@@ -10334,6 +10430,7 @@ fn signature_levels(
     indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
+    signature_scoped(k, st, params, indices, sig).map_err(|e| e.in_decl(name))?;
     let mut l = [indices, &sig.generic].concat();
     k.declaration_levels(st, name, params, &l, [])?;
     let under = k.scoped(params.to_vec());

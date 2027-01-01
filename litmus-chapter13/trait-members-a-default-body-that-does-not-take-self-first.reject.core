@@ -77,7 +77,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn dflt_get(x: &Self) -> (result: val bool) {
+fn dflt_get<T, Self: ?Discard + Dflt>(x: &Self) -> (result: val bool) {
     return (true)
 }
 
