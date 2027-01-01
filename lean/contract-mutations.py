@@ -1,7 +1,7 @@
 """Run in the Lean build environment on a completed contract-search directory.
 
 Each experiment compiles changed modules in isolation. Require a difference
-on a program for which the original gives clause has a concrete violation.
+on a false postcondition, or a changed verdict for intentionally inconsistent needs.
 """
 import argparse
 import json
@@ -13,6 +13,9 @@ import shutil
 
 HERE = Path(__file__).resolve().parent
 MUTATIONS = (
+    ("prove anything from False", "FinishLower",
+     "then\n          return ← .reject (lowerAt p rule)\n        else return ← RuleSite.modelError .lower p \"invalid contradiction candidate\"",
+     "then\n          return contradiction\n        else return ← RuleSite.modelError .lower p \"invalid contradiction candidate\""),
     ("retain pre-write version", "FinishSource",
      "v.after.setContent x a.root", "v.after"),
     ("use first branch equation", "FinishSource",
@@ -53,6 +56,13 @@ def main(root):
         for hit in result["changed"]:
             case = corpus[hit["case"]]
             if hit["before"][0] != "reject" or hit["after"][0] not in ("accept", "model-error"):
+                continue
+            if case.shape == "contradictory":
+                if label == "prove anything from False":
+                    print(label, hit, "inconsistent needs", case.goal, flush=True)
+                    break
+                continue
+            if label == "prove anything from False":
                 continue
             runs = ((n, c, case.run(n, c)) for n in range(1, 4) for c in (False, True))
             witness = next((row for row in runs if row[2] and not row[2][1]), None)

@@ -609,7 +609,9 @@ def typeCheck (p : String) (input : TypeInput) (parts : List String)
 def checkNeed (p : String) (q : Need) (w : World) (env : Names) (rules := typingRules) :
     Build Unit := do
   match q with
-  | .above x _ =>
+  | .above x n =>
+    if let some (.int bits false _) := env.lookup x then
+      if n ≥ 2^bits then return ← .blocked (atType p "types.primitive") "threshold outside snapshot range"
     if let some (.int _ true _) := env.lookup x then
       return ← .blocked (atType p "types.primitive") "signed positivity"
   | .same x _ =>
@@ -664,6 +666,9 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   | .proofInput _ => return .unit
   | .prove q _ =>
     checkNeed p q w env
+    return .unit
+  | .proveEq x none (.localVar y) =>
+    checkNeed p (.same x y) w env
     return .unit
   | .proveEq x f rhs =>
     let lhs := f.elim (Atom.localVar x) (Atom.field x)

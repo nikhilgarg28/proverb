@@ -6,10 +6,6 @@ encoding of propositions. Only the represented terms have typing rules. -/
 namespace Reference.Shared.Sample
 open Proverb.CoreSpec
 
-inductive Relation where
-  | lt | ne | eq
-  deriving DecidableEq
-
 inductive Term where
   | var (x : String)
   | boundProof (i n : Nat)
@@ -17,7 +13,7 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
-  | eliminate (impossible : Term) (relation : Relation) (lhs rhs : Term)
+  | contradiction (evidence : Term)
   | unfoldDef (name : String)
   | project (proof : Term) (field : String)
   | recordBase (name : String)
@@ -39,6 +35,7 @@ def Term.index : Term → Term
   | t => t
 
 inductive SortOf where
+  | falseProp
   | equal (x y : Term)
   | arbitrary (ty : Ty) | unknown (ty : Ty)
   | definition (ty : Ty) (rhs : Term)
@@ -80,13 +77,20 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
     | .equal a b, .lt c d => if b.index = c then some (.lt a.index d) else none
     | .lt a b, .equal c d => if b = c.index then some (.lt a d.index) else none
     | _, _ => none
-  | .eliminate impossible relation a b => do
-    let .lt x y ← inferIn world ctx impossible | none
-    guard (x = y)
-    match relation with
-    | .lt => some (.lt a b)
-    | .ne => some (.ne a b)
-    | .eq => some (.equal a b)
+  | .contradiction evidence => do
+    match ← inferIn world ctx evidence with
+    | .lt x y =>
+      if x = y then return .falseProp
+      let .numeral a := x | none
+      let .numeral b := y | none
+      guard (b ≤ a)
+      return .falseProp
+    | .equal x y =>
+      let .numeral a := x.index | none
+      let .numeral b := y.index | none
+      guard (a ≠ b)
+      return .falseProp
+    | _ => none
   | _ => none
 
 abbrev infer := inferIn {}
@@ -154,6 +158,7 @@ def scalar (w : World) (ctx : Ctx) (env : Env) (t : Term) : Eval Nat := do
   | _ => throw none
 
 def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
+  | .falseProp => .ok false
   | .snap _ | .arbitrary _ => .ok true
   | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
   | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
@@ -291,17 +296,34 @@ private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
     if b = y then return proof
     return .trans proof (← indexChain ctx b y)
 
--- A derived x < x is a contradiction. Its proof is rechecked by inferIn.
-private def impossibleBound (ctx : Counter.Ctx) (goal : SortOf) : Option Term :=
-  ctx.findSome? fun (name,q) => do
-    let .lt a b := q | none
-    let proof ← if a = b then some (.var name : Term)
-      else some (.trans (.var name) (← indexChain ctx b a))
-    match goal with
-    | .lt x y => return .eliminate proof .lt x y
-    | .ne x y => return .eliminate proof .ne x y
-    | .equal x y => return .eliminate proof .eq x y
-    | _ => none
+-- spec: logic.hole.fact
+-- RFC 0202. Only False can use an existing contradiction. Each candidate
+-- carries the offending comparison or equation for independent checking.
+private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
+  let literals := ctx.flatMap fun e => match Counter.constraint e with
+    | .equal x y => [x,y].filter fun t => (t.index matches .numeral _)
+    | _ => []
+  let known := fun (x : Term) => literals.findSome? fun t => do
+    let proof ← indexChain ctx x t.index
+    return (t.index,proof)
+  for (name,q) in ctx do
+    if let .lt x y := q then
+      if x = y then return .contradiction (.var name)
+      if let some eq := indexChain ctx y x then
+        return .contradiction (.trans (.var name) eq)
+      let (a,lower) := match known x with
+        | some (a,eq) => (a,Term.trans (.symmetry eq) (.var name))
+        | none => (x,Term.var name)
+      let (b,proof) := match known y with
+        | some (b,eq) => (b,Term.trans lower eq)
+        | none => (y,lower)
+      if let (.numeral i,.numeral j) := (a,b) then
+        if j ≤ i then return .contradiction proof
+  for a in literals do
+    for b in literals do
+      if a.index != b.index then
+        if let some proof := equalityChain ctx a b then return .contradiction proof
+  none
 
 def search : Search Term SortOf where
   checks w ctx t goal := decide (inferIn w ctx t = some goal)
@@ -311,7 +333,8 @@ def search : Search Term SortOf where
         rewriteBound ctx x n
     | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
-    | _ => none) <|> impossibleBound ctx q
+    | .falseProp => contradictionProof ctx
+    | _ => none)
   compute
     | .lt (.numeral i) (.numeral n) => if i < n then some (.boundProof i n) else none
     | .ne (.numeral i) (.numeral j) => if i ≠ j then some (.apartProof i j) else none
@@ -354,7 +377,7 @@ def Term.rename (f : String → String) : Term → Term
   | .reflexivity t => .reflexivity (t.rename f)
   | .symmetry t => .symmetry (t.rename f)
   | .trans t u => .trans (t.rename f) (u.rename f)
-  | .eliminate t r x y => .eliminate (t.rename f) r (x.rename f) (y.rename f)
+  | .contradiction t => .contradiction (t.rename f)
   | .project t x => .project (t.rename f) x
   | .field t x => .field (t.rename f) x
   | .setField t x u => .setField (t.rename f) x (u.rename f)
@@ -446,7 +469,7 @@ def logicFor (w : World) : Logic Term SortOf where
   constParam := .var
   isVariant _ _ _ := .unavailable
   variantEq _ t v _ := .arm t v
-  falseProp := .unavailable
+  falseProp := .falseProp
   indexModel _ i := i.index
   primValue _ _ _ _ _ := none
   defined A t := match A with | .snap ty => .definition ty t | _ => A
@@ -505,7 +528,7 @@ private theorem infer_visible (w : World) (hidden : List String) (ctx : List (St
   | reflexivity t => exact found
   | recordBase _ => exact found
   | field prior _ ih | project prior _ ih | setField prior _ _ ih _ | symmetry prior ih
-  | eliminate prior _ _ _ ih _ _ =>
+  | contradiction prior ih =>
     unfold inferIn at found ⊢
     cases premise : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) prior with
     | none =>

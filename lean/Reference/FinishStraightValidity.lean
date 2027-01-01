@@ -74,7 +74,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
 
 def ValidWith (K : Logic T L) (rules : SourceRules T L) (p : Input) (plan : Plan T L) : Prop :=
   BodyValid K rules p.world "body" (p.header.params.map fun (x,_,_) => (x,x))
-    {flow := initial K p.header} p.body plan
+    (initialContext K p.header) p.body plan
 
 def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
   ValidWith K (sourceRules K) p plan

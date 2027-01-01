@@ -529,7 +529,10 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
   unless parts.all (fun n => ["Params","Ret","Needs","Gives","Block"].contains (f.kind n)) do
     throw "function declaration outside fragment"
   let name ← ident f item
-  let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
+  let raw := f.nodes (← child f item "Params")
+  let params ← (raw.mapM (parameter f cs)).map Array.toList
+  let mutableParams := (raw.toList.zip params).filterMap fun (i,x,_,_) =>
+    if f.has i "Mut" then some x else none
   let (resultName,r) ← match f.child item "Ret" with
     | none => pure ("$result",Ty.unit)
     | some ret => do
@@ -569,7 +572,7 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
         throw "gap: dereference outside parameter fragment"
       stars := x :: stars
   let body ← block f cs r true root
-  return (name,{params,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
+  return (name,{params,mutableParams,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
 
 def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with

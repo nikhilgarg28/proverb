@@ -186,6 +186,7 @@ structure Header where
   gives : List (String × Need) := []
   dropDef : Bool := false
   finalEquals : List (String × String) := []
+  mutableParams : List String := []
   writtenStars : List String := []
   xorPrimitive : Bool := false
 

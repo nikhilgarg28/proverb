@@ -15,14 +15,14 @@ structure Related (names : Bindings) (source : Context T L) (core : State T L) :
   bindings : ∀ pair ∈ names, pair.2 ∈ source.flow.locals.map Prod.fst
 
 theorem relatedEntry (K : Logic T L) (h : Header) :
-    Related (h.params.map fun (x,_,_) => (x,x)) {flow := initial K h} (initial K h) := by
+    Related (h.params.map fun (x,_,_) => (x,x)) (initialContext K h) (initial K h) := by
   refine ⟨⟨[],?_,by simp⟩,?_⟩
   · have all : (initial K h).logic.filter (fun _ => true) = (initial K h).logic :=
       List.filter_eq_self.mpr (by simp)
-    simp [hideFacts,all]
+    simp [hideFacts,all,initialContext]
   intro pair mem
   obtain ⟨⟨name,mode,ty⟩,param,rfl⟩ := List.mem_map.mp mem
-  simp only [initial,Header.sig,List.map_map,List.mem_map,Function.comp_apply]
+  simp only [initialContext,initial,Header.sig,List.map_map,List.mem_map,Function.comp_apply]
   exact ⟨(name,mode,ty),param,rfl⟩
 
 theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (body : Stmt T L)
@@ -354,7 +354,7 @@ structure StraightState (types : Names) (names : Bindings) (source : Context T L
 
 theorem StraightState.atEntry (K : Logic T L) (h : Header) (reserved : List String) :
     StraightState (h.params.map fun (x,_,t) => (x,t)) (h.params.map fun (x,_,_) => (x,x))
-      {flow := initial K h} (initial K h) (headerNames h) reserved := by
+      (initialContext K h) (initial K h) (headerNames h) reserved := by
   refine ⟨relatedEntry K h,entryBindingTypes K h,rfl,rfl,rfl,?_⟩
   intro x _ outside
   simpa [State.fresh,State.names,initial,Header.sig,headerNames,List.map_map,Function.comp_def] using outside

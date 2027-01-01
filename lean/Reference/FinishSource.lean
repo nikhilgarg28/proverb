@@ -1844,8 +1844,12 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     return (.tail c l r,s)
   | _ => .blocked step "statement"
 
+def initialContext (K : Logic T L) (h : Header) : Context T L :=
+  {flow := initial K h, bindings := h.mutableParams.map fun x =>
+    (x,{mutable := true, assigned := .onEveryPath})}
+
 def source [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (p : Input) : Build (Plan T L) :=
-  Build.stage (p.body.fold (sourceNode K rules p.world p.header) "body" {flow := initial K p.header})
+  Build.stage (p.body.fold (sourceNode K rules p.world p.header) "body" (initialContext K p.header))
     (fun (plan,_) => pure plan)
 
 end Reference.Shared

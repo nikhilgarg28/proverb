@@ -283,7 +283,11 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
   let some value := fact <|> s.compute goal <|> s.linear flow.logic goal
-    | if !s.counter s.world flow.logic goal then
+    | if let some contradiction := s.fact flow.logic K.falseProp then
+        if s.checks s.world flow.logic contradiction K.falseProp then
+          return ← .reject (lowerAt p rule)
+        else return ← RuleSite.modelError .lower p "invalid contradiction candidate"
+      else if !s.counter s.world flow.logic goal then
         return ← .blocked (lowerAt p rule) "equality search"
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)

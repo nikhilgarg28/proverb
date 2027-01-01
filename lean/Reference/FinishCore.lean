@@ -699,7 +699,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
+      | some ``Stmt.assign | some ``Stmt.letE | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -788,6 +788,10 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         · exact fragmentValue _ _ _
         · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
         · ownedWrite))
+    | some ``Stmt.letE => `(tactic| (
+        apply Checks.letE
+        · freshId
+        · rfl))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
         · freshId

@@ -62,9 +62,27 @@ private def checkHoles : Except String Unit := do
   unless (resolved inconsistent (call (.num 0 32 false))).isNone do throw "contradictory assumptions"
   let some (.reject _) := resolved h (call (.num 0 32 false))
     | throw "consistent assumptions incorrectly prove zero positive"
-  let invalid := Term.eliminate (.var "h") .lt (.numeral 0) (.numeral 0)
+  for assumptions in [inconsistent.needs, [.equal "x" 1, .equal "x" 2]] do
+    let some (.reject "fn.contract.discharge") :=
+      resolved {h with needs := assumptions} (call (.localVar "y"))
+      | throw "inconsistent facts proved an unrelated goal"
+  let invalid := Term.contradiction (.var "h")
   unless (infer [("h",.lt (.numeral 0) (.numeral 1))] invalid).isNone do
-    throw "elimination without a contradiction"
+    throw "false evidence without a contradiction"
+
+private def checkReview : Except String Unit := do
+  let assign := Tree.assign "x" (.num 3 32 false) (.ret (.localVar "x"))
+  let h : Header := {params := [("x",.val,.int 32 false)], result := .int 32 false}
+  unless (resolved {h with mutableParams := ["x"]} assign).isNone do
+    throw "mutable parameter lost its binding mode"
+  let some (.reject "values.local") := resolved h assign
+    | throw "unmarked parameter allowed a write"
+  for ty in [Ty.bool, .int 8 false] do
+    let eqs : Header := {params := [("a",.val,ty),("b",.val,ty),("c",.val,ty)], needs := [.same "a" "b",.same "c" "b"]}
+    let goal := Tree.statement (.proveEq "a" none (.localVar "c")) .implicitReturn
+    unless (resolved eqs goal).isNone do throw "scalar equality in prove!"
+  let wide : Header := {params := [("x",.val,.int 8 false)], needs := [.above "x" 256]}
+  let some (.gap _) := resolved wide .implicitReturn | throw "oversized threshold"
 
 private def checkKept : Except String Unit := do
   let header : Header := {params := [("c",.val,.bool)], result := .int 32 false}
@@ -117,6 +135,7 @@ private def checkKept : Except String Unit := do
 
 def check : Except String Unit := do
   checkKept
+  checkReview
   checkNames
   checkHoles
   unless (afterWrite "old").isNone do throw "old fact lost after write"

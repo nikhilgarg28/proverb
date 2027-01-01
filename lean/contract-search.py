@@ -78,6 +78,19 @@ class Case:
         return x, {"r > 0": x > 0, "r === n": x == n, "r === 1": x == 1}[self.goal]
 
 
+@dataclass(frozen=True)
+class Contradictory:
+    """No runtime witness exists. Check an unrelated goal against both verdicts."""
+    assumptions: str
+    goal: str
+    expected: str
+    shape = "contradictory"
+
+    def source(self):
+        return (KEEP + f"fn f(n: u32, a: u32, b: u32) -> u32 needs({self.assumptions}) "
+                + "{ " + self.goal + " }\n")
+
+
 def cases():
     for shape in ("write", "branch", "break", "loop", "arms", "equation", "exit"):
         for a, b, l, r in product(range(3), range(3), (False, True), (False, True)):
@@ -90,6 +103,13 @@ def cases():
             goals = ("r === n", "r === 1") if shape in ("equation", "exit") else ("r > 0",)
             for goal in goals:
                 yield Case(shape, a, b, (l, r), goal)
+
+
+    for assumptions in ("@(n > 0), @(n === 0)", "@(n === 1), @(n === 2)"):
+        for goal in ("keep(a)", "prove!(a === b); a", "prove!(b > 0); b"):
+            yield Contradictory(assumptions, goal, "reject")
+    # Direct rewriting of the first fact still proves the goal.
+    yield Contradictory("@(n > 0), @(n === 0)", "keep(0)", "accept")
 
 
 def programs():
@@ -128,6 +148,12 @@ def check(root):
         if lean[name] != rust[name]:
             print("difference", name, lean[name], rust[name])
             totals["differences"] += 1
+        if isinstance(case, Contradictory):
+            totals["intentionally vacuous"] += 1
+            print("inconsistent needs", name, lean[name], source)
+            if lean[name] != case.expected:
+                totals["wrong contract verdict"] += 1
+            continue
         samples = failures = timeouts = 0
         for n, c in product(range(4), (False, True)):
             if not n > 0:
@@ -152,7 +178,7 @@ def check(root):
             print("true on sample but rejected", name, source)
             totals["true but rejected"] += 1
     print(dict(totals))
-    if (totals["counterexamples"] or totals["vacuous"] or totals["timeouts"]
+    if (totals["wrong contract verdict"] or totals["counterexamples"] or totals["vacuous"] or totals["timeouts"]
             or totals["differences"] or totals["accept"] + totals["reject"] != len(corpus)):
         raise SystemExit(1)
 
