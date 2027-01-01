@@ -232,20 +232,19 @@ fn source_helpers_compute_templates_before_runtime_export() {
     let source = QUAD_SOURCE;
     // Mirror --verify-incremental. Keep every checked body and export it
     // serially without using the worker path or its prepared program.
-    // The small Core prelude used by compile() has no foundation
-    // declarations. Keep the actual Option definition for the fixtures
-    // that construct and match it in ordinary runtime code.
-    let option = std::cell::OnceCell::new();
     let reference = |text: &str| {
         let sources = PackageSource::from_example(text);
         let parsed = parse_all(&sources, 1);
         let resolved = resolve_beside(&std, sources, parsed, 1);
-        let fresh = proverb_types::check_with_prefix(&prefix, &resolved, 1, true, target);
+        let fresh = proverb_types::check_with_prefix_using(
+            &prefix,
+            &resolved,
+            1,
+            true,
+            target,
+            Some(proverb_elab::macro_code::prepare),
+        );
         assert_eq!(fresh.errors(), 0, "{}", fresh.render(&resolved));
-        option.get_or_init(|| {
-            let id = resolved.world.lang_item("option").unwrap();
-            proverb_types::typed_out::emit_adt(&resolved, &fresh.sigs, None, id).unwrap()
-        });
         let serial = proverb_types::typed_out::emit_all_using(
             &resolved,
             &fresh,
@@ -750,11 +749,25 @@ fn main() -> u32 {
     // opaque arguments, c and d have reordered fields. Omitted and
     // explicit zero options must still produce two distinct plans.
     let options = include_str!("../../crates/testkit/tests/source-runs/macro-options.prvb");
+    // Count the two library derives separately from the four option
+    // plans. Each generated method is placed at lookup and at export.
+    let (flags, _) = options.split_once("macro fn select").unwrap();
+    export(flags, 4).unwrap();
+    let derives = last.get();
+    assert_eq!(derives.evaluations, 2);
+    assert_eq!(derives.placements, 4);
     let values = export(options, 4).unwrap();
-    assert_eq!(last.get().evaluations, 4);
-    assert_eq!(last.get().placements, 6);
+    assert_eq!(last.get().evaluations, derives.evaluations + 4);
+    assert_eq!(last.get().placements, derives.placements + 6);
     assert_eq!(values, reference(options));
-    let ir = compile(&values, None);
+    // The tiny prelude has no Structural or PartialEq dictionaries.
+    // Compile main in isolation to also check that the placed code
+    // has no runtime dependency on the options or their derives.
+    let main = values
+        .iter()
+        .find(|d| d.path_of(d.path) == "example::main")
+        .unwrap();
+    let ir = compile(std::slice::from_ref(main), None);
     assert_eq!(
         proverb_eval::run(&ir, index(&ir, "example::main"), Budget::default()).0,
         Ok(Val::Int(43))
@@ -810,49 +823,135 @@ fn main() -> u32 {
         Ok(Val::Int(43))
     );
 
-    for type_uses in [
-        include_str!("../../crates/testkit/tests/source-runs/macro-declaring.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-field-count.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-getters.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-initializers.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-initializer-handles.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-module.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-items.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-functions.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-fields.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-fragments.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-members.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-opaque.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-builder-fields.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-append.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-companion.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-pair-methods.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-method-inputs.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-builder.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-trait.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-function-input.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-function-modes.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-function-generic.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-function-bound.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-function-contract.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-type.prvb"),
-        include_str!("../../crates/testkit/tests/source-runs/macro-pattern.prvb"),
+    // A computed field view builds one private producer and runs it
+    // once per subject. Fixed templates need neither.
+    for (type_uses, subjects) in [
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-declaring.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-field-count.prvb"),
+            2,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-getters.prvb"),
+            1,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-initializers.prvb"),
+            3,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-initializer-handles.prvb"),
+            3,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-module.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-items.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-functions.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-fields.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-fragments.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-members.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-opaque.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-builder-fields.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-append.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-companion.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-pair-methods.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-method-inputs.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-builder.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-trait.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-function-input.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-function-modes.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-function-generic.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-function-bound.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-function-contract.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-type.prvb"),
+            0,
+        ),
+        (
+            include_str!("../../crates/testkit/tests/source-runs/macro-pattern.prvb"),
+            0,
+        ),
     ] {
         let decls = export(type_uses, 4).unwrap();
         if type_uses == include_str!("../../crates/testkit/tests/source-runs/macro-functions.prvb")
         {
             assert_eq!(last.get().placed_functions, 2);
         }
-        assert_eq!(last.get().evaluations, 0);
-        assert_eq!(last.get().private_bodies, 0);
-        assert_eq!(decls, reference(type_uses));
-        let mut decls = decls;
-        decls.push(option.get().unwrap().clone());
-        let ir = compile(&decls, None);
+        assert_eq!(last.get().evaluations, subjects, "{type_uses}");
         assert_eq!(
-            proverb_eval::run(&ir, index(&ir, "example::main"), Budget::default()).0,
-            Ok(Val::Int(43))
+            last.get().private_bodies,
+            usize::from(subjects != 0),
+            "{type_uses}"
         );
+        assert_eq!(decls, reference(type_uses));
+        // Option now has a derived Drop implementation. Execute the
+        // same source with the checked library that supplies its bounds
+        // and destructor, after comparing the two exports above.
+        let result = proverb_testkit::checked::with_program(type_uses, target, |checked, main| {
+            let ir = erase_with(&checked, target, Specialization::AlwaysSpecialize, 1).unwrap();
+            proverb_eval::run(&ir, index(&ir, &main), Budget::default()).0
+        })
+        .unwrap();
+        assert_eq!(result, Ok(Val::Int(43)));
     }
 
     let contract =
