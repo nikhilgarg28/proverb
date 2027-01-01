@@ -1,0 +1,15 @@
+{
+  "question": "May a method of a supertrait read through `Self`?",
+  "spec": [
+    "refs.alive.trait"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\ntrait Named: Show { fn name(&self) -> u32; }\n\nimpl<'a> Named for View<'a> { fn name(&self) -> u32 { *self.n } }\n\nfn both<T: Named>(x: &T) -> u32 { x.show().wrapping_add(x.name()) }\n\nfn f(n: u32) -> u32 { both(&View { n: &n }) }\n\n// f(21) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May a trait's method lend what a reference in `Self` leads to?",
+  "spec": [
+    "refs.alive",
+    "refs.alive.trait"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Writer<'a> { buf: &'a mut u32 }\n\ntrait Buf { fn buf(&mut self) -> &mut u32; }\n\nimpl<'a> Buf for Writer<'a> {\n    fn buf(&mut self) -> &mut u32 { &mut *self.buf }\n}\n\nfn set<T: Buf>(x: &mut T) { *x.buf() = 42; }\n\nfn f() -> u32 {\n    let mut n = 1u32;\n    let mut w = Writer { buf: &mut n };\n    set(&mut w);\n    n\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
