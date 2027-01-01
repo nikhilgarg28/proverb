@@ -27,12 +27,31 @@ fn look(h: &Held) -> u32 gives(pass: &Ticket) {
     h.n # {pass: h.ticket}
 }
 
+fn look_mut(h: &mut Held) -> u32 gives(pass: &mut Ticket) {
+    h.n # {pass: h.ticket}
+}
+
 fn read(x: u32) -> u32 needs(pass: &Ticket) {
     match pass.amount { Amount::TwentyOne => x.wrapping_add(21) }
 }
 
+fn read_mut(x: u32) -> u32 needs(pass: &mut Ticket) {
+    match pass.amount { Amount::TwentyOne => x.wrapping_sub(21) }
+}
+
 fn main() -> u32 {
-    let held = Held { n: 21, ticket: Ticket { amount: Amount::TwentyOne } };
-    let n # {pass: ticket} = &look(&held);
-    read(n) # (&ticket)
+    let mut held = Held { n: 21, ticket: Ticket { amount: Amount::TwentyOne } };
+    let named = {
+        let n # {pass: ticket} = &look(&held);
+        read(n) # (&ticket)
+    };
+    held.n = named;
+    // an entry without a name is found by its type
+    let down = {
+        let n = &mut look_mut(&mut held);
+        read_mut(n)
+    };
+    held.n = down;
+    let n = &look(&held);
+    read(n)
 }

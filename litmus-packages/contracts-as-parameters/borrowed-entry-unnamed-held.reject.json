@@ -1,0 +1,18 @@
+{
+ "question": "May the owner be written while an unnamed borrowed entry is in use?",
+ "spec": [
+  "fn.contract.explicit",
+  "fn.contract.find",
+  "fn.accessor"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::perm::Abort;\nstruct Held { x: u32, a: Abort }\nfn look(h: &Held) -> u32 gives(&Abort) { h.x # (h.a) }\nfn need(x: u32) -> u32 needs(&Abort) { x }\nfn f(h: &mut Held) -> u32 {\n    let x = &look(&h);\n    h.x = 1;\n    need(x)\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "conflicting borrows"
+ }
+}

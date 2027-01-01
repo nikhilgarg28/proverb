@@ -37,9 +37,10 @@ has the model's own tests, `model-proofs` proof terms and execution, and
 They start from [`actions/model-setup`](../actions/model-setup/action.yml)
 and share one Lean and one Rust cache, which only main saves.
 
-Two comparisons take hours, so pull requests and pushes do not run them in
-full. [`lean-full`](../workflows/lean-full.yml) does, on main every 30 minutes
-when there is a commit it has not checked, and opens an issue if that fails.
+Two comparisons take hours, so `ci` does not run them in full, on pull
+requests or on pushes. [`lean-full`](../workflows/lean-full.yml) does, on main,
+one run at a time: pushes during a run share the one that follows it. It also
+looks every 30 minutes, and opens an issue if the comparisons fail.
 In a pull request `model` builds the kernel's test without running it, and
 `model-types` checks types only for the programs that the range adds or
 changes. A change to the kernel, the Lean model or the type checker can break

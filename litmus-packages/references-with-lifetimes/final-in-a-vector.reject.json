@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "n === 42"
-  },
-  "unparsed": {
-    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

@@ -137,7 +137,8 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
 /// Module and name identify visible items. Private declarations in
 /// sibling files may share a spelling. Mark each colliding private item
 /// by its source identity so declarations and references agree regardless
-/// of the order in which the files were read.
+/// of the order in which the files were read. So is each constant and static
+/// of a block, whose name another block may use again.
 pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
@@ -145,12 +146,9 @@ pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
-    if item.vis == proverb_resolve::Vis::File
-        && module
-            .names
-            .get(&item.name)
-            .is_some_and(|ids| ids.iter().any(|&other| other != id))
-    {
+    let names = || module.names.get(&item.name);
+    let clashes = || names().is_some_and(|ids| ids.iter().any(|&other| other != id));
+    if item.local || item.vis == proverb_resolve::Vis::File && clashes() {
         path.push('#');
         path.push_str(&sigs.identities.mark(item.file, item.node));
     }
@@ -307,6 +305,15 @@ fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
                     Kind::Associated(..) | Kind::Param(0)
                 )
             }))
+}
+
+/// Whether `&mut` stands before the call `n`.
+fn borrowed_mut(n: Node<'_>) -> bool {
+    let mut around = n.parent();
+    while let Some(p) = around.filter(|p| matches!(p.kind(), K::ParenExpr | K::WithPerms)) {
+        around = p.parent();
+    }
+    around.is_some_and(|p| p.kind() == K::RefExpr && p.child(K::Mut).is_some())
 }
 
 // The shared member-table ABI currently only returns owned values.
@@ -3785,7 +3792,9 @@ impl<'a> Emit<'a> {
                     || self.body.locals.get(token).is_some_and(|l| l.mutable);
                 self.declare(name, name.text(self.text), ty, mutable)
             } else {
-                self.declare(n, "_", ty, false)
+                // unnamed, it can be lent by `&mut` where the call is
+                // borrowed so
+                self.declare(n, "_", ty, g.mode == Mode::Mut && borrowed_mut(n))
             };
             outputs.push((
                 g.position,
@@ -3966,7 +3975,7 @@ impl<'a> Emit<'a> {
     /// borrow of it.
     fn permission_local(&self, arg: Node<'a>) -> Option<t::LocalId> {
         let mut place = arg;
-        while matches!(place.kind(), K::RefExpr | K::ParenExpr) {
+        while matches!(self.plain(place), K::RefExpr | K::ParenExpr) {
             place = place.children().find(|c| !c.is_token())?;
         }
         let Some(Def::Local(local)) = self.def_of_path(place) else {
@@ -4122,7 +4131,8 @@ impl<'a> Emit<'a> {
             Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
             Some(Def::Member) => {
                 let reader = crate::items::Reader::new(self.resolved);
-                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+                let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                cx.member(self.file, n).is_some()
             }
             _ => false,
         }
@@ -4215,6 +4225,8 @@ impl<'a> Emit<'a> {
                 | K::TraitItem
                 | K::ImplItem
                 | K::TypeItem
+                | K::ConstItem
+                | K::StaticItem
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}
@@ -4856,7 +4868,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(values), Kind::Array(elem, _)) => {
                 t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
             }
-            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+            (ConstValue::Repeat(value, _), Kind::Array(elem, _)) => {
                 let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4957,7 +4969,7 @@ impl<'a> Emit<'a> {
                     .map(|v| self.constant_expr(at, v, elem, scope))
                     .collect::<R<_>>()?,
             ),
-            ConstValue::Repeat(value) => {
+            ConstValue::Repeat(value, _) => {
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4980,9 +4992,13 @@ impl<'a> Emit<'a> {
         };
         let target = self.view.list(target)[0];
         let reader = crate::items::Reader::new(self.resolved);
-        let of = (self.file, n);
-        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
-        {
+        let within = crate::constants::Within {
+            reader: &reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        };
+        match within.handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
             _ => unsupported(n, "a handle to this value"),
         }
@@ -5030,7 +5046,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(vs), Kind::Array(elem, _)) => {
                 (vs.iter().collect(), vec![elem; vs.len()])
             }
-            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Repeat(v, _), Kind::Array(elem, _)) => (vec![v], vec![elem]),
             (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
                 vs.iter().collect(),
                 self.sigs.adts[&item].variants[*i as usize].payload.clone(),
@@ -5398,9 +5414,13 @@ impl<'a> Emit<'a> {
             });
         }
         // parentheses change nothing of what stands in them
-        if n.kind() == K::ParenExpr
+        if self.plain(n) == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // nor of the place that an accessor yields
+            if self.yields.contains(&n.index()) {
+                self.yields.insert(inner.index());
+            }
             return self.value(inner);
         }
         if [&self.body.models, &self.body.to_int]
@@ -5415,6 +5435,11 @@ impl<'a> Emit<'a> {
             && self.yields.contains(&n.index())
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // `&x # (p)` yields `x`, and gives `p` beside it
+            if self.return_tails.contains(&inner.index()) {
+                self.yields.insert(inner.index());
+                return self.value(inner);
+            }
             return self.expr(inner);
         }
         if self.return_tails.contains(&n.index()) {
@@ -5496,12 +5521,22 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
     }
 
+    /// `n` without the parentheses around it, and without a `*` that makes
+    /// no step: `*x` for a borrowed `x` is the value there, which the name
+    /// stands for (`refs.value`).
+    fn plain(&self, n: Node<'_>) -> K {
+        match n.kind() {
+            K::DerefExpr if !self.body.calls.contains_key(&n.index()) => K::ParenExpr,
+            kind => kind,
+        }
+    }
+
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
         if self.body.handles.binary_search(&n.index()).is_ok() {
             return false;
         }
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => n
                 .child(K::Str)
                 .is_some_and(|tok| crate::check::text_literal(tok.text(self.text))),
@@ -5560,7 +5595,7 @@ impl<'a> Emit<'a> {
     /// yields its result by `&mut` (`fn.accessor`), or a field or index
     /// of one.
     fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
-        match n.kind() {
+        match self.plain(n) {
             K::CallExpr | K::MethodCall | K::DerefExpr | K::Dot | K::LBracket => self
                 .body
                 .calls
@@ -5715,7 +5750,7 @@ impl<'a> Emit<'a> {
     /// projection through the written tuple type to keep each component's
     /// own proof, including when the tuple is forwarded to another call.
     fn evidence_place(&self, n: Node<'_>) -> Option<t::Expr> {
-        let (ty, kind) = match n.kind() {
+        let (ty, kind) = match self.plain(n) {
             K::PathExpr => {
                 let Def::Local(l) = self.def_of_path(n)? else {
                     return None;
@@ -5831,7 +5866,7 @@ impl<'a> Emit<'a> {
     }
 
     fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let kind = match n.kind() {
+        let kind = match self.plain(n) {
             K::ParenExpr => {
                 let inner = n
                     .children()
@@ -5883,13 +5918,11 @@ impl<'a> Emit<'a> {
                     // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let sigs = self.sigs;
-                        let named =
-                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
-                        let Some((imp, k)) = named else {
+                        let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                        let Some(constant) = cx.member(self.file, n) else {
                             return unsupported(n, "this name as a value");
                         };
-                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
+                        let value = crate::constants::associated_value(cx, &constant);
                         self.constant_use(n, value)?
                     }
                     Some(Def::Variant(id, v)) => {
@@ -6309,7 +6342,7 @@ impl<'a> Emit<'a> {
         // logical arguments (`logic.transport`)
         let through = {
             let mut t = e;
-            while t.kind() == K::ParenExpr
+            while self.plain(t) == K::ParenExpr
                 && let Some(inner) = t.children().find(|c| !c.is_token())
             {
                 t = inner;
@@ -8201,7 +8234,7 @@ impl<'a> Emit<'a> {
     /// such operands.
     fn pure(&self, n: Node<'_>) -> bool {
         let base = || self.base(n).is_some_and(|base| self.pure(base));
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => true,
             K::PathExpr => self.place_expr(n),
             K::ParenExpr | K::FieldExpr => base(),

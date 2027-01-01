@@ -576,7 +576,8 @@ logic-hole/denied-and.reject.prvb:6 P0312: reported
 logic-hole/denied-comparison.reject.prvb:6 P0312: reported
 logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
-logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-integers-inside-a-struct.reject.prvb:13 P0312: reported
+logic-hole/equal-integers-under-a-function.reject.prvb:14 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
@@ -976,7 +977,6 @@ perm-charter/charter-results-scope-variant-4.reject.prvb:25 P0200: core rejects
 perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: reported
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: reported
 perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:55 P0230: reported
-perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:55 P0202: reported
 perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:60 P0230: reported
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb:49 P0200: wrong: reported on line 52
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:60 P0312: reported

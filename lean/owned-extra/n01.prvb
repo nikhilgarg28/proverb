@@ -1,0 +1,26 @@
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+enum E {
+    X(G, G),
+    N,
+}
+
+fn f(c: bool, e: E) {
+    match e {
+        E::X(a, _) => {},
+        E::N => {},
+    }
+    let z = G { n: 9 };
+}

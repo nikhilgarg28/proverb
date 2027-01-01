@@ -10,8 +10,5 @@
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub fn keep<T>(t: T) -> T { t }\n",
     "app/src/main.prvb": "use rust::helpers::keep;\nuse std::boxed::Box;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let s = keep(\"a\".to_string());\n    let b = keep(Box::new(1u32));\n    if s.len() == 1 && *b == 1 { 0 } else { 1 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "RFC 0229 writes `*r` before the value"
   }
 }

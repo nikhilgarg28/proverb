@@ -178,7 +178,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
-    /// `x.*`
+    /// `*x` and `x.*`. The prefix on a name that a borrow made, or on a
+    /// call that returns a borrow, is the value there (`refs.value`). Until
+    /// such a name is a reference, it stands for that value itself, so the
+    /// prefix changes nothing.
     pub(super) fn deref(&mut self, n: Node<'r>) -> Ty {
         let Some(base) = first_expr(n) else {
             return self.unknown();
@@ -187,6 +190,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic {
             self.step_in_logic(n, base, from);
             return self.error_ty();
+        }
+        if self.same_place(n) {
+            return from;
         }
         match self.lead(from, DEREF) {
             Lead::To(leading) => self.step(n, base, from, &leading),
@@ -200,14 +206,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Lead::None => {
                 let shown = self.show(from);
-                let mark = n.child(K::DotStar).unwrap_or(n);
+                let star = n.child(K::Star);
+                let mark = star.or(n.child(K::DotStar)).unwrap_or(n);
+                let (sign, form) = if star.is_some() {
+                    ("*", "*x")
+                } else {
+                    (".*", "x.*")
+                };
                 let mut d = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("`{shown}` does not implement `Deref`"),
                     mark.span(),
-                    format!("`.*` on `{shown}`"),
+                    format!("`{sign}` on `{shown}`"),
                 )
-                .note("`x.*` is the value that `x` leads to, as a `Box` or a `Ref` does");
+                .note(format!(
+                    "`{form}` is the value that `x` leads to, as a `Box` or a `Ref` does"
+                ));
                 if self.root(base).is_some_and(|(_, l)| l.mode != Mode::Val) {
                     let name = self.source(base);
                     d = d.help(format!(
@@ -218,6 +232,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.error_ty()
             }
         }
+    }
+
+    /// Whether `n` is `*x` for an `x` that is a borrow (`borrowed`). It is
+    /// the place of `x`.
+    pub(super) fn same_place(&self, n: Node<'r>) -> bool {
+        n.kind() == K::DerefExpr
+            && n.child(K::Star).is_some()
+            && first_expr(n).is_some_and(|base| self.borrowed(base).is_some())
+    }
+
+    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
+    /// or `&mut`, or a call that returns by one. A permission is none. What
+    /// a call returns by is known once the call is checked.
+    pub(super) fn borrowed(&self, mut e: Node<'r>) -> Option<Mode> {
+        while matches!(e.kind(), K::ParenExpr | K::WithPerms)
+            && let Some(inner) = first_expr(e)
+        {
+            e = inner;
+        }
+        let mode = match e.kind() {
+            K::PathExpr => {
+                let (_, local) = self.root(e)?;
+                if local.origin == super::Origin::ContractPermission {
+                    return None;
+                }
+                local.mode
+            }
+            K::CallExpr | K::MethodCall if !self.is_element(e) => self.selected_mode(e)?,
+            _ => return None,
+        };
+        (mode != Mode::Val).then_some(mode)
     }
 
     /// `fn.method.receiver`: the type `written` for `self` is that of the
@@ -256,9 +301,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `ops.deref.logic`: a step is runtime code. The type may have a logic
     /// fn for the value it leads to.
     fn step_in_logic(&mut self, n: Node<'r>, base: Node<'r>, from: Ty) {
+        if self.same_place(n) {
+            let name = self.source(base);
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    "logical code names a borrowed value without `*`",
+                    n.span(),
+                    "here the name stands for the value",
+                )
+                .help(format!("write `{name}`")),
+            );
+            return;
+        }
+        let sign = if n.child(K::Star).is_some() {
+            "*"
+        } else {
+            ".*"
+        };
         let mut d = Diagnostic::new(
             codes::RUNTIME_CALL_IN_LOGIC,
-            "logical code cannot follow a value with `.*`",
+            format!("logical code cannot follow a value with `{sign}`"),
             n.span(),
             "this step runs `Deref::deref`",
         );
@@ -769,7 +832,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 Lead::None => {
                     let shown = self.show(from);
-                    let at = n.child(K::DotStar).unwrap_or(site);
+                    let at = n.child(K::DotStar).or(n.child(K::Star)).unwrap_or(site);
                     if let Kind::Std(Std::Static, _) = self.kind(from) {
                         self.report(
                             Diagnostic::new(

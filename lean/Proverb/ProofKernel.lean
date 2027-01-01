@@ -452,7 +452,7 @@ def Admitted.extend (before : Admitted) (inductives : List Inductive)
     A ← add A (some d.name)
   return A
 
-private def admitted (initial : Environment) (inductives : List Inductive)
+def admitted (initial : Environment) (inductives : List Inductive)
     (definitions : List Definition) (reserved : List String) : Except (String × String) Admitted := do
   let before ← (Admitted.start initial).mapError fun e => ("", e)
   before.extend inductives definitions reserved

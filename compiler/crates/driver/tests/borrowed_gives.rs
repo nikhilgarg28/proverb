@@ -220,3 +220,60 @@ fn sum(t: &(u32, u32)) -> u32 { t.0.wrapping_add(t.1) }";
         );
     }
 }
+
+/// An entry that a `let` does not name enters scope unnamed, whatever it is:
+/// a permission, a value with data or a proof, owned or borrowed
+/// (`fn.contract.explicit`).
+#[test]
+fn every_kind_of_entry_enters_scope_unnamed() {
+    const ENTRIES: &str = r#"
+#[derive(Fungible)]
+struct Tag { unit: () }
+struct Both { n: u32, a: Abort, t: Tag }
+fn tag() -> u32 gives(Tag) { let t = Tag { unit: () }; 3 # (t) }
+fn small() -> (r: u32) gives(@(r < 5)) { 3 }
+fn a_shr(h: &Both) -> u32 gives(&Abort) { h.n # (h.a) }
+fn t_shr(h: &Both) -> u32 gives(&Tag) { h.n # (h.t) }
+fn a_mut(h: &mut Both) -> u32 gives(&mut Abort) { h.n # (h.a) }
+fn t_mut(h: &mut Both) -> u32 gives(&mut Tag) { h.n # (h.t) }
+fn two(h: &Both) -> u32 gives(&Abort, &Tag) { h.n # (h.a, h.t) }
+fn proved(h: &Both) -> (r: u32) gives(@(r < 5), &Tag) { 3 # (_, h.t) }
+fn use_a(x: u32) -> u32 needs(&Abort) { x }
+fn use_t(x: u32) -> u32 needs(&Tag) { x }
+fn mut_a(x: u32) -> u32 needs(&mut Abort) { x }
+fn mut_t(x: u32) -> u32 needs(&mut Tag) { x }
+fn own_t(x: u32) -> u32 needs(Tag) { x }
+fn below(x: u32) -> u32 needs(@(x < 5)) { x }
+"#;
+    let missing = Some("is in scope for this call");
+    for (body, error) in [
+        ("let x = tag(); own_t(x)", None),
+        ("let x = tag(); mut_t(x)", None),
+        ("let x = small(); below(x)", None),
+        ("let x = &a_shr(&h); use_a(x)", None),
+        ("let x = &t_shr(&h); use_t(x)", None),
+        ("let x = &mut a_mut(&mut h); mut_a(x)", None),
+        ("let x = &mut t_mut(&mut h); mut_t(mut_t(x))", None),
+        ("let x = &mut t_mut(&mut h); use_t(x)", None),
+        ("let x = &two(&h); use_t(use_a(x))", None),
+        ("let x = &proved(&h); use_t(below(x))", None),
+        // the access decides what the entry serves
+        ("let x = &t_shr(&h); mut_t(x)", missing),
+        ("let x = &t_mut(&mut h); mut_t(x)", missing),
+        ("let x = &mut t_mut(&mut h); own_t(x)", missing),
+        ("let x = t_mut(&mut h); mut_t(x)", missing),
+        // and holds what it borrows
+        ("let x = &t_shr(&h); h.n = 1; use_t(x)", Some("borrow")),
+        (
+            "let x = &mut a_mut(&mut h); h.n = 1; mut_a(x)",
+            Some("borrow"),
+        ),
+    ] {
+        check(
+            &format!(
+                "use std::perm::Abort;\nuse std::perm::Fungible;\n{ENTRIES}\nfn test(h: &mut Both) -> u32 {{ {body} }}"
+            ),
+            error,
+        );
+    }
+}

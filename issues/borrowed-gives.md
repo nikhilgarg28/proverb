@@ -66,13 +66,21 @@ part. Do not join `main`: merging is on hold.
 `gives(&T)` on loops and labeled blocks, and a function pointer to such a
 function (an accessor has none).
 
-## One point to report, not to settle
+## A `let` without `#`
 
-`let x = &look(&h)` with no `#`, where the result is owned: our reading is that
-`x` is a copy and the permission enters scope unnamed (`fn.contract.explicit`),
-so `need(x)` finds it while the borrow lasts. The written-result form has no
-counterpart, since it cannot keep its parts unnamed. Build that reading and
-name it in the pull request's text, so that the owner can change it.
+Nikhil confirmed on 2027-01-01 that `let x = &look(&h)` with no `#` works as
+every `gives` does (`fn.contract.explicit`): `x` is a copy of the owned
+result, and each entry enters scope unnamed. So `need(x)` finds the
+permission, and `h` stays borrowed while it is in use. This holds for
+permissions, for values with data and for proofs. An entry given by `&mut`
+serves `needs(&mut T)` where the call is borrowed by `&mut`.
+
+Two forms are refused with P0300 (not supported yet), for every accessor and
+not only for one with borrowed entries:
+
+- an owned value in `gives` beside a place: `gives(Ticket, &Abort)`;
+- the name of a proof that an accessor gives: `let x # (a, p) = &look(&h)`,
+  where `p` is used. The unnamed proof is found.
 
 ## How to build it
 
@@ -146,6 +154,10 @@ Lean model, `lean/Reference`, in step with the type checker:
   P0202.
 
 ## Log
+
+### 2027-01-01, PR #753
+Built, and joined into #753. The search for a `&mut` entry left out the
+unnamed ones of a borrowed call. It now finds them.
 
 ### 2026-12-30, PR #753
 Found as C5 while comparing entries with parameters. The owner answered how a

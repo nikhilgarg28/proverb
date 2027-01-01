@@ -22,17 +22,17 @@ fn equals_{n}<{eq_bounds}>({params}) -> (r: bool)
 {
     let first # h = {equals};
     if same: first {
-        let last # k = a{last}.eq(&b{last});
+        let last # k = a{last}.eq(b{last});
         let decided = last_agrees(
             first, last, {prefix_same},
-            <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+            <ModelOf<A{last}> as PartialEquiv>::equiv(*a{last}, *b{last}),
             h, same, k
         );
         return last # (decided);
     } else {
         let decided = first_differs(
             first, {prefix_same},
-            <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+            <ModelOf<A{last}> as PartialEquiv>::equiv(*a{last}, *b{last}),
             h, same
         );
         return false # (decided);
