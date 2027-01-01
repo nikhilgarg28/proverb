@@ -3,6 +3,13 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### More Rust functions cross (RFC 0232, accepted)
+
+- 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).
+- A struct with an array or a 128-bit integer is a handle, as before.
+
 ## 2026-12-31
 
 ### Rust crates in a Proverb program (RFC 0228, accepted)
