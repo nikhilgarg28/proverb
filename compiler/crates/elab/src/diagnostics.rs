@@ -648,7 +648,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                     format!(
                         "calls of this function are removed from the program, but its body {does}"
                     ),
-                    "Move what runs into a function without `#[attr(Erase)]`, or remove the mark.",
+                    "Move what runs into a function without this attribute, or remove the attribute.",
                 ),
                 None => compiler_bug(e),
             },
