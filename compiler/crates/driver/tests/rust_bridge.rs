@@ -1132,6 +1132,187 @@ impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend
     f.fails(&["check"], "seen");
 }
 
+/// Traits of a crate with types of their own, as serde has them
+/// (`rust.generic.picked`). Each value that Rust picks counts itself.
+const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static LEFT: AtomicU32 = AtomicU32::new(0);
+pub fn left() -> u32 { LEFT.load(SeqCst) }
+struct Live(Box<u64>);
+impl Live { fn new(n: u64) -> Self { LEFT.fetch_add(1, SeqCst); Live(Box::new(n)) } }
+impl Drop for Live { fn drop(&mut self) { LEFT.fetch_sub(1, SeqCst); } }
+pub trait Write { fn write<S: Sink>(&self, s: S) -> Result<S::Ok, S::Error>; }
+pub trait Sink: Sized {
+    type Ok;
+    type Error: std::error::Error;
+    type Fields: Fields<Ok = Self::Ok, Error = Self::Error>;
+    fn number(self, x: u64) -> Result<Self::Ok, Self::Error>;
+    fn some<T: ?Sized + Write>(self, x: &T) -> Result<Self::Ok, Self::Error>;
+    fn fields(self, name: &'static str, n: usize) -> Result<Self::Fields, Self::Error>;
+    fn fresh() -> Self;
+}
+pub trait Fields {
+    type Ok;
+    type Error: std::error::Error;
+    fn field<T: ?Sized + Write>(&mut self, name: &'static str, x: &T) -> Result<(), Self::Error>;
+    fn end(self) -> Result<Self::Ok, Self::Error>;
+}
+impl Write for u32 { fn write<S: Sink>(&self, s: S) -> Result<S::Ok, S::Error> { s.number(*self as u64) } }
+#[derive(Debug)] struct Full(String);
+impl std::fmt::Display for Full { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.0) } }
+impl std::error::Error for Full {}
+struct Text<'a> { out: &'a mut String, most: u32 }
+struct Parts<'a> { out: &'a mut String, most: u32, first: bool, _live: Live }
+impl<'a> Sink for Text<'a> {
+    type Ok = (); type Error = Full; type Fields = Parts<'a>;
+    fn number(self, x: u64) -> Result<(), Full> {
+        if x > self.most as u64 { return Err(Full(format!(\"{x} is too much\"))) }
+        *self.out += &x.to_string(); Ok(())
+    }
+    fn some<T: ?Sized + Write>(self, x: &T) -> Result<(), Full> { x.write(self) }
+    fn fields(self, name: &'static str, _: usize) -> Result<Parts<'a>, Full> {
+        *self.out += name; *self.out += \"{\";
+        Ok(Parts { out: self.out, most: self.most, first: true, _live: Live::new(0) })
+    }
+    fn fresh() -> Self { panic!() }
+}
+impl<'a> Fields for Parts<'a> {
+    type Ok = (); type Error = Full;
+    fn field<T: ?Sized + Write>(&mut self, name: &'static str, x: &T) -> Result<(), Full> {
+        if !self.first { *self.out += \",\"; }
+        self.first = false; *self.out += name; *self.out += \":\";
+        x.write(Text { out: self.out, most: self.most })
+    }
+    fn end(self) -> Result<(), Full> { *self.out += \"}\"; Ok(()) }
+}
+struct Count(Live);
+struct Counts(Live);
+impl Sink for Count {
+    type Ok = u64; type Error = Full; type Fields = Counts;
+    fn number(self, _: u64) -> Result<u64, Full> { Ok(*self.0.0 + 1) }
+    fn some<T: ?Sized + Write>(self, x: &T) -> Result<u64, Full> { x.write(self) }
+    fn fields(self, _: &'static str, _: usize) -> Result<Counts, Full> { Ok(Counts(Live::new(*self.0.0))) }
+    fn fresh() -> Self { Count(Live::new(0)) }
+}
+impl Fields for Counts {
+    type Ok = u64; type Error = Full;
+    fn field<T: ?Sized + Write>(&mut self, _: &'static str, x: &T) -> Result<(), Full> { *self.0.0 += x.write(Count::fresh())?; Ok(()) }
+    fn end(self) -> Result<u64, Full> { Ok(*self.0.0) }
+}
+pub fn show<T: ?Sized + Write>(x: &T, most: u32) -> Result<String, String> {
+    let mut out = String::new();
+    x.write(Text { out: &mut out, most }).map_err(|e| e.0)?;
+    Ok(out)
+}
+pub fn count<T: ?Sized + Write>(x: &T) -> u64 { x.write(Count::fresh()).unwrap() }
+pub fn is(a: &String, b: &str) -> bool { if a != b { println!(\"{a}\"); } a == b }
+pub trait Pot { fn put(&mut self, n: u32); fn n(&self) -> u32; }
+struct Small(Live);
+struct Large([u32; 9], Live);
+impl Pot for Small { fn put(&mut self, n: u32) { *self.0.0 += n as u64; } fn n(&self) -> u32 { *self.0.0 as u32 } }
+impl Pot for Large { fn put(&mut self, n: u32) { self.0[8] += n; } fn n(&self) -> u32 { self.0[8] } }
+pub trait Mix { fn mix<P: Pot>(&self, a: P, b: &mut P) -> P; }
+fn mixed<P: Pot>(x: &impl Mix, a: P, mut b: P) -> u32 { let c = x.mix(a, &mut b); b.n() * 100 + c.n() }
+pub fn small(x: &impl Mix) -> u32 { mixed(x, Small(Live::new(1)), Small(Live::new(2))) }
+pub fn large(x: &impl Mix) -> u32 { mixed(x, Large([1; 9], Live::new(0)), Large([2; 9], Live::new(0))) }";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_picks_types_for_the_traits_of_the_program() {
+    let any = "?Discard + ?Send + Drop<Needs = Rust, NeedsMut = (), Gives = ()>";
+    let uses = |end: &str| {
+        format!(
+            "use rust::helpers::{{count, is, left, show}};
+use rust::{{rust_Fields, rust_Sink, rust_Write, Rust, String}};
+struct Point {{ x: u32, y: u32 }}
+impl rust_Write for Point {{
+    fn write<S: {any} + rust_Sink>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {{
+        let mut f = s.fields(\"Point\", 2)?;
+        f.field(\"x\", &self.x)?;
+        f.field(\"y\", &self.y)?;
+        {end}
+    }}
+}}
+struct Line {{ from: Point, to: Point }}
+impl rust_Write for Line {{
+    fn write<S: {any} + rust_Sink>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {{
+        let mut f = s.fields(\"Line\", 2)?;
+        f.field(\"from\", &self.from)?;
+        f.field(\"to\", &self.to)?;
+        f.end()
+    }}
+}}
+fn said(a: Result<String, String>, b: &str) -> bool needs(&Rust) {{
+    match a {{ Ok(a) => is(&a, &b), Err(a) => is(&a, &b) }}
+}}
+fn go() -> u32 needs(&Rust) {{
+    let p = Point {{ x: 3, y: 4 }};
+    if !said(show(&p, 10), \"Point{{x:3,y:4}}\") {{ return 1; }}
+    if !said(show(&p, 3), \"4 is too much\") {{ return 2; }}
+    if count(&p) != 2 {{ return 3; }}
+    let l = Line {{ from: p, to: Point {{ x: 5, y: 60 }} }};
+    if !said(show(&l, 100), \"Line{{from:Point{{x:3,y:4}},to:Point{{x:5,y:60}}}}\") {{ return 4; }}
+    if count(&l) != 4 {{ return 5; }}
+    if !said(show(&l, 50), \"60 is too much\") {{ return 6; }}
+    if left() != 0 {{ return 7; }}
+    0
+}}"
+        )
+    };
+    let f = Fixture::new(WRITING, &uses("f.end()"), "    check(go() == 0);");
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--profile", "release"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    // what Rust picked isn't known where the program runs
+    f.main(&uses("S::fresh().number(1)"), "    check(go() == 0);");
+    f.fails(&["build"], "`fresh` is used with a type that Rust chose");
+    // and is none of the program's own
+    f.main(&uses("Ok(())"), "");
+    f.fails(&["check"], "S::Ok");
+}
+
+/// The program may put a value that it owns where it has `&mut` of one.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn values_that_rust_picked_change_places() {
+    let any = "?Discard + ?Send + Drop<Needs = Rust, NeedsMut = (), Gives = ()>";
+    let uses = format!(
+        "use rust::helpers::{{large, left, small}};
+use rust::{{rust_Mix, rust_Pot, Rust}};
+use std::mem::swap;
+struct Swap {{ by: u32 }}
+impl rust_Mix for Swap {{
+    fn mix<P: {any} + rust_Pot>(&self, a: P, b: &mut P) -> P needs(&Rust) {{
+        let mut a = a;
+        a.put(self.by);
+        swap(&mut a, &mut b);
+        b.put(1);
+        a
+    }}
+}}
+struct Over {{}}
+impl rust_Mix for Over {{
+    fn mix<P: {any} + rust_Pot>(&self, a: P, b: &mut P) -> P needs(&Rust) {{
+        b.put(20);
+        a
+    }}
+}}
+fn go() -> u32 needs(&Rust) {{
+    let s = Swap {{ by: 5 }};
+    if small(&s) != 702 {{ return 1; }}
+    if large(&s) != 702 {{ return 2; }}
+    let o = Over {{}};
+    if small(&o) != 2201 {{ return 3; }}
+    if large(&o) != 2201 {{ return 4; }}
+    if left() != 0 {{ return 5; }}
+    0
+}}"
+    );
+    let f = Fixture::new(WRITING, &uses, "    check(go() == 0);");
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--profile", "release"]);
+    f.succeeds(&["run", "--backend", "c"]);
+}
+
 /// Closures that Rust keeps, gives to another thread, or has as a type of their
 /// own (`rust.generic.kept`).
 const JOBS: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};

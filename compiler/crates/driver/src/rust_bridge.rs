@@ -18,7 +18,8 @@
 use crate::build_options::{Mode, Options};
 use crate::manifest::{bad, rust_crates};
 use crate::pipeline::{Failure, Result};
-use proverb_erase::{Program, Rust, RustArgument, RustCall, RustType};
+use proverb_codegen::Reference;
+use proverb_erase::{Operand, Program, Rust, RustArgument, RustCall, RustType};
 use proverb_syntax::lex::lex;
 use rust_crates::{Crates, write};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1051,13 +1052,26 @@ impl Generic {
     /// A C function for each instance that the program uses.
     fn instances(&self, program: &Program) -> Result<String> {
         let mut own = Own::new(program)?;
-        let mut calls: Vec<_> = program.rust_calls.values().collect();
+        let mut calls: Vec<_> = program.rust_calls.iter().collect();
         // an error names a function of Rust sooner than one of the bridge
-        calls.sort_by_key(|call| (!call.function.starts_with("rs"), &call.symbol));
+        calls.sort_by_key(|(_, call)| (!call.function.starts_with("rs"), &call.symbol));
         let mut functions = String::new();
         // for each type that Rust chooses, what Proverb calls with it
         let mut tables: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
-        for call in calls {
+        for (&slot, call) in calls {
+            let chosen = match self.chosen(call) {
+                Err(_) if unused(program, slot) => {
+                    let (name, all) = (&call.symbol, vec!["_: *mut u8"; call.parameters]);
+                    let all = all.join(", ");
+                    writeln!(
+                        functions,
+                        "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {name}({all}) {{ std::process::abort() }}"
+                    )
+                    .unwrap();
+                    continue;
+                }
+                chosen => chosen?,
+            };
             let implemented = own.implements(self, call);
             let arguments = own.write(self, &call.arguments, &call.own);
             let uses: Vec<_> = (call.implemented.iter().zip(implemented))
@@ -1088,7 +1102,6 @@ impl Generic {
                     format!("    USES{n}_{f}.store(*p{p}.cast::<*mut u8>(), Relaxed);\n")
                 })
                 .collect();
-            let chosen = self.chosen(call)?;
             let function = self.function(call, &arguments, chosen.as_ref());
             let function = match chosen {
                 None => function,
@@ -1256,6 +1269,32 @@ struct Places<'a> {
 }
 
 /// What Rust chose a type for is known by its address, and has no size here.
+/// Whether nothing can call this function with the types that Rust chose: a
+/// stand-in has each member of its traits, and the compiler lowers every
+/// function without type parameters.
+fn unused(program: &Program, slot: usize) -> bool {
+    let package = |i: usize| program.functions[i].name.split("::").next();
+    let (mut seen, mut next) = (BTreeSet::new(), vec![slot]);
+    while let Some(of) = next.pop() {
+        if !seen.insert(of) {
+            continue;
+        }
+        let kept = (program.statics.iter().flat_map(|s| &s.init))
+            .any(|o| matches!(o, Operand::Function(i) | Operand::ForeignFn(i) if *i == of));
+        // what the bridge itself declares runs only where something calls it
+        if kept || package(of) != package(slot) {
+            return false;
+        }
+        for (i, f) in program.functions.iter().enumerate() {
+            proverb_codegen::references(f, |to| match to {
+                Reference::Function(to) | Reference::ForeignFn(to) if to == of => next.push(i),
+                _ => {}
+            });
+        }
+    }
+    true
+}
+
 fn only_lent(name: &str) -> Failure {
     // `rs12_insert`, as the bridge calls it
     let name = match name.split_once('_') {

@@ -1146,11 +1146,11 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
                             };
                             let _ = write!(
                                 before,
-                                "if {moves} {{ in_{i}.at = unsafe {{ boxed({at}.cast::<{proverb}>().read()) }}; }} "
+                                "if {moves} {{ in_{i}.at = unsafe {{ boxed(({at}).cast::<{proverb}>().read()) }}; }} "
                             );
                             let _ = write!(
                                 after,
-                                "if {moves} {{ {at}.cast::<{proverb}>().write(unboxed(in_{i}.at)); }} "
+                                "if {moves} {{ ({at}).cast::<{proverb}>().write(unboxed(in_{i}.at)); }} "
                             );
                         }
                         format!("(&raw mut in_{i}).cast::<u8>()")
