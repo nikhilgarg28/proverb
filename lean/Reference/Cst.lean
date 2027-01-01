@@ -71,6 +71,13 @@ def child (f : SFile) (i : Nat) (k : String) : Option Nat :=
 
 def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
 
+/-- Whether the element `i` is `of` or inside it. -/
+def within (f : SFile) (i of : Nat) : Bool := of ≤ i && i < f.elems[of]!.next
+
+/-- Whether an element of the kind `k` is among those within `i`. -/
+def holds (f : SFile) (i : Nat) (k : String) : Bool :=
+  (List.range' i (f.elems[i]!.next - i)).any (f.kind · == k)
+
 /-- The alignment that a declaration asks for with `#[repr(align(e))]`
 (`layout.repr.align`). -/
 def declaredAlign (f : SFile) (n : Nat) : Option Nat :=
@@ -133,6 +140,16 @@ def dirs (f : SFile) : List String :=
 
 /-- The name of the file. -/
 def base (f : SFile) : String := (f.path.splitOn "/").getLast!
+
+/-- The constants and statics that the blocks of a file declare
+(`const.local`). -/
+def localConstants (f : SFile) : Array Nat :=
+  ((Array.range f.elems.size).filter (f.kind · == "Block")).flatMap fun b =>
+    (f.nodes b).filter (["ConstItem", "StaticItem"].contains <| f.kind ·)
+
+/-- The implementation of the file that the node `n` stands in. -/
+def implAround? (f : SFile) (n : Nat) : Option Nat :=
+  (f.nodes 0).find? fun i => f.kind i == "ImplItem" && i < n && n < f.elems[i]!.next
 
 /-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
 def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
