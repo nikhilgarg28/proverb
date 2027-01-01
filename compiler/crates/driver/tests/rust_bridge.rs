@@ -2271,6 +2271,7 @@ const ROWS: &str = "pub trait Row: Sized {
         Chain { a: self, b: other.into_row() }
     }
     fn zip<Z: IntoRow>(self, other: Z) -> Zip<Self, Z::Row> { Zip { a: self, b: other.into_row() } }
+    fn skip(self) -> Skip<Self> { Skip { of: self } }
     fn total<S: Total<Self::Item>>(self) -> S { S::total(self) }
     fn count(mut self) -> usize { let mut n = 0; while self.step().is_some() { n += 1; } n }
 }
@@ -2294,6 +2295,11 @@ pub struct Filter<I, F> { of: I, f: F }
 impl<I: Row, F: Fn(&I::Item) -> bool> Row for Filter<I, F> {
     type Item = I::Item;
     fn step(&mut self) -> Option<I::Item> { loop { let x = self.of.step()?; if (self.f)(&x) { return Some(x) } } }
+}
+pub struct Skip<I> { of: I }
+impl<I: Row> Row for Skip<I> {
+    type Item = I::Item;
+    fn step(&mut self) -> Option<I::Item> { self.of.step()?; self.of.step() }
 }
 pub struct Chain<A, B> { a: A, b: B }
 impl<A: Row, B: Row<Item = A::Item>> Row for Chain<A, B> {
@@ -2322,6 +2328,8 @@ fn chains_of_iterators_cross() {
     check(n == 4);
     let n: u32 = Few::two(3u32, 4u32).chain(Few::two(5u32, 6u32)).total();
     check(n == 18);
+    let n: u32 = Few::two(3u32, 4u32).skip().map([] |x: u32| -> u32 { x }).total();
+    check(n == 4);
     check(Few::two(3u32, 4u32).zip(Few::two(5u32, 6u32)).count() == 2);",
     );
     f.succeeds(&["run"]);
@@ -2362,7 +2370,7 @@ impl From<&'static str> for Word { fn from(x: &'static str) -> Self { Word(x) } 
 pub struct Tool { name: Word }
 impl Tool {
     pub fn new(name: impl Into<Word>) -> Self { Tool { name: name.into() } }
-    pub fn len(&self, default: usize) -> usize { default + self.name.0.len() }
+    pub fn len(&self, default: &str) -> usize { default.len() + self.name.0.len() }
 }
 pub struct Big(u128);
 impl From<u32> for Big { fn from(x: u32) -> Self { Big(x as u128 * 100) } }
@@ -2394,7 +2402,7 @@ struct Point { x: u32 }",
     match p.write_all(&bytes[..]) { Ok(_) => {} Err(_) => abort() }
     let (to, n) = p.finish();
     check(to.len() == 5 && n == 1);
-    check(Tool::new(\"greet\").len(1) == 6);
+    check(Tool::new(\"greet\").len(\"x\") == 6);
     check(Big::from(3u32).small() == 300);
     check(Big::from(3u64).small() == 3);
     let (pair, x) = Pair::new(Point { x: 4 }).with(5u32);
@@ -2441,17 +2449,27 @@ fn arithmetic_in_types_is_said_of_the_types_that_need_it() {
          }
          impl<U, V, B, C> Under<B, C> for (Digit<U, B>, Digit<V, C>) { type Is = One; }
          impl<V, B, C> Under<B, C> for (End, Digit<V, C>) { type Is = One; }
-         pub struct Buffer<N: Number + Less<Sixteen, Output: Yes>>(std::marker::PhantomData<N>);
+         pub trait Long<T>: Number {}
+         impl<T> Long<T> for End {}
+         impl<T, U: Long<T>> Long<T> for Digit<U, Zero> {}
+         impl<T, U: Long<T>> Long<T> for Digit<U, One> {}
+         pub struct Buffer<N: Long<u8> + Less<Sixteen, Output: Yes>>(std::marker::PhantomData<N>);
+         pub struct Plain<N: Long<u8>>(std::marker::PhantomData<N>);
+         pub fn plain<N: Long<u8>>() -> Plain<N> { Plain(std::marker::PhantomData) }
+         impl<N: Long<u8>> Plain<N> { pub fn size(&self) -> usize { N::N } }
          pub struct Hash;
          impl Hash {
              pub fn new() -> Self { Hash }
              pub fn buffer(&self) -> Buffer<Eight> { Buffer(std::marker::PhantomData) }
          }
-         impl<N: Number + Less<Sixteen, Output: Yes>> Buffer<N> { pub fn room(&self) -> usize { N::N } }",
+         impl<N: Long<u8> + Less<Sixteen, Output: Yes>> Buffer<N> { pub fn room(&self) -> usize { N::N } }",
     );
     f.main(
-        "use rust::typenum::Hash;",
-        "    check(Hash::new().buffer().room() == 8);",
+        "use rust::typenum::{plain, Buffer, Digit, End, Hash, One, Zero};
+fn room(x: &Buffer<Digit<Digit<Digit<Digit<End, One>, Zero>, Zero>, Zero>>) -> usize needs(&rust::Rust) { x.room() }",
+        "    let b = Hash::new().buffer();\n    check(room(&b) == 8);
+    let p = plain<Digit<Digit<End, One>, One>>();
+    check(p.size() == 3);",
     );
     f.succeeds(&["run"]);
 }

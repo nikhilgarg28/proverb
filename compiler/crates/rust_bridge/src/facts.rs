@@ -3181,7 +3181,6 @@ impl<'tcx> Reader<'tcx> {
         name: &str,
         on: Option<Ty<'tcx>>,
     ) -> Answer<Vec<Function>> {
-        let tcx = self.tcx;
         let keys = self.keys.clone();
         let found = self.instances_by(id, around, name, on, None);
         let (Err(why), Some(t)) = (&found, on) else {
