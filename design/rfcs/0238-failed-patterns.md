@@ -1,6 +1,6 @@
 # RFC 0238: Ending an owned enum after a pattern fails
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/failed-patterns.md
 - **Supersedes:** none
 
@@ -69,8 +69,8 @@ Assume T is linear and end consumes a T. The option examples use
 
 ## Interactions
 
-RFC 0237 determines where to clean up a remaining field at a merge.
-This proposal determines whether that cleanup is permitted. Neither
+Proposed RFC 0237 addresses where to clean up a remaining field at a merge.
+This rule determines whether that cleanup is permitted. Neither
 changes the requirements on a place behind a borrow.
 
 ## Alternatives
@@ -86,5 +86,4 @@ distinction applies when deciding which payloads remain possible.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/failed-patterns.md) asks for review of
-the wording and the conservative treatment of nested tests.
+None. [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) accepts this RFC and closes the [decision issue](../../issues/failed-patterns.md).

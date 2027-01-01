@@ -1,6 +1,6 @@
 # RFC 0236: Drop order in a partially binding enum pattern
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/ignored-enum-fields.md
 - **Supersedes:** none
 
@@ -23,7 +23,7 @@ fn f(a: G, b: G, c: G) {
 }
 ```
 
-The compiler currently prints `BCA`. The proposal gives `BAC`. In the
+The compiler previously printed `BCA`. The rule gives `BAC`. In the
 two-field example `E::X(a, _)`, the model drops the
 ignored field first. [The decision on #1243](https://github.com/nikhilgarg28/proverb/issues/1243#issuecomment-8272920042)
 settles which behavior to specify.
@@ -94,13 +94,12 @@ fn pattern() {
 ```
 
 Rust printed `B|AC`. The bar marks the statement after the match.
-Under this proposal all three drops precede it, giving `BAC|`.
+Under this rule all three drops precede it, giving `BAC|`.
 
 [Chapter 3](../../spec/03-values-and-places.md) already orders locals
-newest first and fields in declaration order. This proposal combines
+newest first and fields in declaration order. This rule combines
 those rules when one pattern introduces both kinds of cleanup.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/ignored-enum-fields.md) asks for approval
-of the wording, including the nested example. No change to borrowed patterns.
+None. [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) accepts this RFC and closes the [decision issue](../../issues/ignored-enum-fields.md).

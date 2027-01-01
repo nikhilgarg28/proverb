@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### Owned enum patterns (RFCs 0236 and 0238, accepted)
+
+- After a successful pattern, named locals end newest first. Ignored enum
+  fields then drop in declaration order, including nested fields (`values.drop`).
+- A failed pattern can rule out variants when checking whether an enum
+  still needs explicit use. A failed guard alone cannot rule out its variant.
+  An explicitly linear enum still requires use (`ops.pat.linear`).
+
 ## 2026-12-31
 
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
