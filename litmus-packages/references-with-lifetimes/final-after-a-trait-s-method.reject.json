@@ -1,0 +1,20 @@
+{
+  "question": "Is a place known after a trait's method on what holds its reference?",
+  "spec": [
+    "refs.final",
+    "refs.final.rules"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Writer<'a> { buf: &'a mut u32 }\n\ntrait Put {\n    fn put(&mut self);\n}\n\nimpl<'a> Put for Writer<'a> {\n    fn put(&mut self) { *self.buf = 42; }\n}\n\nfn f<W: Put>(mut w: W) -> W { w.put(); w }\n\nfn g() -> (n: u32) gives(@(n === 42)) {\n    let mut n = 1u32;\n    let w = f(Writer { buf: &mut n });\n    *w.buf = 42;\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "n === 42"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

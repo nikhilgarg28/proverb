@@ -12,6 +12,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "the pattern would drop it"
+    "contains": "discarded",
+    "code": "P0311"
   }
 }
