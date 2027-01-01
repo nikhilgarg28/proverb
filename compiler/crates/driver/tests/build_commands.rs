@@ -18505,11 +18505,11 @@ fn main() -> u32 {
     assert!(!ll.contains("inttoptr i64 %"), "{ll}");
 }
 
-/// `p.addr()` is the virtual address (`mem.addr`): a number of 64 bits, the
+/// `p.register_address()` is the address as a register holds it (`core.rval.addr`): a number of 64 bits, the
 /// same for equal pointers. Equal addresses say nothing of the pointers.
 #[test]
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-fn a_pointer_has_a_virtual_address_in_proofs() {
+fn a_pointer_has_a_register_address_in_proofs() {
     let w = Workspace::new();
     w.write(
         "address.prvb",
@@ -18517,16 +18517,16 @@ fn a_pointer_has_a_virtual_address_in_proofs() {
 
 fn same(p: Ptr<u8>, q: Ptr<u8>)
     needs(@(p === q))
-    gives(@(p.addr() === q.addr()), @(p.addr() < 18446744073709551616))
+    gives(@(p.register_address() === q.register_address()), @(p.register_address() < 18446744073709551616))
 {}
 
 fn through(p: Ptr<u8>, n: u64) -> (r: u64)
-    needs(@(n === p.addr()))
-    gives(@(r === p.addr()))
+    needs(@(n === p.register_address()))
+    gives(@(r === p.register_address()))
 {
     asm x86_64 [rcx = n] {
         mov(&mut rax, rcx);
-        prove!(rax === Set(p.addr()));
+        prove!(rax === Set(p.register_address()));
         rax.get()
     }
 }
@@ -18539,7 +18539,7 @@ fn main() {}
     w.write(
         "converse.prvb",
         "fn same(p: Ptr<u8>, q: Ptr<u8>)
-    needs(@(p.addr() === q.addr()))
+    needs(@(p.register_address() === q.register_address()))
     gives(@(p === q))
 {}
 
