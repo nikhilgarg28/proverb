@@ -2,7 +2,9 @@
 //! without a search through the program.
 
 use super::snaps::SnapDecl;
-use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
+use super::{
+    ConstDecl, ConstValue, EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty,
+};
 use crate::intern::FxHasher;
 use crate::layered::{Keyed, LayeredVec};
 use crate::proof_kernel::{Definition, Inductive};
@@ -39,7 +41,15 @@ macro_rules! named {
         }
     )*};
 }
-named!(StructDecl, EnumDecl, SnapDecl, TraitDecl, StaticDecl);
+named!(
+    StructDecl, EnumDecl, SnapDecl, TraitDecl, StaticDecl, ConstDecl
+);
+
+impl Keyed for ConstValue {
+    fn key(&self) -> u64 {
+        key(self.r#const.name.as_str())
+    }
+}
 
 impl Keyed for Inductive {
     fn key(&self) -> u64 {
@@ -105,6 +115,14 @@ impl Named for Impl {
 }
 
 impl Program {
+    /// The values that the table has for the constant `name`.
+    pub(super) fn values_of<'a, 'b>(
+        &'a self,
+        name: &'b str,
+    ) -> impl Iterator<Item = &'a ConstValue> + use<'a, 'b> {
+        (self.const_values.with_key(key(name))).filter(move |v| v.r#const.name == *name)
+    }
+
     /// Where the static of this name stands.
     pub(super) fn static_position(&self, name: &str) -> Option<usize> {
         (self.statics.positions_with_key(key(name))).find(|&i| self.statics[i].name == name)

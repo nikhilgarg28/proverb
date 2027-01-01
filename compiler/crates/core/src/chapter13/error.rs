@@ -75,6 +75,10 @@ pub enum Rule {
     CheckFnAddress,
     #[serde(rename = "core.check.const.arg")]
     CheckConstArg,
+    #[serde(rename = "core.check.const.value")]
+    CheckConstValue,
+    #[serde(rename = "core.check.const.order")]
+    CheckConstOrder,
     #[serde(rename = "core.syntax.const.arg")]
     SyntaxConstArg,
     #[serde(rename = "core.check.static-addr")]
@@ -212,6 +216,8 @@ impl Rule {
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
             Rule::CheckConstArg => "core.check.const.arg",
+            Rule::CheckConstValue => "core.check.const.value",
+            Rule::CheckConstOrder => "core.check.const.order",
             Rule::SyntaxConstArg => "core.syntax.const.arg",
             Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
@@ -311,6 +317,7 @@ pub enum Cause {
     SealedOpen,
     OverlappingResults,
     HeldResult,
+    HeldPayload,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),

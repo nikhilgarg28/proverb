@@ -43,7 +43,7 @@ fn corpus() -> Vec<Value> {
         .collect();
     files.sort();
     let programs = files.iter().filter_map(|path| {
-        let mut file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut file: Value = c::terms::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         file.get_mut("program").map(Value::take)
     });
     // What a session never follows is no part of an edit.

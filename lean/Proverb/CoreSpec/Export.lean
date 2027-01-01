@@ -58,13 +58,28 @@ instance : FromJson BinderMarks where
     | .bool maybeLinear => return { maybeLinear }
     | j => return { maybeLinear := ← j.getObjValAs? Bool "maybeLinear", maybeLocal := ← j.getObjValAs? Bool "maybeLocal" }
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Len, Datum, ValueArg, CTy
-deriving instance ToJson, FromJson for Ev, Form
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Datum, CTy
+deriving instance ToJson, FromJson for Ev, Form, Len, ValueArg, ConstAt
+
+/-- A constant as an object of its parts, without empty evidence, or with
+`put` as the derived form has it. The logic's constants have no arguments
+and stay as they are. -/
+def constantForm (put : Bool) : Lean.Json → Lean.Json
+  | j@(.obj kvs) => match put, kvs.get? "mk" with
+    | false, some (.obj fs) =>
+      .obj (if fs.get? "evidence" == some (.arr #[]) then fs.erase "evidence" else fs)
+    | true, none =>
+      if kvs.contains "args" then
+        .mkObj [("mk", .obj (if kvs.contains "evidence" then kvs else kvs.insert "evidence" (.arr #[])))]
+      else j
+    | _, _ => j
+  | j => j
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, as is the form
 of a type of the logic when it is `plain` (`core.type.logical`), so other
 programs keep their form: `strip` removes an empty one throughout a
-written type, `withProofs` puts one back throughout a type being read. -/
+written type, `withProofs` puts one back throughout a type being read. A
+constant is an object of its parts, without the name of its constructor. -/
 partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
   | .arr xs => .arr (xs.map (tupleProofs put))
   | .obj kvs =>
@@ -81,7 +96,27 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
             else (if fs.get? field == some empty then fs.erase field else fs)
           kvs.insert ctor (.obj fs)
         | _ => kvs
-    .obj kvs
+    -- Lean triples nest pairs. The wire form keeps two entries for
+    -- bounds without equations, adding a third only when needed.
+    let bound : Lean.Json → Lean.Json := fun j =>
+      match put, j with
+      | true, .arr #[n, args] => .arr #[n, .arr #[args, .arr #[]]]
+      | true, .arr #[n, args, eqs] => .arr #[n, .arr #[args, eqs]]
+      | false, .arr #[n, .arr #[args, .arr #[]]] => .arr #[n, args]
+      | false, .arr #[n, .arr #[args, eqs]] => .arr #[n, args, eqs]
+      | _, _ => j
+    let binder : Lean.Json → Lean.Json := fun j =>
+      match j with
+      | .arr #[.arr bs, m] => .arr #[.arr (bs.map bound), m]
+      | _ => j
+    let kvs := match kvs.get? "any" with
+      | some (.obj fs) => match fs.get? "binders" with
+        | some (.arr bs) => kvs.insert "any" (.obj (fs.insert "binders" (.arr (bs.map binder))))
+        | _ => kvs
+      | _ => kvs
+    match kvs.get? "const" with
+    | some c => .obj (kvs.insert "const" (constantForm put c))
+    | none => .obj kvs
   | j => j
 
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (CTy Tm L) where
@@ -101,6 +136,18 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Form 
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Form Tm L) where
   fromJson? j := instFromJsonForm.fromJson? (tupleProofs true j)
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (ConstAt Tm L) where
+  toJson c := constantForm false (tupleProofs false (instToJsonConstAt.toJson c))
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (ConstAt Tm L) where
+  fromJson? j := instFromJsonConstAt.fromJson? (constantForm true (tupleProofs true j))
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Len Tm L) where
+  toJson n := tupleProofs false (instToJsonLen.toJson n)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Len Tm L) where
+  fromJson? j := instFromJsonLen.fromJson? (tupleProofs true j)
 
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/
@@ -269,7 +316,7 @@ partial def KTm.toJson : KTm → Json
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
   | .cases s t R u arms =>
     tagged "cases" ([("s", s.toJson), ("t", t.toJson), ("r", R.toJson)] ++
-      (if u == 1 then [] else [("u", Json.num u)]) ++
+      (if u == 1 then [] else [("u", toJson u)]) ++
       [("arms", Json.arr (arms.toList.map KTm.toJson).toArray)])
   | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
@@ -314,7 +361,7 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "cases" =>
     let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
-    let u := (v.getObjValAs? Nat "u").toOption.getD 1
+    let u := (v.getObjValAs? ProofKernel.Univ "u").toOption.getD 1
     return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") u (.ofList arms)
   | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
@@ -470,6 +517,7 @@ instance : FromJson EnumDecl where
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign
+deriving instance ToJson, FromJson for ConstDecl, ConstValue
 
 /-- A program without the kernel's environment. -/
 structure Exported where
@@ -493,7 +541,13 @@ structure Exported where
   duringTrait? : Option String := none
   duringTraitMut? : Option String := none
   oneThread : Option String := none
+  /-- Written where the program has some. -/
+  constants? : Option (List ConstDecl) := none
+  constValues? : Option (List ConstValue) := none
   deriving ToJson, FromJson
+
+/-- A list, written only where it has a member. -/
+def written {α : Type} (xs : List α) : Option (List α) := if xs.isEmpty then none else some xs
 
 def Program.exported (P : Program) : Exported :=
   { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
@@ -502,7 +556,8 @@ def Program.exported (P : Program) : Exported :=
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut
     duringTrait? := P.duringTrait?, duringTraitMut? := P.duringTraitMut?
-    oneThread := P.oneThread }
+    oneThread := P.oneThread
+    constants? := written P.constants, constValues? := written P.constValues }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
@@ -511,7 +566,8 @@ def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
     scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut
     duringTrait? := E.duringTrait?, duringTraitMut? := E.duringTraitMut?
-    oneThread := E.oneThread }
+    oneThread := E.oneThread
+    constants := E.constants?.getD [], constValues := E.constValues?.getD [] }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -541,7 +597,9 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut
     duringTrait? := if E.duringTrait? == prelude.duringTrait? then none else E.duringTrait?
     duringTraitMut? := if E.duringTraitMut? == prelude.duringTraitMut? then none else E.duringTraitMut?
-    oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread }
+    oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread
+    constants? := written (← rest "constants" (E.constants?.getD []) (prelude.constants?.getD []))
+    constValues? := written (← rest "constValues" (E.constValues?.getD []) (prelude.constValues?.getD [])) }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -563,7 +621,9 @@ def Exported.after (E prelude : Exported) : Exported :=
     scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut
     duringTrait? := E.duringTrait? <|> prelude.duringTrait?
     duringTraitMut? := E.duringTraitMut? <|> prelude.duringTraitMut?
-    oneThread := E.oneThread <|> prelude.oneThread }
+    oneThread := E.oneThread <|> prelude.oneThread
+    constants? := written (prelude.constants?.getD [] ++ E.constants?.getD [])
+    constValues? := written (prelude.constValues?.getD [] ++ E.constValues?.getD []) }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

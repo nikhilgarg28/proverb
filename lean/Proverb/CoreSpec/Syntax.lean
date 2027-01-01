@@ -30,14 +30,6 @@ inductive Mode where
   | mut
   deriving Repr, DecidableEq, Inhabited
 
-/-- A const argument (`core.syntax.const`), which is also what the length of
-an array type is: a number, or a const parameter by its name. Every const
-parameter is a `usize`. -/
-inductive Len where
-  | lit (n : Nat)
-  | param (name : String)
-  deriving Repr, DecidableEq, Inhabited
-
 /-- A constant operand (`core.syntax.places`, `core.check.literal`). An
 integer constant carries its mathematical value and its resolved type. -/
 inductive Const where
@@ -85,13 +77,6 @@ partial def Datum.addresses : Datum → List String
   | .repeated x | .within _ x | .handle x | .slice _ x => x.addresses
   | .address x => [x]
 
-/-- An argument for a const parameter of another type than `usize`
-(`core.syntax.const.arg`): a value, or a const parameter by its name. -/
-inductive ValueArg where
-  | data (d : Datum)
-  | param (name : String)
-  deriving Repr, BEq, Inhabited
-
 /-- What a type binder of a trait value type is marked: `?Discard`
 (`types.param.discard`) and `?Send` (`types.class.send`). -/
 structure BinderMarks where
@@ -118,7 +103,7 @@ inductive CTy (Tm LT : Type) where
   /-- `static T`: the address of a value of type `T` that is in the compiled
   program, which may be `str` or a slice. Its snapshot is the value's. -/
   | static (target : CTy Tm LT)
-  | array (elem : CTy Tm LT) (len : Len)
+  | array (elem : CTy Tm LT) (len : Len Tm LT)
   | slice (elem : CTy Tm LT)
   | str
   /-- A tuple. A dependent one (RFC 0081) names earlier elements in a
@@ -145,11 +130,11 @@ inductive CTy (Tm LT : Type) where
   /-- A const argument among the arguments of a declaration
   (`core.syntax.const`). It is the type of nothing: it stands only where the
   declaration has a const parameter. -/
-  | const (arg : Len)
+  | const (arg : Len Tm LT)
   /-- An argument for a const parameter of the type `type`, which is not
   `usize` (`core.syntax.const.arg`). It stands where `const` does. The type
   names no parameter. -/
-  | value (type : CTy Tm LT) (arg : ValueArg)
+  | value (type : CTy Tm LT) (arg : ValueArg Tm LT)
   | logical (ty : LT) (form : Form Tm LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
@@ -158,8 +143,30 @@ inductive CTy (Tm LT : Type) where
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
+
+/-- A const argument of type `usize` (`core.syntax.const`), which is also what
+the length of an array type is: a number, a const parameter by its name, or a
+constant that names a generic parameter. -/
+inductive Len (Tm LT : Type) where
+  | lit (n : Nat)
+  | param (name : String)
+  | named (const : ConstAt Tm LT)
+
+/-- An argument for a const parameter of another type than `usize`
+(`core.syntax.const.arg`): a value, a const parameter by its name, or a
+constant that names a generic parameter. -/
+inductive ValueArg (Tm LT : Type) where
+  | data (d : Datum)
+  | param (name : String)
+  | named (const : ConstAt Tm LT)
+
+/-- A constant by its declaration's name, at its arguments, a trait's with the
+receiver first, with the evidence of the bounds of its parameters
+(`core.syntax.const.arg`). -/
+inductive ConstAt (Tm LT : Type) where
+  | mk (name : String) (args : List (CTy Tm LT)) (evidence : List (Ev Tm LT))
 
 /-- Which type of the logic an argument of a type is (`core.type.logical`),
 as far as `ty`, what it is to proofs, doesn't say: the models of two runtime
@@ -189,6 +196,8 @@ inductive Ev (Tm LT : Type) where
 end
 
 instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Len Tm LT) := ⟨.lit 0⟩
+instance {Tm LT : Type} : Inhabited (ValueArg Tm LT) := ⟨.param ""⟩
 instance {Tm LT : Type} : Inhabited (Form Tm LT) := ⟨.plain⟩
 instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
 
@@ -273,7 +282,7 @@ inductive Operand (Tm LT : Type) where
   | param (n : String)
   /-- The value of an argument for a const parameter of another type than
   `usize` (`core.syntax.const.arg`). -/
-  | value (type : CTy Tm LT) (arg : ValueArg)
+  | value (type : CTy Tm LT) (arg : ValueArg Tm LT)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
   /-- `&static p`, the address of a place in a static that is not
   `static mut` (`core.check.static-addr`). -/
@@ -453,7 +462,7 @@ inductive RVal (Tm LT : Type) where
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Len)
+  | repeated (o : Operand Tm LT) (n : Len Tm LT)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces

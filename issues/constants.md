@@ -185,3 +185,12 @@ itself, as `const.eval.order` does (17:51 UTC).
 [RFC 0213](../design/rfcs/0213-lengths-from-constants.md) lets the core hold `[u8; C::BLOCK]`. Nikhil accepted it (19:47 UTC,
 [decision](../design/decisions/rfc-0213-accepted.md)). A review found a circle that `const.eval.order` misses, through an associated type of a type that a trait value
 hides. The RFC revises that rule.
+
+### 2026-12-31, laws that name a model or a const parameter
+
+`Structural` (RFC 0052) and traits with a const parameter (RFC 0138) both stop at the same place: a trait's interface in the core depends on model types only.
+[RFC 0220](../design/rfcs/0220-what-a-law-may-name.md) lets it also take a model function and the value of a const parameter. It was accepted on 2026-12-31.
+
+Its review found that two bounds on one trait with different arguments (`T: Paged<4> + Paged<8>`) are refused when the trait has a supertrait: the core looks up a
+supertrait's laws by the trait's name alone (`slotOrder` in the model). The build of RFC 0220 has to look them up by the arguments too, since such bounds are the
+normal case for const parameters.

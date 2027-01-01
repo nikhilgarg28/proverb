@@ -1,0 +1,13 @@
+//~ question: Is a plain name rejected where a parameter takes a snapshot?
+//~ spec: logic.capture.written
+//~ rfc: 0218
+
+struct Flag { on: bool }
+
+logic fn on(f: Snap<Flag>) -> Prop { f.on == true }
+
+fn check(f: &Flag)
+    needs(@(on(f))) //~ error[P0200]: a name here is the model, and this takes a snapshot
+{}
+
+fn main() {}

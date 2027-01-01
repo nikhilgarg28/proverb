@@ -18,6 +18,7 @@
 //! What a check finds is kept for the next one. An instance is followed again
 //! only if what its function's body asks for has changed, or a declaration
 //! that it reads.
+mod circles;
 mod declared;
 mod edited;
 mod types;
@@ -63,6 +64,8 @@ pub enum Limit {
     Instances,
     /// The bytes of a mem block that no program may have are handed out.
     Block(BadBlock),
+    /// A constant, a static or a type needs itself.
+    Circle,
 }
 
 /// What is wrong with a mem block (`mem.block.uninit`).
@@ -108,6 +111,7 @@ impl Rejected {
         let rule = match self.limit {
             Limit::Nesting | Limit::Instances => Rule::GenRecursion,
             Limit::Block(_) => Rule::MemBlockUninit,
+            Limit::Circle => Rule::CheckConstOrder,
         };
         let mut e = CoreError::new(rule, self.detail);
         e.decl = self.function;
@@ -116,7 +120,11 @@ impl Rejected {
 }
 
 /// The rules this check is of.
-pub const RULES: [Rule; 2] = [Rule::GenRecursion, Rule::MemBlockUninit];
+pub const RULES: [Rule; 3] = [
+    Rule::GenRecursion,
+    Rule::MemBlockUninit,
+    Rule::CheckConstOrder,
+];
 
 /// The check of a whole program, its library included.
 pub fn check(p: &Program) -> Option<Rejected> {
@@ -163,6 +171,14 @@ impl Instances {
     }
 
     pub fn check(&mut self, p: &Program, library: Library) -> Checked {
+        if let Some(circle) = circles::check(p, library) {
+            return Checked {
+                rejected: Some(circle),
+                kept: false,
+                followed: 0,
+                reused: 0,
+            };
+        }
         if let Some(kept) = self.0.take().filter(|k| k.serves(p, library)) {
             let mut follow = Follow::new(p, *kept, NESTING, INSTANCES);
             // What is kept may be more than the program needs. Only a check
@@ -247,6 +263,7 @@ struct Kept {
     enums: crate::layered::LayeredVec<c::EnumDecl>,
     traits: crate::layered::LayeredVec<c::TraitDecl>,
     impls: crate::layered::LayeredVec<c::Impl>,
+    const_values: crate::layered::LayeredVec<c::ConstValue>,
     library: Library,
     library_fns: c::Signatures,
     library_bodies: c::Bodies,
@@ -281,6 +298,8 @@ struct Kept {
 
     scopes: Vec<Arc<[Unknown]>>,
     scope_ids: FxMap<Arc<[Unknown]>, Scope>,
+    /// The values of constants at their arguments.
+    values: FxMap<(Sym, List), Id>,
     chosen: FxMap<(Sym, List, Scope), Option<(u32, List)>>,
     projected: FxMap<(Sym, Sym, List, Scope), Id>,
     narrowed: FxMap<(List, Scope), Scope>,
@@ -316,6 +335,7 @@ fn shared(p: &Program) -> Option<(c::Signatures, c::Bodies)> {
 impl Kept {
     fn serves(&self, p: &Program, library: Library) -> bool {
         self.library == library
+            && self.const_values == p.const_values
             && self.library_fns.same_library(&p.fns)
             && self.library_bodies.same_library(&p.bodies)
             && self.scope_trait.map(|s| self.types.name(s)) == p.scope_trait.as_deref()
@@ -423,6 +443,9 @@ struct Follow<'p> {
     /// types that bounds say they are: a bound that leads back to one of them
     /// leaves it as it is.
     within: Vec<Id>,
+    /// Whether what exists only in proofs is read too: the types that logical
+    /// ones name, and erased functions.
+    logical: bool,
 }
 
 /// What a check found first.
@@ -447,6 +470,7 @@ impl<'p> Follow<'p> {
             passed: None,
             need: 0,
             within: vec![],
+            logical: false,
         }
     }
 
@@ -468,6 +492,7 @@ impl<'p> Follow<'p> {
             enums: p.enums.clone(),
             traits: p.traits.clone(),
             impls: p.impls.clone(),
+            const_values: p.const_values.clone(),
             library,
             library_fns: p.fns.library(),
             library_bodies: p.bodies.library(),
@@ -490,6 +515,7 @@ impl<'p> Follow<'p> {
             drop_of_discard: None,
             scopes: vec![none.clone()],
             scope_ids: [(none, EMPTY)].into_iter().collect(),
+            values: FxMap::default(),
             chosen: FxMap::default(),
             projected: FxMap::default(),
             narrowed: FxMap::default(),
@@ -518,6 +544,9 @@ impl<'p> Follow<'p> {
             kept.declared_ids.entry(s).or_insert((true, i as u32));
         }
         let mut follow = Follow::new(p, kept, depth, many);
+        for v in p.const_values.iter() {
+            follow.know(v);
+        }
         for (i, imp) in p.impls.iter().enumerate() {
             let head = follow.receiver(&imp.ty, imp);
             let r#trait = follow.kept.types.sym(&imp.r#trait);
@@ -539,7 +568,7 @@ impl<'p> Follow<'p> {
         let impls = skip(self.p.impls.layers().0.len());
         for i in fns..self.p.fns.len() {
             let (name, sig) = &self.p.fns[i];
-            if Callable::runs(sig) {
+            if self.kind(sig) == Some(Kind::Runs) {
                 self.at_unknown(name);
             }
         }
@@ -675,55 +704,8 @@ impl<'p> Follow<'p> {
         self.followed += 1;
         let i = self.kept.instances[at as usize];
         let body = self.body_of(i.function);
-        let mut env: Vec<Id> = self.kept.types.parts(i.types).to_vec();
-        let mut scope = i.scope;
-        for o in &body.opened {
-            let ty = self.close(o.ty, &env, scope);
-            scope = self.open(ty, &o.unknown, scope);
-            env.extend(&o.unknown);
-        }
-        let mut lent = None;
-        for (n, need) in body.needs.iter().enumerate() {
-            self.need = n as u32;
-            match *need {
-                Need::Function(g, types) => {
-                    let types = self.close_list(types, &env, scope);
-                    self.ask(g, types, scope);
-                }
-                Need::Member {
-                    r#trait,
-                    args,
-                    name,
-                    types,
-                } => {
-                    let args = self.close_list(args, &env, scope);
-                    let types = self.close_list(types, &env, scope);
-                    self.member(r#trait, args, name, types, scope);
-                }
-                Need::Bytes(g, types) => {
-                    let types = self.close_list(types, &env, scope);
-                    if lent.is_none()
-                        && let Some(bad) = self.bad_block(types)
-                    {
-                        lent = Some((n as u32, g, types, bad));
-                    }
-                }
-                Need::End(types) => {
-                    let types = self.close_list(types, &env, scope);
-                    for t in self.kept.types.parts(types).clone().iter() {
-                        self.ends(*t, scope, 0);
-                    }
-                }
-                Need::TraitValue { ty, types } => {
-                    let ty = self.close(ty, &env, scope);
-                    let types = self.close_list(types, &env, scope);
-                    let types = self.kept.types.parts(types).clone();
-                    for (t, bounds) in types.iter().zip(self.bounds_of(ty, &types)) {
-                        self.pass(*t, bounds.0, scope);
-                    }
-                }
-            }
-        }
+        let (env, scope) = self.environment(&body, i.types, i.scope);
+        let lent = self.ask_all(&body, &env, scope);
         let passed = self.passed.take();
         let asked = std::mem::take(&mut self.asked);
         let deep = |f: &Self, function, n, needs, what: String| Refused {
@@ -773,6 +755,73 @@ impl<'p> Follow<'p> {
         self.asked = asked;
         self.asked.clear();
         Ok(())
+    }
+
+    /// The types that a body is written over at its function's `types`: those,
+    /// and the unknown ones that it opens, with the scope that says what is
+    /// known of them.
+    fn environment(&mut self, body: &Body, types: List, scope: Scope) -> (Vec<Id>, Scope) {
+        let mut env: Vec<Id> = self.kept.types.parts(types).to_vec();
+        let mut scope = scope;
+        for o in &body.opened {
+            let ty = self.close(o.ty, &env, scope);
+            scope = self.open(ty, &o.unknown, scope);
+            env.extend(&o.unknown);
+        }
+        (env, scope)
+    }
+
+    /// Ask for what the body needs there. The first of its needs that hands
+    /// out the bytes of a mem block no program may have, if one does.
+    fn ask_all(
+        &mut self,
+        body: &Body,
+        env: &[Id],
+        scope: Scope,
+    ) -> Option<(u32, FnId, List, BadBlock)> {
+        let mut lent = None;
+        for (n, need) in body.needs.iter().enumerate() {
+            self.need = n as u32;
+            match *need {
+                Need::Function(g, types) => {
+                    let types = self.close_list(types, env, scope);
+                    self.ask(g, types, scope);
+                }
+                Need::Member {
+                    r#trait,
+                    args,
+                    name,
+                    types,
+                } => {
+                    let args = self.close_list(args, env, scope);
+                    let types = self.close_list(types, env, scope);
+                    self.member(r#trait, args, name, types, scope);
+                }
+                Need::Bytes(g, types) => {
+                    let types = self.close_list(types, env, scope);
+                    if lent.is_none()
+                        && let Some(bad) = self.bad_block(types)
+                    {
+                        lent = Some((n as u32, g, types, bad));
+                    }
+                }
+                Need::End(types) => {
+                    let types = self.close_list(types, env, scope);
+                    for t in self.kept.types.parts(types).clone().iter() {
+                        self.ends(*t, scope, 0);
+                    }
+                }
+                Need::TraitValue { ty, types } => {
+                    let ty = self.close(ty, env, scope);
+                    let types = self.close_list(types, env, scope);
+                    let types = self.kept.types.parts(types).clone();
+                    for (t, bounds) in types.iter().zip(self.bounds_of(ty, &types)) {
+                        self.pass(*t, bounds.0, scope);
+                    }
+                }
+            }
+        }
+        lent
     }
 
     /// What is wrong with a mem block of the size and alignment `types`, as
@@ -883,13 +932,25 @@ impl<'p> Follow<'p> {
     // -----------------------------------------------------------------------
     // Declarations
 
+    fn kind(&self, sig: &c::FnSig) -> Option<Kind> {
+        let followed = match sig.intrinsic {
+            None => sig.erased,
+            // a constant may not lead to it
+            Some(intrinsic) => intrinsic == c::Intrinsic::Abort,
+        };
+        if self.logical && followed {
+            return Some(Kind::Runs);
+        }
+        kind(sig)
+    }
+
     fn callable(&mut self, name: &str) -> Option<Callable> {
         let s = self.kept.types.sym(name);
         let f = match self.kept.function_ids.get(&s) {
             Some(&f) => f,
             None => {
                 let at = self.kept.index.get(&s).and_then(|place| place.at());
-                let callable = at.and_then(|(sig, _)| kind(&self.p.fns[sig as usize].1));
+                let callable = at.and_then(|(sig, _)| self.kind(&self.p.fns[sig as usize].1));
                 self.add_function(s, at, callable)
             }
         };
@@ -1056,6 +1117,7 @@ impl<'p> Follow<'p> {
         let parts = self.close_list(n.parts, env, scope);
         match n.head {
             Head::Assoc(i, name) => self.project(i, name, parts, scope),
+            Head::Constant(k) if let Some(&value) = self.kept.values.get(&(k, parts)) => value,
             head => self.kept.types.make(head, parts),
         }
     }
@@ -1360,15 +1422,19 @@ impl<'p> Follow<'p> {
         let form = self.kept.forms[&form].clone();
         let parts = self.kept.types.parts(n.parts).clone();
         let mut parts = parts.iter();
-        let mut bounds = |f: &mut Self, all: &[(Sym, usize)]| -> Vec<Bound> {
+        let mut bounds = |f: &mut Self, all: &[(Sym, usize, Vec<Sym>)]| -> Vec<Bound> {
             all.iter()
-                .map(|&(r#trait, len)| {
+                .map(|&(r#trait, len, ref names)| {
                     let args = parts.by_ref().take(len);
                     let args: Vec<Id> = args.map(|&t| f.kept.types.unbind(t, 0, by)).collect();
                     Bound {
                         r#trait,
                         args: f.kept.types.list(&args),
-                        fixed: Arc::new([]),
+                        fixed: names
+                            .iter()
+                            .zip(parts.by_ref())
+                            .map(|(&n, &t)| (n, f.kept.types.unbind(t, 0, by)))
+                            .collect(),
                     }
                 })
                 .collect()
@@ -1541,29 +1607,32 @@ impl<'p> Follow<'p> {
             return;
         };
         for m in d.members.iter().filter(|m| m.runs) {
-            let types: Vec<Id> = m
-                .params
-                .iter()
-                .map(|p| {
-                    let types = &mut self.kept.types;
-                    let of = (
-                        types.name(b.r#trait),
-                        types.name(m.name),
-                        types.name(p.name),
-                    );
-                    let s = types.sym(&format!("{}::{}'{}", of.0, of.1, of.2));
-                    types.leaf(Head::Unknown(s, false))
-                })
-                .collect();
-            let env: Vec<Id> = args.iter().chain(&types).copied().collect();
-            let scope = self.unknown(&m.params, &types, &env, scope);
-            let types = self.kept.types.list(&types);
-            self.member(b.r#trait, list, m.name, types, scope);
+            self.member_at_unknown(b.r#trait, &args, m, scope);
         }
         for &a in &d.assocs {
             let t = self.project(b.r#trait, a, list, scope);
             self.ends(t, scope, 0);
         }
+    }
+
+    /// The member `m` of a trait at the closed `args`, receiver first, at an
+    /// unknown type for each type parameter of its own.
+    fn member_at_unknown(&mut self, i: Sym, args: &[Id], m: &declared::Member, scope: Scope) {
+        let types: Vec<Id> = m
+            .params
+            .iter()
+            .map(|p| {
+                let types = &mut self.kept.types;
+                let of = (types.name(i), types.name(m.name), types.name(p.name));
+                let s = types.sym(&format!("{}::{}'{}", of.0, of.1, of.2));
+                types.leaf(Head::Unknown(s, false))
+            })
+            .collect();
+        let env: Vec<Id> = args.iter().chain(&types).copied().collect();
+        let scope = self.unknown(&m.params, &types, &env, scope);
+        let types = self.kept.types.list(&types);
+        let args = self.kept.types.list(args);
+        self.member(i, args, m.name, types, scope);
     }
 
     /// Ending a value of the closed type `t` runs the `drop` of every type
@@ -1633,7 +1702,8 @@ impl<'p> Follow<'p> {
             .collect()
     }
 
-    /// A function that runs, at an unknown type for each type parameter.
+    /// A function that is followed, at an unknown type for each type
+    /// parameter.
     fn at_unknown(&mut self, name: &str) {
         let Some(Callable::Function(f)) = self.callable(name) else {
             return;
@@ -1830,13 +1900,14 @@ impl<'p> Follow<'p> {
         self.class(t, scope, fuel, Class::Copy)
     }
 
-    fn class(&mut self, t: Id, scope: Scope, fuel: u32, class: Class) -> bool {
-        let Some(fuel) = fuel.checked_sub(1) else {
+    fn class(&mut self, t: Id, scope: Scope, budget: u32, class: Class) -> bool {
+        let Some(fuel) = budget.checked_sub(1) else {
             return false;
         };
         let n = self.kept.types.node(t);
         let parts = self.kept.types.parts(n.parts).clone();
         match n.head {
+            Head::Logical => true,
             Head::Leaf(s) => match self.kept.types.name(s) {
                 STR => class == Class::Discard,
                 NEVER => class != Class::Copy,
@@ -1844,9 +1915,9 @@ impl<'p> Follow<'p> {
             },
             Head::Ptr | Head::Static | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
-            Head::Array => self.class(parts[0], scope, fuel, class),
-            Head::Const(_) => true,
-            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, fuel, class)),
+            Head::Array => self.class(parts[0], scope, budget, class),
+            Head::Const(_) | Head::Constant(_) => true,
+            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, budget, class)),
             Head::Any(form) => {
                 let count = self.kept.forms[&form].0.len();
                 let hidden: Vec<Id> = (0..count)

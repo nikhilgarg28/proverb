@@ -1,9 +1,9 @@
 {
   "question": "Is an `Option<NonZero<T>>` as large as `T` for an integer `T`?",
   "spec": [
-    "layout.spare.param"
+    "layout.spare.read"
   ],
-  "rfc": "0212",
+  "rfc": "0219",
   "issue": "issues/spare-values.md",
   "entry": "app",
   "files": {

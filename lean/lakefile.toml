@@ -69,6 +69,10 @@ name = "test-instances"
 root = "InstanceTests"
 
 [[lean_exe]]
+name = "test-constant-lengths"
+root = "ConstantLengthTests"
+
+[[lean_exe]]
 name = "test-typed-postcondition-plan"
 root = "TypedPostconditionPlanTests"
 

@@ -1579,9 +1579,6 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             fields.push(domain);
             rest = body;
         }
-        if !sorts.iter().all(|&u| by.goes_into(u)) {
-            return None;
-        }
         let st = &mut *logic.st;
         let read = |st: &mut Store, level: u32, motive: Tm, arm: Tm, t: Tm| {
             let rec = by.at(st, &name, &levels, level);

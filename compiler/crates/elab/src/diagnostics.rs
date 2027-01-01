@@ -246,6 +246,18 @@ pub fn rejection<'a>(
     };
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     let at = tree.node(node.0);
+    // A source move may lower to a read and a clear when Some hides
+    // Copy. Core correctly rejects the next read but only knows the
+    // representation, so recover the move diagnostic at that use.
+    if matches!(e.cause, Some(Cause::UnavailableCopy))
+        && let Some(use_) = f
+            .origins
+            .moved_reads
+            .iter()
+            .find(|n| (at.index()..at.end_index()).contains(&n.0))
+    {
+        return Ok((f.file, used_moved().at(tree.node(use_.0), text)));
+    }
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
     if guarantee {
@@ -277,7 +289,84 @@ pub fn rejection<'a>(
             "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
         );
     }
+    if failure.code == proverb_types::codes::MISMATCH.0
+        && let Some(d) = stale_proof(tree, text, at)
+    {
+        return Ok((f.file, d));
+    }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// The name that a path or a pattern consists of.
+fn single_name<'a>(n: Node<'a>, text: &'a str) -> Option<&'a str> {
+    let nodes = n.end_index() - n.index();
+    let names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+    (nodes <= 3 && names.count() == 1).then(|| n.text(text))
+}
+
+/// Why a term was refused in `at`, where a proof that it names was written
+/// about a variable's older value. Core has already refused the term, so the
+/// names are compared as they are written.
+fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
+    let name = |n| single_name(n, text);
+    let mut around = std::iter::successors(Some(at), |n| n.parent());
+    let owner = around.find(|n| n.kind() == Kind::FnItem)?;
+    let before = |i: u32| (owner.index()..i).rev().map(|i| tree.node(i));
+    for used in at.subtree().filter(|n| n.kind() == Kind::PathExpr) {
+        let Some(proof) = name(used) else {
+            continue;
+        };
+        let declares = |n: &Node<'_>| {
+            let mut names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+            names.next().is_some_and(|c| c.text(text) == proof)
+        };
+        let declared = before(at.index())
+            .filter(|n| n.proof_annotation().is_some())
+            .find(declares);
+        let Some(declared) = declared else {
+            continue;
+        };
+        let about = declared.proof_annotation()?;
+        for local in about
+            .subtree()
+            .filter_map(|n| (n.kind() == Kind::PathExpr).then(|| name(n))?)
+        {
+            let since = declared.end_index()..at.index();
+            // a new variable of the same name is not a change
+            let again = since.clone().map(|i| tree.node(i));
+            let binds = |n: Node<'_>| {
+                let bound = n.child(Kind::Ident);
+                n.kind() == Kind::IdentPat && bound.is_some_and(|c| c.text(text) == local)
+            };
+            if again.clone().any(binds) {
+                continue;
+            }
+            let mut changes = again.filter(|n| match n.kind() {
+                Kind::AssignExpr => true,
+                Kind::RefExpr => n.child(Kind::Mut).is_some(),
+                _ => false,
+            });
+            let change = changes.find(|n| {
+                let place = n.children().find(|c| !c.is_token());
+                let mut names = place.into_iter().flat_map(Node::subtree);
+                names
+                    .find(|c| c.kind() == Kind::Ident)
+                    .is_some_and(|c| c.text(text) == local)
+            });
+            if let Some(change) = change {
+                let message = format!("`{local}` has changed since `{proof}` was proved");
+                let code = proverb_types::codes::MISMATCH;
+                let label = "this is about the older value";
+                let help = format!(
+                    "Prove the fact again after the change, with `let {proof}: {} = _;`.",
+                    about.text(text)
+                );
+                let d = Diagnostic::new(code, message, used.span(), label);
+                return Some(d.also(change.span(), "it changes here").help(help));
+            }
+        }
+    }
+    None
 }
 
 /// Source diagnostics for failed premises of the checked program. A
@@ -291,6 +380,14 @@ const JOIN_PROOF_HELP: &str =
 const GUARANTEE: &str = "cannot prove the function's guarantee at this return";
 const GUARANTEE_HELP: &str =
     "Prove the guarantee before returning or supply its proof at the return.";
+
+fn used_moved() -> Failure {
+    Failure::new(
+        310,
+        "this value is no longer available on every path",
+        "Use the value before moving it, borrow it instead, or replace it before this use.",
+    )
+}
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
@@ -310,11 +407,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this value is read before it is assigned on every path",
             "Give it a value on every path that reaches this read.",
         ),
-        Some(Cause::UnavailableMove) => Failure::new(
-            310,
-            "this value is no longer available on every path",
-            "Use the value before moving it, borrow it instead, or replace it before this use.",
-        ),
+        Some(Cause::UnavailableMove) => used_moved(),
         Some(Cause::PartlyMoved) => Failure::new(
             304,
             "this value is missing a field that was moved out",
@@ -374,6 +467,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             307,
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::HeldPayload) => Failure::new(
+            307,
+            "a borrow of the enclosed value outlives its owner",
+            "Borrow the package from the caller or return an owned value.",
         ),
         Some(Cause::HeldResult) => Failure::new(
             307,
@@ -534,8 +632,14 @@ pub fn rejected(
         types => format!("`{}<{}>`", last(name), types.join(", ")),
     };
     let nests = format!("nests more than {NESTING} deep");
-    if let Limit::Block(bad) = found.limit {
-        return bad_block(found, bad, origins, resolved);
+    match found.limit {
+        Limit::Block(bad) => return bad_block(found, bad, origins, resolved),
+        // No source program has a constant of the core yet.
+        Limit::Circle => {
+            let rule = Rule::CheckConstOrder;
+            return Err(compiler_bug(&CoreError::new(rule, found.detail.clone())));
+        }
+        Limit::Nesting | Limit::Instances => {}
     }
     let message = match (found.limit, found.steps.first().map(|s| &s.needs)) {
         (Limit::Nesting, Some(Needs::Function { name, .. })) => {
@@ -553,7 +657,7 @@ pub fn rejected(
                 last(&found.function)
             )
         }
-        (Limit::Instances | Limit::Block(_), _) => {
+        (_, _) => {
             format!("`{}` is needed at a million types", last(&found.function))
         }
     };

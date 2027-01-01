@@ -24,7 +24,7 @@ variable {Tm LT : Type} [DecidableEq Tm] [DecidableEq LT]
 
 deriving instance BEq for RProj
 deriving instance BEq for RPlace
-deriving instance BEq for CTy, Form
+deriving instance BEq for CTy, Form, Len, ValueArg
 deriving instance BEq for Bound
 deriving instance BEq for TyParam
 deriving instance BEq for Ev
@@ -35,8 +35,9 @@ type equality, being canonical (`core.check.evidence`, RFC 0089). -/
 partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr t.stripEv
   | .static t => .static t.stripEv
-  | .array t n => .array t.stripEv n
-  | .value t a => .value t.stripEv a
+  | .array t n => .array t.stripEv n.stripEv
+  | .const n => .const n.stripEv
+  | .value t a => .value t.stripEv a.stripEv
   | .slice t => .slice t.stripEv
   | .tuple ts ps => .tuple (ts.map CTy.stripEv) ps
   | .named n ts is _ => .named n (ts.map CTy.stripEv) is []
@@ -44,9 +45,20 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .externFn ms ps r => .externFn ms (ps.map CTy.stripEv) r.stripEv
   | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
   | .any bs ls b =>
-    .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
+    .any (bs.map fun (bnds, m) => (bnds.map fun (i, as, eqs) => (i, as.map CTy.stripEv, eqs.map fun (n,t) => (n, t.stripEv)), m)) ls b.stripEv
   | .logical A f => .logical A f.stripEv
   | t => t
+
+partial def Len.stripEv : Len Tm LT → Len Tm LT
+  | .named c => .named c.stripEv
+  | n => n
+
+partial def ValueArg.stripEv : ValueArg Tm LT → ValueArg Tm LT
+  | .named c => .named c.stripEv
+  | a => a
+
+partial def ConstAt.stripEv : ConstAt Tm LT → ConstAt Tm LT
+  | .mk p ts _ => .mk p (ts.map CTy.stripEv) []
 
 partial def Form.stripEv : Form Tm LT → Form Tm LT
   | .snap t => .snap t.stripEv
@@ -1901,7 +1913,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.any.open" "the declarations do not give an opened type its binder's bounds")
     let U := anyAt K Cs ts bodyTy
     let S1 ← writes K D O S rp (.anyOpen m t U (.whole (K.var e)))
-    inChild 0 <| checkStmt sig J (openedState K (S1.addLogic [(e, K.snap U)]) T binders ls names lnames) body
+    inChild 0 <| checkStmt sig J ((openedState K S1 T binders ls names lnames).addLogic [(e, K.snap U)]) body
   | .case o h arms => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.variants T | throw (err "core.check.case" "not an enum or a bool")

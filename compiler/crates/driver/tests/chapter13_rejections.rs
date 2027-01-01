@@ -122,6 +122,15 @@ fn chapter13_rejects_negative_inputs() {
                 .is_some()
                 .then(|| format!("{name} should be accepted"));
         }
+        // Which generic parameters take an unsized type isn't decided (issue
+        // 948): the library itself writes `Ref<k, [T]>`.
+        if name == "types-static/unsized-type-argument.reject.prvb" {
+            return litmus::erased(&text)
+                .all()
+                .next()
+                .is_some()
+                .then(|| format!("{name} should be accepted"));
+        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {

@@ -4,7 +4,7 @@ use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::kernel::{Kernel, lead};
 use super::lookup::declared;
-use super::{Ev, LogicalTy, Ty, TyParam};
+use super::{Ev, LogicalTy, Ty, TyParam, const_types};
 use proverb_store::terms::Store;
 
 impl Kernel<'_> {
@@ -59,10 +59,16 @@ impl Kernel<'_> {
                 }) && evidence.0.iter().all(|e| self.evidence_levels_ok(st, l, e))
                     && args.iter().all(|a| self.type_levels_in(st, a, l))
             }
-            Ty::Ptr { target: t }
-            | Ty::Static { target: t }
-            | Ty::Slice { elem: t }
-            | Ty::Array { elem: t, .. } => self.type_levels_in(st, t, l),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.type_levels_in(st, t, l)
+            }
+            Ty::Array { elem, .. } => {
+                self.type_levels_in(st, elem, l)
+                    && (const_types(t).iter()).all(|a| self.type_levels_in(st, a, l))
+            }
+            Ty::Const { .. } | Ty::Value { .. } => {
+                (const_types(t).iter()).all(|a| self.type_levels_in(st, a, l))
+            }
             Ty::Tuple { elems, .. } => elems.iter().all(|a| self.type_levels_in(st, a, l)),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => params
                 .iter()

@@ -56,6 +56,7 @@ def toy : Logic String LTy where
   lenOf
     | .lit n => toString n
     | .param n => n
+    | .named (.mk g ..) => g
   elem _ t i _ := t ++ "[" ++ i ++ "]"
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
@@ -63,7 +64,7 @@ def toy : Logic String LTy where
   variant _ v ts := v ++ "(" ++ ", ".intercalate ts ++ ")"
   tuple _ ts := "(" ++ ", ".intercalate ts ++ ")"
   array _ ts := "[" ++ ", ".intercalate ts ++ "]"
-  repeated _ t n := "[" ++ t ++ "; " ++ (match n with | .lit n => toString n | .param n => n) ++ "]"
+  repeated _ t n := "[" ++ t ++ "; " ++ (match n with | .lit n => toString n | .param n => n | .named (.mk g ..) => g) ++ "]"
   constParam n := n
   isVariant _ t v := .prop (t ++ " is " ++ v)
   variantEq _ t v _ := .prop (t ++ " is " ++ v)

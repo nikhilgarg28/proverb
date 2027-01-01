@@ -29,7 +29,7 @@ open Proverb.CoreSpec
 namespace Instances
 
 /-- The rules this check is of. -/
-def rules : List String := ["gen.recursion", "mem.block.uninit"]
+def rules : List String := ["gen.recursion", "mem.block.uninit", "core.check.const.order"]
 
 /-- How deep the type of an instance may nest. -/
 def nestingLimit : Nat := 128
@@ -41,11 +41,12 @@ def instanceLimit : Nat := 1000000
 left of an associated type after normalizing has no definition here, and is
 an unknown type. -/
 partial def nesting : Ty → Nat
-  | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
+  | .array t n => 1 + deepest [t, .const n]
+  | .ptr t | .static t | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
   | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
-  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap (·.2))
-  | _ => 1
+  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
+  | T => 1 + deepest (constTypes T)
 where
   deepest (ts : List Ty) : Nat := (ts.map nesting).foldl max 0
 
@@ -77,9 +78,11 @@ partial def key : Ty → String
   | .static t => s!"&({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
+  | .array t (.named k) => s!"[{key t}; {atKey k}]"
   | .const (.lit n) => s!"{n}"
   | .const (.param n) | .value _ (.param n) => n
   | .value _ (.data d) => datumKey d
+  | .const (.named k) | .value _ (.named k) => atKey k
   | .slice t => s!"[{key t}]"
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
@@ -88,7 +91,8 @@ partial def key : Ty → String
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
-    let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
+    let bound := fun (b : String × List Ty × List (String × Ty)) =>
+      s!"{b.1}<{keys b.2.1}>" ++ String.join (b.2.2.map fun (n,t) => s!" {n}={key t}")
     let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
@@ -100,6 +104,8 @@ partial def key : Ty → String
   | .logical .. => "logical"
 where
   keys (ts : List Ty) : String := ", ".intercalate (ts.map key)
+  atKey : ConstAt KTm KTy → String
+    | .mk g ts _ => s!"constant {g}<{keys ts}>"
 
 /-- A runtime function with a type for each type parameter, the evidence for
 their bounds, and the bounds of unknown types. -/
@@ -113,10 +119,12 @@ structure Instance where
 partial def shown : Ty → List String
   | .param a | .const (.param a) | .value _ (.param a) => [a]
   | .array t (.param n) => n :: shown t
+  | U@(.array t (.named _)) => (t :: constTypes U).flatMap shown
+  | U@(.const (.named _)) | U@(.value _ (.named _)) => (constTypes U).flatMap shown
   | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
   | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
-  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap (·.2)).flatMap shown
+  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd).flatMap shown
   | _ => []
 
 /-- The entries of the scope that say something of the parameters `as`. -/
@@ -126,14 +134,17 @@ partial def about (scope : List TyParam) (as : List String) : List TyParam :=
   let more := more.eraseDups.filter (!as.contains ·)
   if more.isEmpty then scope.filter (as.contains ·.name) else about scope (as ++ more)
 
-/-- Tells instances apart: by their types, and by what the bounds of the
-unknown types among them say. -/
-def Instance.key (i : Instance) : String :=
-  let known := (about i.scope (i.types.flatMap shown)).map fun p =>
+/-- What the scope says of the unknown types in `types`. -/
+def known (scope : List TyParam) (types : List Ty) : List String :=
+  (about scope (types.flatMap shown)).map fun p =>
     let bound := fun (b : Bound) =>
       s!"{b.trait}<{key.keys b.args}| {b.bindings.map fun x => s!"{x.1} = {Instances.key x.2}"}>"
     s!"{p.name}: {p.bounds.map bound}"
-  s!"{i.fn}<{key.keys i.types}> {known}"
+
+/-- Tells instances apart: by their types, and by what the bounds of the
+unknown types among them say. -/
+def Instance.key (i : Instance) : String :=
+  s!"{i.fn}<{key.keys i.types}> {known i.scope i.types}"
 
 /-! ## What a body needs -/
 
@@ -233,6 +244,8 @@ structure Found where
   have, with what is wrong. -/
   blocks : List (String × String) := []
   passed : List Ty := []
+  /-- The functions that abort, for `core.check.const.order`. -/
+  aborts : List String := []
   /-- The types ended so far, and the tables passed, by their keys. -/
   seen : List String := []
 
@@ -251,7 +264,7 @@ def badBlock : List Ty → Option String
     if n == .lit 0 then some "a mem block that has no bytes"
     else match al with
       | .lit a => if isAlignment a then none else some "a mem block whose alignment is not a power of two of at most 2^28"
-      | .param _ => none
+      | .param _ | .named _ => none
   | _ => none
 
 /-- An instance of `g`, if a program runs it as a function: not an erased
@@ -262,6 +275,7 @@ def ask (g : String) (types : List Ty) (evidence : List Ev) (scope : List TyPara
   if let some (.mem op) := sig.intrinsic then
     if let (true, some why) := (op.lendsBytes, badBlock types) then
       modify fun s => { s with blocks := s.blocks ++ [(g, why)] }
+  if sig.intrinsic == some .abort then modify fun s => { s with aborts := s.aborts ++ [g] }
   if sig.erased || sig.intrinsic.isSome then return
   modify fun s => { s with instances := s.instances ++ [{ fn := g, types, evidence, scope }] }
 
@@ -446,10 +460,12 @@ def inherited (i : Impl) (d : TraitDecl) (g : String) (sig : FnSig KTm KTy) : Op
   guard (d.lead.length == lead.length)
   pure { fn := g, types := F.types.map (·.2), evidence := F.evidence.flatMap (·.2), scope := F.scope }
 
-/-- The instances every program needs, used or not. -/
-def roots : List Instance :=
-  let runs := fun (sig : FnSig KTm KTy) => !sig.erased && sig.intrinsic.isNone
-  let functions := (P.fns.filter fun (_, sig) => runs sig).map fun (g, sig) => atUnknown P g sig
+/-- The instances every program needs, used or not; with `all`, erased
+functions are among them. -/
+def roots (all : Bool := false) : List Instance :=
+  let runs := fun (sig : FnSig KTm KTy) => (all || !sig.erased) && sig.intrinsic.isNone
+  let fns := if all then P.fns ++ P.erasedFns.map fun (g, sig, _) => (g, sig) else P.fns
+  let functions := (fns.filter fun (_, sig) => runs sig).map fun (g, sig) => atUnknown P g sig
   functions ++ P.impls.flatMap fun i => ((P.traits.find? (·.name == i.trait)).map fun d =>
     d.defaults.filterMap fun (m, g) => do
       guard (i.members.lookup m).isNone
@@ -497,12 +513,5 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
 end
 
 end Instances
-
-/-- What chapter 13 and `gen.recursion` ask of a whole program: a body is
-checked at unknown types once, and the instances it needs are followed from
-there. -/
-def Program.checkWhole (P : Program) : Chk Unit := do
-  P.check
-  Instances.checkAt P
 
 end Proverb.CoreSpec.Kernel

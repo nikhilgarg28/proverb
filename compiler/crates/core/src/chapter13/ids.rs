@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, List, LogicalTy, NeedsParam, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, ConstAt, EnumDecl, Ev, FnResult, FnSig, Impl, Len, LogicalTy, NeedsParam,
+    Program, Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam, ValueArg,
 };
 use crate::proof_kernel::Inductive;
 use crate::shared::SharedTerm;
@@ -98,8 +98,31 @@ impl LogicalTy {
     }
 }
 
+impl ConstAt {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        types(&mut self.args, m);
+        evidence(&mut self.evidence.0, m);
+    }
+}
+
+impl Len {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        if let Len::Named { at } = self {
+            std::sync::Arc::make_mut(at).ids(m);
+        }
+    }
+}
+
 impl Ty {
     pub fn ids(&mut self, m: &mut dyn Ids) {
+        if let Ty::Array { len: arg, .. } | Ty::Const { arg } = self {
+            arg.ids(m);
+        }
+        if let Ty::Value { arg, .. } = self
+            && let ValueArg::Named { at } = std::sync::Arc::make_mut(arg)
+        {
+            std::sync::Arc::make_mut(at).ids(m);
+        }
         match self {
             Ty::Int { .. }
             | Ty::Bool
@@ -146,7 +169,10 @@ impl Ty {
                 body,
             } => {
                 for (bounds, _) in binders {
-                    named(bounds, m, |args: &mut List<Ty>, m| types(args, m));
+                    for b in bounds {
+                        types(&mut b.1, m);
+                        named(&mut b.2, m, Ty::ids);
+                    }
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);
@@ -390,6 +416,12 @@ impl Program {
         });
         self.bodies.ids(m);
         self.statics.iter_mut().for_each(|d| d.ids(m));
+        self.constants.iter_mut().for_each(|d| {
+            d.type_params.iter_mut().for_each(|q| q.ids(m));
+            d.r#type.ids(m);
+            d.value = m.tm(d.value);
+        });
+        (self.const_values.iter_mut()).for_each(|v| v.r#const.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }
 

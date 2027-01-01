@@ -1212,10 +1212,11 @@ impl Cong<'_> {
         // fields (and recursive results) before `motive' (ctor ..)`.
         // Only the motive changes. The scrutinee's type parameters keep
         // the universes of the elimination we are splitting.
-        let View::Const { levels, .. } = self.st.tm_view(head) else {
+        let View::Const { name, levels } = self.st.tm_view(head) else {
             return Ok(None);
         };
-        let Some(levels) = by.own_levels(self.st.items(levels)) else {
+        let of = by.split_levels(self.st.name(name), self.st.items(levels));
+        let Some((levels, _)) = of else {
             return Ok(None);
         };
         let (name, levels) = by.constant(ind, levels, 0);

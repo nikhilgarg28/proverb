@@ -11,6 +11,7 @@ use proverb_core::chapter13::kernel::{self as k, ExactAs};
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree;
 use proverb_store::terms::Store;
+use std::sync::Arc;
 
 /// What an associated type of a type parameter is where the type is written.
 enum Assoc {
@@ -134,7 +135,11 @@ impl Types<'_> {
     ) -> R<()> {
         let inside: Vec<t::TyId> = match self.d.ty(a) {
             t::Ty::Tuple(ts) | t::Ty::Dependent { parts: ts, .. } => ts.clone(),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Ptr(u) | t::Ty::Snap(u) => {
+            t::Ty::Array { elem: u, .. }
+            | t::Ty::Slice(u)
+            | t::Ty::Ptr(u)
+            | t::Ty::Static(u)
+            | t::Ty::Snap(u) => {
                 vec![*u]
             }
             t::Ty::Arrow { param, ret } => vec![*param, *ret],
@@ -217,7 +222,9 @@ impl Declared<'_, '_> {
                         let i = type_vars(&q.name).iter().position(|y| y == x)?;
                         c::terms::mk::var(st, &type_vars(name)[i])
                     }
-                    c::Ty::Const { arg } if *x == q.name => k::len_term(st, arg),
+                    c::Ty::Const { arg } if *x == q.name => {
+                        c::exact::Declarations::number(self, st, arg)
+                    }
                     _ if *x == q.name => self.snapshot(st, u)?,
                     _ => return None,
                 };
@@ -272,6 +279,18 @@ impl c::form::Types for Declared<'_, '_> {
 }
 
 impl c::exact::Declarations for Declared<'_, '_> {
+    fn number(&self, st: &mut Store, n: &c::Len) -> c::Tm {
+        match n {
+            c::Len::Lit { n } => c::terms::mk::nat(st, *n),
+            c::Len::Param { name } => c::terms::mk::var(st, name),
+            c::Len::Named { .. } => c::terms::mk::unrepresented(st, "the value of a constant"),
+        }
+    }
+
+    fn argument(&self, st: &mut Store, _: &c::Ty, _: &Arc<c::ValueArg>) -> c::Tm {
+        c::terms::mk::unrepresented(st, "the value of a const argument")
+    }
+
     fn large_inductive(&self, name: &str) -> bool {
         self.tys.env.large_types.contains(name)
     }

@@ -83,6 +83,7 @@ pub(super) trait Visit<'a> {
     fn pat(&mut self, p: &'a t::Pat) {
         self.ty(p.ty);
         match &p.kind {
+            t::PatKind::Any { sub, .. } => self.pat(sub),
             t::PatKind::Bind { sub, .. } => sub.iter().for_each(|p| self.pat(p)),
             t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } => {
                 ps.iter().for_each(|p| self.pat(p));
@@ -132,6 +133,15 @@ pub(super) trait Visit<'a> {
         self.at(e.node);
         self.ty(e.ty);
         match &e.kind {
+            K::AnyMk {
+                witnesses,
+                impls,
+                value,
+            } => {
+                self.tys(witnesses);
+                self.impls(impls);
+                self.expr(value);
+            }
             K::Lit(_)
             | K::Static(_)
             | K::ConstParam(_)
@@ -142,6 +152,7 @@ pub(super) trait Visit<'a> {
             | K::Abort => {}
             K::Local(x) => self.local(*x),
             K::FnItem(callee) => self.call(callee),
+            K::Handle(e) | K::Constant(e) => self.expr(e),
             K::Call {
                 callee,
                 args,

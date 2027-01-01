@@ -216,7 +216,10 @@ also a proof that a `_` or an operator has found, and what those need in turn:
   function needs what its signature names.
 - A type needs the array lengths and const arguments written in it, and the
   types that it holds inline ([types.decl.finite](02-types.md)). A pointer
-  holds nothing inline, and neither does a `Static`.
+  holds nothing inline, and neither does a `Static`. A
+  struct also needs the constants in the bounds of its proof fields
+  (`layout.spare.read`), since the size of an enum around it depends on them.
+  A bound that is too large to be read counts too.
 - `size_of<T>()` and `align_of<T>()` name `T`.
 - A path names what it leads to, and the array lengths and const arguments
   written in it. It does not need the types and implementations that it goes
@@ -692,7 +695,7 @@ struct Tag<const K: Kind> {}                          // reject: `Kind` needs `T
 ```
 
 r[core.check.const.value]
-A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
+A constant as a const argument, or in a bound of `core.check.spare`, counts as its value once its arguments name no type parameter and no const parameter. The
 core gets the values in a table, from a constant and its arguments to the value. For each entry the
 kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
 needs is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. This happens after
@@ -701,7 +704,10 @@ ends. Nothing that a program proves counts until its walk and every entry have p
 type (`types.arg.const.hidden`).
 
 r[core.check.const.order]
-The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument.
+The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument
+or in a bound of `core.check.spare`. A struct needs the constants that stand by name in its
+conditions, and for a field whose type is a parameter those in the list for the argument given. One without
+parameters is not among them, since the core has its value: `core.check.const.item` checks it.
 What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
 what stands behind a pointer, but a pointer needs nothing. These points are added:
 
@@ -711,6 +717,12 @@ what stands behind a pointer, but a pointer needs nothing. These points are adde
 - An unknown type is known by every equality that the core's comparison of types uses there.
 - `const.eval.order` is revised in one point: where a trait value is made, the associated types that its member tables and type records lead to are
   named as well. So are those of the types given to a method's own type parameters where it is called through a trait value.
+- An implementation that meets a bound names the types that it is at and the proof functions among its members, since a proof may use these wherever the bound
+  is known.
+- The function that computes a constant has no loop, calls through no function pointer, opens no trait value and does not abort, and neither do the functions that it calls.
+  A member called through a trait counts as the function that it is there. None of them leads to itself. So it ends, as an initializer does, which has none of these (`const.expr`).
+- `gen.any.layout` is revised in one point: a type also holds inline what a constant in its lengths, its const arguments or its alignment is at, since its
+  size depends on that. So `Any<|S: Cipher| Block<S>>` is refused for a `Block<C>` that holds `[u8; C::BLOCK]`.
 
 ```
 trait Int { const LEN: usize; type Unsigned: Int; }

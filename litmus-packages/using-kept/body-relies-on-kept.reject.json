@@ -1,0 +1,17 @@
+{
+  "question": "Does the body of a block know what its start promised of the kept value?",
+  "spec": [
+    "ops.using.kept"
+  ],
+  "rfc": "0215",
+  "issue": "issues/what-a-scope-keeps.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Dead, During, Lifetime};\nuse std::logical::ModelOf;\n\n// Stands for a lock that was taken. It has to be given back, and says where.\n#[derive(!Discard)]\npub struct Token { at: u32 }\n\npub struct Gate { at: u32 }\n\nfn give_back(at: u32, t: Token) needs(@(t.at === at)) { let Token { at: _ } = t; }\n\nimpl During for Gate {\n    type Key = Lifetime;\n    type Inside<k: Lifetime> = u32;\n    type Body = ();\n    type Needs = ();\n    type NeedsMut = ();\n    type Holds = ();\n    type Kept = Token;\n    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.at }\n    logic fn kept(s: ModelOf<Self>, v: ModelOf<Token>) -> Prop { v.at === s.at && s.at === 7 }\n    fn enter<k: Lifetime>(&self) -> (x: u32, kept: Token)\n        needs(&Alive<k>, &(), &mut (), &mut ())\n        gives((), @(x === self.at), @(kept.at === self.at && self.at === 7))\n    {\n        if self.at != 7 { loop {} }\n        (self.at, Token { at: self.at })\n    }\n    fn exit<k: Lifetime>(&self, kept: Token)\n        needs((), @Dead(k), @(kept.at === self.at && self.at === 7), &(), &mut (), &mut ())\n    { give_back(self.at, kept); }\n}\n\nfn seven(x: u32) needs(@(x === 7)) {}\nfn work(g: &Gate) { using g as x { seven(x); } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "prove"
+  }
+}

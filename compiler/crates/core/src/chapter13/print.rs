@@ -151,7 +151,7 @@ fn t_raw(t: &TTm) -> String {
             "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
-            if *u == 1 {
+            if *u == 1.into() {
                 String::new()
             } else {
                 format!(" in Sort {u}")
@@ -283,10 +283,20 @@ fn int_width(width: u32, size: bool) -> String {
     }
 }
 
-fn const_arg(n: &Len) -> String {
+/// A constant at its arguments, `C::BLOCK<Sha256>`.
+fn named_const(st: &Store, k: &ConstAt) -> String {
+    format!(
+        "{}{}",
+        k.name,
+        generics(k.args.iter().map(|t| ty(st, t)).collect(), vec![])
+    )
+}
+
+fn const_arg(st: &Store, n: &Len) -> String {
     match n {
         Len::Lit { n } => n.to_string(),
         Len::Param { name } => name.to_string(),
+        Len::Named { at } => named_const(st, at),
     }
 }
 
@@ -302,11 +312,12 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
         Ty::Static { target } => format!("static {}", ty(st, target)),
-        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
-        Ty::Const { arg } => const_arg(arg),
+        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(st, len)),
+        Ty::Const { arg } => const_arg(st, arg),
         Ty::Value { arg, .. } => match &**arg {
             ValueArg::Data { d } => datum(d),
             ValueArg::Param { name } => name.to_string(),
+            ValueArg::Named { at } => named_const(st, at),
         },
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
@@ -355,13 +366,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 .into_iter()
                 .filter(|m| m.0)
                 .map(|m| m.1.to_string())
-                .chain(bounds.iter().map(|(i, args)| {
-                    if args.is_empty() {
-                        i.to_string()
-                    } else {
-                        format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                    }
-                }))
+                .chain(bounds.iter().map(|b| bound(st, &b.clone().bound())))
                 .collect();
                 let name = super::any_binder(0, i);
                 if bs.is_empty() {
@@ -401,7 +406,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-fn datum(d: &Datum) -> String {
+pub fn datum(d: &Datum) -> String {
     let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
     match d {
         Datum::Const { c } => constant(c),
@@ -469,6 +474,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
             match &**arg {
                 ValueArg::Param { name } => name.to_string(),
                 ValueArg::Data { d } => format!("{} {}", ty(st, t), datum(d)),
+                ValueArg::Named { at } => named_const(st, at),
             }
         }
         Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
@@ -651,7 +657,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
+        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(st, n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),

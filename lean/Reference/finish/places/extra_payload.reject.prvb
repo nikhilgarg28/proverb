@@ -1,0 +1,9 @@
+enum E {
+    A(u32),
+}
+
+fn f(e: E) {
+    match e {
+        E::A(a, b) => {},
+    }
+}

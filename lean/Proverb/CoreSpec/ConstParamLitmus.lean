@@ -67,8 +67,8 @@ def constParam (n : String) : TyParam := { name := n, const := true }
 def lit (n : Nat) : Ty := .const (.lit n)
 def N : Ty := .const (.param "N")
 def onN : List TyParam := [constParam "N"]
-def bytes (n : Len) : Ty := .array u8 n
-def lenN : Len := .param "N"
+def bytes (n : Len KTm KTy) : Ty := .array u8 n
+def lenN : Len KTm KTy := .param "N"
 
 def buf (n : Ty) : Ty := .named "Buf" [n] [] []
 def bufDecl : StructDecl :=

@@ -1,0 +1,8 @@
+enum Event {
+    Idle,
+    Update(bool, u32),
+}
+
+fn event(active: bool, count: u32) -> Event {
+    Event::Update(active, count)
+}

@@ -247,6 +247,9 @@ pub(crate) struct Cx<'p> {
     overridden: std::sync::OnceLock<Arc<Overridden>>,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<FxSet<Name>>,
+    /// [`Cx::names_constants`], once it is asked for.
+    names_constants: std::sync::OnceLock<FxSet<Name>>,
+    inline: std::sync::OnceLock<c::any::InlineParameters>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -432,6 +435,8 @@ impl<'p> Cx<'p> {
             prebuilt: 0,
             overridden: Default::default(),
             may_misalign: Default::default(),
+            names_constants: Default::default(),
+            inline: Default::default(),
         };
         for decl in &p.statics {
             let storage = data::storage(&cx, decl)?;
@@ -641,7 +646,8 @@ impl Instance {
             | InstanceKey::RecordDrop(_)
             | InstanceKey::CResult { .. }
             | InstanceKey::ForeignCall(_)
-            | InstanceKey::SharedTupleGlue(_) => {}
+            | InstanceKey::SharedTupleGlue(_)
+            | InstanceKey::SharedArrayGlue(_) => {}
         }
     }
 }
@@ -686,6 +692,7 @@ pub enum InstanceKey {
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
+    SharedArrayGlue(u64),
     /// What foreign code calls for an exported function whose result C sees
     /// as a struct (`foreign.result`).
     CResult {

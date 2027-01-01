@@ -66,6 +66,8 @@ impl<'a> Retyped<'a> {
             during_trait,
             during_trait_mut,
             one_thread,
+            constants,
+            const_values,
         ) {
             return None;
         }

@@ -11,7 +11,7 @@
 
 use super::tree::{apps, c, nat, var};
 use super::typeid;
-use super::{EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
+use super::{ConstAt, EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
 
 /// How deep a type's fields may nest by value (`Kernel.fuel`).
 const DEPTH: u32 = 64;
@@ -38,6 +38,10 @@ pub trait Declarations<'d> {
         es: &[super::Ev],
         t: &Ty,
     ) -> Ty;
+    /// The const argument `n`, with its value if that is known.
+    fn length(&mut self, n: Len) -> Len;
+    /// The number of a constant whose value is not known.
+    fn number(&mut self, k: &ConstAt) -> Tm;
     /// The layout of a type parameter or of an associated type of one;
     /// none where it is not known.
     fn open(&mut self, t: &Ty) -> Option<Tm>;
@@ -124,6 +128,29 @@ impl Parts {
     };
 }
 
+/// A const argument: a number, or a term for one.
+enum Number {
+    Known(u64),
+    Open(Tm),
+}
+
+fn number<'d, D: Declarations<'d>>(d: &mut D, n: Len) -> Number {
+    match d.length(n) {
+        Len::Lit { n } => Number::Known(n),
+        Len::Param { name } => Number::Open(var(&name)),
+        Len::Named { at } => Number::Open(d.number(&at)),
+    }
+}
+
+impl Number {
+    fn term(self) -> Tm {
+        match self {
+            Number::Known(n) => nat(u128::from(n)),
+            Number::Open(t) => t,
+        }
+    }
+}
+
 /// How many times `2^log` covers `bytes`.
 fn units(bytes: u128, log: u32) -> u128 {
     bytes.div_ceil(1 << log)
@@ -195,18 +222,17 @@ impl Rule {
 
     /// `Layout.aligned`: a struct of the layout `l` declared with the
     /// alignment `n` (`layout.repr.align`).
-    fn aligned(self, n: Len, l: Layout) -> Layout {
+    fn aligned(self, n: Number, l: Layout) -> Layout {
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, _) => return l,
-            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
+            (Layout::Known { log, count, .. }, Number::Known(n)) => {
                 let raised = proverb_target::alignment(n).map_or(0, u64::ilog2);
                 return match raised <= *log {
                     true => l,
                     false => self.make(raised, units(count << log, raised)),
                 };
             }
-            (_, Len::Lit { n }) => nat(u128::from(n)),
-            (_, Len::Param { name }) => var(&name),
+            (_, n) => n.term(),
         };
         Layout::Open(self.call("Layout.aligned", [n, self.term(l)]))
     }
@@ -216,17 +242,16 @@ impl Rule {
         self.scalar(self.0, self.0 / 8)
     }
 
-    fn array(self, l: Layout, n: &Len) -> Layout {
+    fn array(self, l: Layout, n: Number) -> Layout {
         let n = match (&l, n) {
-            (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
-            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
-                return match count.checked_mul(u128::from(*n)) {
+            (Layout::Known { count: 0, .. }, Number::Known(_)) => return Layout::ZERO,
+            (Layout::Known { log, count, .. }, Number::Known(n)) => {
+                return match count.checked_mul(u128::from(n)) {
                     Some(0) | None => Layout::ZERO,
                     Some(count) => self.make(*log, count),
                 };
             }
-            (_, Len::Lit { n }) => nat(u128::from(*n)),
-            (_, Len::Param { name }) => var(name),
+            (_, n) => n.term(),
         };
         match l {
             Layout::Known { count: 0, .. } => Layout::ZERO,
@@ -407,7 +432,8 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Const { .. } | Ty::Value { .. } => return None,
         Ty::Array { elem, len } => {
             let l = of(w, depth, *elem)?;
-            rule.array(l, &len)
+            let n = number(w.d, len);
+            rule.array(l, n)
         }
         Ty::Tuple { elems, .. } => fields(w, depth, &elems, None)?,
         t @ Ty::Named { .. } => {
@@ -429,7 +455,10 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
                 let l = fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
                 return Some(match &s.align {
-                    Some(n) => rule.aligned(n.subst(&types), l),
+                    Some(n) => {
+                        let n = number(w.d, n.subst(&types));
+                        rule.aligned(n, l)
+                    }
                     None => l,
                 });
             }
@@ -475,7 +504,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .map(|(bounds, _)| {
                     let paths = bounds
                         .iter()
-                        .map(|(r#trait, args)| args.is_empty().then(|| typeid::path(r#trait)));
+                        .map(|b| b.1.is_empty().then(|| typeid::path(&b.0)));
                     Some(typeid::spine(1, paths.collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?;
