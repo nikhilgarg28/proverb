@@ -10,14 +10,20 @@ const.fn.value	0243
 core.check.alias	0227	The build comes in steps, and none has finished this rule.
 core.check.array.made	0243	
 core.check.call-pointer	0227	The build comes in steps, and none has finished this rule.
+core.check.evidence	0244	The shared source model searches for witnesses but does not produce explicit Core evidence.
 core.check.fn-address	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address.lifetime	0227	The build comes in steps, and none has finished this rule.
 core.check.hold.exit	0227	The build comes in steps, and none has finished this rule.
+core.check.impl.founded	0244	The source graph omits requirements without represented trait metadata.
+core.check.impl.founded.assoc	0244	The graph does not include logical witnesses for associated bounds.
 core.check.join	0227	The build comes in steps, and none has finished this rule.
 core.check.join.release	0227	The build comes in steps, and none has finished this rule.
 core.check.run	0243	
 core.check.static.made	0243	
+core.check.trait	0244	Core checks member dictionaries and logical indices separately.
+core.check.trait.acyclic	0244	The graph lacks proof dependencies from associated bounds in logic.
 core.syntax.static.made	0243	
+core.ty.assoc	0244	The shared source types do not carry explicit projection dictionaries.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
 fn.accessor	0227	The build comes in steps, and none has finished this rule.
@@ -40,12 +46,16 @@ foreign.borrow.result	0227	The build comes in steps, and none has finished this 
 foreign.callback	0227	The build comes in steps, and none has finished this rule.
 foreign.callback.type	0227	The build comes in steps, and none has finished this rule.
 foreign.roots	0227	The build comes in steps, and none has finished this rule.
+gen.any.no-impl	0244	The shared model lacks the runtime representation of repacked dictionaries.
+gen.impl.coherence	0244	Structural head extraction omits projections and generated closure heads.
+gen.impl.no-blanket	0244	The shared model lacks the complete set of compiler-generated implementations.
 gen.trait.contract	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 gen.trait.default.contract	0229	The build comes in steps, and none has finished this rule.
 life.alive-explicit	0227	The build comes in steps, and none has finished this rule.
 life.block	0227	The build comes in steps, and none has finished this rule.
 life.final	0227	The build comes in steps, and none has finished this rule.
 life.final.loops	0227	The build comes in steps, and none has finished this rule.
+life.lend	0244	The shared model lacks the implementation of the trusted place operations.
 life.lend.final	0227	The build comes in steps, and none has finished this rule.
 life.one-lifetime	0227	The build comes in steps, and none has finished this rule.
 life.project.exclusive	0227	The build comes in steps, and none has finished this rule.
@@ -58,6 +68,8 @@ logic.final.pending	0227	The build comes in steps, and none has finished this ru
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	
+mod.coherence	0244	The model receives the selected modules and does not resolve or deduplicate manifests.
+mod.method.clash	0244	The shared model lacks method candidates for unrepresented trait metadata.
 mod.signature	0243	
 ops.deref	0229	The build comes in steps, and none has finished this rule.
 ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compiler does the rest, the shared model doesn't yet.
