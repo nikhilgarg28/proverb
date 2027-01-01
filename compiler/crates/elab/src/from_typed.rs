@@ -22424,8 +22424,7 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let held = self.holds.len();
-        let delayed = arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms);
-        let (place, by_value) = self.matched_for_test(scrutinee, delayed)?;
+        let (place, by_value) = self.matched(scrutinee)?;
         // A place an accessor yields is held for the whole match, the
         // smallest statement that uses it (`elab.accessor-extent`), and
         // released before each exit from the arms as an alias's is.
@@ -22441,7 +22440,7 @@ impl<'a> Body<'a> {
         let level = self.level;
         self.alias_holds
             .extend(named.iter().map(|h| (level, h.clone())));
-        let r = self.match_held((place, by_value), scrutinee, arms, states, dest, delayed);
+        let r = self.match_held(place, by_value, scrutinee, arms, states, dest);
         self.alias_holds.retain(|(_, h)| !named.contains(h));
         r?;
         if !self.ended() {
@@ -22489,12 +22488,12 @@ impl<'a> Body<'a> {
     /// [`Self::match_stating`] once the scrutinee is a place.
     fn match_held(
         &mut self,
-        (place, by_value): (c::Place, bool),
+        place: c::Place,
+        by_value: bool,
         scrutinee: &t::Expr,
         arms: &[t::Arm],
         states: &[Option<(States, bool)>],
         dest: Dest,
-        delayed: bool,
     ) -> R<()> {
         if self.ended() {
             return Ok(());
@@ -22528,8 +22527,8 @@ impl<'a> Body<'a> {
         // each binding.
         let mut commit = None;
         if by_value
-            && delayed
-            && field_path(&place, &mut vec![]).is_some_and(|x| self.owned.contains_key(x))
+            && (arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms))
+            && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
@@ -22689,10 +22688,6 @@ impl<'a> Body<'a> {
     /// The place a `match` or a `let` takes apart, and whether it is the
     /// matched value's own (a temporary, or a local moved in).
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
-        self.matched_for_test(scrutinee, false)
-    }
-
-    fn matched_for_test(&mut self, scrutinee: &t::Expr, delayed: bool) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
         Ok(match &scrutinee.kind {
             K::Borrow { mode, place } => {
@@ -22794,13 +22789,11 @@ impl<'a> Body<'a> {
             }
             // An owned product field is itself a place. Moving it into
             // a temporary here would lose any fields the pattern leaves.
-            // A delayed enum match also needs the original field on failure.
             K::Use {
                 mode: t::UseMode::Move,
                 place,
             } if matches!(place.kind, K::Field { .. })
                 && (matches!(self.tys.d.ty(place.ty), t::Ty::Tuple(_))
-                    || (delayed && self.enum_adt(&place.ty))
                     || matches!(self.tys.d.ty(place.ty), t::Ty::Adt { path, .. }
                             if declared(&self.tys.env.adts.0, self.tys.d.path_of(*path)).is_some()))
                 && {
@@ -22999,35 +22992,28 @@ impl<'a> Body<'a> {
         &mut self,
         place: &c::Place,
         pat: &t::Pat,
-    ) -> R<Option<(c::Place, c::Name, c::List<c::Ty>)>> {
-        let Some(x) = field_path(place, &mut vec![]) else {
-            return Ok(None);
+    ) -> Option<(c::Place, c::Name, c::List<c::Ty>)> {
+        let c::Place::Loc { x } = place else {
+            return None;
         };
         // A temporary has no source place to preserve on failure. Keep
         // its ordinary by-value case, including dependent payload proofs.
         if is_temp(x) {
-            return Ok(None);
+            return None;
         }
-        let Some(owner) = self.owned.get(x) else {
-            return Ok(None);
-        };
-        let ty = match place {
-            c::Place::Loc { .. } => owner.clone(),
-            _ if self.enum_adt(&pat.ty) => self.body_ty(pat.node, pat.ty)?,
-            _ => return Ok(None),
-        };
+        let ty = self.owned.get(x)?.clone();
         let c::Ty::Named { name, args, .. } = &ty else {
-            return Ok(None);
+            return None;
         };
-        if declared(&self.tys.env.adts.1, name).is_none()
-            || self.copy(&ty)
+        declared(&self.tys.env.adts.1, name)?;
+        if self.copy(&ty)
             || self.kept_whole(place, &ty)
             || pat_locals(pat).is_empty()
             || (self.retains_payload(&ty) && !self.pattern_moves(pat))
         {
-            return Ok(None);
+            return None;
         }
-        Ok(Some((place.clone(), *name, args.clone())))
+        Some((place.clone(), *name, args.clone()))
     }
 
     /// `if` with `let` links: the links on their own paths, each failure
@@ -23153,13 +23139,13 @@ impl<'a> Body<'a> {
                 self.chain(rest, ce, arrivals)
             }
             t::Link::Let { pat, value } => {
-                let (place, by_value) = self.matched_for_test(value, true)?;
+                let (place, by_value) = self.matched(value)?;
                 if self.ended() {
                     return Ok(());
                 }
                 self.matched_types(&place, [pat])?;
                 let commit = if by_value {
-                    self.conditional_commit(&place, pat)?
+                    self.conditional_commit(&place, pat)
                 } else {
                     None
                 };
@@ -23359,7 +23345,7 @@ impl<'a> Body<'a> {
         els: Option<&t::Block>,
         name: Option<t::LocalId>,
     ) -> R<()> {
-        let (place, by_value) = self.matched_for_test(init, els.is_some())?;
+        let (place, by_value) = self.matched(init)?;
         self.bind_pattern(pat, place, by_value, init.ty, els, name)
     }
 
@@ -23398,7 +23384,7 @@ impl<'a> Body<'a> {
         let jk = self.fresh("j");
         let matched = self.matched_value(pat, 0, &place);
         let commit = if by_value && els.is_some() {
-            self.conditional_commit(&place, pat)?
+            self.conditional_commit(&place, pat)
         } else {
             None
         };
