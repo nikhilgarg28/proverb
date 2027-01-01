@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn largest(xs: &[u32; 3]) -> &u32 {\n    let mut best = &xs[0];\n    let mut i = 1usize;\n    while i < 3 {\n        if xs[i] > *best { best = &xs[i]; }\n        i += 1;\n    }\n    best\n}\n\nfn f() -> u32 { *largest(&[3, 42, 5]) }\n\n// f() => 42\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }
