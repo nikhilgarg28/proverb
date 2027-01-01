@@ -515,7 +515,9 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
 ",
             self.generic, self.generic_imports
         );
-        let words = words(&text);
+        // a path from the root needs no import
+        let short = text.replace("crate::", "crate_");
+        let words = words(&short);
         let handles = facts.handles.iter().map(|h| &*h.name);
         let mirrors = facts.mirrors.iter().filter_map(|m| match &m.0 {
             Form::Mirror { name, .. } => Some(&**name),

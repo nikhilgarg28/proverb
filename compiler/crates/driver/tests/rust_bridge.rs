@@ -1132,6 +1132,108 @@ impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend
     f.fails(&["check"], "seen");
 }
 
+/// A type whose parameter has a default has one implementation, and one with a
+/// bound on what borrows is left out.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn bounds_of_types_are_declared_once() {
+    let rust = "pub trait Tone { fn tone(&self) -> u32; }
+         pub struct Plain;
+         pub struct Trouble<F = Plain> { n: u32, of: std::marker::PhantomData<F> }
+         impl Trouble {
+             pub fn new(n: u32) -> Self { Trouble { n, of: std::marker::PhantomData } }
+             pub fn other<F>(&self, x: Trouble<F>) -> Trouble<F> { x }
+         }
+         impl<F> Tone for Trouble<F> { fn tone(&self) -> u32 { self.n } }
+         pub fn sing<T: Tone>(x: &T) -> u32 { x.tone() }
+         pub struct Text(String);
+         pub struct Part<'a>(&'a str);
+         impl Tone for Part<'_> { fn tone(&self) -> u32 { self.0.len() as u32 } }
+         pub struct Choir<T: Tone>(T);
+         impl Text {
+             pub fn new() -> Self { Text(String::new()) }
+             pub fn len(&self) -> usize { self.0.len() }
+             pub fn choir(&self) -> Choir<Part<'_>> { Choir(Part(&self.0)) }
+         }";
+    // the bridge reads the methods whose names the program calls
+    let uses = "use rust::helpers::{sing, Choir, Text, Trouble};
+fn none(_x: Option<Choir<Trouble>>) needs(&rust::Rust) {}
+struct Me { n: u32 }
+impl Me {
+    fn other(&self) -> u32 { self.n }
+    fn choir(&self) -> u32 { self.n }
+}";
+    let f = Fixture::new(
+        rust,
+        uses,
+        "    let x: Trouble = Trouble::new(4);
+    check(sing(&x) == 4);
+    let t = Text::new();
+    check(t.len() == 0);
+    none(None);
+    let me = Me { n: 2 };
+    check(me.other() == 2 && me.choir() == 2);",
+    );
+    f.succeeds(&["run"]);
+    f.main(uses, "    let t = Text::new();\n    let _ = t.choir();");
+    f.fails(&["check"], "choir");
+}
+
+/// The bridge turns on a feature of Tokio for its runtime. A type that is larger
+/// with it has that size in the program too.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn sizes_are_those_with_the_runtime_of_tokio() {
+    let f = Fixture::new("", "", "");
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\ntokio = { path = \"tokio\" }\n",
+    );
+    f.write(
+        "tokio/Cargo.toml",
+        "[package]\nname = \"tokio\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[features]\nrt-multi-thread = []\n",
+    );
+    f.write(
+        "tokio/src/lib.rs",
+        "pub struct Socket { n: u32, #[cfg(feature = \"rt-multi-thread\")] more: [u64; 4] }
+         impl Socket {
+             pub fn new(n: u32) -> Self { Socket { n, #[cfg(feature = \"rt-multi-thread\")] more: [7; 4] } }
+             pub fn take(self) -> Take<Socket> { Take { of: self } }
+         }
+         pub struct Take<T> { of: T }
+         impl<T> Take<T> { pub fn give(self) -> T { self.of } }
+         pub fn sum(x: &Socket) -> u64 {
+             #[cfg(feature = \"rt-multi-thread\")]
+             return x.more.iter().sum::<u64>() + u64::from(x.n);
+             #[cfg(not(feature = \"rt-multi-thread\"))]
+             return u64::from(x.n);
+         }
+         pub mod runtime {
+             pub struct EnterGuard<'a>(std::marker::PhantomData<&'a ()>);
+             pub struct Handle;
+             impl Handle { pub fn try_current() -> Result<Handle, ()> { Err(()) } }
+             pub struct Runtime;
+             impl Runtime { pub fn enter(&self) -> EnterGuard<'_> { EnterGuard(std::marker::PhantomData) } }
+             pub struct Builder;
+             impl Builder {
+                 #[cfg(feature = \"rt-multi-thread\")]
+                 pub fn new_multi_thread() -> Builder { Builder }
+                 pub fn enable_all(&mut self) -> &mut Builder { self }
+                 pub fn build(&mut self) -> Result<Runtime, String> { Ok(Runtime) }
+             }
+         }",
+    );
+    f.main(
+        "use rust::tokio::{sum, Socket, Take};",
+        "    let one = Socket::new(2);
+    check(sum(&one) == 30);
+    let held: Take<Socket> = one.take();
+    let back = held.give();
+    check(sum(&back) == 30);",
+    );
+    f.succeeds(&["run"]);
+}
+
 /// Rust reads a key when it likes, and a borrow in it may have ended.
 #[test]
 #[ignore = "needs rustc-dev"]

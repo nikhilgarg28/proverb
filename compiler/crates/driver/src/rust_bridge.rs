@@ -215,8 +215,7 @@ impl Bridge {
               [profile.release]\npanic = \"abort\"\n",
         )?;
         let mut names = package("proverb-rust-names");
-        let mut dependencies = self.listed();
-        dependencies.extend(self.others(|_| true));
+        let dependencies = self.dependencies(|_| true);
         names.insert("dependencies".into(), Value::Table(dependencies));
         write(
             &self.folder.join("names/Cargo.toml"),
@@ -263,6 +262,24 @@ impl Bridge {
         listed
             .map(|c| (c.key.clone(), Value::Table(c.value.clone())))
             .collect()
+    }
+
+    /// What a Rust crate of the bridge depends on: what the packages list, and
+    /// the others that it names. The runtime for futures is there whenever the
+    /// program has Tokio, and then with the same feature in each of these
+    /// crates, since a feature can change the size of a type.
+    fn dependencies(&self, named: impl Fn(&str) -> bool) -> Table {
+        let tokio = self.tokio();
+        let mut all = self.listed();
+        all.extend(self.others(|name| name == tokio || named(name)));
+        let key = self.crates.listed.get(tokio).map_or(tokio, |c| &c.key);
+        if let Some(Value::Table(tokio)) = all.get_mut(key) {
+            let features = tokio.entry("features").or_insert(Value::Array(vec![]));
+            if let Some(features) = features.as_array_mut() {
+                features.push("rt-multi-thread".into());
+            }
+        }
+        all
     }
 
     /// Crates that no package lists, if their name is wanted.
@@ -409,20 +426,11 @@ impl Bridge {
         let source = folder.join("shim/src/lib.rs");
         let mut text = fs::read_to_string(&source).map_err(|error| Failure::io(&source, error))?;
         text += &fs::read_to_string(folder.join(INSTANCES)).unwrap_or_default();
-        let mut dependencies = self.listed();
-        dependencies.extend(self.others(|name| names_crate(&text, name)));
-        let tokio = self.tokio();
-        let key = self.crates.listed.get(tokio).map_or(tokio, |c| &c.key);
-        if text.contains("::runtime::Builder::new_multi_thread")
-            && let Some(Value::Table(tokio)) = dependencies.get_mut(key)
-        {
-            let features = tokio.entry("features").or_insert(Value::Array(vec![]));
-            if let Some(features) = features.as_array_mut() {
-                features.push("rt-multi-thread".into());
-            }
-        }
         let mut manifest = package("proverb-rust-shim");
-        manifest.insert("dependencies".into(), Value::Table(dependencies));
+        manifest.insert(
+            "dependencies".into(),
+            Value::Table(self.dependencies(|name| names_crate(&text, name))),
+        );
         let path = folder.join("shim/Cargo.toml");
         write(&path, manifest.to_string().as_bytes())?;
         let native = folder.join("native.txt");
@@ -621,8 +629,7 @@ impl Bridge {
         if fs::read_to_string(&asked).ok().as_ref() != Some(&question) || !answer.exists() {
             let _ = fs::remove_file(&answer);
             let mut manifest = package("proverb-rust-sizes");
-            let mut dependencies = self.listed();
-            dependencies.extend(self.others(|name| names_crate(&text, name)));
+            let dependencies = self.dependencies(|name| names_crate(&text, name));
             manifest.insert("dependencies".into(), Value::Table(dependencies));
             write(
                 &self.folder.join("sizes/Cargo.toml"),

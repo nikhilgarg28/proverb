@@ -1163,6 +1163,10 @@ impl<'tcx> Reader<'tcx> {
                         _ => None,
                     })
                     .collect();
+                // with a default for each, it is one of `types`
+                if params.is_empty() {
+                    continue;
+                }
                 for clauses in self.headers(of.def_id, t, at(t), keys.len()) {
                     self.env = self.assume(t, &self.sized());
                     let asked: Answer<Vec<_>> = (params.iter())
@@ -1552,6 +1556,7 @@ impl<'tcx> Reader<'tcx> {
             return Err(format!("the type `{t}`"));
         };
         let (mut keys, mut inner, mut shown) = (vec![], vec![], vec![]);
+        let declared = self.declared.get(&def.did()).cloned().unwrap_or_default();
         for (x, own) in args.iter().zip(own.iter()) {
             if let Some(r) = x.as_region() {
                 let key = self.key(r);
@@ -1565,7 +1570,14 @@ impl<'tcx> Reader<'tcx> {
                     }
                     continue;
                 }
-                match self.form(x)? {
+                let form = self.form(x)?;
+                // what borrows has no bound by a trait of Rust yet
+                // (`implementations`)
+                let bound = declared.iter().find(|p| own.to_string() == p.name);
+                if bound.is_some_and(|p| !p.traits.is_empty()) && !form.keys().is_empty() {
+                    return Err(format!("the type `{t}`, with a bound on what borrows"));
+                }
+                match form {
                     Form::Whole {
                         proverb,
                         keys: inside,
