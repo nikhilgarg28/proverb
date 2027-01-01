@@ -1,0 +1,7 @@
+//~ question: Can an array of any length be filled with `None` of a type that is not `Copy`?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+fn empty<T, const N: usize>() -> [Option<T>; N] {
+    [None; N]
+}

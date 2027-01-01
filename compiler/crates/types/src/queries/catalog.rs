@@ -41,6 +41,8 @@ struct Node {
     closure: OnceLock<Arc<Closure>>,
     /// that it is well formed, where all it needs is represented
     formed: OnceLock<Result<()>>,
+    /// that a struct's or enum's fields are well formed too
+    fields: OnceLock<Result<()>>,
 }
 
 /// The first declaration in error, if one is.
@@ -49,8 +51,8 @@ type Verdict = std::result::Result<(), (ItemId, String)>;
 /// Every declaration a query that starts at one of them can come to. Those
 /// that need each other share it.
 struct Closure {
-    /// that all of them are represented and well formed, but for what
-    /// implementations define
+    /// that all of them are represented and well formed, but for what types
+    /// hold and implementations define
     formed: Verdict,
     /// that this is well formed too
     verdict: Verdict,
@@ -98,6 +100,7 @@ impl Node {
             needs,
             closure: OnceLock::new(),
             formed: OnceLock::new(),
+            fields: OnceLock::new(),
         }
     }
 }
@@ -162,8 +165,9 @@ impl Catalog {
         self.require_as(reader, sigs, ids, |closure| &closure.verdict)
     }
 
-    /// [`Self::require`] without a check of what implementations define: for
-    /// a query whose answer is an error of one of those.
+    /// [`Self::require`] without a check of what types hold and
+    /// implementations define: for a query whose answer is an error of one of
+    /// those.
     pub fn require_unchecked(
         &self,
         reader: &Reader<'_>,
@@ -295,7 +299,7 @@ impl Catalog {
         let verdict = formed.clone().and_then(|()| {
             match needed.iter().filter_map(|c| c.verdict.clone().err()).min() {
                 Some(error) => Err(error),
-                None => self.check_implementations(&ids).map_err(|e| (ids[0], e)),
+                None => self.check_definitions(&ids).map_err(|e| (ids[0], e)),
             }
         });
 
@@ -382,10 +386,19 @@ impl Catalog {
         Ok(())
     }
 
-    /// Check what the implementations of declarations define, which
-    /// [`Self::check`] accepts.
-    fn check_implementations(&self, ids: &[ItemId]) -> Result<()> {
-        for (_, declaration) in self.represented(ids) {
+    /// Check what the types among declarations hold and what the
+    /// implementations of the traits define, where [`Self::check`] accepts
+    /// the declarations.
+    fn check_definitions(&self, ids: &[ItemId]) -> Result<()> {
+        let nodes = self.represented(ids);
+        for (node, declaration) in &nodes {
+            if let Declaration::Data(d) = declaration {
+                node.fields
+                    .get_or_init(|| declarations::check_fields(self, d))
+                    .clone()?;
+            }
+        }
+        for (_, declaration) in &nodes {
             let Declaration::Trait(t) = declaration else {
                 continue;
             };

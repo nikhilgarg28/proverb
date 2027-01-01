@@ -738,9 +738,6 @@ structure Decls (Tm LT : Type) where
   is lent and nothing else: its two sides may be one place, so a value would
   hold that place twice (`core.check.merged`). -/
   lentOnly : CTy Tm LT → Prop := fun _ => False
-  /-- A declaration at arguments of which one has bytes, where the parameter
-  is declared `Phantom` (`types.class.phantom`). It has no values. -/
-  misgiven : CTy Tm LT → Prop := fun _ => False
   /-- The type has the classes a parameter with these marks asks for
   (`core.check.instance`): `Copy` where it is bounded so, `Discard` unless
   it is marked `?Discard`, and `Send` unless it is marked `?Send`. -/

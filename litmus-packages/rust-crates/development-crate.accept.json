@@ -1,0 +1,14 @@
+{
+  "question": "May a Rust crate be listed for tests only?",
+  "spec": [
+    "rust.package"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dev-dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn half(n: u32) -> u32 { n / 2 }\n",
+    "app/src/main.prvb": "fn main() -> u32 { 0 }\n\n#[cfg(test)]\nmod tests {\n    use rust::helpers::half;\n    use std::perm::{Abort, Globals, Heap};\n    use std::thread::{Deadlock, Spawn};\n\n    #[test]\n    fn halves() needs(Abort, Heap, Globals, Spawn, Deadlock) { if half(8) != 4 { std::ops::abort() } }\n}\n"
+  }
+}

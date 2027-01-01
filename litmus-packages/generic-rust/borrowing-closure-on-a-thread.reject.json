@@ -1,0 +1,21 @@
+{
+  "question": "Can Rust keep a closure that borrows from the program?",
+  "spec": [
+    "rust.generic.kept"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn on_thread<R: Send + 'static, F: FnOnce() -> R + Send + 'static>(f: F) -> R { std::thread::spawn(f).join().unwrap() }\n",
+    "app/src/main.prvb": "use rust::helpers::on_thread;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let n = 7u32;\n    on_thread([&n] || *n)\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Closed"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "RFC 0227 and 0229 write `&'a T` as a type, and `*r` before the value"
+  }
+}

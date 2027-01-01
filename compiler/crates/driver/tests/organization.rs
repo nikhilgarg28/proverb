@@ -20,6 +20,18 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+/// Run every case, several at a time, and then fail with the labels of those
+/// that failed. Each failure has already printed its own message.
+fn every<T: Sync>(cases: &[T], label: impl Fn(&T) -> &str + Sync, run: impl Fn(usize, &T) + Sync) {
+    let failed = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i, &cases[i])))
+            .is_err()
+            .then(|| label(&cases[i]))
+    });
+    let failed: Vec<_> = failed.into_iter().flatten().collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

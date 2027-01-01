@@ -110,7 +110,9 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     fn address(&self) -> Ptr<T> {
         spot(&self.held)
     }
+}
 
+impl<T: ?Discard> PrimitiveCell<T> {
     fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
         &self,
         claim: &mut AtomicRight<w, Guards<p, v, T>>,
@@ -367,7 +369,7 @@ fn hold<T: ?Discard + ?Send, i: CellId, j: CellId>(
 
 // The value of a lock that nobody holds. The claim is to the lock's word.
 #[attr(Lang { item: "mem.cell_get_mut" })]
-fn open_unheld<T: ?Discard + ?Send, i: CellId, q: CellId, j: CellId, w: CellId>(
+fn open_unheld<T: ?Discard, i: CellId, q: CellId, j: CellId, w: CellId>(
     held: &Content<i, T>,
     claim: &mut AtomicRight<w, Guards<q, j, T>>,
 ) -> (place: &mut T)

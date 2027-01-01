@@ -1020,6 +1020,10 @@ struct Fcx<'c, 'r> {
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     /// Those of `calls` that take the address of an `extern fn`.
     extern_addresses: Vec<u32>,
+    /// Each type that the body writes or makes a value of, with its place:
+    /// its arguments must be what its declaration asks for
+    /// ([`Self::body_applications`]).
+    applied: Vec<(Ty, Span)>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -1464,6 +1468,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             unwritten: Vec::new(),
             calls: Vec::new(),
             extern_addresses: Vec::new(),
+            applied: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
@@ -1709,11 +1714,34 @@ pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
             }
         }
     }
-    if found.is_empty() {
-        return FnResult::default();
-    }
     let scope = impl_scope(cx, id, String::new(), imp.node, decl.span(), imp.self_ty);
     let mut fcx = Fcx::new(cx, &scope);
+    // the types of the header, and those it gives the trait's associated
+    // types, are applications that their declarations admit
+    let mut written = decl.children().filter(|c| is_type_node(c.kind()));
+    let first = written.next().map_or(decl.span(), |ty| ty.span());
+    let own = written.last().map_or(first, |ty| ty.span());
+    let mut visited = Vec::new();
+    fcx.type_application(imp.self_ty, own, &mut visited);
+    for ty in imp
+        .application()
+        .into_iter()
+        .flat_map(|a| a.arguments.to_vec())
+    {
+        fcx.type_application(ty, first, &mut visited);
+    }
+    for a in &imp.associated {
+        if let Some(ty) = a.value {
+            let at = cx.reader.node(imp.file, a.node).span();
+            fcx.type_application(ty, at, &mut visited);
+        }
+    }
+    if found.is_empty() {
+        return FnResult {
+            diags: fcx.diags,
+            ..FnResult::default()
+        };
+    }
     for p in found {
         fcx.proposition(p);
     }
@@ -1887,8 +1915,10 @@ fn check_enum(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ..item_scope(cx.reader.item(item), first)
     };
     let mut fcx = Fcx::new(cx, &scope);
+    let mut visited = Vec::new();
     for variant in &adt.variants {
         for &ty in &variant.payload {
+            fcx.type_application(ty, variant.span, &mut visited);
             fcx.sized(ty, variant.span, "what a variant holds");
         }
     }
@@ -4604,6 +4634,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> (Vec<Ty>, Option<View>) {
         let (args, model) = self.adt_arguments(id, ty);
         let Some(named) = named else {
+            let l = self.tys.mk_list(&args);
+            let built = self.mk(Kind::Adt(id, l));
+            self.applies(built, path.span());
             return (args, model);
         };
         let Some(view) = model else {
@@ -4612,7 +4645,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Unknown => arg,
                 _ => t,
             };
-            return (named.into_iter().zip(args).map(known).collect(), None);
+            let args: Vec<Ty> = named.into_iter().zip(args).map(known).collect();
+            let l = self.tys.mk_list(&args);
+            let built = self.mk(Kind::Adt(id, l));
+            self.applies(built, path.span());
+            return (args, None);
         };
         let l = self.tys.mk_list(&named);
         let same = named.iter().zip(&args).all(|(&t, &arg)| self.unify(t, arg));
@@ -5331,6 +5368,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
         self.locals_sized();
+        self.body_applications();
         self.ignored_values();
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
@@ -8056,7 +8094,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.changeable_in_tuple(t);
         let mut lower = self.type_lowerer();
         lower.some = position;
-        lower.ty(t)
+        let ty = lower.ty(t);
+        self.applies(ty, t.span());
+        ty
     }
 
     /// A tuple type written in a body whose components name one another
@@ -9708,7 +9748,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for p in n.children().filter(|c| is_pattern(c.kind())) {
             let ty = elem.unwrap_or_else(|| self.unknown());
             self.pattern(p, ty, Mode::Val);
-            self.require_kept(p, ty, true);
+            let item = self.resolved_type(ty);
+            self.require_kept(p, item, true);
             self.require_irrefutable(p, ty, "`for`");
         }
         // `for x # (st) in ..`: the step's proof (`ops.for.place`)
@@ -17217,8 +17258,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.held_mode(Some(e), mode) != Mode::Val {
             return;
         }
-        let consumed = self.consumes_temporary(e) || self.binds_owned(p);
-        self.require_kept(p, ty, consumed);
+        self.require_kept(p, ty, self.consumes_temporary(e));
     }
 
     /// A constructor temporary can be borrowed for the call, but
@@ -17366,18 +17406,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
         }
         self.check_arms(n, sty, &arms);
-        // a by-value arm consumes a value, and a place when the arm moves
-        // out of it; an arm that moves nothing leaves the place whole, so
-        // its body may still use it (`values.match.move`)
-        let pats: Vec<Node<'r>> = arms
-            .iter()
-            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
-            .collect();
+        // Ownership checks outstanding obligations in the other arms at exit.
         if self.held_mode(inner, mode) == Mode::Val {
-            for p in pats {
-                let consumed =
-                    inner.is_none_or(|e| self.consumes_temporary(e)) || self.binds_owned(p);
-                self.require_kept(p, sty, consumed);
+            let temporary = inner.is_none_or(|e| self.consumes_temporary(e));
+            for p in arms
+                .iter()
+                .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            {
+                self.require_kept(p, sty, temporary);
             }
         }
         match (out, result) {

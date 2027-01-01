@@ -3643,11 +3643,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "a type that is only lent has no values"
                 );
                 need!(
-                    !k.misgiven(self.st, ty),
-                    Rule::TypesClassPhantom,
-                    "a type argument bounded Phantom has a runtime representation"
-                );
-                need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
                         .map(|e| &e.0)
@@ -3750,11 +3745,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     *ty != Ty::Bool,
                     Rule::SyntaxStatements,
                     "a bool is a constant"
-                );
-                need!(
-                    !k.misgiven(self.st, ty),
-                    Rule::TypesClassPhantom,
-                    "a type argument bounded Phantom has a runtime representation"
                 );
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
@@ -4521,26 +4511,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
             {
-                let mut ok = true;
+                let mut ok = Ok(());
                 super::consts::written_here(st, &mut |w| {
-                    if let super::consts::Written::Ty(t) = w {
-                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    use super::consts::Written;
+                    if ok.is_err() {
+                        return;
                     }
+                    ok = match w {
+                        Written::Ty(t) => self.k.written_type(self.st, t, &s.logic),
+                        // the call asks for the level of the argument itself
+                        Written::Argument(_, _, t) => self.k.written_classes(self.st, t),
+                        Written::Const(_) => Ok(()),
+                    };
                 });
-                need!(
-                    ok,
-                    Rule::LevelCheck,
-                    "an argument of a type has the wrong level"
-                );
+                ok.map_err(|e| in_rest(e, n))?;
             }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
-                Err(e) => {
-                    let mut e = e.here();
-                    e.path[0] += n;
-                    return Err(e);
-                }
+                Err(e) => return Err(in_rest(e, n)),
             }
         }
     }
@@ -6035,14 +6024,20 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 Rule::Level,
                 "a member cannot introduce a level parameter"
             );
-            signature_levels(
-                k,
-                st,
-                m,
-                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
-                &t.indices,
-                sig,
-            )?;
+            // a call gives the classes that the default asks beyond the
+            // trait's, also one that reaches an override (`member_bounds`)
+            let mut scope = lead.clone();
+            if let Some(f) = lookup(&t.defaults, m.as_str())
+                && let Some(default) = k.sig(st, &super::Callee::Fn { g: *f }, &[])
+            {
+                for (q, asked) in scope.iter_mut().zip(&default.type_params) {
+                    q.copy = asked.copy;
+                    q.maybe_linear = asked.maybe_linear;
+                    q.maybe_local = asked.maybe_local;
+                }
+            }
+            scope.extend(sig.type_params.iter().cloned());
+            signature_levels(k, st, m, &scope, &t.indices, sig)?;
         }
     }
     need!(
@@ -6289,7 +6284,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         let same = p
             .overlap_candidates(i)
-            .filter(|j| super::kernel::impls_overlap(j, i))
+            .filter(|j| super::overlap::impls_overlap(k, st, j, i))
             .count();
         if same != 1 {
             fail!(
@@ -6487,7 +6482,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
                 fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
             };
-            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+            let all = models.into_iter().chain(dicts).collect();
+            let want = super::kernel::apply_interface(st, interface, all);
 
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
@@ -9761,6 +9757,13 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// An error of statement `n` of a chain, located in the chain.
+fn in_rest(e: CoreError, n: u32) -> CoreError {
+    let mut e = e.here();
+    e.path[0] += n;
+    e
+}
+
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
 /// `indices` are the logical parameters of the trait that a member is in.
@@ -9780,13 +9783,7 @@ fn signature_levels(
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
             l.extend(sig.gives.iter().take(sig.results).cloned());
         }
-        if !under.type_levels_in(st, t, &l) {
-            return Err(CoreError::new(
-                Rule::LevelCheck,
-                "an argument of a type has the wrong level",
-            )
-            .in_decl(name));
-        }
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(name))?;
         if let Some((x, _)) = sig.params.get(i) {
             l.push((x.clone(), under.snap(st, t)));
         }
@@ -9835,13 +9832,7 @@ fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
     let under = k.scoped(d.type_params.clone());
     let mut l = d.indices.clone();
     for (x, t) in &d.fields {
-        if !under.type_levels_in(st, t, &l) {
-            return Err(CoreError::new(
-                Rule::LevelCheck,
-                "an argument of a type has the wrong level",
-            )
-            .in_decl(&d.name));
-        }
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
         l.push((x.clone(), under.snap(st, t)));
     }
     Ok(())
@@ -11181,6 +11172,13 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    // The types that the body opens are in scope in all of it: two of one
+    // name would share their bounds.
+    let mut named = std::collections::BTreeSet::new();
+    if !k.scope.iter().all(|p| named.insert(p.name)) {
+        let shared = "two types that a body opens have one name";
+        return Err(CoreError::new(Rule::AnyOpen, shared).here());
+    }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);

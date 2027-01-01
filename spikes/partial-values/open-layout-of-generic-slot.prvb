@@ -1,0 +1,10 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use std::heap::Slot;
+fn f<T: ?Discard + ?Send>() {
+    let same: @(layout_size<Slot<T>>() === layout_size<T>()) = _;
+    let al: @(layout_align<Slot<T>>() === layout_align<T>()) = _;
+    let fits: @(layout_fits<Slot<T>>() ==> layout_fits<T>()) = _;
+    let fits2: @(layout_fits<T>() ==> layout_fits<Slot<T>>()) = _;
+}
+fn main() {}

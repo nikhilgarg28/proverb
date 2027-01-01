@@ -134,6 +134,19 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       let args := f.nodes (← child f n "Args")
       return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
+    if args.any (fun a => f.kind a == "RefExpr") then
+      let actuals ← args.toList.mapM fun a => do
+        if f.kind a == "RefExpr" then
+          let m := if f.has a "Mut" then Mode.mut else Mode.shr
+          let e ← node f a 0
+          if f.kind e == "IndexExpr" then
+            let i ← node f e 1
+            let idx ← if f.kind i == "PathExpr" then ArrayIndex.localVar <$> simplePath f i
+              else ArrayIndex.literal <$> lengthAtom f [] i
+            return (m,Atom.indexed (← simplePath f (← node f e 0)) idx)
+          return (m,← atom f e)
+        return (Mode.val,← atom f a)
+      return .passing name (actuals.map Prod.fst) (actuals.map Prod.snd)
     let #[arg] := args | throw "call arity outside fragment"
     match ← atom f arg with
     | .localVar x => return .applied name x
@@ -150,6 +163,15 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       let v ← if f.has part "Colon" then atom f (← node f part 0) else pure (.localVar field)
       return (field,v)
     return .record name fields.toList
+  | "Block" =>
+    let #[first,last] := f.nodes n | throw "expected assignment and result"
+    unless f.kind first == "ExprStmt" && f.has first "Semi" &&
+        f.kind last == "ExprStmt" && !f.has last "Semi" do throw "unsupported argument block"
+    let assign ← child f first "AssignExpr"
+    unless f.has assign "Eq" do throw "expected simple assignment"
+    let x ← simplePath f (← node f assign 0)
+    let n ← literalNat (f.text (← child f (← node f assign 1) "Int"))
+    return .writeIndex x n (← atom f (← node f last 0))
   | "IndexExpr" =>
     let idx ← node f n 1
     return .element (← simplePath f (← node f n 0)) (← lengthAtom f [] idx)
@@ -302,6 +324,17 @@ where
             pure (.transfer (if f.kind e == "BreakExpr" then .leave else .again))
           if rest.isEmpty then return transfer
           return .afterTerminal transfer (← next ())
+        | "ProveExpr" =>
+          let #[paren] := f.nodes e | throw "explicit proof outside fragment"
+          let b ← node f paren 0
+          unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
+            throw "expected equality proof statement"
+          let (x,fields) ← assignmentPlace f (← node f b 0)
+          unless fields.length ≤ 1 do throw "expected a local or field"
+          let r ← node f b 1
+          let value ← if f.kind r == "PathExpr" then ProofValue.localVar <$> simplePath f r
+            else ProofValue.literal <$> literalNat (f.text (← child f r "Int"))
+          return .statement (.proveEq x fields.head? value) (← next ())
         | "CallExpr" =>
           if (variantPath f (← node f e 0)).isSome then
             let a ← atom f e
@@ -309,10 +342,12 @@ where
             return .statement a (← next ())
           let (name,args) ← callParts f e
           if let #[a,b] := args then
-            let (x,i) ← elemArg f a
-            let (y,j) ← elemArg f b
-            unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
-            return .elements name x i j (← next ())
+            if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
+              if x == y && f.has st "Semi" then return .elements name x i j (← next ())
+          if args.any (fun a => f.kind a == "RefExpr") then
+            let a ← atom f e
+            if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
+            return .statement a (← next ())
           let #[arg] := args | throw "call arity outside fragment"
           let arg ← atom f arg
           if rest.isEmpty && !f.has st "Semi" then
@@ -336,6 +371,7 @@ def need (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except Stri
   unless f.kind b == "BinExpr" do throw "noncomparison requirement"
   let x ← simplePath f (← node f b 0)
   let y ← node f b 1
+  if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
   if f.has b "NeEq" then return .apart x (← simplePath f y)
   unless f.has b "Lt" do throw "non-bound requirement"
   if f.kind y == "PathExpr" then
@@ -351,15 +387,21 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
   unless (f.children item).all (fun i =>
       !f.isToken i || ["Fn","Ident","Arrow"].contains (f.kind i)) do
     throw "function modifier outside fragment"
-  unless parts.all (fun n => ["Params","Ret","Needs","Block"].contains (f.kind n)) do
+  unless parts.all (fun n => ["Params","Ret","Needs","Gives","Block"].contains (f.kind n)) do
     throw "function declaration outside fragment"
   let name ← ident f item
   let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
   let result ← (f.child item "Ret").mapM (fun n => node f n 0 >>= ty f cs)
   let r := result.getD .unit
   let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs params)
+  let posts ← (f.child item "Gives").mapM fun gs => (f.nodes gs).mapM fun g => do
+    let e ← node f (← child f g "ProofType") 0
+    let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
+    unless f.kind b == "BinExpr" && f.has b "EqEqEq" do throw "expected final equality"
+    let left ← child f b "FinalExpr"
+    return (← simplePath f (← node f left 0), ← simplePath f (← node f b 1))
   let body ← block f cs r true (← child f item "Block")
-  return (name,{params,result := r,needs := (requires.getD #[]).toList},body)
+  return (name,{params,result := r,needs := (requires.getD #[]).toList,finalEquals := (posts.getD #[]).toList},body)
 
 def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with

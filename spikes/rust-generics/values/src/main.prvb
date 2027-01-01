@@ -1,0 +1,53 @@
+use rust::Rust;
+use rust::helpers::nothing;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+import c "t.h" {
+    trusted "trial" fn t_setup<T>(cmp: extern fn(&T, &T) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), hash: extern fn(&T, &mut Hs) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), end: extern fn(Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_write(h: &mut Hs, n: u32);
+    trusted "trial" fn t_swap<T>(a: &mut T, b: &mut T) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_sort<T>(a: &mut T, n: usize) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_larger(a: &mut Name, b: &mut Name) -> &mut Name needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_dropped(n: u64);
+    trusted "trial" fn t_drops() -> u32;
+    trusted "trial" fn t_distinct<T>(a: Box<T, Malloc>, b: Box<T, Malloc>, c: Box<T, Malloc>) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_count<T>(a: Box<T, Malloc>, b: Box<T, Malloc>) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_keep<T>(a: Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_take<T>(out: &mut T) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+}
+struct Hs { a: u64, b: u64 }
+trait Hasher { fn write_u32(&mut self, n: u32) needs(&Rust); }
+impl Hasher for Hs { fn write_u32(&mut self, n: u32) needs(&Rust) { t_write(&mut self, n); } }
+trait ROrd { fn cmp(&self, other: &Self) -> u32 needs(&Rust); }
+trait RHash { fn hash<H: Hasher>(&self, h: &mut H) needs(&Rust); }
+struct Name { text: u64, twin: u32 }
+impl Drop for Name { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) { t_dropped(self.text); } }
+impl ROrd for Name { fn cmp(&self, other: &Self) -> u32 needs(&Rust) {
+    if self.text < other.text { 0 } else { if self.text == other.text { 1 } else { 2 } } } }
+impl RHash for Name { fn hash<H: Hasher>(&self, h: &mut H) needs(&Rust) { nothing(); h.write_u32((self.text % 1000) as u32); } }
+extern fn cmp<T: ROrd>(a: &T, b: &T) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.cmp(&b) }
+extern fn hash<T: RHash + Closed>(a: &T, h: &mut Hs) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.hash(&mut h) }
+extern fn end<T>(_a: Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {}
+fn boxed<T>(t: T) -> Box<T, Malloc> needs(&Abort, &Heap) { match Box::new(t) { Ok(b) => b, Err(_) => std::ops::abort() } }
+fn name(n: u64, twin: u32) -> Name { Name { text: n, twin: twin } }
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    t_setup<Name>(cmp, hash, end);
+    if t_distinct(boxed(name(1, 0)), boxed(name(1, 5)), boxed(name(2, 0))) != 2 { return 1; }
+    if t_count(boxed(name(7, 0)), boxed(name(7, 1))) != 1 { return 2; }
+    let mut a = name(3, 30);
+    let mut b = name(4, 40);
+    t_swap(&mut a, &mut b);
+    if a.text != 4 || b.twin != 30 { return 3; }
+    let mut xs = [name(9, 90), name(8, 80), name(7, 70)];
+    t_sort(&mut xs, 3);
+    if xs[0].twin != 70 || xs[2].twin != 90 { return 4; }
+    t_keep(boxed(name(5, 50)));
+    let mut k = name(6, 60);
+    t_take(&mut k);
+    if k.text != 5 || k.twin != 50 { return 5; }
+    t_larger(&mut a, &mut b).twin = 99;
+    if a.twin != 99 || b.twin != 30 { return 6; }
+    // made so far: 3 + 2 + 2 + 3 + 1 + 1, and six are still here or in `xs`
+    if t_drops() != 6 { return t_drops() % 100; }
+    0
+}

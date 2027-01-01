@@ -1,0 +1,12 @@
+{
+  "question": "Does the entry contract see 4 after the later write?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct N { x: u32, y: u32 }\nfn four(x: &u32, v: u32) needs(@(x === 4)) {}\nfn test(n: N) { let mut n = n; n.x = 3; four(&n.x, { n.x = 4; 1 }); }\n"
+  }
+}
