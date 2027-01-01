@@ -144,7 +144,13 @@ jobs:
         working-directory: compiler
         run: cargo xtask check
       - name: Check Lean rule inventory
-        run: python3 lean/rule_inventory.py
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event_name != 'push' && format('origin/{0}', github.base_ref || 'main') || '' }}
+        run: |
+          python3 lean/test_rule_inventory.py
+          python3 lean/rule_inventory.py ${BASE:+--base "$BASE"}
       - name: Pull request guards
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         working-directory: compiler
