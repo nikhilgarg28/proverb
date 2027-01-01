@@ -152,7 +152,7 @@ pub(crate) fn refuse(f: &FnSig, found: Vec<Reading>, diags: &mut Vec<(FileId, Di
         };
         let mut d = Diagnostic::new(code, message, r.span, label);
         if r.edits.is_empty() {
-            d = d.help("list `&*x` to borrow the value, or `*x` to copy it");
+            d = d.help("list `&*x` to borrow the value, or copy the value to a name and list that");
         } else {
             let edits = (r.edits.into_iter())
                 .map(|(span, replacement)| Edit { span, replacement })

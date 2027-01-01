@@ -202,10 +202,10 @@ fn exclusive_range_results_require_a_common_cut_on_the_same_parent() {
     use proverb_testkit::litmus;
 
     for (places, expected) in [
-        ("(s[mid..], s[..mid])", None),
-        ("(s[..mid], s[..])", Some("P0307")),
-        ("(s[..mid], s[..mid])", Some("P0307")),
-        ("(s[..], s[mid..])", Some("P0307")),
+        ("(&mut s[mid..], &mut s[..mid])", None),
+        ("(&mut s[..mid], &mut s[..])", Some("P0307")),
+        ("(&mut s[..mid], &mut s[..mid])", Some("P0307")),
+        ("(&mut s[..], &mut s[mid..])", Some("P0307")),
     ] {
         let text = format!(
             "fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
@@ -225,7 +225,7 @@ fn splitting_keeps_the_parent_held_and_still_requires_bounds() {
 fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
     needs(@(mid <= s.len()))
 {
-    (&mut s[..mid], s[mid..])
+    (&mut s[..mid], &mut s[mid..])
 }
 "#;
     let early = r#"
@@ -334,7 +334,7 @@ fn endpoint_loans_must_exclude_the_element_from_the_remainder() {
     ] {
         let text = format!(
             "fn parts(s: &mut [u32], i: usize) -> (&mut u32, &mut [u32])
-             needs(@(0 < s.len()), @(i < s.len())) {{ (s[{element}], s[{range}]) }}"
+             needs(@(0 < s.len()), @(i < s.len())) {{ (&mut s[{element}], &mut s[{range}]) }}"
         );
         let report = proverb_testkit::litmus::report(&text);
         let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
@@ -917,7 +917,7 @@ fn main() -> u32 {
     for (bad, expected) in [
         (accessor.replace(", @(!(i === j))", ""), "P0307"),
         (accessor.replace("!(i === j)", "!(i === 0)"), "P0307"),
-        (accessor.replace("(s[i], s[j])", "(s[i], s[i])"), "P0307"),
+        (accessor.replace("(&mut s[i], &mut s[j])", "(&mut s[i], &mut s[i])"), "P0307"),
         (accessor.replace("final!(b)", "final!(a)"), "P0312"),
     ] {
         let report = proverb_testkit::litmus::report(&bad);
@@ -1217,11 +1217,11 @@ fn a_range_is_borrowed_beside_a_held_or_moved_part_of_its_parent() {
              match &mut p.z { Some(z) => { *z = 3; n(&p.x[1..3]) }, None => 0 }
          }",
         "fn f(p: P) -> usize { let _y = p.y; n(&p.x[1..3]) }",
-        "fn at(q: &mut Q) -> (k: &mut u32) { q.k }
+        "fn at(q: &mut Q) -> (k: &mut u32) { &mut q.k }
          fn f(p: &mut P) -> usize {
-             let k = &mut at(&mut p.y);
+             let k = &mut *at(&mut p.y);
              let r = n(&p.x[1..3]);
-             k = 3;
+             *k = 3;
              r
          }",
     ] {
@@ -1332,7 +1332,7 @@ fn views_of_a_whole_array_share_their_facts() {
              }}"
         ),
         // the view keeps the array's length, whatever a callee says
-        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(&mut v); three(&v); }"
+        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(v); three(&v); }"
             .to_owned(),
         // an element written through the view is the array's
         "fn f() { let mut a = [7u32, 1u32, 2u32]; { let v = &mut a[..]; v[0] = 9; } nine(a[0]); }"
@@ -1358,7 +1358,7 @@ fn views_of_a_whole_array_share_their_facts() {
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); touch(&mut a[..]); {search} a[..].binary_search(&key); }}"
         ),
-        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
+        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(v); nine(v[1]); }"
             .to_owned(),
     ] {
         let report = proverb_testkit::litmus::report(&program(&body));

@@ -61,7 +61,7 @@ fn callback_opens_its_own_scope() needs(Abort) {
 #[test]
 fn exclusive_scope_restores_the_owner() needs(Abort) {
     let mut x = 1u32;
-    using x.lend_mut() as mut r {
+    using *x.lend_mut() as mut r {
         r.deref_mut() = 42u32;
         assert(r.freeze().get() == 42u32);
     }

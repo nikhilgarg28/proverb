@@ -37,11 +37,11 @@ fn stop(main: &str) -> Option<String> {
 #[test]
 fn a_read_through_an_accessor_is_held_and_released() {
     assert_eq!(
-        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; left(&p) }"),
+        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; *left(&p) }"),
         None
     );
     assert_eq!(
-        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; return left(&p); }"),
+        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; return *left(&p); }"),
         None
     );
 }
@@ -49,7 +49,7 @@ fn a_read_through_an_accessor_is_held_and_released() {
 #[test]
 fn a_place_an_accessor_yields_is_held_for_the_call_it_is_lent_to() {
     assert_eq!(
-        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; take(&left(&p)) }"),
+        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; take(left(&p)) }"),
         None
     );
 }

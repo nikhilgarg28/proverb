@@ -1653,10 +1653,10 @@ fn check() {
             assert_eq!(grown(wrong).unwrap_err().rule, ElabHole);
         }
         for (body, rule) in [
-            ("fn f(n: &mut u32) { copy(&mut n, &n); }", CheckApart),
-            ("fn f(n: &mut u32) { both(&mut n, &mut n); }", CheckApart),
+            ("fn f(n: &mut u32) { copy(n, n); }", CheckApart),
+            ("fn f(n: &mut u32) { both(n, n); }", CheckApart),
             (
-                "fn f(mut n: u32) { let a = &mut n; put(&mut a, n); a = 1; }",
+                "fn f(mut n: u32) { let a = &mut n; put(a, n); *a = 1; }",
                 CheckHold,
             ),
         ] {
@@ -1699,7 +1699,7 @@ fn check() {
         check_example(&src.replace("&mut n", "&n")).unwrap();
         check_example(
             "fn f(n: &mut u32) -> u32 {
-            match &mut n { 7 => { n = 42; n }, _ => 0 }
+            match &mut n { 7 => { *n = 42; *n }, _ => 0 }
         }",
         )
         .unwrap();

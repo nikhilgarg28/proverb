@@ -498,7 +498,7 @@ impl Package {
                  fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n\
                  trait At{m} {{ fn at(&self) -> &u32; }}\n\
                  impl At{m} for u32 {{ fn at(&self) -> &u32 {{ self }} }}\n\
-                 fn peek{m}<T: At{m}>(p: &T) -> u32 {{ p.at() }}\n",
+                 fn peek{m}<T: At{m}>(p: &T) -> u32 {{ *p.at() }}\n",
                 module.limit, module.note
             );
         }
@@ -1005,12 +1005,12 @@ impl<T> Lead for Hold<T> {
     logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
     fn lead(&self) -> (r: &T)
         needs(&Self::Needs)
-        gives(@(OWN)) { self.value }
+        gives(@(OWN)) { &self.value }
 }
 impl<U> LeadMut for Hold<U> {
     fn lead_mut(&mut self) -> (r: &mut U)
         needs(&<Self as Lead>::Needs)
-        gives(@(LENT), @(BACK)) { self.value }
+        gives(@(LENT), @(BACK)) { &mut self.value }
 }
 "#;
 

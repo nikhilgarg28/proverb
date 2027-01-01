@@ -44,9 +44,9 @@ fn shared(p: Pair) -> u32 {
 fn restore(h: &mut Holder, t: Ticket) -> Ticket {
     let old = {
         let r = &mut h.t;
-        let taken = r;
+        let taken = *r;
         *r = t;
-        *taken
+        taken
     };
     old
 }

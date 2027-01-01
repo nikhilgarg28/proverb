@@ -27,10 +27,10 @@ fn check(text: &str) -> Result<(), c::check::Rule> {
 #[test]
 fn field_bindings_hold_the_selected_field() {
     for (body, ok) in [
-        ("let Pair { x: a, y: _ } = &p; p.x = 7u32; a", false),
-        ("let Pair { x: a, y: _ } = &p; p.y = 7u32; a", true),
-        ("let Pair { x: a, y: _ } = &mut p; p.x = 7u32; a", false),
-        ("let Pair { x: a, y: _ } = &mut p; a = 7u32; a", true),
+        ("let Pair { x: a, y: _ } = &p; p.x = 7u32; *a", false),
+        ("let Pair { x: a, y: _ } = &p; p.y = 7u32; *a", true),
+        ("let Pair { x: a, y: _ } = &mut p; p.x = 7u32; *a", false),
+        ("let Pair { x: a, y: _ } = &mut p; *a = 7u32; *a", true),
     ] {
         let src = format!("struct Pair {{ x:u32, y:u32 }} fn f(p: &mut Pair) -> u32 {{ {body} }}");
         let expected = if ok {
@@ -46,21 +46,21 @@ fn field_bindings_hold_the_selected_field() {
 fn conditional_binding_ends_on_success_and_on_a_failed_link() {
     for (body, ok) in [
         (
-            "if let Slot::Full(a) = &p { *p = Slot::Empty; a } else { 0u32 }",
+            "if let Slot::Full(a) = &p { *p = Slot::Empty; *a } else { 0u32 }",
             false,
         ),
-        ("if let Slot::Full(a) = &p { a } else { 0u32 }", true),
-        ("let Slot::Full(a) = &p else { return 0u32; }; a", true),
+        ("if let Slot::Full(a) = &p { *a } else { 0u32 }", true),
+        ("let Slot::Full(a) = &p else { return 0u32; }; *a", true),
         (
-            "let Slot::Full(a) = &p else { return 0u32; }; p = Slot::Empty; a",
+            "let Slot::Full(a) = &p else { return 0u32; }; *p = Slot::Empty; *a",
             false,
         ),
         (
-            "if let Slot::Full(a) = &mut p && flag { a = 1u32; } else { p = Slot::Empty; } p = Slot::Empty; 0u32",
+            "if let Slot::Full(a) = &mut p && flag { *a = 1u32; } else { *p = Slot::Empty; } *p = Slot::Empty; 0u32",
             true,
         ),
         (
-            "while let Slot::Full(a) = &mut p && flag { a = 1u32; break; } p = Slot::Empty; 0u32",
+            "while let Slot::Full(a) = &mut p && flag { *a = 1u32; break; } *p = Slot::Empty; 0u32",
             true,
         ),
     ] {

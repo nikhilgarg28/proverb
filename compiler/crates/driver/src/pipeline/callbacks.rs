@@ -38,13 +38,25 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
     }
     // In the body, the name of an entry is the value, whichever way the
     // closure holds it. Only the `x` of `&*x` is a borrow there.
-    let entry = std::iter::successors(n.parent(), |n| n.parent())
-        .take_while(|n| n.kind() != K::CaptureList)
-        .find(|n| n.kind() == K::Capture);
-    if entry.is_some_and(|entry| entry.child(K::Star).is_none()) {
-        return Tokens::place(n, src);
+    match entry_of(n) {
+        Some(entry) if entry.child(K::Star).is_none() => Tokens::place(n, src),
+        _ => Tokens::named(n, src),
     }
-    Tokens::named(n, src)
+}
+
+/// The entry of a closure's list that the token `n` is in.
+fn entry_of(n: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(n.parent(), |n| n.parent())
+        .take_while(|n| n.kind() != K::CaptureList)
+        .find(|n| n.kind() == K::Capture)
+}
+
+/// The `*` between `&` and the name `n` in the entry `&*n`, or nothing.
+fn star(n: Node<'_>) -> Tokens {
+    match entry_of(n).and_then(|entry| entry.child(K::Star)) {
+        Some(_) => Tokens::literal("*"),
+        None => Tokens::default(),
+    }
 }
 
 /// The value that the capture entry with the type `ty` stands for, with its
@@ -498,6 +510,8 @@ fn one_or_tuple(mut types: Vec<Tokens>) -> Tokens {
 /// passed to runs.
 struct Loan {
     name: Tokens,
+    /// `*`, where the body has the name for the borrow and not for the place
+    star: Tokens,
     /// the place with its mode, as the call passes it
     place: Tokens,
     ty: Tokens,
@@ -811,7 +825,12 @@ fn callback(
             Mode::Shr => Tokens::literal("&"),
         };
         arguments.splice(&quote!("," [arg] ":" [mode] [ty]));
-        given.splice(&quote!([mode] [arg] ","));
+        // a name of the program's is the borrow, and is passed on as it is
+        let again = match name.kind() {
+            K::Underscore => quote!([mode]),
+            _ => Tokens::default(),
+        };
+        given.splice(&quote!([again] [arg] ","));
         params_by_decl.push((input.decl, arg));
     }
     if parameters.next().is_some() {
@@ -916,12 +935,17 @@ fn callback(
                 Mode::Val => return None,
             };
             let at = need.written.index() - closure.index();
-            let name = match need.name() {
-                Some(name) => Tokens::capture(name, src),
-                None => Tokens::invented(format!("_{prefix}Held{at}"), need.written, src),
+            let (name, star) = match need.name() {
+                Some(name) => (Tokens::capture(name, src), Tokens::literal("*")),
+                None => {
+                    let name = format!("_{prefix}Held{at}");
+                    let name = Tokens::invented(name, need.written, src);
+                    (name, Tokens::default())
+                }
             };
             group.0.push(Loan {
                 name,
+                star,
                 place: held(need.written, mode, src),
                 ty: quote!([ty]),
                 proof: false,
@@ -944,6 +968,7 @@ fn callback(
                 let proof = true;
                 loans.shared.0.push(Loan {
                     name,
+                    star: Tokens::default(),
                     place,
                     ty,
                     proof,
@@ -972,6 +997,7 @@ fn callback(
                 };
                 group.0.push(Loan {
                     name: Tokens::invented(format!("_{prefix}Held{at}"), written, src),
+                    star: Tokens::default(),
                     place: value,
                     ty: spelled,
                     proof: false,
@@ -1005,7 +1031,8 @@ fn callback(
             let name = capture_name(token, src, &prefix);
             let exclusive = entry.mode == captures::Mode::Exclusive;
             let ty = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-            let place = Tokens::capture(token, src);
+            let star = star(token);
+            let place = quote!([star][Tokens::capture(token, src)]);
             let (group, place) = if exclusive {
                 (&mut loans.exclusive, quote!("&mut"[place]))
             } else {
@@ -1014,6 +1041,7 @@ fn callback(
             let proof = false;
             group.0.push(Loan {
                 name,
+                star,
                 place,
                 ty,
                 proof,
@@ -1291,7 +1319,7 @@ fn callback(
                 };
                 each.splice(&quote!("," [loan.name] ":" [mode] [loan.ty]));
                 let part = if group.0.len() == 1 {
-                    quote!([one])
+                    quote!([loan.star][one])
                 } else {
                     quote!([one] "." [Tokens::index(i)])
                 };

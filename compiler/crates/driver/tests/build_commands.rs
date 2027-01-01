@@ -7282,8 +7282,8 @@ fn chapter13_checks_generic_addresses_passed_to_accessors() {
              fn deep<T>(_value: T) -> u32 {{
                  let n = 42u32;
                  {local}
-                 let held = &pick<{ty}>(&n, {callback});
-                 held
+                 let held = pick<{ty}>(&n, {callback});
+                 *held
              }}"
             ),
         );
@@ -8275,27 +8275,27 @@ fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
         ),
         (
             pair,
-            "fn f(p: &mut Pair) { let a = &mut p.x; let b = &mut p.x; a = 1; b = 2; }",
+            "fn f(p: &mut Pair) { let a = &mut p.x; let b = &mut p.x; *a = 1; *b = 2; }",
             false,
         ),
         (
             pair,
-            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; a }",
+            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; *a }",
             true,
         ),
         (
             pair,
-            "fn f(p: &mut Pair) -> u32 { { let a = &mut p.x; a = 1; } p.x }",
+            "fn f(p: &mut Pair) -> u32 { { let a = &mut p.x; *a = 1; } p.x }",
             true,
         ),
         (
             slot,
-            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(unused) => { p = Slot::Empty; } } }",
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(unused) => { *p = Slot::Empty; } } }",
             false,
         ),
         (
             slot,
-            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(_) => { p = Slot::Empty; } } }",
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(_) => { *p = Slot::Empty; } } }",
             true,
         ),
     ] {
@@ -11806,8 +11806,8 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
                      fn other<T>(_value: T) -> u32 {{ 0u32 }}
                      fn deep<T>(_value: T) -> u32 {{
                          let n = {code}u32;
-                         let held = &pick<{ty}>(&n, {callback});
-                         held
+                         let held = pick<{ty}>(&n, {callback});
+                         *held
                      }}
                      #[test] fn report() -> Result<(),u32> {{ Err(deep(true)) }}"
                 ),
@@ -12103,12 +12103,12 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
         (&[], base, own),
         // two that call the same function of the library
         (
-            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x == 4u32) }")],
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| *x == 4u32) }")],
             base,
             own,
         ),
         (
-            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x != 4u32) }")],
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| *x != 4u32) }")],
             base,
             own,
         ),
@@ -13560,26 +13560,26 @@ fn exclusive_lending_invalidates_facts_about_the_owner() {
 fn an_exclusive_scope_is_entered_once_at_a_time() {
     let cases = [
         (
-            "let v = &mut x.lend_mut(); \
-             using v as mut a { using *v as mut b { *a.deref_mut() = 1u32; *b.deref_mut() = 2u32; } }",
+            "let v = &mut *x.lend_mut(); \
+             using *v as mut a { using *v as mut b { *a.deref_mut() = 1u32; *b.deref_mut() = 2u32; } }",
             Some("P0307"),
         ),
         (
-            "using (x.lend_mut(), x.lend_mut()) as (mut a, mut b) \
-             { a.deref_mut() = 1u32; *b.deref_mut() = 2u32; }",
+            "using (*x.lend_mut(), *x.lend_mut()) as (mut a, mut b) \
+             { *a.deref_mut() = 1u32; *b.deref_mut() = 2u32; }",
             Some("P0307"),
         ),
         (
-            "using (x.lend_mut(), y.lend()) as (mut a, b) { a.deref_mut() = b.get(); }",
+            "using (*x.lend_mut(), *y.lend()) as (mut a, b) { *a.deref_mut() = b.get(); }",
             None,
         ),
         // `&mut p` names the place `p`; `&p` never enters it exclusively
         (
-            "let v = &mut x.lend_mut(); using &mut v as mut a { a.deref_mut() = 1u32; }",
+            "let v = &mut *x.lend_mut(); using &mut *v as mut a { *a.deref_mut() = 1u32; }",
             None,
         ),
         (
-            "let v = &mut x.lend_mut(); using &v as _a { }",
+            "let v = &mut *x.lend_mut(); using &*v as _a { }",
             Some("P0210"),
         ),
     ];
@@ -13805,10 +13805,10 @@ fn exclusive_lending_blocks_conflicting_access_even_without_a_binding() {
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"conflicts\"\n");
     for body in [
-        "using x.lend_mut() { x = 2u32; }",
-        "using x.lend_mut() as _ { x = 2u32; }",
-        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = &mut r.deref_mut(); a = 2u32; b = 3u32; }",
-        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = r.freeze(); a = 2u32; let _n = b.get(); }",
+        "using *x.lend_mut() { x = 2u32; }",
+        "using *x.lend_mut() as _ { x = 2u32; }",
+        "using *x.lend_mut() as mut r { let a = &mut *r.deref_mut(); let b = &mut *r.deref_mut(); *a = 2u32; *b = 3u32; }",
+        "using *x.lend_mut() as mut r { let a = &mut *r.deref_mut(); let b = r.freeze(); *a = 2u32; let _n = b.get(); }",
     ] {
         w.write(
             "src/lib.prvb",
@@ -14228,7 +14228,7 @@ fn chapter13_entry_may_discard_only_checked_logical_guarantees() {
 fn logical_reads_observe_exclusive_reborrows() {
     let w = Workspace::new();
     let check = |body: &str| {
-        w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut *outer; inner = 42u32; {body} }}"));
+        w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut *outer; *inner = 42u32; {body} }}"));
         w.run(&["check", "main.prvb"])
     };
     success(check("prove!(old === old); prove!(inner === 42);"));
@@ -16795,10 +16795,10 @@ fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
         ("let _m=escape([&k] || k==1u32);", "P0211"),
         ("let _m=relay([&k] || k==1u32);", "P0211"),
         ("let _m=save([&k] || k==1u32);", "P0211"),
-        ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
+        ("let _b=r.any([&mut r] |x| r.next()==Some(*x));", "P0307"),
         ("let _b=call([&k] || k,0u32);", "P0200"),
-        ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
-        ("let _b=r.any([&k] |x| x==k || x==z);", "P0209"),
+        ("let _b=r.any([&k] |x| { k=*x; true });", "P0210"),
+        ("let _b=r.any([&k] |x| *x==k || *x==z);", "P0209"),
     ] {
         w.write(
             "src/main.prvb",
@@ -17166,8 +17166,8 @@ fn what_a_closure_does_not_list_is_named() {
             "let n = 1u32; using *n.lend() as r { (0u32..3).filter([r] |x| *x < r.get()).sum() }",
             "Write `needs(&Alive<..>)` after its parameters",
         ),
-        ("let i = 1usize; apply([&xs, i] |x| xs[i])", fact),
-        ("let i = 1usize; apply([&xs, &i] |x| xs[i])", fact),
+        ("let i = 1usize; apply([&*xs, i] |x| xs[i])", fact),
+        ("let i = 1usize; apply([&*xs, &i] |x| xs[i])", fact),
     ] {
         let program = |body: &str| {
             format!(
@@ -17338,7 +17338,7 @@ fn a_closure_answers_a_trait_of_another_module() {
          fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }\n\
          fn main() -> u32 {\n\
          let (n, most) = (5u32, 7u32);\n\
-         if told([most] |v| v < most && *v < 9, &n) { small(n) + 37 } else { 0 }\n}\n",
+         if told([most] |v| *v < most && *v < 9, &n) { small(n) + 37 } else { 0 }\n}\n",
     );
     w.write(
         "src/asks.prvb",
@@ -17365,18 +17365,18 @@ fn what_a_closure_says_is_read_from_its_body() {
     let silent = "the contract of `silent` does not say what it returns";
     for (body, said) in [
         ("told(|v| silent(&v), &n)", silent),
-        ("told(|v| v > 3 && !silent(&v), &n)", silent),
-        ("told(|v| v < count(), &n)", "the contract of `count`"),
-        ("told(|v| (v as u8) > 3, &n)", unread),
-        ("told(|v| v >> 1 > 3, &n)", unread),
-        ("told(|v| (if v < 2 { 1 } else { v }) > 3, &n)", unread),
-        ("told(|v| { let low = v < 9; low }, &n)", unread),
+        ("told(|v| *v > 3 && !silent(&v), &n)", silent),
+        ("told(|v| *v < count(), &n)", "the contract of `count`"),
+        ("told(|v| (*v as u8) > 3, &n)", unread),
+        ("told(|v| *v >> 1 > 3, &n)", unread),
+        ("told(|v| (if *v < 2 { 1 } else { *v }) > 3, &n)", unread),
+        ("told(|v| { let low = *v < 9; low }, &n)", unread),
         (
             "told([n] |v| match Some(*v) { Some(v) => v < n, None => false }, &n)",
             unread,
         ),
         (
-            "if told(|v| v < 10, &n) { let _ = small(n); } true",
+            "if told(|v| *v < 10, &n) { let _ = small(n); } true",
             "the facts in scope do not imply it",
         ),
     ] {
@@ -17390,7 +17390,7 @@ fn what_a_closure_says_is_read_from_its_body() {
                  gives(@(r === true <==> Self::answer(self, v)));\n}}\n\
                  fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
                  gives(@(r === true <==> C::answer(c, v))) {{ c.holds(&v) }}\n\
-                 fn silent(n: &u32) -> bool {{ n > 3 }}\n\
+                 fn silent(n: &u32) -> bool {{ *n > 3 }}\n\
                  fn count() -> u32 {{ 3 }}\n\
                  fn small(n: u32) -> u32 needs(@(n < 9)) {{ n }}\n\
                  fn run(n: u32) -> bool {{ {body} }}\n\
@@ -17526,7 +17526,7 @@ fn main() -> u32 { 0u32 }
 use std::lifetime::Alive;
 fn main() -> u32 needs(Abort) {
     let n = 20u32;
-    let mapped = using<k> n.lend() as r {
+    let mapped = using<k> *n.lend() as r {
         (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) })
     };
     mapped.sum()
@@ -17539,7 +17539,7 @@ fn main() -> u32 needs(Abort) {
 use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let other = 1u32;
-    using other.lend() as _ {
+    using *other.lend() as _ {
         (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) }).sum()
     }
 }
@@ -17552,7 +17552,7 @@ fn main() -> u32 { 0u32 }
 use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let n = 1u32;
-    using<j> n.lend() as s {
+    using<j> *n.lend() as s {
         (1u32..3u32).map([r,s] |x| needs(&Alive<k>, &Alive<j>) { x.wrapping_add(r.get()).wrapping_add(s.get()) })
             .map(|x| x).rev().sum()
     }
@@ -17583,7 +17583,7 @@ impl mod api {
     fn private(x:u32)->u32{x.wrapping_add(1u32)}
     fn apply(x:u32,f:|u32|->u32)->u32{f(private(x))}
 }
-fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(*x);k})}
+fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x);k})}
 "#;
     w.write("src/main.prvb", api);
     let run = w.run(&["run"]);
@@ -17591,7 +17591,8 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(*
     w.write(
         "src/main.prvb",
         api.replace("|u32|->u32", "|&u32|->u32")
-            .replace("f(private(x))", "let v=private(x);f(&v)"),
+            .replace("f(private(x))", "let v=private(x);f(&v)")
+            .replace("wrapping_add(x);k", "wrapping_add(*x);k"),
     );
     let run = w.run(&["run"]);
     assert_eq!(run.status.code(), Some(42), "{}", text(&run));
@@ -18170,12 +18171,12 @@ impl<T> Lead for Hold<T> {
     logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
     fn lead(&self) -> (r: &T)
         needs(&Self::Needs)
-        gives(@(OWN)) { self.value }
+        gives(@(OWN)) { &self.value }
 }
 impl<U> LeadMut for Hold<U> {
     fn lead_mut(&mut self) -> (r: &mut U)
         needs(&<Self as Lead>::Needs)
-        gives(@(LENT), @(BACK)) { self.value }
+        gives(@(LENT), @(BACK)) { &mut self.value }
 }
 "#;
 
@@ -18189,13 +18190,13 @@ fn a_contract_writes_out_a_supertraits_logic_fn() {
 fn bump<D: LeadMut + Lead<Target = u32>>(d: &mut D) needs(&<D as Lead>::Needs) { *d.lead_mut() = 5; }
 fn main() -> u32 {
     let mut h = Hold { id: 3, value: 1u32 };
-    let first = h.lead();
+    let first = *h.lead();
     prove!(first === 1);
     *h.lead_mut() = 9;
     prove!(h.value === 9);
     let kept = h.value;
     bump(&mut h);
-    if *first == 1 && kept == 9 && h.value == 5 && h.id == 3 { 0 } else { 1 }
+    if first == 1 && kept == 9 && h.value == 5 && h.id == 3 { 0 } else { 1 }
 }
 "#;
     let unfolded = [
@@ -18290,7 +18291,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let mut b: Box<u32, Malloc> = Box::new(3u32).or_abort();
     *b.deref_mut() = 5;
     let held: @(Box::value(snap!(b)) === snap!(5u32)) = _;
-    let n = b.deref();
+    let n = *b.deref();
     prove!(n === 5);
     let mut p = Point { x: 1, y: 2 };
     let a = using *p.lend() as r { read(r) };
@@ -18298,7 +18299,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let d: Box<Point, Malloc> = Box::new(Point { x: 7, y: 2 }).or_abort();
     let e = first(&d);
     let p2 = d.into_inner();
-    if b.into_inner() == *n && a == 1 && c == 6 && p.y == 9 && e == 7 && p2.y == 2 { 42 } else { 1 }
+    if b.into_inner() == n && a == 1 && c == 6 && p.y == 9 && e == 7 && p2.y == 2 { 42 } else { 1 }
 }
 "#;
     w.write("main.prvb", source);

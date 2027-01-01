@@ -1,7 +1,7 @@
 enum Slot<T> { Empty, Full(T) }
 fn put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)
     gives(@(out === next), @(final(p) === Slot<T>::Full(final(out)))) {
-    p = Slot::Full(next);
+    *p = Slot::Full(next);
     match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
 }
 fn main() -> u32 {

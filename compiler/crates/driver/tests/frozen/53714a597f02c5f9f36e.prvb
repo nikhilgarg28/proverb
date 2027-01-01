@@ -10,7 +10,7 @@ fn edit(owner: &mut Pair) {
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
     gives(@(p === Wrapped<T>::Full(old)), @(final(p) === Wrapped<T>::Full(incoming))) {
-    match &mut p { Wrapped::Full(value) => { let old = value; *value = incoming; *old } }
+    match &mut p { Wrapped::Full(value) => { let old = *value; *value = incoming; old } }
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)

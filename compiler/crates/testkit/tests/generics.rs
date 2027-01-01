@@ -729,7 +729,7 @@ fn an_accessor_reserves_its_permission_only_until_release() {
         fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Alive<k>) gives(Alive<k>) {
             let view = &*r.deref();
             relay<k>();
-            view
+            *view
         }
     "#;
     // `view` holds the only Alive while `relay` needs it by value: a held
@@ -740,7 +740,9 @@ fn an_accessor_reserves_its_permission_only_until_release() {
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
         ["P0224"]
     );
-    accepted(&source.replace("let view = &r.deref();", "let view = r.deref();"));
+    accepted(&source
+        .replace("let view = &*r.deref();", "let view = *r.deref();")
+        .replace("*view\n", "view\n"));
     accepted(&source.replace(
         "needs(Alive<k>) gives(Alive<k>) {\n            let",
         "needs(Alive<k>, Alive<k>) gives(Alive<k>, Alive<k>) {\n            let",

@@ -410,7 +410,7 @@ fn pass<T: ?Discard>(t:T)->T{t}
         ("let x=nd(); match x.show(){1=>stop(x), _=>{}}", "P0311"),
         ("let x=nd(); while x.show()==1 {stop(x);}", "P0311"),
         ("let x=nd(); let y=x.show()==1 && {stop(x); true};", "P0311"),
-        ("let mut t=nd(); {let r=&mut t; r=nd();} stop(t);", "P0311"),
+        ("let mut t=nd(); {let r=&mut t; *r=nd();} stop(t);", "P0311"),
         ("if let None = Some(nd()) {}", "P0245"),
         (
             "let x:Some<|S: Show + ?Discard| -> S> = 1u32; let n=L {v:x,n:1}.n;",
@@ -1009,7 +1009,7 @@ fn main() {}
     fn or(self, o:Option<Self>) -> (r:Self) gives(@(r === match o {{Some(x)=>x,None=>self}}))
     {{ match o {{Some(x)=>x,None=>self}} }}
     fn with<U:Copy>(self, u:U) -> (r:(Option<Self>,U)) gives(@(r === (None,u))) {{ (None,u) }}
-    fn put(&mut self, v:Self) gives(@(final!(self) === v)) {{ self=v; }}
+    fn put(&mut self, v:Self) gives(@(final!(self) === v)) {{ *self=v; }}
 }}
 "
         )

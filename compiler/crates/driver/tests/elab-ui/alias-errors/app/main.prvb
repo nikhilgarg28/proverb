@@ -49,8 +49,8 @@ fn moved_param(h: &Holder) -> Ticket {
 // moved out through a `&mut` alias where control leaves its block (P0309)
 fn left_moved(h: &mut Holder) -> Ticket {
     let r = &mut h.t;
-    let old = r;
-    return *old;
+    let old = *r;
+    return old;
 }
 
 // ... and where its block ends (P0309)
@@ -67,8 +67,8 @@ fn block_ends(h: &mut Holder, t: Ticket) -> Ticket {
 // one again (P0310)
 fn read_moved(h: &mut Holder, t: Ticket) -> Ticket {
     let r = &mut h.t;
-    let old = r;
+    let old = *r;
     let n = r.id;
     *r = t;
-    *old
+    old
 }

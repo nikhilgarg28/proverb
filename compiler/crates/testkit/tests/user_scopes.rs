@@ -57,7 +57,7 @@ fn a_call_may_name_the_key_of_its_block() {
     accepted(
         "use std::lifetime::{Alive, Lend, Lifetime, Ref};
          fn read<k: Lifetime>(r: &Ref<k, u32>) -> u32 needs(_a: &Alive<k>) { r.get() }
-         fn f(n: &u32) -> u32 { using<k> n.lend() as r { read<k>(&r) } }",
+         fn f(n: &u32) -> u32 { using<k> *n.lend() as r { read<k>(&r) } }",
     );
 }
 
@@ -93,20 +93,20 @@ fn a_block_keeps_its_key_and_its_permission() {
         ),
         (
             "fn f(l: &Lock, m: &Lock) -> u32 {
-                using<s> l as x { using<t> m as y { read<t>(&x) } }
+                using<s> *l as x { using<t> *m as y { read<t>(&x) } }
             }",
             "P0200",
         ),
         (
-            "fn f(l: &Lock) -> u32 { let y; using l as x { y = x; } 1u32 }",
+            "fn f(l: &Lock) -> u32 { let y; using *l as x { y = x; } 1u32 }",
             "P0234",
         ),
         (
-            "fn f(l: &Lock) -> u32 { let v = using l as x { x }; v.v }",
+            "fn f(l: &Lock) -> u32 { let v = using *l as x { x }; v.v }",
             "P0234",
         ),
         (
-            "fn f(l: &Lock) -> (t: Turn, x: View<t>) gives(Pass<t>) { using<t> l as x { (t, x) } }",
+            "fn f(l: &Lock) -> (t: Turn, x: View<t>) gives(Pass<t>) { using<t> *l as x { (t, x) } }",
             "P0224",
         ),
     ] {
@@ -120,20 +120,20 @@ fn a_block_keeps_its_key_and_its_permission() {
 fn a_key_leaves_its_block_only_as_a_part_of_a_result() {
     let result = "fn f(l: &Lock) -> (t: Turn, x: View<t>)";
     for body in [
-        "{ using<t> l as x { (t, x) } }",
-        "{ using<t> l as x { return (t, x); } }",
+        "{ using<t> *l as x { (t, x) } }",
+        "{ using<t> *l as x { return (t, x); } }",
     ] {
         accepted(&with(KEYS, &format!("{result} {body}")));
     }
     accepted(
         "use std::lifetime::{Lifetime, Ref};
          fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { (k, r) }
-         fn out(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) { using n.lend() as r { rename(r) } }",
+         fn out(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) { using *n.lend() as r { rename(r) } }",
     );
     // without `Alive`, what left reads nothing
     rejected(
         "use std::lifetime::{Lifetime, Ref};
-         fn out(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) { using<k> n.lend() as r { (k, r) } }
+         fn out(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) { using<k> *n.lend() as r { (k, r) } }
          fn read(n: &u32) -> u32 { let (j, r) = out(&n); r.get() }",
         "P0224",
     );
@@ -159,7 +159,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
         "if relay<t>(go) { return 1u32; } let _ = eat<t>(go); issue<t>(); x.v",
     ] {
         accepted(&program(&format!(
-            "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
+            "fn f(l: &Lock, go: bool) -> u32 {{ using<t> *l as x {{ {body} }} }}"
         )));
     }
     for (body, code) in [
@@ -181,7 +181,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     ] {
         rejected(
             &program(&format!(
-                "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
+                "fn f(l: &Lock, go: bool) -> u32 {{ using<t> *l as x {{ {body} }} }}"
             )),
             code,
         );
@@ -190,7 +190,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     rejected(
         &program(
             "fn f(l: &Lock, v: Option<u32>) -> Option<u32> {
-                using<t> l as _x { let _ = eat<t>(true); let n = v?; issue<t>(); Some(n) }
+                using<t> *l as _x { let _ = eat<t>(true); let n = v?; issue<t>(); Some(n) }
             }",
         ),
         "P0316",
@@ -202,22 +202,22 @@ fn a_block_holds_its_permission_again_at_every_exit() {
 fn an_exclusive_scope_holds_its_place() {
     for (item, code) in [
         (
-            "fn f(g: &mut Gate) -> u32 { using g as a { g.v } }",
+            "fn f(g: &mut Gate) -> u32 { using *g as a { g.v } }",
             "P0307",
         ),
         (
-            "fn f(g: &mut Gate) -> u32 { using g as a { using g as b { b } } }",
+            "fn f(g: &mut Gate) -> u32 { using *g as a { using *g as b { b } } }",
             "P0307",
         ),
         (
             "fn f(g: &mut Gate) -> u32 { using (g, g) as (_a, b) { b } }",
             "P0307",
         ),
-        ("fn f(g: &Gate) -> u32 { using g as a { a } }", "P0210"),
+        ("fn f(g: &Gate) -> u32 { using *g as a { a } }", "P0210"),
         // `exit` may write it, so nothing known of it outlives the block
         (
             "fn f(g: &mut Gate) -> u32 {
-                let n = g.v; using g as _a { } let m = g.v; prove!(m === n); 1u32
+                let n = g.v; using *g as _a { } let m = g.v; prove!(m === n); 1u32
             }",
             "P0312",
         ),
@@ -239,11 +239,11 @@ fn a_tuple_of_scopes_is_its_parts() {
             "P0312",
         ),
         (
-            "fn f(d: &(Door, Door)) -> u32 { using<(a, b, c)> d as (x, _y) { x } }",
+            "fn f(d: &(Door, Door)) -> u32 { using<(a, b, c)> *d as (x, _y) { x } }",
             "P0200",
         ),
         (
-            "fn f(d: &(Door, Door)) -> u32 { using<(a, b)> d as (x, _y) { needs_pass<0>(x) } }",
+            "fn f(d: &(Door, Door)) -> u32 { using<(a, b)> *d as (x, _y) { needs_pass<0>(x) } }",
             "P0224",
         ),
     ] {
@@ -291,16 +291,16 @@ fn what_names_a_key_stays_in_its_block() {
         fn mk<k: Nat>(x: u32) -> V<k> { V { v: x } }";
     for item in [
         "fn f(l: &Lock) -> u32 { let y = loop { using *l as x { break x; } }; y.v }",
-        "fn f(l: &Lock) -> u32 { let y = loop { using<t> l as x { break (t, x); } }; y.1.v }",
-        "fn f(l: &Lock) -> u32 { let y = using<t> l as _x { mk<{t.n}>(1u32) }; y.v }",
-        "fn f(l: &Lock) { let p; using<t> l as _x { p = mk<{t.n}>(1u32); } let _q = p; }",
+        "fn f(l: &Lock) -> u32 { let y = loop { using<t> *l as x { break (t, x); } }; y.1.v }",
+        "fn f(l: &Lock) -> u32 { let y = using<t> *l as _x { mk<{t.n}>(1u32) }; y.v }",
+        "fn f(l: &Lock) { let p; using<t> *l as _x { p = mk<{t.n}>(1u32); } let _q = p; }",
     ] {
         rejected(&with(KEYS, &format!("{view}\n{item}")), "P0234");
     }
     // a `break` out of a loop inside the block leaves nothing
     accepted(&with(
         KEYS,
-        "fn f(l: &Lock) -> u32 { using l as x { let y = loop { break x; }; y.v } }",
+        "fn f(l: &Lock) -> u32 { using *l as x { let y = loop { break x; }; y.v } }",
     ));
 }
 
@@ -309,12 +309,12 @@ fn what_names_a_key_stays_in_its_block() {
 fn a_result_is_at_the_key_it_returns() {
     accepted(&with(
         KEYS,
-        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) { using<j> l as x { (j, x) } }",
+        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) { using<j> *l as x { (j, x) } }",
     ));
     rejected(
         &with(
             KEYS,
-            "fn f(l: &Lock) -> (t: Turn, x: View<t>) { using l as x { (Turn { n: 3 }, x) } }",
+            "fn f(l: &Lock) -> (t: Turn, x: View<t>) { using *l as x { (Turn { n: 3 }, x) } }",
         ),
         "P0200",
     );
@@ -336,15 +336,15 @@ fn hiding_a_reference_does_not_hide_its_key() {
         fn hide<T: Peek>(t: T) -> Some<|S: Peek| -> S> { t }
     ";
     for body in [
-        "let m = using t.lend() as r { hide(r) };",
-        "let m = using t.lend() as r { let y: Some<|S: Peek| -> S> = r; y };",
-        "let m = using<k> t.lend() as r { let y: Any<|S: Peek| -> Ref<k, S>> = Any(r); y };",
-        "let m; using t.lend() as r { m = hide(r); }",
-        "let m = loop { using t.lend() as r { break hide(r); } };",
+        "let m = using *t.lend() as r { hide(r) };",
+        "let m = using *t.lend() as r { let y: Some<|S: Peek| -> S> = r; y };",
+        "let m = using<k> *t.lend() as r { let y: Any<|S: Peek| -> Ref<k, S>> = Any(r); y };",
+        "let m; using *t.lend() as r { m = hide(r); }",
+        "let m = loop { using *t.lend() as r { break hide(r); } };",
     ] {
         rejected(&format!("{prelude} fn f(t: &u32) {{ {body} }}"), "P0234");
     }
     accepted(&format!(
-        "{prelude} fn f(t: &u32) {{ let m = using t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
+        "{prelude} fn f(t: &u32) {{ let m = using *t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
     ));
 }

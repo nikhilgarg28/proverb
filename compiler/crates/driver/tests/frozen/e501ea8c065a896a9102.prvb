@@ -3,9 +3,9 @@ fn set(n: &mut u32) -> (old:u32)
     needs(@(key(n) === key(7)))
     gives(@(key(final(n)) === key(42)), @(key(old) === key(n)))
 {
-    let old = n;
+    let old = *n;
     *n = 42;
-    *old
+    old
 }
 fn main() -> u32 {
     let mut n: u32 = 7;

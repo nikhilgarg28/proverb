@@ -2156,7 +2156,7 @@ fn an_injective_setter_needs_a_start_in_its_range() {
 use foundation::mem::view_mut_from;
 fn edit(x: &mut u32) -> &mut u32 {
     let old = snap!(x);
-    view_mut_from<u32, u32>(&mut x, old, |_v: Snap<u32>| old)
+    view_mut_from<u32, u32>(x, old, |_v: Snap<u32>| old)
 }
 fn main() {}
 "#,

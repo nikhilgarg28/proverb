@@ -271,17 +271,17 @@ fn main() -> u32 needs(Heap, Globals, Abort) {
 #[test]
 fn a_block_without_bytes_is_not_lent() {
     let lend = "fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {\n    \
-                using<_a> &mut page as _p { let _some: @(N > 0) = _; }\n}\n";
+                using<_a> &mut *page as _p { let _some: @(N > 0) = _; }\n}\n";
     let programs = [
         // chosen by the caller of code for every size
         format!(
             "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n{lend}\
              fn main() needs(Globals, Abort) {{\n    \
              let Some(mut cell) = NONE.acquire() else {{ abort() }};\n    \
-             lend(&mut cell.get_mut());\n    NONE.release(cell);\n}}"
+             lend(cell.get_mut());\n    NONE.release(cell);\n}}"
         ),
         // called by nothing
-        "fn odd(page: &mut MemBlock<0, 16>) { using<_a> &mut page as _p { } }\nfn main() {}"
+        "fn odd(page: &mut MemBlock<0, 16>) { using<_a> &mut *page as _p { } }\nfn main() {}"
             .to_string(),
         // given out raw
         "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n\

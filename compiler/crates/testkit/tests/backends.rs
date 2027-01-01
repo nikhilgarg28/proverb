@@ -917,7 +917,7 @@ pub fn main() -> u32 { kernel(7) }",
 fn llvm_knows_a_loaded_bool_is_0_or_1() {
     for (ty, value, known) in [("bool", "n == 7", true), ("u8", "u8::truncate(n)", false)] {
         let source = format!(
-            "fn copy(from: &{ty}, to: &mut {ty}) {{ to = from; }}
+            "fn copy(from: &{ty}, to: &mut {ty}) {{ *to = *from; }}
 pub fn kernel(n: u32) -> u32 {{
     let a = {value};
     let mut b = a;

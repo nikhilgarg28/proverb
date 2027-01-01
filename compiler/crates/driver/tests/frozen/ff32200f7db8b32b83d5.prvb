@@ -9,9 +9,9 @@ fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> (old: T)
     needs(@(match p { Slot::Full(_) => true, Slot::Empty => false }))
     gives(@(p === Slot<T>::Full(old)), @(final(p) === Slot<T>::Full(next))) {
     let view = &mut *payload(p);
-    let saved = view;
+    let saved = *view;
     *view = next;
-    *saved
+    saved
 }
 #[derive(!Discard)] struct Ticket { code: u32 }
 fn main() -> u32 {
