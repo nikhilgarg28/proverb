@@ -1,0 +1,38 @@
+// A parameter that an implementation or a type bounds `Closed` is given a
+// closed type wherever it is used (`gen.any.closed`).
+use std::lifetime::Lifetime;
+use std::marker::Closed;
+
+struct W<T> { t: T }
+
+trait Tr { fn go(&self) -> u32; }
+
+impl<T: Closed> Tr for W<T> { fn go(&self) -> u32 { 1 } }
+
+fn use_it<S: Tr>(s: &S) -> u32 { s.go() }
+
+fn through<T>(t: T) -> u32 { let w = W { t }; use_it(&w) }
+
+fn direct<T>(t: T) -> u32 { let w = W { t }; w.go() }
+
+// an implementation over another's type asks for it in turn
+struct P<H> { h: H }
+impl<H: Tr> Tr for P<H> { fn go(&self) -> u32 { self.h.go() } }
+
+fn beneath<T>(t: T) -> u32 { let p = P { h: W { t } }; use_it(&p) }
+
+// a supertrait is met by the implementation that asks
+trait Sub: Tr {}
+impl<T> Sub for W<T> {}
+
+// a type's own mark, which its destructor may rely on
+struct D<T: Closed> { t: T }
+
+fn built<T>(t: T) -> u32 { let d = D { t }; 1 }
+
+fn written<T>(d: D<T>) -> u32 { 1 }
+
+// what is closed here may go on
+fn passed<T: Closed>(t: T) -> u32 { let w = W { t }; let _n = use_it(&w); let _d: D<u32> = D { t: 1u32 }; 1 }
+
+fn concrete() -> u32 { let w = W { t: 3u32 }; use_it(&w) }

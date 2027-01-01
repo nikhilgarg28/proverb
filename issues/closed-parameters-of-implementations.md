@@ -1,7 +1,8 @@
 # Check a `Closed` parameter of an implementation
 
 - **Kind:** soundness
-- **Status:** open
+- **Status:** closed
+- **Closed by:** implementations, structs and enums record their `Closed` parameters, and both cores and the type checker check them where evidence or a value names one
 - **Blocks:** nothing known
 - **Rules:** `gen.any.closed`
 
@@ -49,3 +50,13 @@ has after the borrow ends.
 
 Found with the check that an implementation's method has the bounds its trait
 declares, which covers the parameters of the method, `Closed` included.
+
+### 2027-01-01
+
+Fixed. The cores and the type checker record the mark for implementations,
+structs and enums, and check it at a call's evidence (nested evidence
+included), where a value of the type is built, where a trait value is made,
+where an implementation's evidence for a supertrait or an associated type's
+bound names another implementation, and for a destructor, which bounds
+nothing `Closed` that its type does not. Every program above is refused
+with P0225.

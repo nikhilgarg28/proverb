@@ -742,6 +742,12 @@ structure Decls (Tm LT : Type) where
   (`core.check.instance`): `Copy` where it is bounded so, `Discard` unless
   it is marked `?Discard`, and `Send` unless it is marked `?Send`. -/
   classes : TyParam Tm LT → CTy Tm LT → Prop := fun _ _ => True
+  /-- What a struct, enum or union type gives to the parameters its
+  declaration bounds `Closed`: types, and logical indices. -/
+  markedArgs : CTy Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
+  /-- What evidence gives to the parameters that the implementations it
+  names bound `Closed`, the implementations under it included. -/
+  markedEvidence : Ev Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
   /-- A type argument, given the logical context, has an exact type
   (`core.type.exact`). -/
   exact : List (String × LT) → CTy Tm LT → Prop := fun _ _ => True
@@ -1317,12 +1323,18 @@ def ClosedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
     (gives : List (String × LT)) : Prop :=
   ∀ e ∈ args.zip gives, e.2.1 ∈ closed → ∀ t, e.1 = .term t → TmClosed K S t
 
+/-- The types and terms given for `Closed` parameters are closed. -/
+def MarkedClosed (S : State Tm LT) (m : List (CTy Tm LT) × List Tm) : Prop :=
+  (∀ T ∈ m.1, TyClosed K S T) ∧ (∀ t ∈ m.2, TmClosed K S t)
+
 /-- `Closed` is a bound, checked where a bound is (`core.any.witness`): the
 type argument and the logical index given for a parameter the signature
-bounds `Closed` are closed. -/
-def ClosedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Prop :=
+bounds `Closed` are closed, and so are those that the call's evidence gives
+to the implementations it names. -/
+def ClosedArgs (D : Decls Tm LT) (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Prop :=
   (∀ e ∈ fs.typeParams.zip f.types, e.1.name ∈ fs.closed → TyClosed K S e.2) ∧
-  (∀ e ∈ fs.generic.zip f.indices, e.1.1 ∈ fs.closed → TmClosed K S e.2)
+  (∀ e ∈ fs.generic.zip f.indices, e.1.1 ∈ fs.closed → TmClosed K S e.2) ∧
+  (∀ e ∈ f.evidence, MarkedClosed K S (D.markedEvidence e))
 
 /-- The generic arguments of a target against a signature's parameters
 (`core.check.call`, `core.check.trait`): each type argument meets its
@@ -1451,7 +1463,7 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R → (sig.cAbi = true → ∀ q ∈ sig.params, ¬ D.lendable q.2.2) →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
-      ClosedArgs K S sig ⟨.fn g, types, indices, es⟩ →
+      ClosedArgs K D S sig ⟨.fn g, types, indices, es⟩ →
       OperandOk S (.fnAddr g types indices es)
         (if sig.cAbi then
           .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)

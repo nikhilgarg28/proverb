@@ -491,7 +491,10 @@ def program (P : Program) (t : Case) : Program :=
   let more := [wrapWalk zero, keepDrop "need_any" [T], fn "need_any" [tyParam "T"] zero].filter (!known ·.1)
   let own := own ++ more
   { P with
-    structs := P.structs ++ [wrapDecl, keepDecl] ++ t.structs
+    structs := P.structs ++ [wrapDecl,
+      -- a destructor bounds nothing `Closed` that its type does not
+      { keepDecl with closed := if t.fns.any (fun (f, sig, _) => f == "keep_drop" && !sig.closed.isEmpty)
+          then ["T"] else [] }] ++ t.structs
     traits := P.traits ++ [walkTrait, nextTrait] ++ t.traits
     impls := P.impls ++ walkImpls ++ nextImpls ++ t.impls
     fns := P.fns ++ t.prims ++ own.map (fun f => (f.1, f.2.1))

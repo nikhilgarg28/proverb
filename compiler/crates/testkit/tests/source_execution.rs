@@ -2285,3 +2285,8 @@ fn a_member_that_nothing_calls_may_need_several_permissions() {
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }
+
+#[test]
+fn closed_parameters_of_implementations_and_types_take_closed_types() {
+    assert_source_returns_42(include_str!("source-runs/closed-implementations.prvb"));
+}
