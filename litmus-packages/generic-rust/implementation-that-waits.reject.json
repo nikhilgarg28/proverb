@@ -1,0 +1,18 @@
+{
+  "question": "Can a method that Rust calls need more than `&Rust`?",
+  "spec": [
+    "rust.generic.implement"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&mut self) -> u32; }\npub fn pick<S: Source>(s: &mut S) -> u32 { s.next() }\n",
+    "app/src/main.prvb": "use rust::helpers::{Source, pick};\nuse rust::prelude::Rust;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn, Suspend};\n\nstruct Mine { n: u32 }\n\nimpl Source for Mine {\n    fn next(&mut self) -> u32 needs(&Rust, &mut Suspend) { self.n }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Suspend"
+  }
+}

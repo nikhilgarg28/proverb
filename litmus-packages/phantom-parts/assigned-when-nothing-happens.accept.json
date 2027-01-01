@@ -1,0 +1,11 @@
+{
+ "question": "May a union of unknown variant be written over when no variant does anything on being dropped?",
+ "spec": [
+  "ops.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n#[derive(Phantom)]\nunion Place {\n    Here(Token),\n    Away,\n}\n\nfn clear(p: &mut Place) {\n    p = Place::Away;\n}\n"
+ }
+}

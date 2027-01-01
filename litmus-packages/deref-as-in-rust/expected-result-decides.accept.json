@@ -1,0 +1,15 @@
+{
+  "question": "Does the type that a result is wanted with decide before an argument does?",
+  "spec": [
+    "ops.deref.coerce"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Point { pub x: u32, pub y: u32 }\n\npub struct Named { pub id: u32, pub at: Point }\n\nimpl Deref for Named {\n    type Target = Point;\n    type Needs = ();\n    fn deref(&self) -> &Point { &self.at }\n}\n\ntrait Kind { fn kind(&self) -> u32; }\nimpl Kind for Point { fn kind(&self) -> u32 { 42 } }\nimpl Kind for Named { fn kind(&self) -> u32 { 1 } }\n\nstruct Both<'a, T> { r: &'a T, kind: u32 }\n\nfn both<T: Kind>(x: &T) -> Both<'_, T> { Both { r: x, kind: x.kind() } }\n\nfn f(n: &Named) -> u32 {\n    let b: Both<'_, Point> = both(n);\n    b.kind\n}\n\nfn g() -> u32 { f(&Named { id: 1, at: Point { x: 2, y: 3 } }) }\n\n// g() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

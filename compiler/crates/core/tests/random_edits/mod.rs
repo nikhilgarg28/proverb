@@ -249,7 +249,7 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
 
 /// The rows of `part` as elaboration gives them: with the snapshot types of
 /// its structs and enums, which a change of one of those changes too.
-fn completed(st: &mut Store, part: &c::Program) -> c::Program {
+pub fn completed(st: &mut Store, part: &c::Program) -> c::Program {
     let library = c::prelude();
     let done = part.clone().complete_after(st, library);
     let mut own = c::Program::default();

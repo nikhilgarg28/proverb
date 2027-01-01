@@ -1,0 +1,22 @@
+mod bridge;
+use self::bridge::{RCell, drops};
+use std::mem::swap;
+struct Pair { a: RCell, n: u32 }
+fn go() -> u32 {
+    let mut p = Pair { a: RCell::new(1), n: 5 };
+    p.a.set(2);
+    let _kept: @(p.n === 5u32) = _;
+    p.a.add(3);
+    let mut q = RCell::new(100);
+    swap(&mut p.a, &mut q);          // moves the bytes as they are now
+    if q.get() != 5 { return 1; }
+    if p.a.get() != 100 { return 2; }
+    q.set(7);
+    0
+}
+fn main() -> u32 {
+    let r = go();
+    if r != 0 { return r; }
+    if drops() != 107 { return 3; }  // each destroyed once, with its last content
+    42
+}

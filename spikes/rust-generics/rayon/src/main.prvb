@@ -1,0 +1,40 @@
+use rust::Rust;
+use rust::helpers::nothing;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+import c "t.h" {
+    trusted "trial" fn r_seen();
+    trusted "trial" fn r_calls() -> u32;
+    trusted "trial" fn r_threads() -> u32;
+    trusted "trial" fn r_dropped();
+    trusted "trial" fn r_drops() -> u32;
+    trusted "trial" fn r_sum<C>(n: u32, c: &C, run: extern fn(&C, u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn r_keep<C>(c: Box<C, Malloc>, run: extern fn(&C, u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), end: extern fn(Box<C, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn r_run_kept(n: u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn r_sorted(n: u32, c: &Adder, make: extern fn(&Adder, u32) -> Box<Name, Malloc> needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), less: extern fn(&Name, &Name) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), end: extern fn(Box<Name, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), key: extern fn(&Name) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+}
+trait Run { fn run(&self, n: u32) -> u32 needs(&Rust); }
+struct Adder { by: u32 }
+impl Run for Adder { fn run(&self, n: u32) -> u32 needs(&Rust) { r_seen(); (n % 1000) + (self.by % 1000) } }
+impl Drop for Adder { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) { r_dropped(); } }
+struct Name { n: u32, twin: u64 }
+impl Drop for Name { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) { r_dropped(); } }
+extern fn run<C: Run + Closed>(c: &C, n: u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { c.run(n) }
+extern fn end<T: Closed>(_a: Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {}
+fn boxed<T>(t: T) -> Box<T, Malloc> needs(&Abort, &Heap) { match Box::new(t) { Ok(b) => b, Err(_) => std::ops::abort() } }
+extern fn make(c: &Adder, n: u32) -> Box<Name, Malloc> needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { r_seen(); boxed(Name { n: if n < 2000 && c.by == 1 { 1999 - n } else { 0 }, twin: 9 }) }
+extern fn less(a: &Name, b: &Name) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.n < b.n }
+extern fn key(a: &Name) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.n }
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    nothing();
+    let a = Adder { by: 1 };
+    if r_sum(1000, &a, run) != 500500 { return 1; }
+    if r_calls() != 1000 { return 2; }
+    if r_sorted(2000, &a, make, less, end, key) != 2000 { return 3; }
+    if r_threads() < 2 { return 4; }
+    if r_drops() != 2000 { return 5; }
+    r_keep(boxed(Adder { by: 5 }), run, end);
+    if r_run_kept(2) != 7 { return 6; }
+    if r_drops() != 2001 { return 7; }
+    0
+}

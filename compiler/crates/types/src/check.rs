@@ -2425,11 +2425,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.resolved_type(t)
                 })
                 .collect();
-            let method = self.cx.sigs.traits.get(&bound.interface);
-            let method = method.and_then(|tr| match tr.methods.as_slice() {
-                [id] => Some(&self.cx.sigs.fns[id.0 as usize]),
-                _ => None,
-            });
+            let method = crate::closure_interface(self.cx.sigs, bound.interface);
+            let method = method.map(|i| &self.cx.sigs.fns[i.method.0 as usize]);
             if let Some(method) = method
                 && let Some(d) = self.closure_count(
                     c,
@@ -2453,6 +2450,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 let mut sub = vec![self.unknown()];
                 sub.extend(&inputs);
+                sub.extend(self.closure_generics(c, method));
+                if c.child(K::Generics).is_some() {
+                    self.closure_needs(c);
+                }
                 for (pat, p) in params
                     .children()
                     .filter(|n| n.kind() == K::ClosureParam)
@@ -2535,6 +2536,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(crate::not_fungible(&shown, written.span()).help(help));
         }
         known
+    }
+
+    /// What stands for the parameters of `method` itself in the body of a
+    /// closure that implements it, with the closure's names for them
+    /// (`fn.closure.generics`). Each is a value that nothing else names. The
+    /// driver reports names that fit no parameter.
+    fn closure_generics(&mut self, closure: Node<'r>, method: &FnSig) -> Vec<Ty> {
+        let own = &method.generics[method.inherited_generics..];
+        let named: Vec<_> = (closure.child(K::Generics).into_iter())
+            .flat_map(|l| l.children())
+            .filter_map(|p| p.child(K::Ident))
+            .collect();
+        let mut each = Vec::new();
+        for (i, parameter) in own.iter().enumerate() {
+            let key = named
+                .get(i)
+                .map_or(closure.index() + i as u32, |n| n.index());
+            let ty = match parameter.opaque_index {
+                Some(item) => self.mk(Kind::ScopedIndex(key, item)),
+                None => self.unknown(),
+            };
+            if parameter.opaque_index.is_some() && named.get(i).is_some() {
+                self.named_scope_keys.insert(key, ty);
+            }
+            each.push(ty);
+        }
+        each
     }
 
     /// The entries of a run-time closure's `needs` (`fn.closure.needs`), each
@@ -8693,7 +8721,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let logical = exp.is_some_and(|e| {
                 matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
             });
-            if !logical {
+            // its entries may mention the names of the method's parameters,
+            // which `closure_generics` gives their meaning
+            if !logical && n.child(K::Generics).is_none() {
                 self.closure_needs(n);
             }
         }

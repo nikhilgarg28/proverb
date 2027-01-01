@@ -1,0 +1,12 @@
+//~ question: Can a variant whose only field is erased, and not `Copy`, be repeated?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+#[derive(Phantom)]
+struct Pass { _seal: () }
+
+enum Gate { Shut, Open(Pass) }
+
+fn gates(p: Pass) -> [Gate; 2] {
+    [Gate::Open(p); 2] //~ error[P0225]: a repeated value must be Copy
+}
