@@ -10,6 +10,17 @@ use template::Declaration;
 /// What every name that a derive binds begins with.
 pub(super) const PREFIX: &str = "ProverbComparison";
 
+/// What a numbered enum's `compare` is called, after a prefix.
+const COMPARE: &str = "compare";
+
+/// Whether a derive writes the function `name` as a numbered enum's
+/// `compare`, whose proof the compiler writes itself. A name that is private
+/// ends with `#` and an identity.
+pub fn compares_numbers(name: &str) -> bool {
+    let name = name.split('#').next().unwrap_or(name);
+    name.starts_with(PREFIX) && name.strip_suffix(COMPARE).is_some_and(|p| p.ends_with('X'))
+}
+
 /// The language item `foundation::logical::DecidableEq`.
 const DECIDABLE_EQ: &str = "logic.decidable_eq";
 
@@ -108,6 +119,10 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
         if let Some(bounds) = decl.child(K::Bounds) {
             for b in bounds.children().filter(|n| n.kind() == K::Bound) {
+                // `!` before a trait is an error of the type checker's
+                if b.child(K::Bang).is_some() {
+                    continue;
+                }
                 let Some(path) = b.child(K::PathType) else {
                     continue;
                 };
@@ -192,7 +207,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
         // `eq` may compare numbers where the relation it decides is the
         // one derived here, which computes from the variants.
-        let (number, read, compare) = (std_name("number"), std_name("read"), std_name("compare"));
+        let (number, read, compare) = (std_name("number"), std_name("read"), std_name(COMPARE));
         let renumber = std_name("renumber");
         let numbers = template::Numbers {
             number: &number,

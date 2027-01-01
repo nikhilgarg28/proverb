@@ -3,11 +3,15 @@
 **This chapter is from [RFC 0220](../design/rfcs/0220-what-a-law-may-name.md), which Nikhil
 accepted on 2026-12-31.**
 
+## A trait's interface
+
 `core.check.trait`, revised in one point: a trait's interface is a family over more than the model
 types named there. The trait lists the types whose snapshots or models its laws name, each `Self`, a type parameter of the
 trait, or an associated type without parameters of its own. The interface takes, in this order: the model types; the snapshot
 type and the model function of each listed type; each const parameter of the trait, as its value and for a `usize` the
 fact that it fits; and the dictionaries of the supertraits.
+
+## Where the interface is applied
 
 In a bound the interface is applied to the logical variables that the bound's receiver, its arguments and its associated types
 bring into scope. For an associated type that the bound binds (`N = U`), and for an argument that is no variable, it is applied to
@@ -17,6 +21,8 @@ values of the const arguments. A const argument that is a parameter or a constan
 
 Making and opening a trait value do the same at the hidden types. The arguments of an opened type's bound are read in the scope
 where the trait value is opened. So a witness is checked for the model function that its type has, and no other.
+
+## Examples
 
 ```
 trait Faithful {

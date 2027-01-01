@@ -1317,6 +1317,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         a.add_logic(facts)
     }
 
+    /// The state where the enum or union at the place `rp` is known to be its
+    /// variant `v` (`Rules.inVariant`): the payload `p@V` is the payload's
+    /// names.
+    #[allow(clippy::too_many_arguments)]
+    fn in_variant(
+        &mut self,
+        s: State,
+        rp: RPlace,
+        e: EnumAt,
+        t: &Tm,
+        h: &str,
+        v: &str,
+        us: &[Ty],
+    ) -> State {
+        let k = self.k;
+        let facts = arm_facts(k, self.st, e, t, h, v, us);
+        let ys = payload_names(h, us.len());
+        let values = ys.iter().map(|y| var(self.st, y)).collect();
+        let value = k.variant(self.st, e, v, values);
+        let mut s = s.add_logic(facts);
+        s.known.insert(0, (rp.clone(), v.to_owned()));
+        s.payloads.insert(0, (rp, v.to_owned(), value));
+        s
+    }
+
     /// The payload of a variant of an enum or a union type.
     fn payload_of(&mut self, t: &Ty, v: &str) -> Option<Vec<Ty>> {
         match self.k.variants(self.st, t) {
@@ -2037,13 +2062,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
-                // the pointer's type has no place for them, and C passes none
-                let mut inputs = sig.params.iter().map(|q| &q.1.1);
-                need!(
-                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
-                    Rule::CheckFnAddress,
-                    "the function needs a right"
-                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),
@@ -4493,26 +4511,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
             {
-                let mut ok = true;
+                let mut ok = Ok(());
                 super::consts::written_here(st, &mut |w| {
-                    if let super::consts::Written::Ty(t) = w {
-                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    use super::consts::Written;
+                    if ok.is_err() {
+                        return;
                     }
+                    ok = match w {
+                        Written::Ty(t) => self.k.written_type(self.st, t, &s.logic),
+                        // the call asks for the level of the argument itself
+                        Written::Argument(_, _, t) => self.k.written_classes(self.st, t),
+                        Written::Const(_) => Ok(()),
+                    };
                 });
-                need!(
-                    ok,
-                    Rule::LevelCheck,
-                    "an argument of a type has the wrong level"
-                );
+                ok.map_err(|e| in_rest(e, n))?;
             }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
-                Err(e) => {
-                    let mut e = e.here();
-                    e.path[0] += n;
-                    return Err(e);
-                }
+                Err(e) => return Err(in_rest(e, n)),
             }
         }
     }
@@ -5045,24 +5062,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
                         fail!(Rule::CheckCase, "no such variant")
                     };
-                    let ys = payload_names(h, us.len());
                     need!(
-                        ys.iter().all(|y| !s.has_name(y)),
+                        payload_names(h, us.len()).iter().all(|y| !s.has_name(y)),
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
-                    let facts = arm_facts(k, self.st, e, &v, h, variant, us);
-                    let vs = ys.iter().map(|y| var(self.st, y)).collect();
-                    let value = k.variant(self.st, e, variant, vs);
-                    let mut arm = s.clone().add_logic(facts);
-                    arm.known.insert(0, (rp.clone(), variant.clone()));
-                    arm.payloads.insert(0, (rp.clone(), variant.clone(), value));
+                    let arm = self.in_variant(s.clone(), rp.clone(), e, &v, h, variant, us);
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
                 Ok(None)
             }
-            Stmt::Select { p, v, proof, rest } => {
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
                     return Err(self.no_value(Rule::CheckSelect, "the place is not whole", &t, &c));
@@ -5070,11 +5087,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
                 };
-                need!(
-                    vs.iter().any(|e| e.0 == *v),
-                    Rule::CheckSelect,
-                    "no variant {v}"
-                );
+                let Some(us) = lookup(&vs, v.as_str()) else {
+                    fail!(Rule::CheckSelect, "no variant {v}")
+                };
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
@@ -5082,9 +5097,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
-                let mut s1 = s;
-                s1.known.insert(0, (rp, v.clone()));
-                Ok(Some((s1, rest)))
+                need!(
+                    !s.has_name(h),
+                    Rule::CheckSelect,
+                    "the name {h} is not fresh"
+                );
+                need!(
+                    payload_names(h, us.len()).iter().all(|y| !s.has_name(y)),
+                    Rule::CheckSelect,
+                    "the payload names of {h} are not fresh"
+                );
+                let e = k.enum_at(self.st, &t);
+                Ok(Some((self.in_variant(s, rp, e, &w, h, v, us), rest)))
             }
             Stmt::Join {
                 j: name,
@@ -6014,14 +6038,20 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 Rule::Level,
                 "a member cannot introduce a level parameter"
             );
-            signature_levels(
-                k,
-                st,
-                m,
-                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
-                &t.indices,
-                sig,
-            )?;
+            // a call gives the classes that the default asks beyond the
+            // trait's, also one that reaches an override (`member_bounds`)
+            let mut scope = lead.clone();
+            if let Some(f) = lookup(&t.defaults, m.as_str())
+                && let Some(default) = k.sig(st, &super::Callee::Fn { g: *f }, &[])
+            {
+                for (q, asked) in scope.iter_mut().zip(&default.type_params) {
+                    q.copy = asked.copy;
+                    q.maybe_linear = asked.maybe_linear;
+                    q.maybe_local = asked.maybe_local;
+                }
+            }
+            scope.extend(sig.type_params.iter().cloned());
+            signature_levels(k, st, m, &scope, &t.indices, sig)?;
         }
     }
     need!(
@@ -6388,7 +6418,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 Rule::CheckMerged,
                 "the associated type {n} is only lent, and the trait does not declare it so"
             );
-            let reqs = under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices);
+            let own: Vec<Tm> = (lookup(&i.assoc_binders, n.as_str()).into_iter().flatten())
+                .map(|b| mk::var(st, b))
+                .collect();
+            let reqs = (under.impls())
+                .assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices, &own);
             let evs = lookup(&i.assoc_evidence, n.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
             need!(
                 evs.len() == reqs.len(),
@@ -9399,29 +9433,52 @@ pub(super) fn foreign_value(
 }
 
 /// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
-/// sealed by its module, as the roots are. It has no parameters and its
-/// fields hold only `()`, so having one claims nothing that a proof could use.
+/// sealed by its module, as the roots and a thread's `Current` are. Its fields
+/// hold only `()` and `Phantom` structs of the same kind. Its indices are not
+/// looked at, so for which rights a function may list Core relies on the type
+/// checker.
 fn foreign_right(p: &Program, t: &Ty) -> bool {
-    let Ty::Named {
-        name,
-        args,
-        indices,
-        ..
-    } = t
-    else {
+    matches!(t, Ty::Named { name, args, .. }
+    if args.is_empty()
+        && declared(&p.structs, name).is_some_and(|s| {
+            s.sealed.is_some() && empty_right(p, s)
+        }))
+}
+
+fn empty_right(p: &Program, s: &super::StructDecl) -> bool {
+    s.phantom
+        && s.type_params.is_empty()
+        && s.fields.iter().all(|(_, t)| match t {
+            Ty::Tuple { elems, .. } => elems.is_empty(),
+            Ty::Named { name, args, .. } => {
+                args.is_empty() && declared(&p.structs, name).is_some_and(|s| empty_right(p, s))
+            }
+            _ => false,
+        })
+}
+
+/// A logical parameter of a defined extern function, which no foreign caller
+/// writes: its type has a value whatever the program says, since it has a
+/// constructor that takes numbers alone, as `ThreadId` does.
+fn foreign_name(p: &Program, st: &mut Store, t: &LogicalTy) -> bool {
+    let LogicalTy::Ty { r#type } = t else {
         return false;
     };
-    args.is_empty()
-        && indices.is_empty()
-        && declared(&p.structs, name).is_some_and(|s| {
-            s.phantom
-                && s.sealed.is_some()
-                && s.type_params.is_empty()
-                && s.indices.is_empty()
-                && s.fields
-                    .iter()
-                    .all(|(_, t)| matches!(t, Ty::Tuple { elems, .. } if elems.is_empty()))
-        })
+    let Some(name) = super::terms::mk::as_const(st, *r#type) else {
+        return false;
+    };
+    let numbers = |mut t: &crate::proof_kernel::Term| {
+        use crate::proof_kernel::Term;
+        while let Term::Pi { domain, body } = t {
+            if !matches!(&**domain, Term::Constant { name, .. } if name == "Nat") {
+                return false;
+            }
+            t = body;
+        }
+        matches!(t, Term::Constant { name: own, .. } if own == name)
+    };
+    declared(&p.inductives, name)
+        .is_some_and(|i| i.params == 0 && i.ctors.iter().any(|c| numbers(&c.r#type)))
 }
 
 /// An object of which foreign code gets the address and no more
@@ -9558,9 +9615,10 @@ fn foreign_loan(
 /// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
-        sig.generic.is_empty() && !sig.type_params.iter().any(|q| q.r#const),
+        (sig.generic.iter()).all(|(_, t)| foreign_name(k.program, st, t))
+            && !sig.type_params.iter().any(|q| q.r#const),
         Rule::CheckForeign,
-        "defined extern functions cannot have logical or const parameters"
+        "the logical parameters of a defined extern function name threads, and it has no const ones"
     );
     need!(
         sig.needs.is_empty(),
@@ -9570,11 +9628,19 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     let mut known = std::collections::HashMap::new();
     let mut rights: Vec<&Ty> = vec![];
     for (_, (m, t)) in &sig.params {
-        if *m != Mode::Mut && foreign_right(k.program, t) {
+        if foreign_right(k.program, t) {
             need!(
                 !rights.contains(&t),
                 Rule::CheckForeign,
                 "an extern function lists a right twice"
+            );
+            // a right that names something, as a thread's `Current` does,
+            // could be kept past the call unless it is lent with `&`
+            need!(
+                matches!(m, Mode::Shr)
+                    || !matches!(t, Ty::Named { indices, .. } if !indices.is_empty()),
+                Rule::CheckForeign,
+                "an extern parameter has no form that crosses to C"
             );
             rights.push(t);
             continue;
@@ -9616,11 +9682,8 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         }
     };
     if !sig.gives.is_empty() {
-        let mut logic: Vec<_> = sig
-            .params
-            .iter()
-            .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
-            .collect();
+        let mut logic = sig.generic.clone();
+        logic.extend((sig.params.iter()).map(|(x, (_, t))| (x.clone(), k.snap(st, t))));
         // what is lent with `&mut` has a value at the return, which `gives`
         // may name
         for (x, (m, t)) in &sig.params {
@@ -9648,6 +9711,13 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// An error of statement `n` of a chain, located in the chain.
+fn in_rest(e: CoreError, n: u32) -> CoreError {
+    let mut e = e.here();
+    e.path[0] += n;
+    e
+}
+
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
 /// `indices` are the logical parameters of the trait that a member is in.
@@ -9667,13 +9737,7 @@ fn signature_levels(
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
             l.extend(sig.gives.iter().take(sig.results).cloned());
         }
-        if !under.type_levels_in(st, t, &l) {
-            return Err(CoreError::new(
-                Rule::LevelCheck,
-                "an argument of a type has the wrong level",
-            )
-            .in_decl(name));
-        }
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(name))?;
         if let Some((x, _)) = sig.params.get(i) {
             l.push((x.clone(), under.snap(st, t)));
         }
@@ -9746,13 +9810,7 @@ fn declaration_checks(
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
             for (x, t) in &d.fields {
-                if !under.type_levels_in(st, t, &l) {
-                    return Err(CoreError::new(
-                        Rule::LevelCheck,
-                        "an argument of a type has the wrong level",
-                    )
-                    .in_decl(&d.name));
-                }
+                (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
                 l.push((x.clone(), under.snap(st, t)));
             }
         }
