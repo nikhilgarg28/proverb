@@ -4,7 +4,8 @@
 // model is `Proverb/Machine/Convert.lean` and `ConvertOwns.lean`.
 
 use foundation::corp::{Access, Corp, Holding, keeps, may, view};
-use foundation::logical::{List, Nat, Snap, get, len};
+use foundation::logical;
+use foundation::logical::{List, ModelOf, Nat, Snap, get, len};
 use foundation::marker::typeid;
 use foundation::mem::{layout_align, layout_fits, layout_size, reinterprets, request};
 use foundation::option::Option;
@@ -154,6 +155,52 @@ pub logic fn relabels<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>
 
 // The laws of the definitions above. The author of a Corp proves `relabels`
 // with them, outside this module.
+
+pub logic fn holds_nil<T: ?Discard + ?Send>(
+    i: Nat,
+    v: Snap<T>,
+    h: @(holds<T>(List::Nil, i, v)),
+) -> @(false) {
+    let in_: @(unfold!(holds<T>(List::Nil, i, v))) = h;
+    let none = logical::len_nil<ModelOf<Option<Snap<T>>>>();
+    unreachable(_)
+}
+
+pub logic fn holds_first<T: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    v: Snap<T>,
+    h: @(holds<T>(List::Cons(x, xs), 0, v)),
+) -> @(x === Option::Some(v)) {
+    let in_: @(unfold!(holds<T>(List::Cons(x, xs), 0, v))) = h;
+    let inside: @(0 < len(List::Cons(x, xs))) = _;
+    let all: @(
+        forall |b: @(0 < len(List::Cons(x, xs)))| get(List::Cons(x, xs), 0) # (b) === Option::Some(v)
+    ) = _;
+    let at = logical::get_from_suffix(List::Cons(x, xs), 0, x, xs, inside, logical::skip_start(List::Cons(x, xs)));
+    logical::trans(logical::sym(at), all(inside))
+}
+
+pub logic fn holds_next<T: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    i: Nat,
+    v: Snap<T>,
+    h: @(holds<T>(List::Cons(x, xs), i + 1, v)),
+) -> @(holds<T>(xs, i, v)) {
+    let in_: @(unfold!(holds<T>(List::Cons(x, xs), i + 1, v))) = h;
+    let inside: @(i + 1 < len(List::Cons(x, xs))) = _;
+    let all: @(
+        forall |b: @(i + 1 < len(List::Cons(x, xs)))|
+            get(List::Cons(x, xs), i + 1) # (b) === Option::Some(v)
+    ) = _;
+    let size = logical::len_cons(x, xs);
+    let less: @(i < len(xs)) = _;
+    let each: @(forall |c: @(i < len(xs))| get(xs, i) # (c) === Option::Some(v)) =
+        |c: @(i < len(xs))|
+            logical::trans(logical::sym(logical::get_next(x, xs, i, inside, c)), all(inside));
+    prove!(_) by |g: Goal| g.open(names!(holds)).check()
+}
 
 pub logic fn related_nil_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     y: Option<Snap<U>>,
