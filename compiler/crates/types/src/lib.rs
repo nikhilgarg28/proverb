@@ -30,6 +30,7 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
+pub use dropping::Ending;
 pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
@@ -3513,13 +3514,14 @@ fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
-/// Whether a value of one of `tys`, types of a body of `f`, must be used
-/// exactly once (`values.drop.discard`).
-pub fn any_linear(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> bool {
+/// How a struct with fields of these types, types of a body of `f`, ends
+/// (`values.drop.discard`).
+pub fn ending(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> Ending {
     let mut store = ty::Types::with_local(view.global, view.local.clone());
-    (tys.iter()).any(|&t| {
-        dropping::ending(&mut store, sigs, &f.bounds, t) == Some(dropping::Ending::Linear)
-    })
+    (tys.iter())
+        .filter_map(|&t| dropping::ending(&mut store, sigs, &f.bounds, t))
+        .max()
+        .unwrap_or(Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields

@@ -9,8 +9,8 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
-    closure_inputs, closure_interface, items::contract_entries, takes_closure,
+    Body, BodyCall, Ending, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std,
+    View, closure_inputs, closure_interface, items::contract_entries, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -1061,7 +1061,7 @@ fn callback(
         let rest = Tokens::literal(if kept.is_empty() { "" } else { ".." });
         bindings = quote!("let" [record] "{" [parts] [rest] "} = self;");
     }
-    linear |= !copy && proverb_types::any_linear(view, sigs, owner, &held_types);
+    let ending = proverb_types::ending(view, sigs, owner, &held_types);
     let apply = Tokens::ident(&method.name);
     let body = Tokens::capture_with(expr, src, |at| {
         if state.contains(&at) {
@@ -1178,8 +1178,10 @@ fn callback(
     }
     let derive = if copy {
         quote!("#[derive(Copy)]")
-    } else if linear {
+    } else if linear || ending == Ending::Linear {
         quote!("#[derive(!Discard)]")
+    } else if ending == Ending::Called {
+        quote!("#[derive(Drop)]")
     } else {
         Tokens::default()
     };
