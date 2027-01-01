@@ -93,6 +93,7 @@ said! {
         indexed_assocs: Vec<String>,
         refused_supers: String,
         copy_assocs: Vec<String>,
+        assoc_values: (Vec<c::TyParam>, Vec<(c::Name, c::Ty)>),
         logical_assocs: Vec<String>,
         logical_args: Vec<(c::Tm, c::TmTree)>,
         own_models: OwnModel,

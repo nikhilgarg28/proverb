@@ -1127,12 +1127,18 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
             logicals: List::new(),
             body: Box::new(runtime_type(payload)),
         },
-        RTyKind::Named { name, args } => Ty::Named {
-            name: *name,
-            args: all(args).into(),
-            indices: List::new(),
-            evidence: Default::default(),
-        },
+        RTyKind::Named { name, args, impls } => {
+            let mut ty = Ty::Named {
+                name: *name,
+                args: all(args).into(),
+                indices: List::new(),
+                evidence: Default::default(),
+            };
+            if let Ty::Named { evidence, .. } = &mut ty {
+                evidence.0 = super::ty::RImpl::list(impls).into();
+            }
+            ty
+        }
         RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
             let modes = ps.iter().map(|p| match p.0 {
                 Mode::Value => c::Mode::Val,
@@ -1216,6 +1222,7 @@ impl Linker<'_, '_> {
             let ty = RTyKind::Named {
                 name: name.as_str().into(),
                 args: vec![],
+                impls: vec![],
             };
             let id = self.runtime(&ty.into())?;
             let linkage = match self.program.types[id.0] {
@@ -1514,7 +1521,7 @@ impl Linker<'_, '_> {
             }
             // the pointer is all of the struct that runs, and foreign code
             // sees no more (`foreign.own.cross`)
-            RTyKind::Named { name, args }
+            RTyKind::Named { name, args, .. }
                 if let [object] = &args[..]
                     && let Some(decl) = declared(&self.cx.p.structs, name)
                     && decl.owns_foreign() =>
