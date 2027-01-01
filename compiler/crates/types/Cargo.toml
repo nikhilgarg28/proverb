@@ -19,3 +19,7 @@ bytes = "1"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+
+[dev-dependencies]
+# The integration corpus runs registered library derives.
+proverb-elab = { path = "../elab" }

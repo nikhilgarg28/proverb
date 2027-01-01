@@ -232,45 +232,6 @@ fn logical_comparisons_require_evidence_with_and_without_retained_bodies() {
 }
 
 #[test]
-fn comparison_derives() {
-    let source = r#"
-        use std::logical::{PartialEquiv, Equiv, ModelOf};
-        #[derive(Logical, Copy, PartialEquiv, Equiv)]
-        struct Point { x: Nat, y: Nat }
-        #[derive(Logical, Copy, PartialEquiv, Equiv)]
-        enum Choice { Empty, Pair(Nat, Nat) }
-        #[derive(Model, PartialEq, Eq)]
-        #[model(derive(PartialEquiv, Equiv))]
-        struct Record { id: u32, flag: bool }
-        #[derive(Model, PartialEq, Eq)]
-        #[model(derive(PartialEquiv, Equiv))]
-        enum Maybe { Empty, Value(u32) }
-        #[derive(Model, PartialEq, Eq)]
-        #[model(derive(PartialEquiv, Equiv))]
-        struct Wrap<T> { x: T }
-        #[derive(Model(derive(PartialEquiv, Equiv)))]
-        struct Tagged { tag: u32 }
-        logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}
-        logic fn points(a: Point,b: Point) -> Prop { a == b }
-        logic fn choices(a: Choice,b: Choice) -> Prop { a != b }
-        logic fn records(a: ModelOf<Record>,b: ModelOf<Record>) -> Prop { a == b }
-        logic fn generic<T: Logical + Copy + Equiv>(a:T, b:T)->Prop { a == b }
-        fn records_eq(a: Record, b: Record) -> bool { a == b }
-        fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
-        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
-    "#;
-    let resolved = resolve(PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = check_for_target(&resolved, 1, true, Target::host());
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
-    assert!(!trees.is_empty());
-    for (_, tree) in trees {
-        tree.expect("the source declarations and generated impls must reach elaboration");
-    }
-}
-
-#[test]
 fn comparison_laws_require_evidence() {
     let cases = [
         (

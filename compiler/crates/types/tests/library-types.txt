@@ -98,6 +98,42 @@ foundation/cmp/mod.prvb:
   34:12 self: char, held by `&`
   34:18 other: char, held by `&`
   34:36 r: bool
+  70:5 a: Snap<T>
+  71:5 b: Snap<T>
+  72:5 x: Snap<T>
+  73:5 y: Snap<T>
+  74:5 r: bool
+  75:5 l: @(..)
+  76:5 k: @(..)
+  77:5 h: @(..)
+  81:9 left: @(..)
+  82:9 right: @(..)
+  83:9 one: @(..)
+  83:28 p: Snap<T>
+  84:19 q: Snap<T>
+  87:24 r: bool
+  87:33 p: Prop
+  87:42 q: Prop
+  87:51 h: @(..)
+  87:67 no: @(..)
+  94:5 r: bool
+  95:5 s: bool
+  96:5 p: Prop
+  97:5 q: Prop
+  98:5 h: @(..)
+  99:5 yes: @(..)
+  100:5 k: @(..)
+  108:5 p: Prop
+  109:5 first: bool
+  110:5 h: @(..)
+  111:5 a: A, held by `&`
+  112:5 b: A, held by `&`
+  113:7 r: bool
+  116:8 same: @(..)
+  117:13 last: bool
+  117:20 k: @(..)
+  118:13 decided: @(..)
+  122:13 decided: @(..)
 foundation/cmp/int.prvb:
   10:12 self: u8, held by `&`
   10:18 other: u8, held by `&`
@@ -222,6 +258,64 @@ foundation/cmp/array.prvb:
   138:13 l: @(..)
   139:13 r: @(..)
   140:13 last: @(..)
+  151:12 self: str, held by `&`
+  151:18 other: str, held by `&`
+  151:36 r: bool
+  152:13 a: [u8], held by `&`
+  153:13 b: [u8], held by `&`
+  154:13 sa: List<Snap<u8>>
+  155:13 sb: List<Snap<u8>>
+  156:17 i: usize
+  157:17 within: @(..)
+  158:13 xs: List<Nat>
+  158:42 v: Snap<u8>
+  159:13 ys: List<Nat>
+  159:42 v: Snap<u8>
+  160:13 al: @(..)
+  161:13 bl: @(..)
+  162:13 ax: @(..)
+  162:38 v: Snap<u8>
+  163:13 bys: @(..)
+  163:39 v: Snap<u8>
+  164:13 xa: @(..)
+  165:13 yb: @(..)
+  167:17 different: @(..)
+  168:18 same: @(..)
+  169:25 identical: @(..)
+  170:25 size: @(..)
+  176:17 same: @(..)
+  178:17 live: @(..)
+  179:17 lx: @(..)
+  179:57 k: Nat
+  180:17 ly: @(..)
+  180:57 k: Nat
+  181:17 take: @(..)
+  182:17 left: @(..)
+  182:42 v: Snap<u8>
+  183:17 right: @(..)
+  183:43 v: Snap<u8>
+  184:17 av: u8, held by `&`
+  185:17 bv: u8, held by `&`
+  186:17 head_a: @(..)
+  187:17 head_b: @(..)
+  188:17 equal: bool
+  190:21 yes: @(..)
+  191:21 matched: @(..)
+  194:26 u: Nat
+  195:45 v: Nat
+  197:21 next: @(..)
+  202:21 no: @(..)
+  203:22 _h: _
+  204:29 _yes: @(..)
+  207:21 different: @(..)
+  210:26 u: Nat
+  211:45 v: Nat
+  213:21 neq: @(..)
+  214:22 _h: _
+  215:29 first: @(..)
+  221:13 l: @(..)
+  222:13 r: @(..)
+  223:13 last: @(..)
 foundation/corp/corp.prvb:
   45:19 m: Mem
   45:27 t: TypeId
@@ -2475,29 +2569,29 @@ foundation/logical/mod.prvb:
   783:19 a: List<T>
   783:19 b: List<T>
 foundation/macros.prvb:
-  113:40 self: ConstArray<T>
-  113:46 select: F
-  114:17 out: ConstArray<T>
-  115:17 i: usize
-  119:22 x: T
-  221:17 a: Entries
-  221:29 b: Entries
-  224:23 x: Nat
-  224:26 rest: Entries
-  237:20 s: Snap<Fragments<K>>
-  245:18 a: FragmentOrder
-  245:27 b: FragmentOrder
-  251:20 a: FragmentOrder
-  257:21 a: FragmentOrder
-  257:30 b: FragmentOrder
-  263:23 g: Goal
-  269:19 self: Fragments<K>
-  269:25 rhs: Fragments<K>
-  269:40 r: Fragments<K>
-  272:13 p: Fragments<K>
-  273:13 fact: @(..)
-  274:13 h: @(..)
-  275:17 g: Goal
+  116:40 self: ConstArray<T>
+  116:46 select: F
+  117:17 out: ConstArray<T>
+  118:17 i: usize
+  122:22 x: T
+  236:17 a: Entries
+  236:29 b: Entries
+  239:23 x: Nat
+  239:26 rest: Entries
+  252:20 s: Snap<Fragments<K>>
+  260:18 a: FragmentOrder
+  260:27 b: FragmentOrder
+  266:20 a: FragmentOrder
+  272:21 a: FragmentOrder
+  272:30 b: FragmentOrder
+  278:23 g: Goal
+  285:19 self: Fragments<K>
+  285:25 rhs: Fragments<K>
+  285:40 r: Fragments<K>
+  288:13 p: Fragments<K>
+  289:13 fact: @(..)
+  290:13 h: @(..)
+  291:17 g: Goal
 foundation/marker/drop.prvb:
   61:20 a: TypeId
   61:31 b: TypeId
@@ -2563,6 +2657,11 @@ foundation/mem/mod.prvb:
   88:19 g: Goal
   118:23 self: Ptr<T>
   131:22 f: Frac
+  162:12 self: Static<T>, held by `&`
+  162:18 other: Static<T>, held by `&`
+  162:36 r: bool
+  171:19 s: str, held by `&`
+  171:32 b: [u8]
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
@@ -8765,6 +8864,8 @@ std/prim.prvb:
   14404:54 r: bool
   14410:38 self: u8, held by `&mut`
   14414:38 self: u8, held by `&mut`
+  14421:19 self: str, held by `&`
+  14421:29 b: [u8]
 std/ascii/api.prvb:
   21:24 b: Nat
   34:24 b: Nat
@@ -8786,25 +8887,25 @@ std/boxed.prvb:
   79:20 p: Snap<Box<T, A>>
   79:35 v: Snap<T>
 std/macros.prvb:
-  101:21 a: <Fragments<K> as Model>::M
-  101:47 b: <Fragments<K> as Model>::M
-  105:26 self: Fragments<K>
-  105:32 rhs: Fragments<K>
-  105:55 r: Fragments<K>
-  106:26 bound: @(..)
-  109:13 defined: @(..)
-  110:17 g: Goal
-  111:13 p: Fragments<K>
-  111:17 h: @(..)
-  117:28 a: <Fragments<K> as Model>::M
-  117:54 b: <Fragments<K> as Model>::M
-  121:38 self: Fragments<K>, held by `&mut`
-  121:44 rhs: Fragments<K>
-  122:26 bound: @(..)
-  128:13 ok: @(..)
-  129:17 g: Goal
-  130:13 p: Fragments<K>
-  130:17 h: @(..)
+  93:21 a: <Fragments<K> as Model>::M
+  93:47 b: <Fragments<K> as Model>::M
+  97:26 self: Fragments<K>
+  97:32 rhs: Fragments<K>
+  97:55 r: Fragments<K>
+  98:26 bound: @(..)
+  101:13 defined: @(..)
+  102:17 g: Goal
+  103:13 p: Fragments<K>
+  103:17 h: @(..)
+  109:28 a: <Fragments<K> as Model>::M
+  109:54 b: <Fragments<K> as Model>::M
+  113:38 self: Fragments<K>, held by `&mut`
+  113:44 rhs: Fragments<K>
+  114:26 bound: @(..)
+  120:13 ok: @(..)
+  121:17 g: Goal
+  122:13 p: Fragments<K>
+  122:17 h: @(..)
 std/clone.prvb:
   13:15 self: i8, held by `&`
   13:25 r: i8
@@ -8920,6 +9021,101 @@ std/cmp.prvb:
   299:18 x: <T as Model>::M
   301:22 y: <T as Model>::M
   303:26 z: <T as Model>::M
+  324:9 a: bool
+  325:9 b: bool
+  326:9 h: @(..)
+  334:9 a: Snap<char>
+  335:9 b: Snap<char>
+  336:9 h: @(..)
+  344:9 a: Snap<u8>
+  345:9 b: Snap<u8>
+  346:9 h: @(..)
+  354:9 a: Snap<u16>
+  355:9 b: Snap<u16>
+  356:9 h: @(..)
+  364:9 a: Snap<u32>
+  365:9 b: Snap<u32>
+  366:9 h: @(..)
+  374:9 a: Snap<u64>
+  375:9 b: Snap<u64>
+  376:9 h: @(..)
+  384:9 a: Snap<u128>
+  385:9 b: Snap<u128>
+  386:9 h: @(..)
+  394:9 a: Snap<usize>
+  395:9 b: Snap<usize>
+  396:9 h: @(..)
+  404:9 a: Snap<i8>
+  405:9 b: Snap<i8>
+  406:9 h: @(..)
+  414:9 a: Snap<i16>
+  415:9 b: Snap<i16>
+  416:9 h: @(..)
+  424:9 a: Snap<i32>
+  425:9 b: Snap<i32>
+  426:9 h: @(..)
+  434:9 a: Snap<i64>
+  435:9 b: Snap<i64>
+  436:9 h: @(..)
+  444:9 a: Snap<i128>
+  445:9 b: Snap<i128>
+  446:9 h: @(..)
+  454:9 a: Snap<isize>
+  455:9 b: Snap<isize>
+  456:9 h: @(..)
+  464:9 a: Snap<T>
+  465:9 b: Snap<T>
+  466:9 h: @(..)
+  474:9 a: Snap<Option<T>>
+  475:9 b: Snap<Option<T>>
+  476:9 h: @(..)
+  482:25 f: @(..)
+  483:25 g: @(..)
+  487:18 x: Snap<T>
+  489:25 f: @(..)
+  490:25 g: @(..)
+  493:22 y: Snap<T>
+  494:25 e: @(..)
+  495:25 p: @(..)
+  506:5 a: Snap<T>
+  507:5 b: Snap<T>
+  508:5 h: @(..)
+  513:41 a: Snap<T>
+  513:53 b: Snap<T>
+  517:33 a: Snap<T>
+  517:45 b: Snap<T>
+  517:57 h: @(..)
+  518:9 g: @(..)
+  658:5 xs: List<Snap<T>>
+  659:5 ys: List<Snap<T>>
+  660:5 h: @(..)
+  661:22 v: Snap<T>
+  662:29 v: Snap<T>
+  669:21 f: @(..)
+  670:21 g: @(..)
+  674:20 x: Snap<T>
+  674:23 a: List<Snap<T>>
+  676:21 f: @(..)
+  677:21 g: @(..)
+  680:24 y: Snap<T>
+  680:27 b: List<Snap<T>>
+  681:21 both: @(..)
+  683:40 v: Snap<T>
+  684:44 v: Snap<T>
+  686:21 first: @(..)
+  687:21 rest: @(..)
+  696:9 a: Snap<[T; N]>
+  697:9 b: Snap<[T; N]>
+  698:9 h: @(..)
+  700:13 xs: List<Snap<T>>
+  701:13 ys: List<Snap<T>>
+  702:13 same: @(..)
+  709:9 a: Snap<str>
+  710:9 b: Snap<str>
+  711:9 h: @(..)
+  713:13 xs: List<Snap<u8>>
+  714:13 ys: List<Snap<u8>>
+  715:13 same: @(..)
 std/tuple.prvb:
   14:21 self: (), held by `&`
   14:27 other: (), held by `&`
@@ -10794,18 +10990,18 @@ std/lifetime/api.prvb:
   821:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
   822:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
 std/mem.prvb:
-  31:20 p: Snap<T>
-  31:35 v: Snap<T>
-  35:15 self: Static<T>, held by `&`
-  35:25 r: T
-  57:37 dest: T, held by `&mut`
-  57:51 value: T
-  57:65 old: T
-  60:9 old: T
-  66:34 a: T, held by `&mut`
-  66:45 b: T, held by `&mut`
-  69:9 x: T
-  76:41 _x: T
+  20:20 p: Snap<T>
+  20:35 v: Snap<T>
+  24:15 self: Static<T>, held by `&`
+  24:25 r: T
+  46:37 dest: T, held by `&mut`
+  46:51 value: T
+  46:65 old: T
+  49:9 old: T
+  55:34 a: T, held by `&mut`
+  55:45 b: T, held by `&mut`
+  58:9 x: T
+  65:41 _x: T
 std/representation.prvb:
   24:5 x: Snap<R>
   25:5 y: Snap<R>

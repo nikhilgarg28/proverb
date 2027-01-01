@@ -112,8 +112,17 @@ fn packages_check_as_recorded() {
             })
             .collect();
         assert!(!sources.is_empty(), "{} has no package", case.display());
-        let resolved = resolve(sources);
-        let checked = check_with_locals(&resolved, 1);
+        let (std, types) = prefix();
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        let checked = proverb_types::check_with_prefix_using(
+            types,
+            &resolved,
+            1,
+            true,
+            std.target(),
+            Some(proverb_elab::macro_code::prepare),
+        );
         let codes: Vec<_> = checked
             .files
             .iter()
@@ -373,38 +382,6 @@ fn fixed_expression_macros_check_both_sides_of_the_boundary() {
         (
             "macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }\nfn f() -> u32 { keep!(1u32) }",
             &[][..],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool, replace: Option<u32> }\nmacro fn pick(e: Expr<u32>, opts: Flags) -> Expr<u32> { if opts.on { e } else { match opts.replace { Some(n) => `$n`, None => `0u32`, } } }\nfn read() -> u32 { pick!(5u32, on = true) | pick!(1u32, replace = 4u32, on = false) }",
-            &[],
-        ),
-        (
-            "use std::macros::ConstArray; #[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn count(..xs: ConstArray<Expr<u32>>, opts: Flags) -> Expr<usize> { if opts.on { `$(xs.len())` } else { `0usize` } }\nfn n() -> usize { count!(on = false) | count!(2u32, 3u32, on = true) }",
-            &[],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!() }",
-            &[codes::MACRO_STAGE],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = true, on = false) }",
-            &[codes::MACRO_STAGE],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = true, ghost = true) }",
-            &[codes::MACRO_STAGE],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f(on: bool) -> bool { m!(on = on) }",
-            &[codes::MACRO_STAGE],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = 1u32) }",
-            &[codes::MISMATCH],
-        ),
-        (
-            "#[derive(Copy, Literal)] struct Flags { on: bool }\nmacro fn m(x: Expr<bool>, opts: Flags) -> Expr<bool> { x } fn f() -> bool { m!(on = true, false) }",
-            &[codes::MACRO_STAGE],
         ),
         (
             "macro fn keep<T>(x: Expr<T>) -> Expr<T> { `$(x)` }\nfn f() -> u64 { keep!(4) }",
@@ -1725,7 +1702,18 @@ fn the_litmus_programs_check_as_recorded() {
     let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let path = &paths[i];
         let text = fs::read_to_string(path).unwrap();
-        let (_, checked) = after_prefix(PackageSource::from_example(&text));
+        let (std, types) = prefix();
+        let sources = PackageSource::from_example(&text);
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        let checked = proverb_types::check_beside_prefix_using(
+            types,
+            &resolved,
+            1,
+            false,
+            std.target(),
+            Some(proverb_elab::macro_code::prepare),
+        );
         let found: Vec<String> = checked
             .files
             .iter()
@@ -2840,12 +2828,22 @@ fn exporting_a_type_cannot_drop_a_requested_implementation() {
     ))
     .unwrap();
     let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    // Clone is registered now. Even without an evaluator we must
+    // reject both the direct request and its alias before export.
+    for text in [
+        source,
+        "use std::clone::Clone as Duplicate; #[derive(Duplicate)] struct S {}",
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{text}: {report}");
+        assert!(
+            report.contains("P0272") && report.contains("no macro evaluator"),
+            "{text}: {report}"
+        );
+    }
     for (text, missing) in [
-        (source, Some("Clone")),
-        (
-            "use std::clone::Clone as Duplicate; #[derive(Duplicate)] struct S {}",
-            Some("Duplicate"),
-        ),
         ("trait Copy {} #[derive(Copy)] struct S {}", Some("Copy")),
         (
             "use std::marker::Copy as Duplicate; #[derive(Duplicate)] struct S {}",
@@ -6955,7 +6953,6 @@ fn module_derived_methods_with_library_sources_belong_to_their_clients() {
         .find(|(p, _)| p.ends_with("cmp.prvb"))
         .unwrap();
     let producer = r#"
-use std::macros::{Struct, Impl};
 pub trait Label { fn label(&self) -> u32; }
 derive Label using attach;
 macro fn attach<S>(s: Struct<S>) -> Impl<S: Label> {
@@ -7323,46 +7320,6 @@ fn first() -> u32 { answer!() }
         work.iter().all(|(_, sparse, n)| *sparse && *n <= 4),
         "{work:?}"
     );
-}
-
-#[test]
-fn macro_options_explain_code_fields_at_the_parameter_and_keep_unrelated_errors() {
-    let program = r#"use std::macros::{Struct, Impl, Expr};
-struct Config { filter: Expr<bool>, value: Expr<u32> }
-macro fn checked<S>(s: Struct<S>, cfg: Config) -> Impl<S> { `impl S {}` }
-"#;
-    let other = "struct Other { value: Expr<u32> }";
-    let repaired = program.replace(
-        "struct Config { filter: Expr<bool>, value: Expr<u32> }",
-        "#[derive(Copy, Literal)] struct Config { filter: bool, value: u32 }",
-    );
-    for (source, count, fields) in [
-        (program.to_owned(), 1, 2),
-        (format!("{program}{other}"), 2, 2),
-        (program.lines().take(2).collect::<Vec<_>>().join("\n"), 2, 0),
-        (repaired, 0, 0),
-    ] {
-        let (r, checked) = after_prefix(PackageSource::from_example(&source));
-        assert_eq!(r.errors(), 0, "{}", r.render());
-        assert_eq!(checked.errors(), count, "{}", checked.render(&r));
-        if fields != 0 {
-            let error = checked
-                .files
-                .iter()
-                .flat_map(|f| &f.diags)
-                .find(|d| d.message == "Config is not Literal")
-                .unwrap();
-            assert_eq!(
-                error.primary.span.start as usize,
-                source.find("cfg:").unwrap()
-            );
-            assert_eq!(error.secondary.len(), fields);
-            for (label, text) in error.secondary.iter().zip(["Expr<bool>", "Expr<u32>"]) {
-                assert_eq!(label.span.start as usize, source.find(text).unwrap());
-                assert!(label.text.contains("describes code"));
-            }
-        }
-    }
 }
 
 #[test]

@@ -15,6 +15,7 @@ fn replacement_library(limit: u32) -> (StdPrefix, String) {
         .find(|(path, _)| path.ends_with("cmp.prvb"))
         .unwrap();
     // This private helper is called by the guest, not the generated method.
+    let producer = producer.replace("use std::macros::{Impl, Struct};", "");
     let producer = producer.replace("if x.name == \"first\"", "if keep(x.name == \"first\")");
     // No guest function is emitted for a closed quote. The declared
     // subject permission must still survive the library round trip.
@@ -38,7 +39,9 @@ macro fn flag_for<S: ?Discard>(_s: Struct<S>) -> Impl<S: Flag> {
         .unwrap();
     // The registered producer lives beside the trait it implements.
     let producer = include_str!("pair-derive.prvb");
-    *text = format!("{}\n{producer}", text.as_str()).into();
+    // Replace the shipped producer and its helpers as one unit.
+    let (base, _) = text.split_once("use foundation::macros::").unwrap();
+    *text = format!("{base}\n{producer}").into();
     // Shift all the generated bindings through a change two calls
     // below the entry, leaving every client and quotation unchanged.
     let edited = text.replace(
@@ -1036,7 +1039,8 @@ fn payload_evidence_survives_library_reload_and_tracks_shape_edits() {
         .split_once("macro fn attach<")
         .unwrap();
     let producer = include_str!("enum-derive.prvb");
-    *text = format!("{}\n{lemmas}\n{producer}", text.as_str()).into();
+    let (base, _) = text.split_once("use foundation::macros::").unwrap();
+    *text = format!("{base}\n{lemmas}\n{producer}").into();
     let mut library = proverb_resolve::standard();
     let (_, clone) = library
         .files
@@ -1044,7 +1048,10 @@ fn payload_evidence_survives_library_reload_and_tracks_shape_edits() {
         .find(|(path, _)| path.ends_with("clone.prvb"))
         .unwrap();
     let builder = include_str!("clone-derive.prvb");
-    *clone = format!("{}\n{builder}", clone.as_str()).into();
+    let (base, _) = clone.split_once("use std::macros::").unwrap();
+    let (_, builder) = builder.split_once("use std::macros::").unwrap();
+    let (builder, _) = builder.split_once("impl Clone for u32").unwrap();
+    *clone = format!("{base}\nuse std::macros::{builder}").into();
     let std = StdPrefix::from_library_sources(foundation, library);
     assert_eq!(std.resolved().errors(), 0, "{}", std.resolved().render());
     let types = TypesPrefix::new(&std, 2);
@@ -1122,7 +1129,7 @@ fn equal(a: &Event<u32>, b: &Event<u32>) -> bool {{ a.clone() == b }}"
 #[test]
 fn guest_array_index_requires_the_actual_std_projection() {
     let source = r#"use std::macros::{Struct, Impl};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Options { values: [u32; 2] }
 macro fn read<S>(_s: Struct<S>, o: Options) -> Impl<S> {
     let value = o.values[1usize];

@@ -1431,7 +1431,7 @@ fn check_derive_options(src: &str) {
 }
 
 const OPTIONS: &str = r#"use std::macros::{Struct, Impl, Items, concat};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Opts { prefix: bool, upper: Option<bool> }
 
 macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
@@ -1553,7 +1553,7 @@ fn compare_member_edits(reason: &str, edits: &[(String, bool)]) {
 #[test]
 fn derive_options_check_record_fields_before_publication() {
     let src = r#"use std::macros::{Struct, Impl};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Config { width: usize, upper: Option<bool> }
 const WIDTH: usize = 4 * 8;
 macro fn make<S>(s: Struct<S>, config: Config) -> Impl<S> { `impl S {}` }
@@ -1607,7 +1607,7 @@ struct P {}
 #[test]
 fn derive_options_flow_into_methods_with_reserved_signatures() {
     let src = r#"use std::macros::{Struct, Impl};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Config { width: usize }
 const WIDTH: usize = 4 * 8;
 macro fn make<S>(s: Struct<S>, config: Config) -> Impl<S> {
@@ -1631,7 +1631,7 @@ fn read() -> usize { P::width() }
 fn derive_options_reject_layout_observations_by_identity() {
     let src = r#"use std::macros::{Struct, Impl};
 use std::mem::{size_of as bytes, align_of};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Config { width: usize }
 fn inner() -> usize { bytes<u32>() }
 fn outer() -> usize { inner() }
@@ -1922,7 +1922,7 @@ fn written_method_parameters_are_lexical_even_with_an_inner_shadow() {
 #[test]
 fn field_attributes_control_generated_members() {
     let src = r#"use std::macros::{Struct, Impl, Items, concat};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Skip;
 
 macro fn getters<S>(s: Struct<S>) -> Impl<S> {
@@ -1954,9 +1954,9 @@ fn f(p: &P) -> &u32 { p.get_x() }
 #[test]
 fn field_attributes_rejection_tracks_the_original_field() {
     let src = r#"use std::macros::{Struct, Impl, Error};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Skip;
-#[derive(Copy, Literal)]
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Rename { to: u32 }
 
 macro fn serial<S>(s: Struct<S>) -> Result<Impl<S>, Error> {
@@ -1991,7 +1991,7 @@ struct P { first: u32,
 
 #[test]
 fn field_attributes_check_payloads_even_without_a_consumer() {
-    let src = r#"#[derive(Copy, Literal)]
+    let src = r#"use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Rename { to: u32 }
 struct User { #[attr(Rename { to: 1u32 })] x: u32 }
 "#;
@@ -2007,7 +2007,10 @@ struct User { #[attr(Rename { to: 1u32 })] x: u32 }
             src.replace("1u32", "read()") + "fn read() -> u32 { 1u32 }\n",
             "must be a constant",
         ),
-        (src.replace("Copy, Literal", "Copy"), "must be `Literal`"),
+        (
+            src.replace(", Literal, Structural", ", Structural"),
+            "must be `Literal`",
+        ),
     ] {
         let (r, c) = after_prefix(PackageSource::from_example(&bad));
         assert_eq!(r.errors(), 0, "{}", r.render());
@@ -2022,7 +2025,7 @@ struct User { #[attr(Rename { to: 1u32 })] x: u32 }
 #[test]
 fn attribute_admission_checks_unevaluated_operands_without_running_them() {
     let src = r#"use std::mem::{size_of as bytes, align_of};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Flag { on: bool }
 struct User { #[attr(Flag { on: true || TEST })] x: u32 }
 "#;
@@ -2078,7 +2081,7 @@ struct User { #[attr(Flag { on: true || TEST })] x: u32 }
 #[test]
 fn omitted_option_calls_the_generic_library_method() {
     let src = r#"use std::macros::{Struct, Impl, Items, concat};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Opts { prefix: Option<bool>, upper: bool }
 
 macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
@@ -2120,9 +2123,9 @@ fn f(p: &P) -> &u32 { p.get_x() }
 #[test]
 fn field_attributes_each_producer_observes_its_own_key() {
     let src = r#"use std::macros::{Struct, Impl, Items, concat};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Skip;
-#[derive(Copy, Literal)]
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Hide;
 
 macro fn getters<S>(s: Struct<S>) -> Impl<S> {
@@ -2167,7 +2170,7 @@ fn q(a: &Q) -> &u32 { a.read_x() }
 #[test]
 fn field_attributes_get_returns_checked_data() {
     let src = r#"use std::macros::{Struct, Impl, Items, concat};
-#[derive(Copy, Literal)]
+use std::logical::PartialEquiv; use std::logical::Equiv; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Rename { enabled: bool, to: u32 }
 
 macro fn readers<S>(s: Struct<S>) -> Impl<S> {
@@ -2222,7 +2225,7 @@ fn callback_evidence_tracks_the_implementation_body() {
             "macro fn getters",
             r#"use foundation::option::Transform;
 
-#[derive(Copy, Literal)]
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 struct Pick {}
 impl Transform<Rename> for Pick {
     type Output = u32;
@@ -2538,4 +2541,156 @@ fn computed_field_lists_bind_each_type_before_publishing_the_record() {
         "{}",
         duplicate.render()
     );
+}
+
+#[test]
+fn comparison_derives() {
+    let source = r#"
+        use std::logical::{PartialEquiv, Equiv, ModelOf};
+        #[derive(Logical, Copy, PartialEquiv, Equiv)]
+        struct Point { x: Nat, y: Nat }
+        #[derive(Logical, Copy, PartialEquiv, Equiv)]
+        enum Choice { Empty, Pair(Nat, Nat) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Record { id: u32, flag: bool }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        enum Maybe { Empty, Value(u32) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Wrap<T> { x: T }
+        #[derive(Model(derive(PartialEquiv, Equiv)))]
+        struct Tagged { tag: u32 }
+        logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}
+        logic fn points(a: Point,b: Point) -> Prop { a == b }
+        logic fn choices(a: Choice,b: Choice) -> Prop { a != b }
+        logic fn records(a: ModelOf<Record>,b: ModelOf<Record>) -> Prop { a == b }
+        logic fn generic<T: Logical + Copy + Equiv>(a:T, b:T)->Prop { a == b }
+        fn records_eq(a: Record, b: Record) -> bool { a == b }
+        fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
+        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
+    "#;
+    // PartialEq runs a library producer, so this needs the guest evaluator.
+    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert!(!trees.is_empty());
+    for (_, tree) in trees {
+        tree.expect("the source declarations and generated impls must reach elaboration");
+    }
+}
+
+#[test]
+fn clone_alias_exports_the_requested_implementation() {
+    let source = "use std::clone::Clone as Duplicate; #[derive(Duplicate)] struct S {}";
+    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut found = false;
+    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+        let tree = tree.expect("all generated declarations must export");
+        found |= tree.path_of(tree.path).ends_with("::clone");
+    }
+    assert!(found, "missing Clone implementation");
+}
+
+// The positive controls need the real library derives before a macro
+// can inspect a value of an options type.
+const OPTIONS_EVIDENCE: &str = "use std::logical::{PartialEquiv, Equiv};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]";
+
+#[test]
+fn fixed_expression_macro_options_check_both_sides_of_the_boundary() {
+    let cases = [
+        (
+            "struct Flags { on: bool, replace: Option<u32> }\nmacro fn pick(e: Expr<u32>, opts: Flags) -> Expr<u32> { if opts.on { e } else { match opts.replace { Some(n) => `$n`, None => `0u32`, } } }\nfn read() -> u32 { pick!(5u32, on = true) | pick!(1u32, replace = 4u32, on = false) }",
+            &[][..],
+        ),
+        (
+            "use std::macros::ConstArray; struct Flags { on: bool }\nmacro fn count(..xs: ConstArray<Expr<u32>>, opts: Flags) -> Expr<usize> { if opts.on { `$(xs.len())` } else { `0usize` } }\nfn n() -> usize { count!(on = false) | count!(2u32, 3u32, on = true) }",
+            &[],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!() }",
+            &[codes::MACRO_STAGE],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = true, on = false) }",
+            &[codes::MACRO_STAGE],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = true, ghost = true) }",
+            &[codes::MACRO_STAGE],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f(on: bool) -> bool { m!(on = on) }",
+            &[codes::MACRO_STAGE],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(opts: Flags) -> Expr<bool> { `$(opts.on)` } fn f() -> bool { m!(on = 1u32) }",
+            &[codes::MISMATCH],
+        ),
+        (
+            "struct Flags { on: bool }\nmacro fn m(x: Expr<bool>, opts: Flags) -> Expr<bool> { x } fn f() -> bool { m!(on = true, false) }",
+            &[codes::MACRO_STAGE],
+        ),
+    ];
+    for (source, expected) in cases {
+        let text = format!(
+            "use std::macros::Expr;\n{}",
+            source.replace("struct Flags", &format!("{OPTIONS_EVIDENCE} struct Flags"))
+        );
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{text}\n{}", resolved.render());
+        let errors: Vec<_> = checked
+            .files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.is_warning())
+            .map(|d| d.code)
+            .collect();
+        assert_eq!(errors, expected, "{text}\n{}", checked.render(&resolved));
+    }
+}
+
+#[test]
+fn macro_options_explain_code_fields_at_the_parameter_and_keep_unrelated_errors() {
+    let program = r#"use std::macros::{Struct, Impl, Expr};
+struct Config { filter: Expr<bool>, value: Expr<u32> }
+macro fn checked<S>(s: Struct<S>, cfg: Config) -> Impl<S> { `impl S {}` }
+"#;
+    let other = "struct Other { value: Expr<u32> }";
+    let repaired = program.replace(
+        "struct Config { filter: Expr<bool>, value: Expr<u32> }",
+        &format!("{OPTIONS_EVIDENCE} struct Config {{ filter: bool, value: u32 }}"),
+    );
+    for (source, count, fields) in [
+        (program.to_owned(), 1, 2),
+        (format!("{program}{other}"), 2, 2),
+        (program.lines().take(2).collect::<Vec<_>>().join("\n"), 2, 0),
+        (repaired, 0, 0),
+    ] {
+        let (r, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        assert_eq!(checked.errors(), count, "{}", checked.render(&r));
+        if fields != 0 {
+            let error = checked
+                .files
+                .iter()
+                .flat_map(|f| &f.diags)
+                .find(|d| d.message == "Config is not Literal")
+                .unwrap();
+            assert_eq!(
+                error.primary.span.start as usize,
+                source.find("cfg:").unwrap()
+            );
+            assert_eq!(error.secondary.len(), fields);
+            for (label, text) in error.secondary.iter().zip(["Expr<bool>", "Expr<u32>"]) {
+                assert_eq!(label.span.start as usize, source.find(text).unwrap());
+                assert!(label.text.contains("describes code"));
+            }
+        }
+    }
 }

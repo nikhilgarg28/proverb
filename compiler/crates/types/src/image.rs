@@ -320,8 +320,7 @@ mod tests {
 
 #[test]
 fn registered_producer_survives_a_checked_library_prefix() {
-    use crate::items::Merged;
-    use proverb_resolve::{PackageSource, resolve};
+    use proverb_resolve::{PackageSource, parse_all, resolve_beside};
     // Exercise both real package boundaries without shipping a test trait.
     // The client can see the re-export but cannot name the producer.
     let mut foundation = proverb_resolve::foundation();
@@ -331,15 +330,14 @@ fn registered_producer_survives_a_checked_library_prefix() {
         .find(|(path, _)| path.ends_with("cmp/mod.prvb"))
         .unwrap();
     let producer = r#"
-use foundation::macros::{Struct, Impl};
 pub trait Gate {}
 pub trait Label: Gate {
     fn label(&self) -> (r: u32) gives(@(r == 43u32));
     fn again(&self) -> (r: u32) gives(@(r == 43u32)) { self.label() }
 }
 fn value() -> (r: u32) gives(@(r == 43u32)) { 43u32 }
-derive Label using attach;
-macro fn attach<S>(s: Struct<S>) -> Impl<S: Label> {
+derive Label using attach_label;
+macro fn attach_label<S>(s: Struct<S>) -> Impl<S: Label> {
     `impl Label for S { fn label(&self) -> (result: u32) gives(@(result == 43u32)) { let n # (h) = value(); return n # (h); } }`
 }
 "#;
@@ -355,28 +353,22 @@ macro fn attach<S>(s: Struct<S>) -> Impl<S: Label> {
         text.as_str()
     )
     .into();
-    let inputs = vec![foundation, standard];
-    let lib = resolve(inputs.clone());
+    // Use the normal freeze path, including the shipped producers.
+    let std = StdPrefix::from_library_sources(foundation, standard);
+    let lib = std.resolved();
     assert_eq!(lib.errors(), 0, "{}", lib.render());
-    let mut sigs = crate::items::collect(&lib, 1);
-    sigs.target = proverb_target::Target::host();
-    Arc::make_mut(&mut sigs.identities).freeze();
-    crate::derive(&crate::Reader::new(&lib), &mut sigs);
-    assert!(sigs.diags.is_empty(), "{:?}", sigs.diags);
-    let make = |sigs: Sigs| TypesPrefix {
-        prepared: Default::default(),
-        sources: replay::LibrarySources::new(&lib),
-        end: DeclStart {
-            items: lib.world.items.len(),
-            impls: sigs.impls.len(),
-            fns: sigs.fns.len(),
-        },
-        identities: sigs.identities.clone(),
-        merged: Merged::done(sigs, &lib),
-        reports: vec![],
+    let types = TypesPrefix::new(&std, 1);
+    assert!(types.reports.is_empty(), "{:?}", types.reports);
+    let bytes = types.encode_library().unwrap();
+    let prefix = LibrarySignatures::decode(bytes.into())
+        .unwrap()
+        .bind(&std)
+        .unwrap();
+    let resolve = |client: &str| {
+        let files = PackageSource::from_example(client);
+        let parsed = parse_all(&files, 1);
+        resolve_beside(&std, files, parsed, 1)
     };
-    let bytes = make(sigs).encode_library().unwrap();
-    let prefix = make(LibrarySignatures::decode(bytes.into()).unwrap().sigs);
     // The new impl has library syntax but was not present at freeze time.
     // It must overlap a competing written impl exactly as two written ones do.
     let client = r#"use std::cmp::{Gate, Label};
@@ -385,9 +377,7 @@ struct Example {}
 impl Gate for Example {}
 impl Label for Example { fn label(&self) -> (r: u32) gives(@(r == 43u32)) { 43u32 } }
 "#;
-    let mut src = inputs.clone();
-    src.extend(PackageSource::from_example(client));
-    let r = resolve(src);
+    let r = resolve(client);
     assert_eq!(r.errors(), 0, "{}", r.render());
     let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
     let report = c.render(&r);
@@ -396,11 +386,7 @@ impl Label for Example { fn label(&self) -> (r: u32) gives(@(r == 43u32)) { 43u3
         "{report}"
     );
     assert!(report.contains("example/main.prvb:2:"), "{report}");
-    let mut src = inputs.clone();
-    src.extend(PackageSource::from_example(
-        "use std::cmp::Label;\n#[derive(Label)]\nstruct Example {}",
-    ));
-    let r = resolve(src);
+    let r = resolve("use std::cmp::Label;\n#[derive(Label)]\nstruct Example {}");
     assert_eq!(r.errors(), 0, "{}", r.render());
     let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
     let report = c.render(&r);
@@ -415,9 +401,7 @@ impl Label for Example { fn label(&self) -> (r: u32) gives(@(r == 43u32)) { 43u3
         } else {
             "struct Example {} fn main() -> u32 { 0u32 }"
         };
-        let mut src = inputs.clone();
-        src.extend(PackageSource::from_example(client));
-        let r = resolve(src);
+        let r = resolve(client);
         assert_eq!(r.errors(), 0, "{}", r.render());
         let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
         assert_eq!(c.errors(), 0, "{}", c.render(&r));

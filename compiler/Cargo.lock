@@ -1201,6 +1201,7 @@ dependencies = [
  "blake3",
  "bytes",
  "postcard",
+ "proverb-elab",
  "proverb-intern",
  "proverb-layered",
  "proverb-resolve",

@@ -5381,7 +5381,15 @@ pub(crate) fn collect_with_cache(
     // Only the merged table knows the final FnIds. Resolution already
     // associates top-level and foreign declarations with items. Methods
     // and block locals have no item at their declaration node.
-    let first = prefix.map_or(0, |p| p.sigs.fns.len());
+    // A library-only check requests the producer bodies themselves.
+    // Recover their source roles from the signatures, even for a loaded
+    // prefix whose portable program has replaced these transient maps.
+    let first = if resolved.world.client_package().is_none() {
+        sigs.library_templates = Default::default();
+        0
+    } else {
+        prefix.map_or(0, |p| p.sigs.fns.len())
+    };
     let code = resolved.world.lang_item("macros.expr");
     let array = resolved.world.lang_item("macros.const_array");
     let error = resolved.world.lang_item("macros.error");

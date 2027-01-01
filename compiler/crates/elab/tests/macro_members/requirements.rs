@@ -3,9 +3,9 @@ use super::{Memory, PackageSource, check_for_export, parse_all, prefix, typed_ou
 #[test]
 fn executed_requirements_follow_subject_edits() {
     let text = r#"use std::macros::{Struct, Impl, FieldOf};
-trait Value { fn value(&self) -> u32; }
+trait Value: ?Send { fn value(&self) -> u32; }
 impl Value for u32 { fn value(&self) -> u32 { self } }
-trait Read { fn read(&self) -> u32; }
+trait Read: ?Send { fn read(&self) -> u32; }
 derive Read using read;
 macro fn read<S>(s: Struct<S>) -> Impl<S: Read> {
     for f in s.fields {

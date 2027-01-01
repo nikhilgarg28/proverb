@@ -444,7 +444,19 @@ pub(super) fn stages(
             ));
         }
         let param = f.params.last().unwrap();
-        if !cx.capture_only && !Fcx::new(cx, f).structural_input(param.ty) {
+        // A malformed derive argument can stop publication before any
+        // producer runs. Do not diagnose a requested implementation as
+        // missing in this already rejected batch.
+        let blocked = || {
+            sigs.diags.iter().any(|(_, d)| !d.is_warning())
+                && sigs.member_requests().iter().any(|req| {
+                    req.subject == id
+                        && matches!(&req.output,
+                        Some(crate::items::members::Output::Trait { interface, .. })
+                        if Some(*interface) == resolved.world.std_item("cmp", "Structural"))
+                })
+        };
+        if !cx.capture_only && !Fcx::new(cx, f).structural_input(param.ty) && !blocked() {
             return Err(stage(
                 node(param.decl),
                 &format!("{} is not Structural", adt.name),
