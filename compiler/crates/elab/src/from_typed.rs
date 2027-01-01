@@ -13031,6 +13031,13 @@ impl<'a> Body<'a> {
         {
             return Err(local_accessor_result(self.at, self.tys.d.file));
         }
+        // one place of the result that is several which another accessor yields
+        if ps.len() != self.yields.len() || ps.iter().any(|p| self.yielded_parts(p).is_some()) {
+            return unsupported(
+                self.at,
+                "the places an accessor yields together, yielded as one place",
+            );
+        }
         let ps = self.end_other_aliases(ps)?;
         let entries = self.giving.take().unwrap_or_default();
         let mut gives = mem::take(&mut self.result_terms);
@@ -19667,7 +19674,10 @@ impl<'a> Body<'a> {
             }),
             K::Field { base, field } => {
                 let p = self.place_from(base)?;
+                // a part of the call's result, and not of the one place in it,
+                // which has the name of the hold too
                 if let c::Place::Loc { x } = &p
+                    && self.call_apart(base).is_some()
                     && let Some(part) = self.held_part(x, field)
                 {
                     return match part {
