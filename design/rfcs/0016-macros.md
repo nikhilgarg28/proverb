@@ -33,10 +33,14 @@ They apply independently of a derive request. The implementations of
 has to be rejected for growing recursion (P0237).
 
 Check a reusable proof lemma once and check every assembled application
-in Core. In particular, the shared view `str.bytes()` preserves the address,
-byte length, snapshot and borrow of its input. It grants no write access.
-Library code compares bytes and proves the equality laws. No equality
-axiom or trusted macro expansion is needed.
+in Core. Macro expansion adds no trusted rule.
+
+Text equality in the library depends on a separate change to the trusted
+kernel for [the shared byte view of text](../../spec/15-text.md).
+An accessor may yield a shared `str` place as `[u8]`. It preserves the
+address, byte length, snapshot and borrow. The rule permits neither a
+mutable view nor the reverse conversion. The library uses `str.bytes()`
+to compare the bytes and proves the equality laws.
 
 This is the second draft. The first (2026-12-03, PR #61, built as a spike
 in PR #69) was reviewed on 2026-12-10 against the language as it now
