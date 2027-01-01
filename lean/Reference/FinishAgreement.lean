@@ -1308,7 +1308,8 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
   · exact monomorphicCall _ trivial trivial
   · exact ⟨by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
-  · intro impossible; cases impossible
+  · intro impossible
+    cases hxor : h.xorPrimitive <;> simp [Header.sig, hxor] at impossible
   · exact arguments
   · simp [Header.sig,noNeeds]
     exact .nil

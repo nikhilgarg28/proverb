@@ -593,21 +593,32 @@ BORROW_GAPS = {
 }
 
 
+# A move through & and an absent Deref implementation are distinct failures.
+STAR_REJECTIONS = {
+    "star_shared.prvb": "values.modes.meaning",
+    "star_plain.prvb": "ops.deref.star",
+}
+
+
 def check_borrows(rows):
-    missing = BORROW_GAPS.keys() - {row["fixture"] for row in rows}
+    missing = (BORROW_GAPS.keys() | STAR_REJECTIONS.keys()) - {row["fixture"] for row in rows}
     if missing:
         print("Missing borrow fixtures:", sorted(missing))
     passed = not missing
     for row in rows:
         expected = BORROW_GAPS.get(row["fixture"])
-        if expected is None:
+        rejection = STAR_REJECTIONS.get(row["fixture"])
+        if rejection:
+            matches = (row["result"] == "agree" and row["model"] == "reject"
+                       and row["detail"] == [rejection])
+        elif expected is None:
             matches = row["result"] == "agree"
         else:
             rule, reason = expected
             matches = (row["result"] == "gap" and row["gapRules"] == [rule]
                        and row["detail"] == [reason] and row["compiler"]["verdict"] == "accept")
         if not matches:
-            print(f'{row["fixture"]}: expected {expected or "agree"}, got {row["result"]} '
+            print(f'{row["fixture"]}: expected {expected or rejection or "agree"}, got {row["result"]} '
                   f'{row["gapRules"]} {row["detail"]}, compiler {row["compiler"]["verdict"]}')
             passed = False
     return passed

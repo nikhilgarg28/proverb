@@ -984,6 +984,16 @@ impl<'a, 'p> Linker<'a, 'p> {
             let imported = &mut self.image().imported_instances;
             imported.insert(slot, declared.clone());
         }
+        if let Some(call) = &l.rust {
+            let mut call = call.clone();
+            for own in &mut call.own {
+                // a type without bytes at run time is as one that is empty
+                own.ty = self
+                    .id(&l.types[own.ty.0])?
+                    .unwrap_or(self.runtime(&RTy::unit())?);
+            }
+            self.image().rust_calls.insert(slot, call);
+        }
         let data: Vec<_> = l
             .data
             .iter()
@@ -1550,6 +1560,41 @@ impl Linker<'_, '_> {
                             })
                             .into_iter()
                             .collect();
+                        return Ok(Some(id));
+                    }
+                    if let Some(rust) = self.cx.rust.filter(|r| r.rooms.contains(&**name)) {
+                        let RTyKind::Named { args, .. } = &**t else {
+                            unreachable!("a struct has a name")
+                        };
+                        let known = rust.sizes.get(&t.to_string()).copied();
+                        let (size, align) = known.unwrap_or((0, 1));
+                        let bytes = RTy::array(RTy::int(8, false), size);
+                        let ty = self.runtime(&bytes)?;
+                        let mut own = vec![];
+                        let arguments = super::body::rust::arguments(self.cx, args, &mut own);
+                        let own = own.iter().map(|t| {
+                            Ok(crate::RustType {
+                                name: t.to_string(),
+                                ty: self.id(t)?.unwrap_or(self.runtime(&RTy::unit())?),
+                                copy: self.cx.plain(&runtime_type(t)),
+                                cell: self.cx.holds_cell(&runtime_type(t)),
+                            })
+                        });
+                        let own = own.collect::<Result<Vec<_>>>()?;
+                        let program = self.image();
+                        program.structs[s].align = Some(align);
+                        program.structs[s].fields = vec![Field {
+                            name: "bytes".into(),
+                            ty,
+                        }];
+                        program.rust_rooms.push(crate::RustRoom {
+                            shown: t.to_string(),
+                            name: name.to_string(),
+                            arguments,
+                            own,
+                            size,
+                            align,
+                        });
                         return Ok(Some(id));
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;

@@ -14361,7 +14361,44 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 38);
+}
+
+/// The examples of RFC 0229. Those pending need the part of it that is not
+/// built, or a reference as a type (RFC 0227).
+#[test]
+fn packages_that_follow_as_rust_does_reach_their_verdicts() {
+    let pending = [
+        // `ops.deref.coerce`
+        "argument-follows.accept.json",
+        "assignment-follows.accept.json",
+        "by-value.reject.json",
+        "computed-in-a-let.accept.json",
+        "exclusive-as-shared-follows.accept.json",
+        "exclusive-follows.accept.json",
+        "expected-result-decides.accept.json",
+        "leads-to-itself-at-an-argument.reject.json",
+        "let-follows.accept.json",
+        // `ops.deref.operand`
+        "arithmetic-through-two.reject.json",
+        "operand.reject.json",
+        // `ops.deref.trait.shows`
+        "default-not-opened-generically.reject.json",
+        "ever-larger-types.reject.json",
+        "fact-through-a-dot.accept.json",
+        "implemented-as-in-rust.accept.json",
+        "leads-to-itself.reject.json",
+        "nearest-member-first.accept.json",
+        "nothing-known-without-shows.reject.json",
+        // `.*` is still read
+        "postfix.reject.json",
+        // `&'a T` as a type
+        "reference-implements-too.accept.json",
+    ];
+    assert_eq!(
+        packages_reach_their_verdicts("deref-as-in-rust", &pending),
+        9
+    );
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
@@ -18438,6 +18475,53 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
         "{refused:?}"
     );
     assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+/// `fn.closure.move.trait`: associated types are taken from the body, each of
+/// those in the result.
+#[test]
+fn a_closure_gives_each_associated_type_of_its_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "trait Step { type Out; type Bad; fn run(&self, x: u32) -> Result<Out, Bad>; }
+trait Same { type Out; fn run(&self, x: u32) -> Result<Out, Out>; }
+fn step<F: Step>(f: F, x: u32) -> Result<F::Out, F::Bad> { f.run(x) }
+fn same<F: Same>(f: F, x: u32) -> Result<F::Out, F::Out> { f.run(x) }
+fn main() -> u32 {
+    let a = match step([] |x| -> Result<u64, bool> { if x == 1 { Ok(4) } else { Err(true) } }, 2) { Ok(_) => false, Err(e) => e };
+    let b = match same([] |x| -> Result<u64, u64> { if x == 1 { Ok(4) } else { Err(5) } }, 1) { Ok(n) => n == 4, Err(_) => false };
+    if a && b { 7u32 } else { 8u32 }
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
+}
+
+/// `fn.closure.move.class`: a closure is dropped field by field, also where
+/// the `drop` of a field asks for a permission.
+#[test]
+fn a_closure_drops_a_value_that_needs_a_permission() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::perm::Heap;
+struct Loud { n: u32 }
+impl Drop for Loud {
+    type Needs = Heap; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+trait Once { fn run(self) -> u32 needs(&Heap); }
+fn once<F: Once + ?Discard>(f: F) -> u32 needs(&Heap) { f.run() }
+fn main() -> u32 needs(Heap) {
+    let a = Loud { n: 7 };
+    once([a] || -> u32 needs(&Heap) { a.n })
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
 }
 
 #[test]

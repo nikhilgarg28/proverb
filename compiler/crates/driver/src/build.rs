@@ -447,13 +447,19 @@ fn build(
         if links && source.foreign.is_empty() {
             return Ok(None);
         }
-        let ir = timings
-            .measure("erase", || {
+        let ir = timings.measure("erase", || {
+            let erase = |rust: Option<&_>| {
                 Erasure::new(checked, options.target, options.erasure())?
+                    .with_rust(rust)
                     .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
-            })
-            .map_err(|e| unsupported(e, source, loaded, options.json))?;
+            };
+            loaded.erase(
+                erase,
+                |e| unsupported(e, source, loaded, options.json),
+                true,
+            )
+        })?;
         timings
             .measure("verify-interface", || {
                 proverb_codegen::VerifiedProgram::new(ir, options.threads)
@@ -530,7 +536,8 @@ fn link_in_memory(
     let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let entry = (entry.function(), &loaded.imports[..], loaded.rust.as_ref());
+    let library = loaded.rust.as_ref().and_then(|b| b.linked().library);
+    let entry = (entry.function(), &loaded.imports[..], library.as_ref());
     let program = resources.link(db, verified, entry, &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program
@@ -819,7 +826,7 @@ fn emit(
                                     &flags(&[optimize, "-fPIC"]),
                                     &source,
                                     &executable,
-                                    &loaded.link_arguments,
+                                    &loaded.link_arguments(),
                                     "C compilation and linking",
                                 )
                             })?;
@@ -898,7 +905,7 @@ fn emit(
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
                     if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, &loaded.link_arguments, "linking")
+                        gcc(&[], &object, &exe, &loaded.link_arguments(), "linking")
                     } else {
                         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
                         tool(
@@ -907,7 +914,7 @@ fn emit(
                                 .args(&extra_objects)
                                 .arg("-o")
                                 .arg(&exe)
-                                .args(&loaded.link_arguments),
+                                .args(loaded.link_arguments()),
                             "linking",
                         )
                     }
@@ -1344,6 +1351,12 @@ fn execute(
         pipeline::Consumer::Complete
     };
     let key = package.as_ref().map(|package| Key::new(options, package));
+    // the sizes of generic Rust types may change with each edit, and a live
+    // target keeps those that it has
+    let generic = package
+        .as_ref()
+        .is_some_and(|package| package.generic_rust());
+    let live = live.filter(|_| !generic);
     let mut target = live.zip(key).map(|(session, key)| session.target(&key));
     let state = target
         .as_deref_mut()
