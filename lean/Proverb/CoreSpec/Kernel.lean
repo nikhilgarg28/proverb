@@ -8547,6 +8547,76 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
+/-- Every type and const parameter that the type names is one of `types`, and
+every variable of a term or logical type in it satisfies `known`, except for
+the binders of the trait value types around it (`anyBound`). -/
+partial def tyScoped (types : List TyParam) (known : String → Bool) (T : Ty)
+    (inside : List (Nat × Nat) := []) : Bool :=
+  let name (a : String) : Bool := types.any (·.name == a) || anyBound inside a
+  let out (inside : List (Nat × Nat)) (x : String) : Bool := !(known x || anyBound inside x)
+  let all (inside : List (Nat × Nat)) (Ts : List Ty) : Bool := Ts.all (tyScoped types known · inside)
+  let len : Len → Bool
+    | .lit _ => true
+    | .param a => name a
+  let rec form : Form KTm KTy → Bool
+    | .plain => true
+    | .snap T | .model T | .self T => tyScoped types known T inside
+    | .parts fs => fs.all form
+  match T with
+  | .param a => name a
+  | .const n => len n
+  | .array T n => len n && all inside [T]
+  | .ptr T | .static T | .slice T => all inside [T]
+  | .tuple Ts .. => all inside Ts
+  | .named _ Ts is _ | .assoc _ _ Ts is _ => all inside Ts && is.all fun t => !t.anyVar (out inside)
+  | .fnPtr _ Ts R | .externFn _ Ts R => all inside (R :: Ts)
+  | .logical A f => !A.anyVar (out inside) && form f
+  | .any bs ls body =>
+    let inside := (bs.length, ls.length) :: inside
+    (bs.all fun b => b.1.all fun e => all inside (e.2.1 ++ e.2.2.map Prod.snd)) &&
+      (ls.all fun A => !A.anyVar (out inside)) && all inside [body]
+  | _ => true
+
+/-- The types of a signature name only what it declares
+(`core.syntax.functions`): a type parameter or a variable of one, or a name it
+binds before the type. Any other name would mean one thing in the body, which
+may bind it, and another where the function is called. Each `final x` is
+known once all the parameters are, and the result's own name only after its
+type. `P.scope` is the scope of the signature. -/
+def signatureScoped (P : Program) (sig : FnSig KTm KTy) : Bool := Id.run do
+  let mut known : Std.HashSet String := .ofList ((scopeContext P).map (·.1))
+  let tm (known : Std.HashSet String) (t : KTm) : Bool := !t.anyVar (!known.contains ·)
+  let lt (known : Std.HashSet String) (A : KTy) : Bool := !A.anyVar (!known.contains ·)
+  let ty (known : Std.HashSet String) (T : Ty) : Bool := tyScoped P.scope known.contains T
+  for (x, A) in sig.generic do
+    unless lt known A do return false
+    known := known.insert x
+  for q in P.scope do
+    for b in q.bounds do
+      unless b.args.all (ty known) && b.bindings.all (ty known ·.2) && b.indices.all (tm known) do
+        return false
+  for (x, _, T) in sig.params do
+    unless ty known T do return false
+    known := known.insert x
+  for q in sig.needs do
+    unless lt known q.ty do return false
+    known := known.insert q.name
+  for (x, m, _) in sig.params do
+    if m == .mut then known := known.insert (finalName x)
+  for (x, A) in sig.gives.take sig.results do
+    unless lt known A do return false
+    known := known.insert x
+  match sig.ret with
+  | .owned T => unless ty known T do return false
+  | .places cs =>
+    unless cs.all (ty known ·.2) do return false
+    known := known.insert (finalName sig.result)
+  known := known.insert sig.result
+  for (x, A) in sig.gives.drop sig.results do
+    unless lt known A do return false
+    known := known.insert x
+  return true
+
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
@@ -8562,6 +8632,9 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
+    if let some sig := signature then
+      unless signatureScoped under sig do
+        throw { decl, rule := "core.syntax.functions", detail := "a type of the signature mentions a name that it doesn't declare before it" }
     let fits := match signature with
       | none => match record? with
         | none => tys.all (typeLevelsOk under indices)

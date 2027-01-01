@@ -209,7 +209,7 @@ def cases : List Case := [
       { params := [("x", .shr, pointed)], ret := .places [(false, .ptr (.param "S"))] },
       .openAny (loc "x") pointed ["S"] [] <| .retPlaces [.anyPayload (loc "x")] [])]
     body := .ret (int 0 32 false) []
-    expect := "core.any.exit" },
+    expect := "core.syntax.functions" },
   { name := "an owned trait value left open at a return of places"
     fns := [("stale",
       { params := [("x", .shr, u32)], ret := .places [(false, u32)] },

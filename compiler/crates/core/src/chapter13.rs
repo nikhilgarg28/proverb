@@ -583,7 +583,11 @@ pub(crate) fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
     if x.starts_with("%anyl") {
         return None;
     }
-    let (d, i) = x.strip_prefix("%any")?.split_once('.')?;
+    level_and_index(x.strip_prefix("%any")?)
+}
+
+fn level_and_index(x: &str) -> Option<(usize, usize)> {
+    let (d, i) = x.split_once('.')?;
     // the model reads naturals: digits only
     let nat = |t: &str| {
         (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
@@ -591,6 +595,21 @@ pub(crate) fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
             .flatten()
     };
     Some((nat(d)?, nat(i)?))
+}
+
+/// Whether `x` is a binder of a trait value type, or a variable of one such as
+/// `%any0.1::model` (`anyBound`). `inside` says how many type and logical
+/// binders each trait value type around the name has, innermost last.
+pub(crate) fn any_bound(inside: &[(usize, usize)], x: &str) -> bool {
+    let (logical, rest) = match (x.strip_prefix("%anyl"), x.strip_prefix("%any")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => return false,
+    };
+    let head = rest.split_once("::").map_or(rest, |e| e.0);
+    level_and_index(head).is_some_and(|(d, i)| {
+        (inside.iter().rev().nth(d)).is_some_and(|n| i < if logical { n.1 } else { n.0 })
+    })
 }
 
 /// How many trait value types out the type binder a name writes is bound;
