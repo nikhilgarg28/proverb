@@ -3,7 +3,7 @@
   "paths": [
     "step-chain::Point"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 9,
   "tys": [
@@ -39,7 +39,7 @@
     "step-chain::Point",
     "step-chain::Point::read"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 25,
   "tys": [
@@ -73,7 +73,7 @@
     "step-chain::Point::read",
     "step-chain::Point"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 32,
   "tys": [
@@ -169,7 +169,7 @@
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 57,
   "tys": [
@@ -586,7 +586,7 @@
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 106,
   "tys": [
@@ -1012,7 +1012,7 @@
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 86,
+  "file": 87,
   "module": "step-chain",
   "node": 158,
   "tys": [
