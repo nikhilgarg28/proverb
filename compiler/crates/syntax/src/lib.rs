@@ -221,13 +221,53 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// The measure of `#[decreases(e)]` (`logic.fn.total`), an expression.
-/// Other attributes hold tokens alone, a `Decidable` or a `ReprAlign`.
+/// Other attributes hold tokens alone, a `FieldCheck`, a `Decidable` or a `ReprAlign`.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
-    attr.children()
-        .find(|c| !c.is_token() && !matches!(c.kind(), Kind::Decidable | Kind::ReprAlign))
+    attr.children().find(|c| {
+        !c.is_token()
+            && !matches!(
+                c.kind(),
+                Kind::FieldCheck | Kind::Decidable | Kind::ReprAlign
+            )
+    })
+}
+
+/// The fixed layout in a selected declaration. An alignment alone
+/// leaves the representation unspecified.
+pub fn fixed_repr<'a>(decl: Node<'a>, text: &SourceText) -> Option<Node<'a>> {
+    decl.children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|a| {
+            let mut words = a.children().filter(|c| c.kind() == Kind::Ident);
+            if words.next()?.text(text) != "repr" {
+                return None;
+            }
+            words.next().filter(|w| w.text(text) != "align")
+        })
+}
+
+/// The integer in a selected enum layout and whether it follows `C`.
+pub fn declared_tag<'a>(decl: Node<'a>, text: &SourceText) -> Option<(Node<'a>, bool)> {
+    if decl.kind() != Kind::EnumItem {
+        return None;
+    }
+    decl.children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|a| {
+            let mut words = a.children().filter(|c| c.kind() == Kind::Ident);
+            if words.next()?.text(text) != "repr" {
+                return None;
+            }
+            let first = words.next()?;
+            if first.text(text) == "C" {
+                Some((words.next()?, true))
+            } else {
+                Some((first, false))
+            }
+        })
 }
 
 /// The alignment that a declaration asks for with `#[repr(align(e))]`
@@ -236,33 +276,6 @@ pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {
     let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
     let align = attrs.find_map(|a| a.child(Kind::ReprAlign))?;
     align.children().find(|c| !c.is_token())
-}
-
-/// The `u8` or `C, u8` of an enum's `#[repr(..)]` (`layout.repr.tag`).
-#[derive(Clone, Copy)]
-pub struct DeclaredTag<'a> {
-    /// `C` is written, so the payloads lie as in a union of C.
-    pub c: bool,
-    /// The name of the tag's type.
-    pub ty: Node<'a>,
-}
-
-/// The tag that `decl` asks for. Configuration checked the attribute's form,
-/// and that an enum has it (P0296).
-pub fn declared_tag<'a>(decl: Node<'a>, text: &str) -> Option<DeclaredTag<'a>> {
-    let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
-    attrs.find_map(|a| {
-        let mut words = a.children().filter(|t| t.kind() == Kind::Ident);
-        if words.next()?.text(text) != "repr" {
-            return None;
-        }
-        let first = words.next()?;
-        let second = words.next();
-        Some(DeclaredTag {
-            c: second.is_some(),
-            ty: second.unwrap_or(first),
-        })
-    })
 }
 
 /// The `#[decidable]` of a function (`logic.decide.fn`).
@@ -277,6 +290,27 @@ pub fn decidable(function: Node<'_>) -> Option<Node<'_>> {
 /// the attribute's `Decidable`.
 pub fn decidable_proof(decidable: Node<'_>) -> Option<Node<'_>> {
     decidable.children().find(|c| !c.is_token())
+}
+
+/// The magnitude and suffix of an integer token after removing digit
+/// separators. Retain the suffix even for a magnitude outside u128.
+pub fn integer_parts(s: &str) -> (Option<u128>, &str) {
+    let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
+        (16, r)
+    } else if let Some(r) = s.strip_prefix("0o") {
+        (8, r)
+    } else if let Some(r) = s.strip_prefix("0b") {
+        (2, r)
+    } else {
+        (10, s)
+    };
+    // a suffix starts at an `i` or `u`, or an `f` in a decimal number
+    let cut = body
+        .char_indices()
+        .find(|(_, c)| *c == 'i' || *c == 'u' || (radix == 10 && *c == 'f'))
+        .map_or(body.len(), |(i, _)| i);
+    let (digits, suffix) = body.split_at(cut);
+    (u128::from_str_radix(digits, radix).ok(), suffix)
 }
 
 #[cfg(test)]

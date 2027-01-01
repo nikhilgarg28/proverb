@@ -1,0 +1,34 @@
+//~ question: Does borrowing a nonempty run prove that the pointer has spare low bits?
+//~ spec: ptr.tag, heap.grants
+
+use std::heap;
+use std::heap::Bytes;
+use std::alloc::Raw;
+use std::perm::Heap;
+use foundation::logical;
+use foundation::mem::{Tagged, pow2_is_pow2};
+
+fn main() -> u32 needs(Heap) {
+    let power = pow2_is_pow2(2);
+    match heap::system_alloc(4, 4) {
+        Some((_a, _n, block, h)) => {
+            let Raw { ptr, at, bytes, ticket, paired } = block;
+            let (g, rest) = bytes.into_grants<u32>(1);
+            let p = ptr.cast<u32>();
+            let here = logical::trans(prove!(p.loc() === ptr.loc()), at);
+            let clear: @(p.addr() % 4 === 0) = g.aligned(p);
+            let word: Tagged<u32, 3> = Tagged::new(Some(p), 2) # (clear, prove!(2 < 4));
+            let (_q, digit) = word.get();
+            let bytes = Bytes::from_grants(g, rest);
+            heap::system_free(Raw { ptr, at, bytes, ticket, paired: _ });
+            if digit == 2 {
+                42
+            } else {
+                3
+            }
+        }
+        None => 2,
+    }
+}
+
+//~ run: main() => 42

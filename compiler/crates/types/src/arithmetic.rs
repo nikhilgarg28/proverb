@@ -46,7 +46,8 @@ pub(crate) fn binary(op: &str, ty: IntTy, target: Target, a: i128, b: i128) -> O
         "%" if b == -1 && a == ty.min(target) => Err(Stop::LeastByMinusOne),
         "%" => Ok(a % b),
         // `a << b` is `a * 2^b`, and `a >> b` is `floor(a / 2^b)`, for any
-        // count (`ops.int.bits`)
+        // count (`ops.int.bits`), whose type has no negative values
+        "<<" | ">>" if b < 0 => return None,
         "<<" if a == 0 => Ok(0),
         "<<" if b >= i128::from(ty.bits(target)) => Err(Stop::OutOfRange),
         "<<" => fit(Some(a << b).filter(|v| v >> b == a)),
@@ -71,7 +72,7 @@ pub(crate) fn complement(ty: IntTy, target: Target, a: i128) -> R {
     i128::try_from(ty.max(target) ^ a as u128).map_err(|_| Stop::Unheld)
 }
 
-/// The error for the expression `written`, which has no value of `ty`.
+/// The error for the number `written`, which is no value of `ty`.
 pub(crate) fn no_value(
     written: &str,
     at: Span,
@@ -80,19 +81,51 @@ pub(crate) fn no_value(
     why: Stop,
 ) -> Diagnostic {
     let name = ty.name();
+    ranged(
+        format!("`{written}` is not a value of `{name}`"),
+        at,
+        ty,
+        target,
+        why,
+    )
+}
+
+/// The error for the operation at `at`, which has no result. `operation` is
+/// written with the values that it works on.
+pub(crate) fn no_result(
+    operation: &str,
+    at: Span,
+    ty: IntTy,
+    target: Target,
+    why: Stop,
+) -> Diagnostic {
+    if why == Stop::DivisionByZero {
+        return Diagnostic::new(
+            codes::LITERAL_RANGE,
+            format!("`{operation}` divides by 0"),
+            at,
+            "this has no result",
+        );
+    }
+    let name = ty.name();
+    ranged(
+        format!("`{operation}` overflows `{name}`"),
+        at,
+        ty,
+        target,
+        why,
+    )
+}
+
+fn ranged(title: String, at: Span, ty: IntTy, target: Target, why: Stop) -> Diagnostic {
+    let name = ty.name();
     let why = match why {
         Stop::LessThanZero => "less than 0".to_string(),
         Stop::OutOfRange | Stop::Unheld => format!("out of the range of `{name}`"),
         Stop::DivisionByZero => "a division by 0".to_string(),
         Stop::LeastByMinusOne => format!("the least `{name}` divided by -1"),
     };
-    Diagnostic::new(
-        codes::LITERAL_RANGE,
-        format!("`{written}` is not a value of `{name}`"),
-        at,
-        why,
-    )
-    .note(format!(
+    Diagnostic::new(codes::LITERAL_RANGE, title, at, why).note(format!(
         "the values of `{name}` are {} to {}",
         ty.min(target),
         ty.max(target)
@@ -170,6 +203,8 @@ mod tests {
         }
         assert_eq!(binary(">>", IntTy::I8, t, -3, 1000), Some(Ok(-1)));
         assert_eq!(binary("<<", IntTy::I8, t, 0, 1000), Some(Ok(0)));
+        assert_eq!(binary("<<", IntTy::I8, t, 1, -1), None);
+        assert_eq!(binary(">>", IntTy::I8, t, 1, -1), None);
     }
 
     #[test]

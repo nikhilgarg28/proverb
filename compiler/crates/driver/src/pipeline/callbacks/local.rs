@@ -353,16 +353,8 @@ pub(super) fn lower(
                 .bounds
                 .iter()
                 .find(|b| b.receiver == sig.params[pos].ty)?;
-            let [method] = checked
-                .sigs
-                .traits
-                .get(&bound.interface)?
-                .methods
-                .as_slice()
-            else {
-                return None;
-            };
-            let method = signature(&checked.sigs, *method);
+            let interface = proverb_types::closure_interface(&checked.sigs, bound.interface)?;
+            let method = signature(&checked.sigs, interface.method);
             let inputs = proverb_types::closure_inputs(&checked.sigs, sig, pos, method);
             Some((inputs, args))
         });

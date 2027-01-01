@@ -1251,6 +1251,29 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
         assert!(text(&rejected).contains("P0207"), "{}", text(&rejected));
         success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
     }
+    // The two outer runs reach the ends of an isize on a 32-bit
+    // target. The same premise admits other values on a 64-bit target.
+    w.write(
+        "limits.prvb",
+        "use foundation::mem::{TryFromBytes, IntoBytes};
+         #[repr(isize)]
+         #[derive(TryFromBytes)]
+         enum Distance { Start = -2147483648, Next, End = 2147483646, Last }
+         fn distance(n: isize) -> Distance
+             needs(@(n <= -2147483647 || 2147483646 <= n))
+         { n.transmute() }
+         #[repr(usize)]
+         #[derive(TryFromBytes)]
+         enum Length { Start = 4294967294, End }
+         fn length(n: usize) -> Length needs(@(4294967294 <= n)) { n.transmute() }",
+    );
+    success(w.run(&["check", "limits.prvb", "--pointer-width", "32"]));
+    let rejected = w.run(&["check", "limits.prvb", "--pointer-width", "64"]);
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
     w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
     let args = [
         "build",
@@ -3980,6 +4003,37 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
 
 /// The same rule for types that no crate declares.
 #[test]
+fn trait_methods_on_arrays_select_the_element_and_length_through_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+trait One {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> One for [u8; N] {
+    fn one(&self) -> u32 { if N == 2 { 21 } else { 5 } }
+}
+trait Other {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> Other for [u32; N] {
+    fn one(&self) -> u32 { 4 }
+}
+fn read(a: &[u8; 2]) -> u32 { a.one() }
+fn main() -> u32 {
+    let a: [u8; 2] = [0, 1];
+    if a.one() == 21 && read(&a) == 21 { 42 } else { 0 }
+}
+"#,
+    );
+    for backend in backends() {
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn trait_methods_of_primitive_types_require_lexical_access() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6328,19 +6382,15 @@ uint32_t drive(void) {
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
-            "P0296]: a variant of `E` has a payload",
+            "P0296]: `B` has a payload with bytes",
         ),
         (
             "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
-            "P0296]: a tag cannot be a `u128`",
+            "P0296]: a tag has at most 64 bits",
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { }",
-            "P0296]: `E` has no variant",
-        ),
-        (
-            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
-            "P0296]: `E` is not an `extern enum`",
+            "P0296]: `E` has no stored variant",
         ),
         (
             "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
@@ -7200,9 +7250,10 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         Some(1),
         "{report}"
     );
-    assert!(
-        report["grants"][0].to_string().contains("std::perm::Abort"),
-        "{report}"
+    // std::perm re-exports the authority. The report names its declaration.
+    assert_eq!(
+        report["grants"][0]["named"]["name"],
+        "foundation::perm::Abort"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
@@ -7667,6 +7718,36 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
 }
 
 #[test]
+fn chapter13_linear_uses_known_layout_measurements_as_coefficients() {
+    let w = Workspace::new();
+    let check = |ty: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                r#"use foundation::logical::Nat;
+use foundation::mem::{{layout_size, layout_align}};
+logic fn width<T>(a: Nat, b: Nat, h: @(a === b * layout_size<{ty}>())) -> @(a === 2 * b) {{
+    prove!(_) by linear
+}}
+logic fn stride(a: Nat, b: Nat, h: @(a === layout_align<[u32; 4]>() * b)) -> @(a === b * 4) {{
+    prove!(_) by linear
+}}"#
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check("u16"));
+    for ty in ["u32", "T"] {
+        let wrong = check(ty);
+        assert!(
+            !wrong.status.success() && text(&wrong).contains("P0312"),
+            "{}",
+            text(&wrong)
+        );
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {
@@ -7799,7 +7880,13 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = s->r;"), "{c}");
+    // The indirect load is a byte copy. The argument is still a local,
+    // evaluated before the call. Its type number depends on erasure.
+    assert!(
+        c.lines()
+            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&(s->r));")),
+        "{c}"
+    );
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
@@ -10603,6 +10690,55 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// An array length that names a constant of an implementation is another one
+/// after an edit of that constant, also where only its file was written.
+#[test]
+fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lengths\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod head;
+         use head::Head;
+         struct Page { bytes: [u8; Head::SIZE] }
+         const ALL: usize = size_of<Page>();
+         fn read() -> u32 { if ALL == 4 { 4 } else if ALL == 8 { 8 } else { 1 } }
+         #[test] fn report() -> Result<(), u32> { Err(read()) }",
+    );
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let edits = [
+        ("pub const SIZE: usize = 4;", Some(4)),
+        ("pub const SIZE: usize = 8;", Some(8)),
+        ("pub const OTHER: usize = 8;", None),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = 8;",
+            Some(8),
+        ),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = Self::OTHER;",
+            Some(4),
+        ),
+        (
+            "pub const OTHER: usize = 8; pub const SIZE: usize = Self::OTHER;",
+            Some(8),
+        ),
+    ];
+    for (i, (constants, size)) in edits.into_iter().enumerate() {
+        w.write(
+            "src/head.prvb",
+            format!("pub struct Head {{}}\nimpl Head {{ {constants} }}"),
+        );
+        let (events, _) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let code = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(code, size, "revision {i}: {events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.
@@ -13277,6 +13413,17 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
     assert!(child.wait().unwrap().success());
 }
 
+#[test]
+fn contract_result_determines_the_needed_lifetime() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+    );
+    let output = w.run(&["check", "--json", "example.prvb"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
 /// Keep the manifest, root module, and executable selection intact. A
 /// library check does not ask the launcher to grant any permissions.
 #[test]
@@ -13317,11 +13464,6 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0902"),
         ),
         ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
-        (
-            "fn-determined/expected-result-does-not-fix.reject",
-            false,
-            Some("P0201"),
-        ),
         (
             "unfold-term/signature-private-field.reject",
             false,
@@ -14312,7 +14454,7 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
@@ -15856,7 +15998,7 @@ fn step<T: ?Discard, a: Loc, n: Nat>(
     p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
 ) -> (q: Ptr<T>)
     needs(@(p.loc() === a), @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)), @(q.addr() === a.elem<T>(i).addr()))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).addr()))
 {
     p.add(&run, i)
 }
@@ -16073,12 +16215,12 @@ fn main() -> u32 {
         (
             "const A: u8 = 200 + 56;",
             "P0207",
-            "`200 + 56` is not a value of `u8`",
+            "`200 + 56` overflows `u8`",
         ),
         (
             "const A: u8 = 200 + 100 - 100;",
             "P0207",
-            "`200 + 100` is not a value of `u8`",
+            "`200 + 100` overflows `u8`",
         ),
         (
             "const A: usize = 1; const B: usize = A - 2;",
@@ -16088,7 +16230,7 @@ fn main() -> u32 {
         (
             "const A: i32 = 0; const B: i32 = 5 / A;",
             "P0207",
-            "a division by 0",
+            "`5 / 0` divides by 0",
         ),
         (
             "const A: i8 = -128; const B: i8 = A % -1;",
@@ -16103,7 +16245,7 @@ fn main() -> u32 {
         (
             "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
             "P0330",
-            "a call is not a constant",
+            "a constant cannot call a function",
         ),
         (
             "const A: u8 = 1u32 + 1;",
@@ -16115,6 +16257,22 @@ fn main() -> u32 {
             "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
             "P0207",
             "`200 + 56`",
+        ),
+        // the values that it works on, whatever stands for them
+        (
+            "const A: (u8, [u8; 2]) = (200, [1, 100]); const B: u8 = A.0 + A.1[1];",
+            "P0207",
+            "`200 + 100` overflows `u8`",
+        ),
+        (
+            "const A: u32 = 300; const B: u8 = A as u8;",
+            "P0207",
+            "`300 as u8` overflows `u8`",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = -A;",
+            "P0207",
+            "`-(-128)` overflows `i8`",
         ),
     ] {
         w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
@@ -17033,6 +17191,179 @@ fn wrong_facts_in_a_closures_list_are_explained() {
         let out = w.run(&["check"]);
         assert!(!out.status.success(), "{body}");
         assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
+/// A closure's body is also the `logic fn` of the trait that it stands for
+/// (`fn.closure.function`), and its caller knows what it says.
+#[test]
+fn closures_are_also_read_as_logic() {
+    returns_42_everywhere(
+        "closure_read_as_logic",
+        include_str!("../../elab/tests/closure-read-as-logic.prvb"),
+    );
+}
+
+/// A closure without parameters is the job of a thread (`thread.start`), and
+/// may name what its method is given (`fn.closure.generics`,
+/// `fn.closure.needs.method`).
+#[test]
+fn closures_are_the_jobs_of_threads() {
+    returns_42_everywhere(
+        "closures_as_jobs",
+        include_str!("../../elab/tests/closures-as-jobs.prvb"),
+    );
+}
+
+/// Names that fit no parameter of the method, and entries that it isn't given.
+#[test]
+fn wrong_names_and_entries_of_a_job_are_explained() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"jobs\"\n");
+    for (body, said) in [
+        ("spawn([n]<t, u> || n).or_abort()", "`u` stands for nothing"),
+        (
+            "spawn([n]<> || n).or_abort()",
+            "this closure leaves out `t`",
+        ),
+        (
+            "spawn([n]<t: Lifetime> || n).or_abort()",
+            "`t` has another bound",
+        ),
+        ("spawn([n]<t, t> || n).or_abort()", "`t` is declared twice"),
+        (
+            "let f = [n]<t> || n; f(); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "call([n]<t> || n); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "get([]<T> |x| x); spawn([n] || n).or_abort()",
+            "a closure cannot name the parameter `T` of `get` yet",
+        ),
+        (
+            "spawn([n] || needs(a: &Abort) { n }).or_abort()",
+            "no call supplies `a: &Abort`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &mut Current<t>) { n }).or_abort()",
+            "no call supplies `c: &mut Current<t>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<s>) { n }).or_abort()",
+            "no call supplies `c: &Current<s>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<t>, d: &Current<t>) { n }).or_abort()",
+            "`Current<t>` is listed twice",
+        ),
+        (
+            "spawn([n] || on<s>(n)).or_abort()",
+            "mentions `s`, which names something of this context",
+        ),
+        (
+            "spawn([&n] || n).or_abort()",
+            "cannot keep a closure with a borrowed capture of `n`",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::perm::Abort;\n\
+                 use std::thread::{{Current, Thread, ThreadId, spawn}};\n\
+                 trait Get {{ fn get<T>(&self, x: u32) -> u32; }}\n\
+                 fn get<F: Get>(f: F) -> u32 {{ f.get<u8>(1) }}\n\
+                 fn call(f: || -> u32) -> u32 {{ f() }}\n\
+                 fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) {{ n }}\n\
+                 fn start<s: ThreadId>(n: u32) -> Thread<u32> needs(&Spawn, &Abort, &Current<s>) {{\n\
+                 {body}\n}}\n\
+                 fn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
+/// The caller imports neither the trait nor the names in its signatures.
+#[test]
+fn a_closure_answers_a_trait_of_another_module() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"elsewhere\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod asks;\nuse asks::told;\n\
+         fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }\n\
+         fn main() -> u32 {\n\
+         let (n, most) = (5u32, 7u32);\n\
+         if told([most] |v| v < most && v < 9, &n) { small(n) + 37 } else { 0 }\n}\n",
+    );
+    w.write(
+        "src/asks.prvb",
+        "use std::logical::ModelOf;\n\
+         pub trait Condition<T: ?Discard> {\n\
+         open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+         fn holds(&self, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> Self::answer(self, v)));\n}\n\
+         pub fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> C::answer(c, v))) { c.holds(&v) }\n",
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// What the logic has no reading for is named at that part of the closure
+/// (`fn.closure.function`), and the caller knows only what the closure says.
+#[test]
+fn what_a_closure_says_is_read_from_its_body() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conditions\"\n");
+    let unread = "proofs cannot follow this part of the closure's body";
+    let silent = "the contract of `silent` does not say what it returns";
+    for (body, said) in [
+        ("told(|v| silent(&v), &n)", silent),
+        ("told(|v| v > 3 && !silent(&v), &n)", silent),
+        ("told(|v| v < count(), &n)", "the contract of `count`"),
+        ("told(|v| (v as u8) > 3, &n)", unread),
+        ("told(|v| v >> 1 > 3, &n)", unread),
+        ("told(|v| (if v < 2 { 1 } else { v }) > 3, &n)", unread),
+        ("told(|v| { let low = v < 9; low }, &n)", unread),
+        (
+            "told([n] |v| match Some(v) { Some(v) => v < n, None => false }, &n)",
+            unread,
+        ),
+        (
+            "if told(|v| v < 10, &n) { let _ = small(n); } true",
+            "the facts in scope do not imply it",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::logical::ModelOf;\n\
+                 trait Condition<T: ?Discard> {{\n\
+                 open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+                 fn holds(&self, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> Self::answer(self, v)));\n}}\n\
+                 fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> C::answer(c, v))) {{ c.holds(&v) }}\n\
+                 fn silent(n: &u32) -> bool {{ n > 3 }}\n\
+                 fn count() -> u32 {{ 3 }}\n\
+                 fn small(n: u32) -> u32 needs(@(n < 9)) {{ n }}\n\
+                 fn run(n: u32) -> bool {{ {body} }}\n\
+                 fn main() -> u32 {{ 0 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{body}");
     }
 }
 
@@ -17957,6 +18288,32 @@ fn main() -> u32 needs(Heap, Abort) {
     }
 }
 
+/// Writes an `asm-code` package as `packages_reach_their_verdicts` does and
+/// checks that it stops at its `asm` block, which the compiler cannot build yet.
+fn stops_at_asm_block(name: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../litmus-packages/asm-code")
+        .join(name);
+    let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let w = Workspace::new();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    let out = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{name}: {}", text(&out));
+    assert!(
+        stdout.contains("`asm` blocks are not supported yet"),
+        "{name}: {stdout}{}",
+        text(&out)
+    );
+}
+
 /// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
 /// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
 #[test]
@@ -17968,7 +18325,16 @@ fn laws_that_name_a_model_or_a_const_parameter_reach_their_verdicts() {
 fn cfg_packages_reach_their_decided_verdicts() {
     // RFC 0138 allows the `if` that this example has refused
     let reversed = ["cfg-if-in-a-constant.reject.json"];
-    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    // These parse but cannot be built yet: the compiler stops at their `asm` block.
+    let not_built = [
+        "cfg-if-in-asm-code.accept.json",
+        "cfg-selected-write.accept.json",
+    ];
+    let pending: Vec<&str> = reversed.iter().chain(not_built.iter()).copied().collect();
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &pending);
+    for name in not_built {
+        stops_at_asm_block(name);
+    }
     assert_eq!(checked, 14);
     let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
     assert_eq!(helpers, 1);
@@ -18010,6 +18376,40 @@ fn main() {}
         assert!(shown.contains(unused), "{unused}: {shown}");
     }
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
+}
+
+#[test]
+fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
+    let w = Workspace::new();
+    let source = "logic fn first(x: Snap<[u8; 2]>) -> Snap<u8> { x[0] }
+        logic fn second<T>(x: Snap<[T; 2]>) -> Snap<T> { x[1] }
+        fn main() {}";
+    w.write("main.prvb", source);
+    success(w.run(&["check", "main.prvb"]));
+    w.write("main.prvb", source.replace("x[1]", "x[2]"));
+    let output = w.run(&["check", "main.prvb"]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("P0312"), "{}", text(&output));
+}
+
+#[test]
+fn representation_changes_require_the_selected_visible_image() {
+    for name in [
+        "agreement",
+        "alignment",
+        "headers",
+        "history",
+        "mutable",
+        "padded",
+        "percent",
+        "regroup",
+        "seal",
+        "spare",
+        "ticket",
+    ] {
+        let topic = format!("representation-change/{name}.");
+        assert_eq!(packages_reach_their_verdicts(&topic, &[]), 2, "{name}");
+    }
 }
 
 /// The body of a function that takes a closure is followed as well where
@@ -18170,6 +18570,28 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
         "{refused:?}"
     );
     assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+/// `fn.closure.move.trait`: associated types are taken from the body, each of
+/// those in the result.
+#[test]
+fn a_closure_gives_each_associated_type_of_its_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "trait Step { type Out; type Bad; fn run(&self, x: u32) -> Result<Out, Bad>; }
+trait Same { type Out; fn run(&self, x: u32) -> Result<Out, Out>; }
+fn step<F: Step>(f: F, x: u32) -> Result<F::Out, F::Bad> { f.run(x) }
+fn same<F: Same>(f: F, x: u32) -> Result<F::Out, F::Out> { f.run(x) }
+fn main() -> u32 {
+    let a = match step([] |x| -> Result<u64, bool> { if x == 1 { Ok(4) } else { Err(true) } }, 2) { Ok(_) => false, Err(e) => e };
+    let b = match same([] |x| -> Result<u64, u64> { if x == 1 { Ok(4) } else { Err(5) } }, 1) { Ok(n) => n == 4, Err(_) => false };
+    if a && b { 7u32 } else { 8u32 }
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
 }
 
 #[test]

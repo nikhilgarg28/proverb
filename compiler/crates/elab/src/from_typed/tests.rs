@@ -687,6 +687,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
+            coerce_field: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -728,7 +730,11 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
+            byte_fields: vec![],
+            fixed_layout: false,
             tag: None,
+            tag_values: vec![],
             type_params: vec![],
             variants: vec![
                 (
@@ -1225,7 +1231,11 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
+            byte_fields: vec![],
+            fixed_layout: false,
             tag: None,
+            tag_values: vec![],
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 closed: false,
@@ -1346,6 +1356,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
+            coerce_field: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -1515,10 +1527,8 @@ fn a_place_with_every_field_moved_out_drops_nothing() {
 }
 
 /// `fn pick<T>(c: bool, t: (T, T)) -> T { if c { t.0 } else { t.1 } }`:
-/// the arms leave `t` open in different ways, so the join is rejected
-/// (`values.open.join`, P0305): there are no run-time drop flags.
-#[test]
-fn fields_moved_out_differently_on_two_paths_do_not_join() {
+/// each branch moves one field and leaves the other for the join.
+fn pick_tuple_field() -> t::TypedDecl {
     let mut b = B::default();
     let tp = b.ty(t::Ty::Param("T".into()));
     let bool_ = b.bool();
@@ -1532,15 +1542,33 @@ fn fields_moved_out_differently_on_two_paths_do_not_join() {
     let cond = b.copy(c_);
     let iff = b.if_(tp, cond, then, Some(els));
     let body = b.block(tp, vec![], Some(iff));
-    let d = generic(b.func(
+    generic(b.func(
         "app::pick",
         vec![(c_, t::Mode::Val), (x, t::Mode::Val)],
         tp,
         body,
-    ));
-    let p = elaborated(&[d]);
-    let e = fill_check(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{}", show_p(&p));
+    ))
+}
+
+/// Each branch drops its remaining field before joining (values.open.join).
+#[test]
+fn different_tuple_fields_join_after_dropping_the_other_field() {
+    let p = checks(&[pick_tuple_field()]);
+    let text = show(&body_of(&p, "app::pick"));
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// With T: ?Discard neither branch may drop its remaining field.
+#[test]
+fn different_tuple_fields_do_not_join_for_a_possibly_linear_type() {
+    let mut d = pick_tuple_field();
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params[0].maybe_linear = true;
+    let p = elaborated(&[d]).after(c::prelude());
+    let e = fill_check(&p).expect_err("T may have no drop");
+    assert_eq!(e.rule, Rule::CtxDrop, "{e}");
 }
 
 /// `struct Two<T> { first: T, second: T }` and
@@ -1579,6 +1607,8 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
+            coerce_field: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -1659,7 +1689,11 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
+            byte_fields: vec![],
+            fixed_layout: false,
             tag: None,
+            tag_values: vec![],
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 closed: false,
@@ -2045,6 +2079,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            byte_tail: None,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -2582,6 +2617,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            byte_tail: None,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -3254,7 +3290,11 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                byte_writers: vec![],
+                byte_fields: vec![],
+                fixed_layout: false,
                 tag: None,
+                tag_values: vec![],
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     closed: false,
@@ -3294,6 +3334,8 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                fixed_layout: false,
+                coerce_field: None,
                 foreign_object: false,
                 cell: None,
                 ambient: false,
@@ -3625,7 +3667,11 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
+            byte_fields: vec![],
+            fixed_layout: false,
             tag: None,
+            tag_values: vec![],
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3720,6 +3766,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            fixed_layout: false,
+            coerce_field: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -3811,7 +3859,11 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            byte_writers: vec![],
+            byte_fields: vec![],
+            fixed_layout: false,
             tag: None,
+            tag_values: vec![],
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -4174,7 +4226,7 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     use c::tree::{app, apps, bound, c, pi, var};
     let env = Env::empty(64);
-    let carrier = app(c("List", &[]), var("Self"));
+    let carrier = app(c("List", &[1]), var("Self"));
     let interface = Interface {
         name: "Bag.interface".into(),
         params: vec!["Self".into(), "Item".into()],
@@ -4647,4 +4699,84 @@ fn nested_calls_take_their_levels_from_their_own_arguments() {
             ]
         )
     );
+}
+
+thread_local! {
+    pub(super) static JOIN_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count the work of elaboration. Counting statements in the emitted
+/// Core misses every discarded pass over the nested joins.
+#[test]
+fn nested_join_work() {
+    check_join_work(false, true, false);
+    check_join_work(false, true, true);
+}
+
+#[test]
+fn nested_stale_join_work() {
+    check_join_work(true, false, false);
+    check_join_work(true, true, false);
+}
+
+fn check_join_work(stale: bool, drops: bool, fields: bool) {
+    use crate::from_source::{chapter13_program_after, std_library};
+    use proverb_resolve::{PackageSource, resolve};
+    use proverb_types::check_with_locals;
+
+    let links = 10;
+    let mut text = String::from(
+        "
+        struct G { n: u32 }
+        impl Drop for G {
+            type Needs = (); type NeedsMut = (); type Gives = ();
+            fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+        }
+        struct Pair { a: G, b: G }
+        fn take(g: G) {}
+        fn k(m: u32, h: @(m < 9u32)) {}
+        fn f(a: u32",
+    );
+    if drops {
+        for i in 0..links {
+            let ty = if fields { "Pair" } else { "G" };
+            text.push_str(&format!(", x{i}: {ty}"));
+        }
+    }
+    text.push_str(") { ");
+    if stale {
+        text.push_str("let mut m = 5u32; let mut h: @(m < 9u32) = _; ");
+    }
+    for i in 0..links {
+        text.push_str(&format!("if a == {i} {{ "));
+        if drops {
+            let path = if fields { ".a" } else { "" };
+            text.push_str(&format!("take(x{i}{path}); "));
+        }
+        if stale {
+            text.push_str("m = 6u32; h = _; m = 7u32; ");
+        }
+        text.push_str("} else ");
+    }
+    text.push_str("{} ");
+    if stale {
+        text.push_str("m = 1u32; h = _; k(m, h); ");
+    }
+    text.push('}');
+    let resolved = resolve(PackageSource::from_example(&text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let st = &mut c::new_store();
+    let (std, view, _) = std_library(st, &resolved, &checked, 0).unwrap();
+    JOIN_VISITS.set(0);
+    let (program, _) = chapter13_program_after(st, &resolved, &checked, &view, &std)
+        .unwrap_or_else(|e| panic!("{}", e.why));
+    let visits = JOIN_VISITS.get();
+    assert!(
+        (links..=4 * links * links).contains(&visits),
+        "{visits} join visits"
+    );
+    let kernel = c::kernel::LibraryKernel::admit(st, &std).unwrap();
+    c::check::check_program_over(st, &program, Some(&FactSearch), &kernel).unwrap();
 }

@@ -1,14 +1,34 @@
 // Permissions (chapter 8 of the specification): the resource algebra's
 // `Charter`, `Asset` and `Share`, and `Fungible` (RFC 0080), in
 // `foundation` (RFC 0085 `mod.foundation.basics`). `std::perm` re-exports
-// them beside the roots, which stay in `std`.
+// them. `Result::or_abort` needs the sealed Abort permission here.
 
 use foundation::marker::{Copy, Logical, Phantom};
 use foundation::logical::Nat;
 
+#[attr(Lang { item: "root.abort" })]
+#[derive(Phantom)]
+pub struct Abort {
+    _seal: (),
+}
+
 #[attr(Lang { item: "fungible" })]
 pub trait Fungible: ?Send {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Fungible for Abort {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Abort {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Abort`: each may end the process"
+    fn duplicate(&mut self) -> Self;
 }
 
 impl Fungible for () {
@@ -116,7 +136,7 @@ impl<C: ?Discard + ?Send + Charter, prior: Asset<C>, old: C> Share<C, prior, old
         second: &Share<C, prior, other>,
         distinct: @(old !== other),
     ) -> @(C::valid(C::join(old, other))) {
-        let either = Share::one_or_two(&first, &second);
+        let either = Share::one_or_two(first, second);
         _
     }
 }

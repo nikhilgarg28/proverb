@@ -252,10 +252,10 @@ impl u8 {
     }
 
     pub fn make_ascii_lowercase(&mut self) gives(@(final!(self) === lowercase(self))) {
-        self = self.to_ascii_lowercase();
+        *self = self.to_ascii_lowercase();
     }
 
     pub fn make_ascii_uppercase(&mut self) gives(@(final!(self) === uppercase(self))) {
-        self = self.to_ascii_uppercase();
+        *self = self.to_ascii_uppercase();
     }
 }

@@ -8,7 +8,7 @@ use foundation::cmp;
 
 impl cmp::PartialEq for u8 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -26,7 +26,7 @@ impl cmp::Structural for u8 {
 
 impl cmp::PartialEq for u16 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -44,7 +44,7 @@ impl cmp::Structural for u16 {
 
 impl cmp::PartialEq for u32 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -62,7 +62,7 @@ impl cmp::Structural for u32 {
 
 impl cmp::PartialEq for u64 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -80,7 +80,7 @@ impl cmp::Structural for u64 {
 
 impl cmp::PartialEq for u128 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -98,7 +98,7 @@ impl cmp::Structural for u128 {
 
 impl cmp::PartialEq for usize {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -116,7 +116,7 @@ impl cmp::Structural for usize {
 
 impl cmp::PartialEq for i8 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -134,7 +134,7 @@ impl cmp::Structural for i8 {
 
 impl cmp::PartialEq for i16 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -152,7 +152,7 @@ impl cmp::Structural for i16 {
 
 impl cmp::PartialEq for i32 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -170,7 +170,7 @@ impl cmp::Structural for i32 {
 
 impl cmp::PartialEq for i64 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -188,7 +188,7 @@ impl cmp::Structural for i64 {
 
 impl cmp::PartialEq for i128 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -206,7 +206,7 @@ impl cmp::Structural for i128 {
 
 impl cmp::PartialEq for isize {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 

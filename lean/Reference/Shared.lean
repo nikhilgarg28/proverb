@@ -220,6 +220,8 @@ inductive Use (T L : Type) where
   | close (p : RPlace T) | call (selected : Call T L)
 
 inductive Cleanup (T L : Type) where
+  | unpack (place : Place T L)
+  | clear (place : Place T L)
   | drop (place : RPlace T) (call : Call T L)
   | exitScope (call : Call T L)
   | release (loan : Hold T L)
@@ -416,6 +418,15 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
 
 theorem fragmentValue (K : Logic T L) (w : World) (ty : CTy T L) :
     ¬ (declarations K w).lentOnly ty := id
+
+/-- No type of the fragment is a slice or text. -/
+theorem sizedCore (K : Logic T L) (w : World) (t : Ty) :
+    (declarations K w).unsized (t.core : CTy T L) = false := by
+  cases t <;> simp [declarations, Ty.core, CTy.unsized]
+
+theorem sizedHeader (K : Logic T L) (w : World) (h : Header) :
+    (declarations K w).sizedSignature (h.sig K) = true := by
+  simp [Decls.sizedSignature, Header.sig, sizedCore]
 
 theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
     {p : RPlace T} {c : Content T L}

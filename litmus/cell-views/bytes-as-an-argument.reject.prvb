@@ -1,0 +1,14 @@
+//~ question: Does a generic wrapper with a byte class have it for a cell too?
+//~ spec: cell.bytes, bytes.class
+
+use foundation::mem::IntoBytes;
+use std::cell::PrimitiveCell;
+
+#[repr(transparent)]
+#[derive(IntoBytes)]
+struct Wrapped<T: IntoBytes> { v: T }
+
+fn count(_x: &Wrapped<u32>) -> usize { 4 }
+fn count_cell(_x: &Wrapped<PrimitiveCell<u32>>) -> usize { 4 } //~ error[P0225]: `PrimitiveCell<u32>`
+
+fn main() {}

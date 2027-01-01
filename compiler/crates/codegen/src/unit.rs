@@ -272,6 +272,7 @@ enum ImageWord {
     Data([u8; 32]),
     Size(u32),
     Align(u32),
+    Offset(u32),
     IsPointer(bool),
     Literal(Operand),
 }
@@ -309,6 +310,7 @@ impl ImageData {
                     }
                     Operand::Address(id) => ImageWord::Data(self.program().data_symbol(*id)),
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
+                    Operand::OffsetOf(t, i) => ImageWord::Offset(layout(*t).fields[*i]),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
                     Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
                     other => ImageWord::Literal(other.clone()),
@@ -839,9 +841,10 @@ fn eligible_body(
     // Materializing a callback signature or a literal type can wait.
     let mut operand = |o: &Operand| {
         match o {
-            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
-                eligible_type(*t, p, layouts)?
-            }
+            Operand::SizeOf(t)
+            | Operand::AlignOf(t)
+            | Operand::OffsetOf(t, _)
+            | Operand::IsPointer(t) => eligible_type(*t, p, layouts)?,
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             // C calls it by a symbol of the whole program
             Operand::ForeignFn(_) => return None,
@@ -881,13 +884,18 @@ fn eligible_body(
                     | Value::Count(_, o)
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
+                    | Value::PointerAddress(o)
                     | Value::IsNull(o)
                     | Value::JoinThread(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
-                    Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::Address(_)
+                    | Value::SliceData(_)
+                    | Value::Load(_)
+                    | Value::Range(..)
+                    | Value::Len(..) => {}
                     Value::EmptyPtr | Value::NullPtr => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {
@@ -896,6 +904,8 @@ fn eligible_body(
                         operand(align)?;
                     }
                     Value::Prim(_, _, a, b)
+                    | Value::PointerTag(a, b)
+                    | Value::PointerClear(a, b)
                     | Value::Offset(a, b)
                     | Value::TryAlloc(a, b)
                     | Value::StartThread(a, b) => {
@@ -979,7 +989,7 @@ enum Implicit {
 
 fn implicit(o: &Operand) -> Option<Implicit> {
     match *o {
-        Operand::SizeOf(_) | Operand::AlignOf(_) => Some(Implicit::Word),
+        Operand::SizeOf(_) | Operand::AlignOf(_) | Operand::OffsetOf(_, _) => Some(Implicit::Word),
         Operand::Function(id) => Some(Implicit::Callback(id)),
         Operand::Integer { bits, signed, .. } if bits != 32 || signed => {
             Some(Implicit::Integer(bits, signed))

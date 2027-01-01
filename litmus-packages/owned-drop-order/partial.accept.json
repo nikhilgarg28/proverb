@@ -1,0 +1,12 @@
+{
+  "question": "Does the middle binding end before the first and third fields in that order?",
+  "spec": [
+    "values.drop"
+  ],
+  "rfc": "0236",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct G { n: u32 }\nimpl Drop for G {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nenum F { X(G, G, G), N }\nfn f(x: F) { match x { F::X(_, _b, _) => {}, F::N => {} } }\n"
+  }
+}

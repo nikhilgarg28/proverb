@@ -25,7 +25,22 @@ only the current rules; the history lives here.
 - Core checks the common shape at each exit. Entry and back edges retain
   the loop head rule (`core.check.join`, `core.check.loop`).
 
+### Owned enum patterns (RFCs 0236 and 0238, accepted)
+
+- After a successful pattern, named locals end newest first. Ignored enum
+  fields then drop in declaration order, including nested fields (`values.drop`).
+- A failed pattern can rule out variants when checking whether an enum
+  still needs explicit use. A failed guard alone cannot rule out its variant.
+  An explicitly linear enum still requires use (`ops.pat.linear`).
+
 ## 2026-12-31
+
+### A value changes type with a proof (RFC 0187, accepted)
+
+- `reinterpret(x, y)` turns `x` into the target value `y` when a proof says that the bytes of `x` represent `y` and that every permission and duty
+  inside stays the same (`reprchange.image`, `reprchange.authority`). `view_as` and `view_mut_with` do it behind a borrow (`reprchange.shared`,
+  `reprchange.write`).
+- `coerce` and `transmute` keep their names and contracts. The library builds their proofs, and the core only checks them (`reprchange.derived`).
 
 ### Implementations' heads are compared as types are
 
@@ -186,6 +201,17 @@ only the current rules; the history lives here.
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
   lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
+### Fixed layouts, `transmute` and `coerce` (RFC 0111, accepted, only `align` built)
+
+- `#[repr(..)]` fixes where a type's bytes are (`layout.repr`). `IntoBytes`, `TryFromBytes` and `FromBytes` are derived,
+  and say which bytes are a type's values (`bytes.class`).
+- `transmute` and `view` read bytes as another type, by value or behind a borrow, and need a proof that they are one of
+  its values. A hole usually finds it, with two new steps (`transmute.proof`).
+- `coerce` gives a value another type and leaves it what it is: newtypes, regrouped arrays, and types found equal at run
+  time (`coerce.match`).
+- A type parameter named in a contract may be fixed by the expected type, and never by what the caller has in scope
+  (`fn.contract.determined`) ([chapter 111](spec/111-proposed-fixed-layouts.md)).
 
 ## 2026-12-26
 

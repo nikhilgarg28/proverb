@@ -1,0 +1,13 @@
+//~ question: Is a list of bytes a slice when no slice is as long?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{FromBytes, TryFromBytes};
+use std::logical::len;
+
+logic fn longer(b: List<Snap<u8>>, n: @(usize::MAX < len(b))) -> @(<[u8] as TryFromBytes>::valid(b)) {
+    <[u8] as FromBytes>::any(b, _) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

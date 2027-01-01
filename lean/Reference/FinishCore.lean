@@ -22,15 +22,15 @@ theorem checkSplit {site arms k} {j : JoinSummary T L}
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
-private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
+private def shapedTypes (K : Logic T L) (base : State T L) (shaped : List (String × Content T L)) :
     List (String × L) :=
   shaped.flatMap fun (x,c) =>
-    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+    (c.wholePaths .bool []).map fun (fields,ty) => (base.leafName x fields,K.snap ty)
 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
 private def shapedEntry (K : Logic T L) (D : Decls T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
-  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped ++ j.params}
+  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K s j.shaped ++ j.params}
 
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed j.params j.unavailable j.moved j.shaped (shapedEntry K D S j))
@@ -55,6 +55,19 @@ theorem checkCycle {site b k} {top exit : JoinSummary T L}
        ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
       (enterFlow K D S top.listed []) b)
     (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k) :
+    Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
+
+-- spec: core.check.loop
+theorem checkCycleShaped {site b k} {top exit : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+    (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved exit.shaped
+      (shapedEntry K D S exit))
+    (body : Checks K D h
+      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved, shaped := exit.shaped}) :: J)
+      (enterFlow K D S top.listed []) b)
+    (rest : Checks K D h J (shapedEntry K D S exit) k) :
     Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
 theorem checkCycleNoExit {site b} {top : JoinSummary T L}
@@ -325,7 +338,7 @@ macro "callProof " n:num : tactic => `(tactic| (
          · exact ArgsOk.nil)
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
-    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -408,8 +421,8 @@ macro "enterProof" : tactic => `(tactic| (
   all_goals rfl))
 
 private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after entry : Flow T L}
-    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
-    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
+    (fresh : (ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
     (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
       vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
         match xv.value with
@@ -423,14 +436,14 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
       e.1 ∉ xs ∧ (S.lookup e.1).isSome)
     (leaves : Forall₂ (fun (tT : T × CTy T L) (vA : String × L) =>
       tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K shaped))
+      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K S shaped))
     (entered : entry =
       {locals := after.locals.map (fun e =>
         match shaped.lookup e.1 with
         | some c => (e.1, {e.2 with content := c})
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
-       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ ps
+       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K S shaped ++ ps
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>
@@ -489,6 +502,18 @@ macro "enterOwnedProof" : tactic => `(tactic| (
     repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
   · coreReflexivity))
 
+-- The reference fragment uses declared field types. Supply the
+-- instantiations at both records, including nested opened records.
+-- Match the constructor to the goal before elaborating any children.
+-- This fixes the record types and field lists before reducing substitutions.
+macro "joinedContentProof" : tactic => `(tactic| (
+  repeat' first
+    | exact JoinContent.whole
+    | (apply JoinContent.opened; · rfl)
+    | exact JoinFields.nil
+    | (apply JoinFields.moved; · exact Or.inl rfl)
+    | (apply JoinFields.keep; · exact Or.inl ⟨rfl, rfl⟩)))
+
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
   apply And.intro
@@ -505,7 +530,7 @@ macro "arriveProof" : tactic => `(tactic| (
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.fields rfl (by
           eachMember (first | exact AgreeBut.listed (by decide) | exact AgreeBut.eq))⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
-  · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
+  · eachMember (exact ⟨_,rfl,by joinedContentProof⟩)))
 
 macro "endProof" : tactic => `(tactic| (
   apply Checks.endE
@@ -642,7 +667,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
     else if head == some ``cycle then
       let j := bodyArgs.size - 4
       let top ← joinForProof bodyArgs[j]! state false false
-      let exit ← joinForProof bodyArgs[j+1]! state true false
+      let exit ← joinForProof bodyArgs[j+1]! state true true
       pure (mkAppN body.getAppFn ((bodyArgs.set! j top).set! (j+1) exit))
     else if head == some ``cycleNoExit then
       let j := bodyArgs.size - 2
@@ -679,11 +704,24 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
         rotate_left
         · rfl))
-    | some ``cycle => `(tactic| (
-        apply checkCycle
-        · arriveProof
-        · enterProof
-        · enterProof))
+    | some ``cycle =>
+      let exit := body.getAppArgs[body.getAppNumArgs - 3]!
+      let shaped ← mkAppM ``JoinSummary.shaped #[exit]
+      let .ok shaped := Kernel.whnf (← getEnv) (← getLCtx) shaped
+        | throwError "cannot reduce the loop exit shape"
+      if shaped.isAppOf ``List.nil then
+        `(tactic| (
+           apply checkCycle
+           · arriveProof
+           · enterProof
+           · enterProof))
+      else if shaped.isAppOf ``List.cons then
+        `(tactic| (
+           apply checkCycleShaped
+           · arriveProof
+           · enterProof
+           · enterOwnedProof))
+      else throwError "the loop exit shape did not reduce to a list"
     | some ``Stmt.break => `(tactic| (apply Checks.break rfl; arriveProof))
     | some ``Stmt.continue => `(tactic| (apply Checks.continue rfl; arriveProof))
     | some ``split =>
@@ -767,7 +805,7 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
-  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
   proveBody 0
 
 end Reference.Shared
