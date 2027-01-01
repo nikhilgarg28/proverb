@@ -1146,6 +1146,7 @@ theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (
     exact .nil
   | cons x xs ih =>
     simp only [clean] at accepted
+    obtain ⟨_,_,accepted⟩ := Build.stage_accept accepted
     obtain ⟨answer,choice,rest⟩ := Build.stage_accept accepted
     cases answer <;> try cases rest
     case dropTarget target =>
@@ -1419,6 +1420,7 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
     rfl
   | cons x xs ih =>
     simp only [clean] at accepted
+    obtain ⟨_,_,accepted⟩ := Build.stage_accept accepted
     obtain ⟨a,checked,rest⟩ := Build.stage_accept accepted
     cases a <;> try cases rest
     case dropTarget result =>
@@ -1733,7 +1735,7 @@ theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : Jo
   simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
     valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse, valuesOpenClose,
     typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
-    valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+    linearExit, valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
 -- For every supported input, the join site's complete set of claims either
 -- rejects under the join rule or supplies a single unavailable-local answer.
 theorem ownedJoinOutcome [DecidableEq L] (K : Logic T L) (s : Context T L) (w : World)
@@ -1779,7 +1781,7 @@ theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
     simp [sourceRules, RuleSite.claims, allRules, opsPatLetPlace, owns,
       valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse,
       valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin, elabDecides,
-      logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+      logicFactsFlow, elabDropOrder, linearExit, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
 
 theorem ownedLetPreservesIgnored (K : Logic T L) (s : Context T L) (w : World)
     (pat : LetPlacePattern) (root : String)
@@ -1833,7 +1835,7 @@ theorem ownedPlaceMatchOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
     simp [RuleSite.claims, sourceRules, allRules, valuesMatchMove, owned,
       valuesOpenJoin, valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove,
       valuesOpenUse, valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin,
-      elabDecides, logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+      elabDecides, logicFactsFlow, elabDropOrder, linearExit, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
   rw [claims]
   rfl
 

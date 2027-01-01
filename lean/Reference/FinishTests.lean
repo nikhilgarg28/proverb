@@ -126,6 +126,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "logic.hole.fact" | "logic.hole" => part == "hole term"
         | "elab.hole" => part == "no counterexample"
         | "elab.element" => part == "index model"
+        | "types.class.discard" => part == "linear values consumed"
         | "values.drop" => part == "drop place" || part == "drop action"
         | _ => false
       | _ => false

@@ -15,7 +15,7 @@ ROOT = HERE.parent
 WORK = HERE / ".lake" / "owned"
 
 
-def instrument(source, runs, compiler=False):
+def instrument(source, runs, compiler=False, scalar_result=False):
     # A different byte for every (guard type, number). Unrecognized values
     # print !, which can never equal a model observation.
     numbers = {}
@@ -31,7 +31,7 @@ def instrument(source, runs, compiler=False):
         # End the observation before the caller cleans up an exported result.
         name = f"answer{i}"
         cleanup = ""
-        if "#[derive(!Discard)]" in source:
+        if "#[derive(!Discard)]" in source and not scalar_result:
             if "-> Pair" in source and re.search(r"\ba:\s*L\b", source):
                 cleanup = f"let Pair {{ a, b }} = {name}; let L {{ .. }} = a; let L {{ .. }} = b;"
             elif "-> Pair" in source:
@@ -111,12 +111,40 @@ CI_EXTRA = ("n01", "partial_enum", "n03", "n05", "b04", "b12", "b13", "b15")
 CI_FIXTURES = ("enum_drop", "field_reinitialize", "let_record_keeps_drop", "partial_same")
 
 
-def prepare(cargo, lake, work, ci):
+def linear_rejections(cargo, lake, work, cases):
+    directory = work / "reject"
+    directory.mkdir(exist_ok=True)
+    for name, source in cases.items():
+        path = directory / name
+        path.write_text(source)
+        driver = [cargo, "run", "--quiet", "-p", "proverb-driver", "--", "check", path]
+        result = subprocess.run(driver, cwd=ROOT / "compiler", capture_output=True)
+        if result.returncode == 0 or not re.search(rb"error\[P[0-9]{4}\]", result.stderr):
+            raise RuntimeError((name, result.returncode, result.stderr[-900:]))
+    trees, verdicts = work / "reject.json", work / "reject-core.json"
+    subprocess.run([cargo, "xtask", "shared-input", trees, "--directory", directory],
+                   cwd=ROOT / "compiler", check=True)
+    subprocess.run([lake, "env", "lean", "--run", "FinishVerdictMain.lean", "core", trees, verdicts],
+                   cwd=HERE, check=True)
+    rows = json.loads(verdicts.read_text())["cases"]
+    if {row["name"] for row in rows} != cases.keys():
+        raise RuntimeError("missing rejection fixture")
+    for row in rows:
+        if row["name"] == "mixed.prvb" and row["verdict"] == "gap" and row["detail"] == [
+                "copy payload without consuming a mixed enum"]:
+            print("mixed.prvb", row["detail"][0], flush=True)
+        elif row["verdict"] != "reject":
+            raise RuntimeError((row["name"], row["verdict"], row["detail"]))
+
+
+def prepare(cargo, lake, work, ci, linear):
     """Regenerate the corpora and select inputs accepted by the shared checker."""
     generator = runpy.run_path(str(HERE / "shared-agreement.py"))
     directory = work / "cases"
     directory.mkdir(parents=True, exist_ok=True)
     count = max(CI_CASES) + 1 if ci else 2000
+    if linear:
+        generator = runpy.run_path(str(HERE / "owned-linear.py"))
     for i, src in enumerate(generator["generate"](generator["SEED"], count)):
         if not ci or i in CI_CASES:
             (directory / f"case_{i:05d}.prvb").write_text(src)
@@ -130,8 +158,12 @@ def prepare(cargo, lake, work, ci):
     subprocess.run([lake, "build", "Reference.FinishGenerated", "Reference.OwnedMutations",
                     "Proverb.CoreSpec.Shares", "Proverb.CoreSpec.Exact"], cwd=HERE, check=True)
     subprocess.run([lake, "env", "lean", "--run", "OwnedTests.lean"], cwd=HERE, check=True)
+    if linear:
+        linear_rejections(cargo, lake, work, generator["rejection_cases"]())
     for corpus, flags in [("fixtures", ["--fixtures"]), ("generated", ["--directory", directory]),
                           ("directed", ["--directory", HERE / "owned"])]:
+        if linear and corpus != "generated":
+            continue
         if ci and corpus == "fixtures":
             continue
         trees = work / f"{corpus}.json"
@@ -179,7 +211,7 @@ def compiler_runs(args, work, driver, rows):
     for key, (status, events) in results:
         name, caller = names[key]
         if status != "complete":
-            if args.ci or status.startswith("FAULT"):
+            if args.ci or args.linear or status.startswith("FAULT"):
                 raise RuntimeError((name, status))
             continue
         numbers = {}
@@ -199,7 +231,10 @@ def main():
     parser.add_argument("--reuse", action="store_true", help="reuse previous corpus outputs")
     parser.add_argument("--compiler-core", action="store_true", help="compare compiler Core drops against C")
     parser.add_argument("--ci", action="store_true", help="require the fixed sample and directed cases")
+    parser.add_argument("--linear", action="store_true", help="exercise the linear enum corpus")
     args = parser.parse_args()
+    if args.linear and args.ci:
+        parser.error("--linear uses a separate corpus")
     if args.ci:
         if args.compiler_core or args.start or args.limit is not None or args.reuse:
             parser.error("--ci always regenerates and runs the entire sample")
@@ -207,21 +242,25 @@ def main():
         with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             compare(args, Path(tmp))
     else:
-        compare(args, WORK)
+        compare(args, WORK.with_name("owned-linear") if args.linear else WORK)
 
 
 def compare(args, work):
     if not args.reuse:
-        prepare(args.cargo, args.lake, work, args.ci)
+        prepare(args.cargo, args.lake, work, args.ci, args.linear)
     driver = [args.cargo, "run", "--quiet", "-p", "proverb-driver", "--"]
     rows = []
     callers = []
     for corpus in ["fixtures", "generated", "directed"]:
+        if args.linear and corpus != "generated":
+            continue
         if args.ci and corpus == "fixtures":
             continue
         data = json.loads((work / f"{corpus}-run.json").read_text())
         skipped = sum(r.get("fuel", 0) for r in data)
         print(corpus, Counter(r.get("gap", "ran") for r in data), "fuel exclusions", skipped, flush=True)
+        if args.linear and (len(data) != 2000 or skipped or any(not r.get("runs") for r in data)):
+            raise RuntimeError("all 2000 linear cases must run")
         if args.ci and skipped:
             raise RuntimeError("a required owned call exhausted its fuel")
         for row in data:
@@ -233,9 +272,9 @@ def compare(args, work):
                 root = ROOT if corpus == "fixtures" else HERE / "owned" if corpus == "directed" else work / "cases"
                 source = (root / row["name"]).read_text()
                 if args.compiler_core or args.ci:
-                    callers.append((row["name"], instrument(source, row["runs"], True)))
+                    callers.append((row["name"], instrument(source, row["runs"], True, args.linear)))
                 if not args.compiler_core:
-                    rows.append((row["name"], *instrument(source, row["runs"])))
+                    rows.append((row["name"], *instrument(source, row["runs"], scalar_result=args.linear)))
     if args.ci and len(rows) != len(CI_CASES) + len(CI_FIXTURES) + len(CI_EXTRA) + 3:
         raise RuntimeError("a required owned execution was rejected or hit a coverage gap")
     if args.compiler_core or args.ci:

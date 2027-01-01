@@ -103,3 +103,36 @@ cases.json identifies the edit and body, line i of inputs.jsonl is the
 corresponding portable program, rules.txt gives the Rust verdict and
 outcomes.txt records execution. The sample and its verdicts are in
 selected.json and kernel.json. An accepted fault fails the trial.
+
+## Linear enum trial
+
+Run these in order with the same --cargo and --lake options as above.
+The separate directory is .lake/owned-linear.
+
+```sh
+python3 owned-runs.py --linear --batch 10
+python3 owned-runs.py --linear --batch 10 --reuse --compiler-core
+python3 owned-mutants.py --linear
+```
+
+Seed 1004 produces 2,000 distinct functions. The entry takes two
+linear values separately or in a tuple, chooses different sequences
+of transfers, matches and helper calls on the two paths, and drops a
+numbered guard. The caller checks the result and a shared u32 as well
+as the destructor trace. The trial requires a completed run for every
+case. The compiler Core run adds the existing counter control.
+
+Seat has only plain payloads. Binding its number consumes even the
+named Stand alternative (RFC 0235). Mix holds a Seat on one alternative.
+Both enums are explicitly linear, so even an empty alternative does
+not excuse abandoning the whole value (RFC 0238). The source reader
+checks remaining whole leaves at scope exit. It still excludes generic
+options, wildcard fallback arms and copying out of a mixed enum while
+preserving the original. The mixed rejection fixture reports that last
+gap by name. Five other rejection fixtures check unused values, an
+unconsumed tuple element, consumption on only one path, ignored payloads
+and a second use on the empty alternative.
+
+The linear trial repeats the shared clear and linear abandonment edits
+in each eligible called entry. A tuple parameter alone does not count
+as a directly named linear parameter for the abandonment edit.

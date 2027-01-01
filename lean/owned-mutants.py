@@ -6,6 +6,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
 COMPILER = HERE.parent / "compiler"
@@ -168,7 +169,7 @@ def directed(program, name, body):
             yield "swap clear", node, {"assign": dict(assign, rest=clear)}
 
 
-def generate(work, directory, seed):
+def generate(work, directory, seed, linear=False):
     rng = random.Random(seed)
     # Keep the old trial reproducible when these two categories are added.
     additional = random.Random(seed)
@@ -192,6 +193,10 @@ def generate(work, directory, seed):
                 for label, node, replacement in directed(program, name, body):
                     # Unused helpers may also drop their parameters.
                     if label == "read dropped" and name not in entries:
+                        continue
+                    if linear and label in ("abandon linear", "clear shared"):
+                        if name in entries:
+                            options[label].append((node, replacement, name))
                         continue
                     if label not in extra and (name != caller or label == "absurd"):
                         extra.add(label)
@@ -273,10 +278,16 @@ def main():
     parser.add_argument("--lake", default="lake")
     parser.add_argument("--seed", type=int, default=1004)
     parser.add_argument("--ci", action="store_true")
+    parser.add_argument("--linear", action="store_true", help="repeat linear and shared edits per entry")
     args = parser.parse_args()
+    # A single generated caller nests the Core for up to 32 calls.
+    if args.linear:
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 5000))
+    if args.linear and args.work == HERE / ".lake/owned":
+        args.work = HERE / ".lake/owned-linear"
     d = args.work.resolve() / "mutants"
     d.mkdir(exist_ok=True)
-    cases = generate(args.work, d, args.seed)
+    cases = generate(args.work, d, args.seed, args.linear)
     print(len(cases), Counter(label for label, _ in cases), flush=True)
     (d / "cases.json").write_text(json.dumps(cases))
     sample = {} if args.ci else check_sample(args, d, cases)
