@@ -70,7 +70,7 @@ help: declare the trait bound that supplies this associated type
 error[P0238]: a general blanket implementation is not permitted
  --> app/blanket.prvb:2:1
   |
-2 | impl<T> Marker for T { }
+2 | impl<T: Copy> Marker for T { }
   | ^^^^ the receiver is an unconstrained type parameter
   |
   = bounds do not make a general blanket implementation legal

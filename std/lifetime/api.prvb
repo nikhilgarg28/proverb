@@ -492,7 +492,7 @@ pub trait Lend: ?Send {
     fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
 }
 
-universal impl<T: ?Discard + ?Send> Lend for T {
+impl<T: ?Discard + ?Send> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
     fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
 }
@@ -502,7 +502,7 @@ pub trait LendMut: ?Send {
     fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
 }
 
-universal impl<T: ?Discard + ?Send> LendMut for T {
+impl<T: ?Discard + ?Send> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
     fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
 }

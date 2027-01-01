@@ -10541,7 +10541,7 @@ pub(crate) fn require_expanded_derives(
             } else {
                 decl
             };
-            // A universal implementation does not register a derive.
+            // A blanket implementation does not register a derive.
             // Planned library names have no item identity yet.
             if let Some(Def::Item(id)) = request
                 && !resolved.world.in_std(reader.module(reader.item(id).file))

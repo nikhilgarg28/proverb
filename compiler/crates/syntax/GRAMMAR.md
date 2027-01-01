@@ -30,7 +30,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`, `rewrite`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
-  loops, `by` before a proof, `take` before a name, `universal` before `impl`, `open` before `logic`,
+  loops, `by` before a proof, `take` before a name, `open` before `logic`,
   and the module and visibility words below.
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
@@ -104,7 +104,7 @@ struct      = (`trusted` string)? `struct` name generics? where?
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
-impl        = `universal`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
+impl        = `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
@@ -536,7 +536,7 @@ trait Read: Base {
     fn read(&self) -> Self::Item;
 }
 
-universal impl<T> Marker for T {}
+impl<T> Marker for T {}
 
 impl Read for Input {
     type Item = u8;

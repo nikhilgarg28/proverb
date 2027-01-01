@@ -618,7 +618,7 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
-    /// `universal impl<T> Tr for T`: the one implementation of a derived
+    /// `impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
     pub universal: bool,
@@ -1515,7 +1515,7 @@ impl<'r> Reader<'r> {
     }
 
     /// Whether every type implements a trait of the standard library: its
-    /// one implementation is a `universal impl<T> Tr for T` that asks nothing
+    /// one implementation is an `impl<T> Tr for T` that asks nothing
     /// of `T` (`gen.impl.no-blanket`), as `Lend`'s is.
     pub fn universal(&self, interface: ItemId) -> bool {
         let file = self.item(interface).file;
@@ -1529,8 +1529,20 @@ impl<'r> Reader<'r> {
             .children()
             .filter(|n| n.kind() == K::ImplItem)
             .filter(|n| {
-                n.children()
-                    .any(|c| c.kind() == K::Ident && c.text(text) == "universal")
+                let Some(params) = n.child(K::Generics) else {
+                    return false;
+                };
+                let mut params = params.children().filter(|c| !c.is_token());
+                let Some(param) = params.next().filter(|p| p.kind() == K::GenericParam) else {
+                    return false;
+                };
+                params.next().is_none()
+                    && param.child(K::Ident).is_some_and(|name| {
+                        n.children()
+                            .filter(|c| c.kind() == K::PathType)
+                            .nth(1)
+                            .is_some_and(|ty| ty.text(text) == name.text(text))
+                    })
             })
             .any(|n| {
                 let of = n
@@ -7241,21 +7253,22 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known = match head {
+        let known = matches!(
+            head,
             Kind::Int(_)
-            | Kind::Nat
-            | Kind::LogicInt
-            | Kind::Bool
-            | Kind::Char
-            | Kind::Float(_)
-            | Kind::Str
-            | Kind::Never
-            | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => true,
-            Kind::Adt(..) => true,
-            _ => false,
-        };
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Std(..)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Adt(..)
+        );
         if !known {
             return None;
         }
@@ -7590,28 +7603,13 @@ fn implementation_with(
             .note(note),
         ));
     }
-    let universal = n
-        .children()
-        .any(|c| c.kind() == K::Ident && c.text(text) == "universal");
-    if universal
-        && !(matches!(sigs.interner.kind(self_ty), Kind::Param(_))
-            && matches!(&interface, Some((Def::Item(id), _))
+    let universal = matches!(sigs.interner.kind(self_ty), Kind::Param(_))
+        && matches!(&interface, Some((Def::Item(id), _))
             if reader.module(reader.item(*id).file) == reader.module(file))
-            && matches!(generics.as_slice(), [g] if g.kind == GenericKind::Type && !g.copy
+        && matches!(generics.as_slice(), [g] if g.kind == GenericKind::Type && !g.copy
             && !g.logical && !g.literal && !g.closed && g.bound_nodes.iter().all(|&at| reader.node(file, at).child(K::Question).is_some()))
-            && bounds.is_empty()
-            && equalities.is_empty())
-    {
-        sigs.diags.push((
-            file,
-            Diagnostic::new(
-                codes::BLANKET_IMPL,
-                "a universal implementation must cover every receiver in the trait's module",
-                n.child(K::Impl).unwrap_or(n).span(),
-                "expected a single unconstrained type parameter as the receiver",
-            ),
-        ));
-    }
+        && bounds.is_empty()
+        && equalities.is_empty();
     let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
         file,

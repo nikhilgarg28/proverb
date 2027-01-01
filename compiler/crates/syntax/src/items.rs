@@ -48,7 +48,7 @@ impl P<'_> {
         self.at_any(ITEM_START)
             || self.at_any(&[Type, Const, Extern, OldInterface, Import])
             || (self.at(Hash) && self.nth(1) == LBracket)
-            || ((self.at_word(0, "derive") || self.at_word(0, "universal")) && self.nth(1) == Impl)
+            || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
             || self.at_macro_item()
             || self.at_derive_item()
@@ -333,12 +333,8 @@ impl P<'_> {
             Type => self.type_item(),
             Const | Static => self.constant(),
             Prop => self.proposition(),
-            Ident
-                if (self.at_word(0, "derive") || self.at_word(0, "universal"))
-                    && self.nth(1) == Impl =>
-            {
-                if self.at_word(0, "derive") {
-                    self.report(|p| {
+            Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
+                self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
                             "`derive impl` is no longer supported",
@@ -347,7 +343,6 @@ impl P<'_> {
                         )
                         .help("write an ordinary `impl`, or register a derive macro with `derive Trait using name;`")
                     });
-                }
                 self.bump();
                 self.implementation()
             }

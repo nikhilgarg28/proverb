@@ -302,7 +302,7 @@ def atItemStart : P Bool := do
     || (← atAny ["Type", "Const", "Extern", "OldInterface", "Import"])
     || (← atAttribute)
     || (← atDeriveItem)
-    || (((← atWord 0 "derive") || (← atWord 0 "universal")) && (← nth 1) == "Impl")
+    || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
     || (← atOpenLogic)
     || (← atSpecMod)
@@ -643,7 +643,7 @@ partial def item (moduleScope : Bool) : P Unit := do
     | "Const" | "Static" => constant
     | "Prop" => proposition
     | "Ident" =>
-      if ((← atWord 0 "derive") || (← atWord 0 "universal")) && (← nth 1) == "Impl" then
+      if (← atWord 0 "derive") && (← nth 1) == "Impl" then
         if ← atWord 0 "derive" then expected
         bump
         implementation
