@@ -1,0 +1,103 @@
+// The two field predicates stand for the machine's typed reads against
+// one arbitrary storage image. A gap has no read premise.
+use foundation::logical::{subst, sym, trans};
+use foundation::mem::{layout_size, layout_align, layout_fits};
+
+#[repr(C)]
+struct Local {
+    kind: u8,
+    id: u32,
+}
+
+#[repr(C)]
+struct Wire {
+    kind: u8,
+    id: u32,
+}
+
+logic fn placement() -> @(
+    layout_fits<Local>() && layout_fits<Wire>() && layout_size<Local>() === layout_size<Wire>()
+        && layout_align<Local>() === layout_align<Wire>()
+        && offset_of!(Local, kind) === offset_of!(Wire, kind)
+        && offset_of!(Local, id) === offset_of!(Wire, id)
+) {
+    _
+}
+
+logic fn read_as(
+    x: Snap<Local>,
+    y: Snap<Wire>,
+    byte: Nat -> Snap<u8> -> Prop,
+    word: Nat -> Snap<u32> -> Prop,
+    kind: @(x.kind === y.kind),
+    id: @(x.id === y.id),
+    first: @(byte(offset_of!(Local, kind))(x.kind)),
+    second: @(word(offset_of!(Local, id))(x.id)),
+) -> @(byte(offset_of!(Wire, kind))(y.kind) && word(offset_of!(Wire, id))(y.id)) {
+    let tag: @(byte(offset_of!(Wire, kind))(y.kind)) =
+        subst(kind, byte(offset_of!(Local, kind)), first);
+    let number: @(word(offset_of!(Wire, id))(y.id)) =
+        subst(id, word(offset_of!(Local, id)), second);
+    _
+}
+
+logic fn output(x: Snap<Local>) -> @(exists |y: Snap<Wire>| x.kind === y.kind && x.id === y.id) {
+    let y: Snap<Wire> = Wire { kind: x.kind, id: x.id };
+    Exists::Witness(y) @ _
+}
+
+logic fn unique(
+    x: Snap<Local>,
+    y: Snap<Wire>,
+    z: Snap<Wire>,
+    p: @(x.kind === y.kind && x.id === y.id),
+    q: @(x.kind === z.kind && x.id === z.id),
+) -> @(y === z) {
+    let py: @(x.kind === y.kind) = _;
+    let pz: @(x.kind === z.kind) = _;
+    let qy: @(x.id === y.id) = _;
+    let qz: @(x.id === z.id) = _;
+    let same_kind: @(y.kind === z.kind) = trans(sym(py), pz);
+    let same_id: @(y.id === z.id) = trans(sym(qy), qz);
+    let start: @(y === Wire { kind: y.kind, id: y.id }) = _;
+    let step: @(y === Wire { kind: z.kind, id: y.id }) =
+        subst(same_kind, |n: Snap<u8>| y === Wire { kind: n, id: y.id }, start);
+    let done: @(y === Wire { kind: z.kind, id: z.id }) =
+        subst(same_id, |n: Snap<u32>| y === Wire { kind: z.kind, id: n }, step);
+    done
+}
+
+logic fn certificate(x: Snap<Local>) -> @(
+    exists |y: Snap<Wire>|
+        (x.kind === y.kind && x.id === y.id)
+            && (forall |z: Snap<Wire>| (x.kind === z.kind && x.id === z.id) ==> y === z)
+            && (
+                forall |byte: Nat -> Snap<u8> -> Prop|
+                    forall |word: Nat -> Snap<u32> -> Prop|
+                        byte(offset_of!(Local, kind))(x.kind)
+                            ==> word(offset_of!(Local, id))(x.id)
+                                ==> byte(offset_of!(Wire, kind))(y.kind)
+                                    && word(offset_of!(Wire, id))(y.id)
+            )
+) {
+    match output(x) {
+        Exists::Witness(y) @ p => {
+            let one: @(forall |z: Snap<Wire>| (x.kind === z.kind && x.id === z.id) ==> y === z) =
+                |z: Snap<Wire>| |q: @(x.kind === z.kind && x.id === z.id)| unique(x, y, z, p, q);
+            let images: @(
+                forall |byte: Nat -> Snap<u8> -> Prop|
+                    forall |word: Nat -> Snap<u32> -> Prop|
+                        byte(offset_of!(Local, kind))(x.kind)
+                            ==> word(offset_of!(Local, id))(x.id)
+                                ==> byte(offset_of!(Wire, kind))(y.kind)
+                                    && word(offset_of!(Wire, id))(y.id)
+            ) =
+                |byte: Nat -> Snap<u8> -> Prop| |word: Nat -> Snap<u32> -> Prop| |
+                    a: @(byte(offset_of!(Local, kind))(x.kind)),
+                | |b: @(word(offset_of!(Local, id))(x.id))| read_as(x, y, byte, word, _, _, a, b);
+            Exists::Witness(y) @ _
+        },
+    }
+}
+
+fn main() {}

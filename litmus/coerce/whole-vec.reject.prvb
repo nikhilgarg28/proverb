@@ -1,0 +1,18 @@
+//~ question: Does the compiler look into a container by itself?
+//~ spec: coerce.match, coerce.inner
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Meters {
+    value: f64,
+}
+
+fn meters(v: Vec<f64, Malloc>) -> Vec<Meters, Malloc> {
+    v.coerce() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

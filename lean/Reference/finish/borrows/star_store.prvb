@@ -1,0 +1,7 @@
+struct S {
+    n: u32,
+}
+
+fn f(x: &mut S, y: u32) {
+    (*x).n = y;
+}

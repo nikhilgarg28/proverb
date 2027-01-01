@@ -35,8 +35,8 @@ fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go 
 fn relay(go: bool) -> bool needs(p: Pass<3>) gives(Pass<3>) { go # (p) }
 
 fn bad(a: &Gate, b: &Gate) -> u32 {
-    using a as x {
-        using b as y {
+    using *a as x {
+        using *b as y {
             let ended = end<3>(true);
             let went = relay(true);
             y

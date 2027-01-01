@@ -1,0 +1,14 @@
+//~ question: May a struct with a `bool` have `TryFromBytes`?
+//~ spec: bytes.class, bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(Copy, TryFromBytes, IntoBytes)]
+struct Flags {
+    on: bool,
+    level: u8,
+}
+
+fn main() {}

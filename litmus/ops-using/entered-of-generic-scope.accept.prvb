@@ -5,7 +5,7 @@
 use std::lifetime::Scope;
 
 fn inside<S: Scope>(s: &S) needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {
-    using s as x {
+    using *s as x {
         prove!(S::entered(s, x));
     }
 }

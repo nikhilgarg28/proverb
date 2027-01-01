@@ -1,0 +1,87 @@
+crate	source	line	route	operation and safety condition
+ahash	convert.rs	10	bits	Convert packed words using a zerocopy macro. Prove the concrete bit layouts equal on the target.
+half	bfloat/convert.rs	8	bits	Observe binary32 bits before rounding. The subsequent numeric conversion is separate.
+rend	common.rs	149	bits	Expose primitive float bits. Byte swapping remains executable work.
+bytemuck	internal.rs	197	bits	Cast a whole Copy value. Source initialization and destination validity are premises, even for equal sizes.
+bytemuck	internal.rs	370	view	Regroup a shared slice after checking address alignment and exact divisibility.
+bytemuck	internal.rs	401	mut	Regroup a mutable slice. The reverse interpretation must work on every write.
+bytemuck	checked.rs	293	load	Validate a copied unaligned POD read. The invalid result never becomes a typed reference.
+bytemuck	checked.rs	385	view	Check the valid bit pattern of every destination element before lending the slice.
+bytemuck	checked.rs	407	mut	Restrict the initial domain by the bit test and allow only a write-closed reverse conversion.
+bytemuck	allocation.rs	229	owner	Reinterpret a boxed slice with identical deallocation layout, length metadata adjusted.
+bytemuck	allocation.rs	314	owner	Recast a vector. Require separate length and capacity equalities and retain allocator identity.
+bytemuck	allocation.rs	483	shared	Rc slice ownership needs a common control block and compatible final destruction through every alias.
+bytemuck	allocation.rs	551	shared	Arc slice ownership additionally needs atomic publication and weak-owner compatibility.
+bytemuck	allocation.rs	157	init	Only convert zero-filled Arc storage after allocation and initialization have been proved.
+zerocopy	lib.rs	3700	load	Promote a copied candidate after bit validity. Check all initialized bytes required by the target.
+zerocopy	lib.rs	3862	zero	Replace with a valid all-zero value. Zero fill itself is a real write.
+zerocopy	lib.rs	5739	init	Promote a MaybeUninit buffer only after the IO contract supplies a full read.
+zerocopy	lib.rs	6142	emit	Expose every initialized byte. A possible hole or a reference fragment blocks this route.
+zerocopy	lib.rs	6220	mut	Expose mutable bytes only where arbitrary bytes can be restored as the original type.
+zerocopy	pointer/ptr.rs	476	raw	Change an unaligned pointer view while retaining its provenance, alias state and unaligned access restriction.
+zerocopy-derive	derive/known_layout.rs	77	dst	General trailing dynamically sized field needs metadata beyond a slice's part count.
+byteorder	lib.rs	1092	mut	View a signed destination as unsigned integers of the same width during endian conversion.
+byteorder	io.rs	1591	mut	Lend numeric storage as mutable bytes. Copy alone is insufficient, the concrete caller restricts the scalar.
+bytecheck	lib.rs	424	raw	Project through ManuallyDrop only for validation. Preserve metadata and do not take or destroy the owner.
+bytecheck	lib.rs	574	load	Read char representation unaligned as an integer before testing Unicode scalar validity.
+uuid	builder.rs	435	view	Borrow a fixed byte array as a UUID when its public representation law is available.
+rgb	legacy/alt.rs	184	mut	View two adjacent components as a mutable slice, conditional on their layout having no gaps.
+object	pod.rs	86	view	Split off a checked count of POD elements and retain the suffix.
+object	pod.rs	112	mut	Lend a typed mutable prefix with an unaffected disjoint suffix.
+flatbuffers	endian_scalar.rs	182	load	Copy an unaligned fixed-width scalar into an aligned value, then convert byte order.
+memchr	arch/all/memchr.rs	143	load	Read a native word by value at an unaligned cursor with a bound on the full word.
+hashbrown	control/group/generic.rs	75	load	Read a group of control bytes with an unaligned load. Allocation and sentinel bounds are a separate premise.
+tinystr	ascii.rs	676	check	Construct an ASCII discriminant after a transformation proved to stay in the ASCII range.
+num_enum	lib.rs	44	check	Unchecked enum trait call. Supply proof that the discriminant exists. This is a call site, not macro expansion.
+ordered-float	lib.rs	251	shape	Transparent mutable wrapper around an arbitrary T with no additional validity condition.
+indexmap	map/slice.rs	35	shape	Wrap an unsized bucket slice without copying keys, values or their destruction obligations.
+castaway	internal.rs	193	shape	Owned generic cast after static type equality has been established.
+castaway	internal.rs	44	life	Non-static type equality requires actual lifetime evidence. A nominal name or layout match alone cannot supply it.
+smallvec	lib.rs	1650	owner	Move a spilled allocation back into Vec, consuming its owner exactly once.
+smallvec	lib.rs	1679	init	Take the inline array after proving every slot initialized and disarming the old drop path.
+smallvec	lib.rs	2745	mut	Borrow the element slice as bytes under the concrete byte-element restriction.
+arrayvec	array_string.rs	446	text	Only the live prefix is UTF-8. Mutating via str must maintain its validity and length.
+bumpalo	boxed.rs	714	owner	Unsizing an owned array to a slice needs its length, arena lifetime and identical release policy.
+bitvec	boxed.rs	248	raw	Recover the backing element span from a bit pointer. Bit offset and element count need their own arithmetic.
+slice-cast	lib.rs	79	view	A slice-length calculation supplies only the extent. Require alignment, validity and alias checks independently.
+zerovec	ule/mod.rs	136	view	Validate the unaligned little-endian element format before viewing a byte slice of integral length.
+zerovec	ule/encode.rs	104	dst	An owned variable-length element also needs custom unsized metadata and a correct deallocator.
+rkyv	api/mod.rs	161	view	At the chosen position, require initialized, aligned, valid archived storage before making a root reference.
+rkyv	api/checked.rs	63	graph	Check the archive subtree and its context before exposing the typed reference.
+rkyv	rel_ptr.rs	224	graph	Resolve relative offsets with allocation provenance and a bound on each referenced object.
+rkyv	vec.rs	56	graph	Use validated relative storage and count to form the slice. A root representation alone cannot certify the targets.
+rkyv	vec.rs	64	graph	Mutable archive traversal needs exclusive reachable ranges and a proof that edits preserve archive validity.
+bytes	buf/uninit_slice.rs	37	init	A write-only view must prohibit exposing uninitialized bytes. An unrestricted mutable MaybeUninit slice could deinitialize input.
+bytes	buf/take.rs	175	life	Return a slice with a loan tied to the actual buffer owner instead of a temporary wrapper.
+tokio	io/util/fill_buf.rs	49	life	The completed future must be unable to poll again with the outstanding returned borrow.
+futures-util	io/fill_buf.rs	37	life	Rebuild a slice at the underlying loan lifetime. The poll state must relinquish conflicting access.
+futures-util	compat/compat03as01.rs	172	abi	Waker to raw waker requires a specified representation plus clone, wake and destruction ownership.
+yoke	yokeable.rs	298	life	Erased lifetime storage needs the backing cart to remain live and safe reborrowing on access.
+yoke	yokeable.rs	277	life	Mutation under lifetime erasure also needs the higher-ranked callback restriction to prevent escape.
+owning_ref	lib.rs	898	life	The owner must keep the referent at a stable address for the dependent handle.
+pin-project-lite	lib.rs	1105	pin	Projection under Pin requires structural pinning and drop guarantees.
+rayon-core	job.rs	117	raw	Restore an erased typed job pointer using the paired callback witness and live job access.
+ptr_meta	lib.rs	236	dst	Reassemble an arbitrary wide pointer from compatible data and metadata, including dynamic types.
+ptr_meta	lib.rs	337	abi	Read vtable fields only through a defined target ABI contract.
+libloading	os/unix/mod.rs	436	abi	A symbol requires a loader contract for its precise callable type and the library lifetime.
+memmap2	lib.rs	1103	external	A mapped-region owner must guarantee the mapping remains readable and stable.
+socket2	sockaddr.rs	366	external	An OS-supplied length must cover only initialized bytes of the C object, including any exposed padding.
+crossbeam-epoch	atomic.rs	121	tag	Change the low address tag while retaining the untagged pointer and proving the alignment bound.
+crossbeam-epoch	atomic.rs	376	atomic	Unpack a published tagged pointer under an epoch guard. The tag lemma does not establish reclamation safety.
+crossbeam-utils	atomic/atomic_cell.rs	1088	atomic	Interpret an atomically loaded value. Atomic access and legal order require an atomic interface.
+crossbeam-queue	array_queue.rs	371	atomic	A slot can be read and moved out only after synchronization and an exclusive initialized-slot transition.
+arc-swap	debt/helping.rs	324	tag	Mask a control tag only if the saved pointer provenance is available. The protocol still owns the handover.
+arc-swap	ref_cnt.rs	122	shared	Rebuild Arc from a raw pointer only with a live outstanding strong-count token.
+safe_arch	x86_x64/m128_.rs	53	simd	An intrinsic vector needs a certified target-specific lane representation before its bits can be exposed.
+wide	f32x4_.rs	480	simd	An array to vector cast needs lane order, width and alignment facts for the selected backend.
+parking_lot	condvar.rs	141	address	Use an address as an opaque identity. This computation does not grant a dereferenceable pointer.
+static_assertions	assert_eq_size.rs	37	control	A transmute item is used to force a static size check. No cast runs.
+ref-cast	lib.rs	179	control	The public trait describes shared projection. The deriving crate's generated operation is outside this sample.
+tinyvec	lib.rs	2	control	Crate forbids unsafe code. A name suggesting a container cast is not evidence of an unsafe operation.
+zerofrom	lib.rs	1	control	Negative control. The sampled source contains no unsafe cast implementation.
+bytemuck	lib.rs	132	bits	Equal-width ManuallyDrop move via transmute_copy. The original is consumed once. A second live owner would be rejected.
+bytemuck	lib.rs	440	view	Split around an aligned middle region. Prove bounds, disjointness and exact destination count.
+bytemuck	lib.rs	452	mut	Retain disjoint prefix and suffix around a mutable aligned middle and establish write closure.
+zerocopy	lib.rs	3902	zero	Construct a value from a zero pattern justified by the type's zero-validity law.
+rkyv	string/repr.rs	150	text	Expose already validated archived string bytes as UTF-8 after proving the backing range.
+zerovec	ule/option.rs	52	check	For None the tag is false and the payload is zero-initialized. It cannot be accessed as an inhabited U.

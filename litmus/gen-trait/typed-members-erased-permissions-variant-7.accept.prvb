@@ -45,7 +45,7 @@ trait ObserveRuntime {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
         &self, input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty())) {
-        let valid = Share::validate(&share);
+        let valid = Share::validate(share);
         (input, valid)
     }
 }
@@ -54,8 +54,8 @@ impl ObserveRuntime for bool {
     fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
         &self, input: u32, share: &Share<R, key, e>
     ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty())) {
-        let valid = Share::validate(&share);
-        let output = if self { input } else { 0 };
+        let valid = Share::validate(share);
+        let output = if *self { input } else { 0 };
         (output, valid)
     }
 }

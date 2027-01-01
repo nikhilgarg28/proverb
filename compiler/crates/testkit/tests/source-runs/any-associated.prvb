@@ -2,13 +2,13 @@
 use std::boxed::Box;
 use std::perm::{Heap, Abort};
 trait Next { type Item; fn next(&mut self) -> Self::Item; }
-impl Next for u32 { type Item = u32; fn next(&mut self) -> u32 { self } }
+impl Next for u32 { type Item = u32; fn next(&mut self) -> u32 { *self } }
 type Message = Any<|S: Next<Item = u32>| -> Box<S, Malloc>>;
 
 trait Tag { fn tag(&self) -> u32; }
-impl Tag for u32 { fn tag(&self) -> u32 { self } }
+impl Tag for u32 { fn tag(&self) -> u32 { *self } }
 trait Make { type Item: Tag; fn mk(&self) -> Self::Item; }
-impl Make for u32 { type Item = u32; fn mk(&self) -> u32 { self } }
+impl Make for u32 { type Item = u32; fn mk(&self) -> u32 { *self } }
 fn hide(x: u32) -> Some<|T: Make| -> T> { x }
 
 struct Stored<T> { v: T }

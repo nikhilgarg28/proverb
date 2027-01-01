@@ -20,7 +20,7 @@ impl Scope for Counter {
 }
 
 fn read(c: &Counter) -> u32 {
-    using c as x { x }
+    using *c as x { x }
 }
 
 fn main() {}

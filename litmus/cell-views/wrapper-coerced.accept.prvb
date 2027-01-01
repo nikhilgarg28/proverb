@@ -1,0 +1,14 @@
+//~ question: Is a borrow of a transparent wrapper around a cell a borrow of the cell?
+//~ spec: cell.bytes, coerce.match, layout.repr.transparent
+
+use foundation::mem::Coerce;
+use std::sync::Atomic;
+
+#[repr(transparent)]
+struct Hits { n: Atomic<u32> }
+
+fn inner(x: &Hits) -> &Atomic<u32> {
+    x.coerce_ref()
+}
+
+fn main() {}

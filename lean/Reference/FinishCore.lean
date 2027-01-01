@@ -338,7 +338,7 @@ macro "callProof " n:num : tactic => `(tactic| (
          · exact ArgsOk.nil)
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
-    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -502,6 +502,18 @@ macro "enterOwnedProof" : tactic => `(tactic| (
     repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
   · coreReflexivity))
 
+-- The reference fragment uses declared field types. Supply the
+-- instantiations at both records, including nested opened records.
+-- Match the constructor to the goal before elaborating any children.
+-- This fixes the record types and field lists before reducing substitutions.
+macro "joinedContentProof" : tactic => `(tactic| (
+  repeat' first
+    | exact JoinContent.whole
+    | (apply JoinContent.opened; · rfl)
+    | exact JoinFields.nil
+    | (apply JoinFields.moved; · exact Or.inl rfl)
+    | (apply JoinFields.keep; · exact Or.inl ⟨rfl, rfl⟩)))
+
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
   apply And.intro
@@ -518,7 +530,7 @@ macro "arriveProof" : tactic => `(tactic| (
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.fields rfl (by
           eachMember (first | exact AgreeBut.listed (by decide) | exact AgreeBut.eq))⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
-  · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
+  · eachMember (exact ⟨_,rfl,by joinedContentProof⟩)))
 
 macro "endProof" : tactic => `(tactic| (
   apply Checks.endE
@@ -793,7 +805,7 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
-  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
   proveBody 0
 
 end Reference.Shared

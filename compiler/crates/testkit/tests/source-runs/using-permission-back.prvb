@@ -38,7 +38,7 @@ fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _s: () }; () # (p) }
 fn relay<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) gives(Pass<k>) { n.wrapping_sub(1u32) # (p) }
 
 fn again(c: &mut Count) -> u32 {
-    using<k> c as x {
+    using<k> *c as x {
         let y = eat<k>(x);
         issue<k>();
         y
@@ -48,7 +48,7 @@ fn again(c: &mut Count) -> u32 {
 fn turns(c: &mut Count, n: u32) -> u32 {
     let mut left = n;
     let mut seen = 0u32;
-    using<k> c as x {
+    using<k> *c as x {
         while left != 0u32 {
             left = relay<k>(left);
             seen = seen.wrapping_add(x);
@@ -58,7 +58,7 @@ fn turns(c: &mut Count, n: u32) -> u32 {
 }
 
 fn early(c: &mut Count, stop: bool) -> u32 {
-    using<k> c as x {
+    using<k> *c as x {
         let y = eat<k>(x);
         issue<k>();
         if stop { return y; }

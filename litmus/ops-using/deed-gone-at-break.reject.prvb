@@ -35,7 +35,7 @@ fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go 
 
 fn bad(g: &Gate) -> u32 {
     while true {
-        using<k> g as x {
+        using<k> *g as x {
             let ended = end<k>(true);
             break; //~ error[P0316]: the exit at this `break` has no permission
         }

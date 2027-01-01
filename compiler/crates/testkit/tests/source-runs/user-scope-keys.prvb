@@ -42,7 +42,7 @@ impl Scope for Lock {
 fn read<t: Turn>(x: &View<t>) -> (r: u32) needs(_pass: &Pass<t>) gives(@(r === x.v)) { x.v }
 
 fn locked(l: &Lock) -> (r: u32) gives(@(r === l.v)) {
-    using l as x { read(&x) }
+    using *l as x { read(&x) }
 }
 
 // A numeral key, and nothing held.
@@ -82,7 +82,7 @@ impl ScopeMut for Depth {
 
 // A block left early runs `exit` too.
 fn visit(d: &mut Depth, n: u32) -> u32 {
-    using d as x { if n == 0u32 { return x; } }
+    using *d as x { if n == 0u32 { return x; } }
     n
 }
 

@@ -2,21 +2,21 @@
 //~ spec: values.match.place, ops.pat.modes
 
 fn observe(n: &u32) -> u32 {
-    match &n { hit: 7 => { prove(n === 7) by hit; 42 }, _ => 0 }
+    match &*n { hit: 7 => { prove(n === 7) by hit; 42 }, _ => 0 }
 }
 
 fn replace(n: &mut u32) -> u32 {
-    match &mut n {
+    match &mut *n {
         7 if { false } => 0,
         9 => 1,
-        7 => { n = 42; n },
+        7 => { *n = 42; *n },
         _ => 2
     }
 }
 
 fn flag(b: &mut bool) -> u32 {
-    match &mut b {
-        h: true => { prove(b === true) by h; b = false; 42 },
+    match &mut *b {
+        h: true => { prove(b === true) by h; *b = false; 42 },
         _ => 0
     }
 }

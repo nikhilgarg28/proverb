@@ -35,7 +35,7 @@ fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go 
 fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _seal: () }; () # (p) }
 
 fn ok(g: &Gate) -> u32 {
-    using<k> g as x {
+    using<k> *g as x {
         let ended = end<k>(true);
         issue<k>();
         x

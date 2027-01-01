@@ -9,8 +9,8 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
-    closure_inputs, closure_interface, items::contract_entries, takes_closure,
+    Body, BodyCall, Ending, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std,
+    View, closure_inputs, closure_interface, items::contract_entries, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -161,7 +161,14 @@ fn input_type(
     scope: &[Generic],
     site: Site<'_>,
 ) -> Option<Tokens> {
-    indexed_type(view, ty, scope, site, &mut |_, _| None)
+    indexed_type(view, ty, &named(scope), site, &mut |_, _| None)
+}
+
+/// How a type says its type parameters.
+type Spelled<'a> = dyn Fn(usize) -> Option<Tokens> + 'a;
+
+fn named(scope: &[Generic]) -> impl Fn(usize) -> Option<Tokens> {
+    |i| Some(Tokens::ident(&scope.get(i)?.name))
 }
 
 // A scoped index has no source spelling outside its introducing block.
@@ -170,14 +177,14 @@ fn input_type(
 fn indexed_type(
     view: &View<'_>,
     ty: proverb_types::Ty,
-    scope: &[Generic],
+    scope: &Spelled<'_>,
     site: Site<'_>,
     index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
 ) -> Option<Tokens> {
     let kind = view.kind(ty);
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
-        Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        Kind::Param(i) => return scope(i as usize),
         // an array's length or a const argument
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
@@ -331,7 +338,7 @@ impl Indices<'_> {
         at: Node<'_>,
         place: Place,
     ) -> Option<Tokens> {
-        indexed_type(view, ty, scope, site, &mut |key, id| {
+        indexed_type(view, ty, &named(scope), site, &mut |key, id| {
             if let Some(i) = self.own.keys.iter().position(|k| *k == key) {
                 return (place == Place::Input).then(|| quote!([&self.own.names[i]]));
             }
@@ -709,11 +716,11 @@ fn callback(
     let mut associated = Tokens::default();
     // Substitute every trait parameter, including independent state and
     // input types. The associated output can occur inside a return type.
-    let signature_type = |t| match view.kind(t) {
-        Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
-        _ => input_type(&view, t, scope.params, site),
-    };
+    // `Self` is the first
+    let given = |i: usize| types.get(i.checked_sub(1)?).map(|t| quote!([t]));
+    let signature_type = |t| indexed_type(&view, t, &given, site, &mut |_, _| None);
     let inferred = enclosing.exprs.get(&expr.index()).copied();
+    let mut set = std::collections::HashSet::new();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
         if let Kind::Associated(owner, member, _, _) = view.kind(t)
             && owner == bound.interface
@@ -729,7 +736,10 @@ fn callback(
                     })
                     .or_else(|| types.first().map(|t| quote!([t])))?,
             };
-            associated = quote!("type" [name] "=" [output] ";");
+            // one that the result names twice is still one type
+            if set.insert(member.index()) {
+                associated.splice(&quote!("type" [name] "=" [output] ";"));
+            }
             Some(output)
         } else {
             signature_type(t)
@@ -1051,7 +1061,7 @@ fn callback(
         let rest = Tokens::literal(if kept.is_empty() { "" } else { ".." });
         bindings = quote!("let" [record] "{" [parts] [rest] "} = self;");
     }
-    linear |= !copy && proverb_types::any_linear(view, sigs, owner, &held_types);
+    let ending = proverb_types::ending(view, sigs, owner, &held_types);
     let apply = Tokens::ident(&method.name);
     let body = Tokens::capture_with(expr, src, |at| {
         if state.contains(&at) {
@@ -1168,8 +1178,10 @@ fn callback(
     }
     let derive = if copy {
         quote!("#[derive(Copy)]")
-    } else if linear {
+    } else if linear || ending == Ending::Linear {
         quote!("#[derive(!Discard)]")
+    } else if ending == Ending::Called {
+        quote!("#[derive(Drop)]")
     } else {
         Tokens::default()
     };

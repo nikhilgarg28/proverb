@@ -5,7 +5,7 @@
 use std::lifetime::{Scope, ScopeMut};
 
 fn inside<S: Scope>(s: &S) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {
-    using s as x {
+    using *s as x {
         prove!(S::entered(s, x));
         4u32
     }
@@ -14,7 +14,7 @@ fn inside<S: Scope>(s: &S) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Hol
 // A scope entered exclusively, whose place the block cannot read
 // (`ops.using.exclusive`).
 fn inside_mut<S: ScopeMut>(s: &mut S) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {
-    using s as _x {
+    using *s as _x {
         4u32
     }
 }

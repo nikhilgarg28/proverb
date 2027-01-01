@@ -76,7 +76,7 @@ impl Piece {
 
 
 #[attr(Erase)] fn inspect<k: Asset<Piece>, v: Piece>(t: &Share<Piece, k, v>)
-    -> @(Piece::valid(v)) { Share::validate(&t) }
+    -> @(Piece::valid(v)) { Share::validate(t) }
 
 fn main() -> u32 {
     let (key, share) = Share::create(

@@ -17,6 +17,6 @@ impl Step for Counter {
 
 pub fn twice(c: &mut Counter) -> u32 {
     let a = c.step();
-    let b = Counter::step(&mut c);
+    let b = Counter::step(c);
     a
 }

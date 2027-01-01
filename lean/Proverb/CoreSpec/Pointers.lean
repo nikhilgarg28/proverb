@@ -48,10 +48,16 @@ def ptrAddrDefinition : ProofKernel.Definition :=
     value := .app (.app (.app (.constant "PSigma.snd" [2, 1]) (.sort 1)) addrOf)
       (.constant "Ptr.model" []) }
 
+/-- One unknown machine address per allocation. It has no inverse:
+different allocations can reuse an address (mem.addr). -/
+def baseDefinition : ProofKernel.Definition :=
+  let nat : KTerm := .constant "Nat" []
+  { name := "Ptr.base", type := .pi nat nat, value := .lam nat (.bound 0), opaqueBody := true }
+
 /-- A program with the pointer family. -/
 def withPointers (P : Program) : Program :=
   { P with
-    definitions := [addrDefinition, modelDefinition, ptrDefinition, ptrAddrDefinition] ++
+    definitions := [addrDefinition, modelDefinition, ptrDefinition, ptrAddrDefinition, baseDefinition] ++
       P.definitions }
 
 end Proverb.CoreSpec.Kernel.Pointers

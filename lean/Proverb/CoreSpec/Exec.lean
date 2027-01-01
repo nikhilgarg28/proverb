@@ -182,7 +182,7 @@ the locals found to differ from the join point's and the locals moved-out
 there. -/
 structure Gen (Tm LT : Type) where
   next : Nat := 0
-  diffs : List (String × List String × List String × List (String × Content Tm LT)) := []
+  diffs : List (String × List String × List String × State Tm LT) := []
   /-- Filling (`elab.hole`): holes and current values are resolved where
   they stand, and what each resolved to is listed by id. Otherwise a
   program holding one is rejected. -/
@@ -277,6 +277,8 @@ def through : CTy Tm LT → List (RProj Tm) → Bool
     match elemTy T with
     | some U => through U π
     | none => false
+  | .slice U, .fixed n _ :: π => through (.array U n) π
+  | _, .fixed .. :: _ => false
   | T, .range _ _ :: π =>
     match elemTy T with
     | some U => through (.slice U) π
@@ -438,6 +440,22 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     | .tuple ts _ =>
       ts.any (· matches .ptr _) && (ts.filter fun t => !phantom t).length == 1
     | _ => false
+  if op == .grantsAligned then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 1 && unit sig.ret &&
+    match ps with
+    | [(.shr, g)] => phantom g
+    | _ => false
+  else
+  -- A change of records has no run-time arguments or result. Recasting
+  -- also takes and returns the description of the carve.
+  if op == .coerceCells || op == .recast then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 2 && byVal &&
+    match op, ps, sig.ret with
+    | .coerceCells, [(_, g)], .owned h => phantom g && phantom h
+    | .recast, [(_, g), (_, s)], .owned (.tuple [h, r] []) =>
+      phantom g && phantom s && phantom h && phantom r
+    | _, _, _ => false
+  else
   !sig.erased && !sig.cAbi &&
   if let some ok := viaShare then ok else
   match op, sig.typeParams.map (·.name), ps with
@@ -478,6 +496,37 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
     (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
+  | .zeroed, [T], [] => match sig.ret with | .owned r => isParam T r | _ => false
+  | .sliceBound, [T], [(.shr, .slice t)] => isParam T t && unit sig.ret
+  | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
+  | .coerceRef, [T, U], [(.shr, p)]
+  | .view, [T, U], [(.shr, p)] =>
+    isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+  | .coerceMut, [T, U], [(.mut, p)]
+  | .viewMut, [T, U], [(.mut, p)] =>
+    isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
+  | .common, [T, U], [(.shr, p), (.val, i)] =>
+    isParam T p && usize i && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned r => isParam U r | _ => false
+  | .coerce, [T, U], [(.val, p)]
+  | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
+    isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .tagSet, [T, M], [(.val, .named "foundation::option::Option" [p] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && ptr T p && usize n &&
+      (match sig.ret with
+       | .owned (.named "foundation::mem::Tagged" [t, .const (.param m)] _ _) => isParam T t && m == M
+       | _ => false)
+  | .tagClear, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned (.named "foundation::option::Option" [p] _ _) => ptr T p | _ => false)
+  | .tagBits, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned r => usize r | _ => false)
+  | .ptrAddress, [], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned n => usize n | _ => false
+  | .ptrAddress, [T], [(.val, p)] =>
+    ptr T p && (match sig.ret with | .owned n => usize n | _ => false)
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
   -- An offset and a borrow take the claim that justifies them by loan. It
@@ -500,7 +549,13 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
     isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
-  | .sizeOf, [_], [] | .alignOf, [_], [] =>
+  -- which static it is, and its type, is for the program to say
+  -- (`sharedPlaceOk`)
+  | .sharedStatic _, [], needs =>
+    needs.all (fun (m, t) => m == .shr && phantom t) && sig.generic.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty &&
+      (match sig.ret with | .places [(false, _)] => true | _ => false)
+  | .sameType, [_, _], [] => (sig.ret matches .owned .bool)
+  | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
@@ -814,6 +869,17 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let pr ← termHere K O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
+  | .fixed p n pr => do
+    let (rp, .slice U, .whole t) ← place S p
+      | throw (err "core.check.array-loan" "an array loan needs a whole slice")
+    let sized := match n with
+      | .lit k => decide (k < 2 ^ D.usize)
+      | .param a => O.hasType S.logic (K.constParam a) (K.snap (.int D.usize false true))
+    need sized (err "core.check.array-loan" "the width does not fit usize")
+    let goal := K.widthEq (K.count (.slice U) t) n
+    let proof ← termHere K O S pr goal
+    need (O.hasType S.logic proof goal) (err "core.check.array-loan" "the length is not the array width")
+    pure (rp.push (.fixed n proof), .array U n, .whole (K.fixed U t n proof))
   | .range p o1 o2 pr => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.element" "a range of a place that is not whole")
@@ -862,13 +928,19 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     pure (T, t, S')
   | .const c => do
     let T ← constTy c
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
+    need (!D.unsized T) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
   | .param n => do
     let T : CTy Tm LT := .int D.usize false true
     need (O.hasType S.logic (K.constParam n) (K.snap T))
       (err "core.check.const" s!"{n} is not a const parameter in scope")
     pure (T, K.constParam n, S)
+  | .offsetOf record field => do
+    let T := CTy.int D.usize false true
+    let some v := K.offsetOf record field
+      | throw (err "core.check.const" "no such record field")
+    need (O.hasType S.logic v (K.snap T)) (err "core.check.const" "invalid field offset")
+    pure (T, v, S)
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
@@ -1056,14 +1128,21 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
-def largs (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (loan : Option (String × String × String)) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M Tm LT (Inst Tm LT)
   | [], [], σ => pure σ
   | .term t :: as, q :: qs, σ => do
-    let t ← termHere K O S t (K.subst σ q.ty)
-    need (O.hasType S.logic t (K.subst σ q.ty))
+    let A := K.subst σ q.ty
+    let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
+    let condition := K.partsEntry bound S.module S.logic σ A
+    let (premise, intro) := K.partsNeed σ A condition
+    let localScope := S.imageScope K σ premise intro
+    let t ← termHere K O localScope t premise
+    -- A checked proof at the declared proposition needs no comparison
+    -- evidence. Check it in the caller's original scope.
+    need (O.hasType localScope.logic t premise || O.hasType S.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
-    largs S as qs (σ.bind q.name t)
+    largs loan S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
 
 /-- `GivesOk`. -/
@@ -1072,7 +1151,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
   | σ, [], [] => pure (S, σ)
   | σ, x :: xs, (w, A) :: gs => do
     need (decide (x ∉ S.names)) (err "core.check.call" s!"the name {x} is not fresh")
-    gives (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs
+    gives (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw (err "core.check.call" "the names bound differ in number from the gives block")
 
 /-- The message for a callee with no signature (`core.check.call`,
@@ -1105,7 +1184,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
-  let σ2 ← largs K O S1 ls fs.needs σ1
+  let σ2 ← largs K O (partsLoan fs) S1 ls fs.needs σ1
   apartAll K O S used us
   pure (fs, σ2, S1, ws, held)
 
@@ -1208,41 +1287,78 @@ def differing (listed : List (Listed Tm)) (S base : State Tm LT) : Chk (List Str
     (err "core.check.join" "a local's type differs from that at the join point")
   pure ((mine.zip theirs).filterMap fun e => if e.1.2.content == e.2.2.content then none else some e.1.1)
 
-def recordDiffs (j : String) (d moved : List String) (partly : List (String × Content Tm LT)) :
+def recordDiffs (j : String) (d moved : List String) (S : State Tm LT) :
     M Tm LT Unit :=
-  modify fun g => { g with diffs := (j, d, moved, partly) :: g.diffs }
+  modify fun g => { g with diffs := (j, d, moved, S) :: g.diffs }
 
 /-- The jumps recorded for `j`, which are then forgotten. -/
 def takeJumps (j : String) :
-    M Tm LT (List (List String × List String × List (String × Content Tm LT))) := do
+    M Tm LT (List (List String × List String × State Tm LT)) := do
   let g ← get
   set { g with diffs := g.diffs.filter (·.1 != j) }
   pure ((g.diffs.filter (·.1 == j)).map Prod.snd)
 
 /-- Put back the jumps of an enclosing join point of the same name. -/
-def putJumps (j : String) (es : List (List String × List String × List (String × Content Tm LT))) :
+def putJumps (j : String) (es : List (List String × List String × State Tm LT)) :
     M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
-/-- The locals that differ at some jump to `j` and do not keep one shape
-there, those moved-out at every jump to it, and those partly moved in one
-shape at every jump, with the shape; the jumps are then forgotten. -/
-def takeDiffs (j : String) :
+/-- The target already has fresh leaves. Reconstruct their types from
+all arrivals, never by copying one jump's dependent types. Recursive
+calls descend into a strictly smaller opened component. -/
+partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
+    (rows : List (Content Tm LT × List String)) : Option (Content Tm LT) := do
+  let .opened gs ob := target | none
+  let ds ← D.fieldsOf T
+  guard (ds.map Prod.fst == gs.map Prod.fst)
+  let inputs ← rows.mapM fun (c, names) => do
+    let .opened fs _ := c | none
+    pure (fs, names)
+  let mut out := gs
+  for ((f, U), i) in ds.zipIdx do
+    let (_, A, c) ← gs[i]?
+    let actual ← inputs.mapM fun (fs, names) => do
+      let (_, B, d) ← fs[i]?
+      pure (fs, names, B, d)
+    let current := c == .moved || actual.all fun (fs, _, B, _) => initFieldType K fs U == some B
+    let selected := if current then initFieldType K out U else none
+    let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
+    match selected <|> (if common then some A else none) with
+    | some B =>
+      let d ← match c with
+        | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
+        | _ => pure c
+      out := out.set i (f, B, d)
+    | none =>
+      guard (c == .moved || actual.all fun
+        | (_, _, .logical .., .whole _) => true
+        | _ => false)
+      out := out.set i (f, U, .moved)
+  return .opened out ob
+
+/-- Loops on which all partial shapes become unavailable do not need
+the resulting leaf types. -/
+def takeDiffs (j : String) (base : Option (State Tm LT) := none) :
     M Tm LT (List String × List String × List (String × Content Tm LT)) := do
   let es ← takeJumps j
   let d := (es.flatMap Prod.fst).eraseDups
   let moved := d.filter fun x => es.all fun e => e.2.1.contains x
-  let shaped := d.filterMap fun x =>
-    match es.head? with
-    | none => none
-    | some e0 =>
-      match e0.2.2.lookup x with
-      | none => none
-      | some c =>
-        if es.all (fun e => match e.2.2.lookup x with
-            | some c' => c'.sameShape c
-            | none => false) then some (x, c) else none
-  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped)
+  let mut shaped := []
+  for x in d do
+    let cs := es.filterMap fun e => (e.2.2.lookup x).map fun l => (l.content, e.2.2)
+    if let (c, _) :: _ := cs then
+      if c.partlyMoved && cs.length == es.length && cs.all (fun e => e.1.sameShape c) then
+        match base with
+        | none => shaped := (x, c) :: shaped
+        | some S =>
+          let some l := S.lookup x | throw (err "core.check.join" "no local for partial join")
+          let target := c.renameLeaves (fun p => K.var (S.leafName x p)) []
+          let rows := cs.map fun (a, s) =>
+            (a, (jumpNames s).filter fun n => !(jumpNames S).contains n)
+          let some result := joinFields K D l.ty target rows
+            | throw (err "core.check.join" "no common field type at partial join")
+          shaped := (x, result) :: shaped
+  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped.reverse)
 
 /-- `Arrives`, with the unavailable locals computed: every unlisted local
 that differs from the join point's must be one that may merge as
@@ -1259,13 +1375,12 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  recordDiffs j d moved partly
+  recordDiffs j d moved S
 
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
-  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (base.leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
     (e.2.wholePaths .bool []).map fun pT => (base.leafName e.1 pT.1, K.snap pT.2)
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
@@ -1571,6 +1686,14 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
     | _ => throw (err "core.check.release" "a yielded component is not whole")
   | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
+/-- `AccessorValues`. A record with one initialized field may still
+have outstanding dependencies or an enclosing destruction obligation. -/
+def accessorValues (l : Local Tm LT) : Chk (List Tm) :=
+  match l.access, l.content with
+  | .yielded _, c => yieldedWhole c
+  | _, .whole t => pure [t]
+  | _, _ => throw (err "core.check.release" "the yielded place is not whole")
+
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
 def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
@@ -1586,7 +1709,7 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State 
     let .whole t := l.content | throw (err "core.check.release" "the held place is not whole")
     writes K D O (S.dropHold x) rp (.whole t)
   | .accessor σ finals ws res, _ => do
-    let ts ← yieldedWhole l.content
+    let ts ← accessorValues l
     let S1 ← writesAll K D O (S.dropHold x) ws
     let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals
     pure S2
@@ -1693,7 +1816,7 @@ def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
       | some fs => fs.any fun (_, U) => mentionsName K U (fieldName f)
       | none => false
     if mentioned then pure true else depended S q
-  | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
+  | .elem q _ _ | .fixed q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
@@ -2017,7 +2140,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let outer ← takeJumps j
     let params ← paramsHere K D O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
-    let (U, moved, shaped) ← takeDiffs j
+    let (U, moved, shaped) ← takeDiffs K D j (some S)
     putJumps j outer
     let Sb ← enters K D O S listed params U moved shaped
     inChild 0 <| checkStmt sig J Sb body
@@ -2032,7 +2155,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let outerHead ← takeJumps l
     let outerExit ← takeJumps (l ++ ".exit")
     arrives K D O S l head inits
-    let _ ← takeDiffs l
+    let _ ← takeDiffs K D l
     let saved ← get
     let mut U : List String := []
     let mut stable := false
@@ -2045,13 +2168,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
         -- the head takes no shapes: a partly moved local merges as
         -- unavailable there (`core.check.loop`)
-        let (d0, _, sh) ← takeDiffs l
+        let (d0, _, sh) ← takeDiffs K D l
         let d := d0 ++ sh.map Prod.fst
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
     -- Breaks reaching this exit agree on partial shapes as at a join.
     -- Only the final pass contributes, after the head has settled.
-    let (Ue, movedE, shapedE) ← takeDiffs (l ++ ".exit")
+    let (Ue, movedE, shapedE) ← takeDiffs K D (l ++ ".exit") (some S)
     putJumps l outerHead
     putJumps (l ++ ".exit") outerExit
     let Sa ← enters K D O S exitListed exitParams Ue movedE shapedE
@@ -2266,12 +2389,14 @@ it as `checkFn` does, resolving each where it stands, and list what each
 id resolved to. Elaboration writes these in, and the program it then
 gives is checked with none left. -/
 def fillFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk (List (Nat × Tm)) := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   let ((), g) ← (checkStmt K D O sig [] (entryState K sig) body).run { filling := true }
     |>.mapError CoreError.here
   pure g.fills
 
 /-- `FnChecks`. -/
 def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   if sig.erased then
     erasedSig O sig
     erasedBody D O body

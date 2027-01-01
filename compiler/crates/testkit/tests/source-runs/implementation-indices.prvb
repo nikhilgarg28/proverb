@@ -19,7 +19,7 @@ fn size<T: Size>(t: &T) -> u32 { t.size() }
 
 // The caller's own indices.
 fn both<m: Nat, k: Nat>(a: &Sized<m>, b: &Boxed<Sized<k>>) -> u32 {
-    weigh(&a).wrapping_add(weigh(&b)).wrapping_add(size(&b))
+    weigh(a).wrapping_add(weigh(b)).wrapping_add(size(b))
 }
 
 fn main() -> u32 {
