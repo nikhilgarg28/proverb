@@ -254,12 +254,12 @@ impl<T: ?Discard> During for Trying<T> {
 }
 
 struct When<k: Lifetime, T: ?Discard, C> {
-    m: Ref<k, Mutex<T>>,
     c: C,
+    m: Ref<k, Mutex<T>>,
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
-    fn lock_when<C: Condition<T>>(&self, c: C) -> When<k, T, C> {
+    fn lock_when<C: Condition<T>>(&self, c: C) -> (r: When<k, T, C>) gives(@(r.c === c)) {
         When { m: self, c }
     }
 }
@@ -311,13 +311,9 @@ struct Taken<k: Lifetime, T: ?Discard> {
 }
 
 impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
-    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
-        C::answer(s.c, x)
-    }
-
     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
         needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
-        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
+        gives(Locked<T>, @(C::answer(self.c, x)), @(Self::kept(self, kept)))
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let r = self.m;
@@ -327,14 +323,20 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
         let ap: @(p === its_ring<T>(m)) = hp;
         let bv: @(v === its_value<T>(r)) = _;
         let bp: @(p === its_ring<T>(r)) = _;
-        let entered: @(unfold!(Self::entered<{ k }>(self, x))) = met;
         let back = Taken { m: r, v, p, is_v: bv, is_p: bp, inside };
         let kept: @(unfold!(Self::kept(self, back))) = _;
-        (x, back) # (held, entered, kept)
+        (x, back) # (held, met, kept)
     }
 
     fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
-        needs(held: Locked<T>, @Dead(k), @(Self::kept(self, kept)), &Alive<o>, &mut (), &mut Suspend)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            @(Self::kept(self, kept)),
+            &Alive<o>,
+            &mut (),
+            &mut Suspend,
+        )
     {
         let Locked { _stays: _ } = held;
         let Taken { m, v, p, is_v: _hv, is_p: _hp, inside } = kept;
