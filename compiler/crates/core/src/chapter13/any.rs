@@ -449,10 +449,24 @@ impl Ty {
                 arg.param().map(|x| read(inside, name, x));
             }
             Ty::Tuple { elems, .. } => all(elems),
-            Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+            Ty::Named {
+                args,
+                indices,
+                evidence,
+                ..
+            }
+            | Ty::Assoc {
+                args,
+                indices,
+                evidence,
+                ..
+            } => {
                 all(args);
                 for t in indices {
                     t.any_var(st, &|x| read(inside, var, x));
+                }
+                for e in evidence {
+                    e.free_names(st, inside, name, var);
                 }
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
@@ -474,16 +488,18 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                let inside = &[inside, &[(binders.len(), logicals.len())]].concat()[..];
+                let under = |logicals| [inside, &[(binders.len(), logicals)]].concat();
+                // the type of a logical binder names only the ones before it
+                for (j, a) in logicals.iter().enumerate() {
+                    a.any_var(st, &|x| read(&under(j), var, x));
+                }
+                let inside = &under(logicals.len())[..];
                 for t in binders
                     .iter()
                     .flat_map(|b| b.0.iter())
                     .flat_map(|e| e.types())
                 {
                     t.free_names(st, inside, name, var);
-                }
-                for a in logicals {
-                    a.any_var(st, &|x| read(inside, var, x));
                 }
                 body.free_names(st, inside, name, var);
             }
@@ -537,6 +553,42 @@ impl Ty {
                     || one(body)
             }
             _ => false,
+        }
+    }
+}
+
+impl Ev {
+    /// [`Ty::free_names`] of the evidence (`evScoped`).
+    pub(super) fn free_names(
+        &self,
+        st: &Store,
+        inside: &[(usize, usize)],
+        name: &dyn Fn(&str),
+        var: &dyn Fn(&str),
+    ) {
+        match self {
+            Ev::Impl {
+                types,
+                indices,
+                reqs,
+                ..
+            } => {
+                for t in types {
+                    t.free_names(st, inside, name, var);
+                }
+                for t in indices {
+                    t.any_var(st, &|x| {
+                        if !super::any_bound(inside, x) {
+                            var(x);
+                        }
+                        false
+                    });
+                }
+                for e in reqs {
+                    e.free_names(st, inside, name, var);
+                }
+            }
+            Ev::Bound { recv, .. } => recv.free_names(st, inside, name, var),
         }
     }
 }
