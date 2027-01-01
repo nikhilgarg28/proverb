@@ -3913,6 +3913,35 @@ def closedCases : List TraitCase :=
       fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop onDrop)],
       bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])],
       sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  -- `struct Kept<S: Flag> { v: S }` at `Wrap<A>`, whose bound the
+  -- implementation that asks for `Closed` meets
+  let keptOf : Ty := .named "Kept" [wrapOf A] [] [atA]
+  let bounded (name : String) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, impls := [flagImpl, shut]
+      structs := [wrapDecl, { name := "Kept", typeParams := [{ name := "S", bounds := ["Flag"] }]
+                              fields := [("v", .param "S")], plain := true }]
+      fns := [("pair_get", pairGetSig), ("wrap_get", { wrapGetSig with closed := ["T"] })]
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)]
+      sig := { typeParams := open_, params := [("x", .val, wrapOf A)], ret := .owned keptOf, closed }
+      body := .var "r" keptOf
+        (.assign (loc "r") (.struct keptOf [("v", .move (loc "x"))] []) (.ret (.move (loc "r")) []))
+      expect }
+  -- the method's function asks for `Closed` and its implementation does not
+  let method : TraitCase :=
+    { call "a method that adds Closed to its implementation's parameter" A atA no with
+        impls := [flagImpl, wrapImpl] }
+  -- `trait Ask { fn keep<U>(x: U) -> U { x } }`, whose default asks that
+  -- `Self` be `Closed`
+  let default_ (name : String) (member : List String) (expect : String) : TraitCase :=
+    let u : TyParam := { name := "U" }
+    let self : TyParam := { name := "Self", bounds := ["Ask"], maybeLinear := true }
+    let keep : Sig := { typeParams := [u], params := [("x", .val, .param "U")], ret := .owned (.param "U") }
+    { name
+      traits := [{ name := "Ask", interface := .lam (.sort 1) boolTy
+                   members := [("keep", { keep with closed := member })], defaults := [("keep", "dflt_keep")] }]
+      fns := [("pair_get", pairGetSig), ("dflt_keep", { keep with typeParams := [self, u], closed := ["Self"] })]
+      bodies := [("pair_get", pairGetBody), ("dflt_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
   [ call "an implementation's Closed parameter at an open type" A atA no,
     call "an implementation's Closed parameter at a Closed parameter" A atA "ok" ["A"],
     call "an implementation's Closed parameter at a closed type" pair
@@ -3924,7 +3953,12 @@ def closedCases : List TraitCase :=
     declared "a supertrait met by an implementation that asks for Closed" [] no,
     declared "a supertrait met by an implementation that asks for Closed, which this one does too" ["T"] "ok",
     dropping "a drop that adds Closed" [] ["T"] "core.check.drop-def",
-    dropping "a drop at the type's Closed parameter" ["T"] ["T"] "ok" ]
+    dropping "a drop at the type's Closed parameter" ["T"] ["T"] "ok",
+    bounded "a type's bound met at an open type by an implementation that asks for Closed" no,
+    bounded "a type's bound met at a Closed parameter by an implementation that asks for Closed" "ok" ["A"],
+    method,
+    default_ "a default that asks for Closed where the trait does not" [] no,
+    default_ "a default that asks for Closed where the trait does too" ["Self"] "ok" ]
 
 /-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and

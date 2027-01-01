@@ -76,3 +76,27 @@ error[P0225]: `T` is not `Closed`, and `D` requires it
    = `T` mentions `T`, which names something of this context
 help: give an argument that mentions no parameter or key of this context
 
+error[P0225]: `T` is not `Closed`, and the implementation for `W<T>` requires it
+  --> app/main.prvb:45:48
+   |
+10 | impl<T: Closed> Tr for W<T> { fn go(&self) -> u32 { 1 } }
+   |      - `T` is bounded `Closed` here
+...
+45 | fn held_in_a_struct<T>(t: T) -> u32 { let _h = Hold { s: W { t } }; 1 }
+   |                                                ^^^^ `T` is given for `T`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
+error[P0225]: `T` is not `Closed`, and the implementation for `W<T>` requires it
+  --> app/main.prvb:46:47
+   |
+10 | impl<T: Closed> Tr for W<T> { fn go(&self) -> u32 { 1 } }
+   |      - `T` is bounded `Closed` here
+...
+46 | fn held_in_an_enum<T>(t: T) -> u32 { let _h = Held::Yes(W { t }); 1 }
+   |                                               ^^^^^^^^^ `T` is given for `T`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+

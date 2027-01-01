@@ -6121,6 +6121,18 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             let lead = super::kernel::lead(st, t);
+            // a call checks the member's marks of `Self`, the trait's
+            // parameters and its indices, not those of its default
+            let of_trait = (lead.iter().map(|q| q.name.as_str()))
+                .chain(t.indices.iter().map(|q| q.0.as_str()));
+            for x in of_trait {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || msig.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which {}::{m} does not",
+                    t.name
+                );
+            }
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -6573,6 +6585,17 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     Rule::CheckTrait,
                     "{f} does not take the parameters of its implementation first"
                 )
+            }
+            // a call through the trait checks the implementation's marks, not
+            // those of the function that it runs
+            let lead = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()));
+            for x in lead {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || i.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which its implementation does not"
+                );
             }
             fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());

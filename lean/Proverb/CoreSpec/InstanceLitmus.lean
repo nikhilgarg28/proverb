@@ -496,7 +496,11 @@ def program (P : Program) (t : Case) : Program :=
       { keepDecl with closed := if t.fns.any (fun (f, sig, _) => f == "keep_drop" && !sig.closed.isEmpty)
           then ["T"] else [] }] ++ t.structs
     traits := P.traits ++ [walkTrait, nextTrait] ++ t.traits
-    impls := P.impls ++ walkImpls ++ nextImpls ++ t.impls
+    impls := P.impls ++ (walkImpls.map fun i =>
+      -- an implementation bounds `Closed` what its member does
+      if i.members.any (fun (_, f) => f == "wrap_walk")
+          && own.any (fun (f, sig, _) => f == "wrap_walk" && !sig.closed.isEmpty)
+      then { i with closed := ["T"] } else i) ++ nextImpls ++ t.impls
     fns := P.fns ++ t.prims ++ own.map (fun f => (f.1, f.2.1))
     bodies := P.bodies ++ own.map (fun f => (f.1, f.2.2)) }
 

@@ -7499,13 +7499,21 @@ partial def failedApplication (w : World) (sc : TyScope) (declared : Array Trait
   return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
 
 /-- Whether a struct, enum or union in the type is given, for a parameter
-that it bounds `Closed`, a type that mentions an open name
-(`gen.any.closed`). -/
+that it or an implementation meeting its bounds bounds `Closed`, a type that
+mentions an open name (`gen.any.closed`). -/
 private partial def unclosedApplication (w : World) (t : Ty) : B Bool := do
   if let .adt key args := t then
     if let some a := w.adts[key]? then
       for (g, arg) in a.generics.zip args.toArray do
         if g.closed && !(← openNames arg).isEmpty then return true
+      -- the implementations that meet its bounds ask theirs: its methods
+      -- and its destructor run them
+      if w.implConditions then
+        let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+        for b in boundsOf w sc do
+          let b := {b with receiver := b.receiver.subst args.toArray,
+                           arguments := b.arguments.map (·.subst args.toArray)}
+          if !(← implConditionsHold b 16) then return true
   let parts := match t with
     | .tuple parts | .adt _ parts | .assoc _ _ parts => parts
     | .array a _ | .slice a | .ptr a | .static a | .snap a | .lent a _ | .entry a _ => [a]

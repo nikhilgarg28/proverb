@@ -378,11 +378,16 @@ impl<'p> Kernel<'p> {
             name,
             args,
             indices,
-            ..
+            evidence,
         } = &self.norm_ty(st, t)
         else {
             return;
         };
+        // its bounds are met by implementations too, which its methods and
+        // its destructor run
+        for e in &evidence.0 {
+            self.marked_evidence(st, e, marked);
+        }
         let program = self.program;
         if let Some(d) = declared(&program.structs, name) {
             marked.types(

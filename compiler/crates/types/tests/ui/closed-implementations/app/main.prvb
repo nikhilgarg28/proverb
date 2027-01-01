@@ -36,3 +36,12 @@ fn written<T>(d: D<T>) -> u32 { 1 }
 fn passed<T: Closed>(t: T) -> u32 { let w = W { t }; let _n = use_it(&w); let _d: D<u32> = D { t: 1u32 }; 1 }
 
 fn concrete() -> u32 { let w = W { t: 3u32 }; use_it(&w) }
+
+// the bounds of a type are met by implementations too, which its methods and
+// its destructor run
+struct Hold<S: Tr> { s: S }
+enum Held<S: Tr> { Yes(S), No }
+
+fn held_in_a_struct<T>(t: T) -> u32 { let _h = Hold { s: W { t } }; 1 }
+fn held_in_an_enum<T>(t: T) -> u32 { let _h = Held::Yes(W { t }); 1 }
+fn held_closed<T: Closed>(t: T) -> u32 { let _h = Hold { s: W { t } }; 1 }

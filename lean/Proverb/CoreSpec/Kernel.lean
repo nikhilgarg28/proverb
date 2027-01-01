@@ -5674,12 +5674,18 @@ partial def markedEvidence (P : Program) : Ev → List Ty × List KTm
 /-- `Decls.markedArgs`. -/
 def markedArgs (P : Program) (T : Ty) : List Ty × List KTm :=
   match normTy P T with
-  | .named nm args indices _ =>
-    match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
-    | some d, _ => (markedOf d.closed (d.typeParams.map TyParam.name) args,
-        markedOf d.closed (d.indices.map Prod.fst) indices)
-    | none, some d => (markedOf d.closed (d.typeParams.map TyParam.name) args, [])
-    | none, none => ([], [])
+  | .named nm args indices evidence =>
+    let own : List Ty × List KTm :=
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ => (markedOf d.closed (d.typeParams.map TyParam.name) args,
+          markedOf d.closed (d.indices.map Prod.fst) indices)
+      | none, some d => (markedOf d.closed (d.typeParams.map TyParam.name) args, [])
+      | none, none => ([], [])
+    -- its bounds are met by implementations too, which its methods and its
+    -- destructor run
+    evidence.foldl (fun found e =>
+      let more := markedEvidence P e
+      (found.1 ++ more.1, found.2 ++ more.2)) own
   | _ => ([], [])
 
 /-- `checkEvidence`, with the classes of the types in the evidence. -/
@@ -6967,6 +6973,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
+        -- a call checks the member's marks of `Self`, the trait's parameters
+        -- and its indices, not those of its default
+        unless (lead.map TyParam.name ++ t.indices.map Prod.fst).all
+            (fun x => !fs.closed.contains x || msig.closed.contains x) do
+          throw (err "core.any.witness" s!"{f} bounds a parameter Closed, which {t.name}::{m} does not")
         let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom, q.maybeForeign)
         let base (q : TyParam) (r : TyParam) :=
           key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy } == key q &&
@@ -7148,6 +7159,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
+          -- a call through the trait checks the implementation's marks, not
+          -- those of the function that it runs
+          unless (vars ++ i.indices.map Prod.fst).all
+              (fun x => !fs.closed.contains x || i.closed.contains x) do
+            throw (err "core.any.witness"
+              s!"{f} bounds a parameter Closed, which its implementation does not")
           let fs := { fs with typeParams := fs.typeParams.drop vars.length
                               generic := fs.generic.drop i.indices.length }
           if fs.typeParams.any (·.anyLevel) then
