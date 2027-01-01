@@ -227,6 +227,31 @@ fn atomic_steps_wrap_around_and_go_by_the_sign() {
 }
 
 #[test]
+fn a_cell_changes_behind_a_shared_borrow() {
+    assert_source_returns_42(include_str!("source-runs/cell-fields.prvb"));
+}
+
+#[test]
+fn a_cell_lent_in_a_tuple_to_generic_code_is_changed_itself() {
+    assert_source_returns_42(include_str!("source-runs/cells-lent-in-a-tuple.prvb"));
+}
+
+#[test]
+fn a_member_called_through_a_bound_gets_lent_cells_at_their_places() {
+    assert_source_returns_42(include_str!("source-runs/cells-lent-to-a-member.prvb"));
+}
+
+#[test]
+fn a_cell_holds_a_tuple_or_nothing() {
+    assert_source_returns_42(include_str!("source-runs/cell-of-a-tuple.prvb"));
+}
+
+#[test]
+fn a_claim_to_a_cell_becomes_its_right_again() {
+    assert_source_returns_42(include_str!("source-runs/cell-claim.prvb"));
+}
+
+#[test]
 fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
     assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
 }
@@ -2233,4 +2258,16 @@ fn a_large_local_read_after_a_question_mark_returns_42() {
 #[test]
 fn large_locals_dropped_at_exits_return_42() {
     assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
+}
+
+#[test]
+fn a_member_that_nothing_calls_may_need_several_permissions() {
+    assert_source_returns_42(include_str!(
+        "source-runs/uncalled-member-with-permissions.prvb"
+    ));
+}
+
+#[test]
+fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
+    assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }

@@ -136,8 +136,11 @@ r[gen.impl.coherence]
 Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
 local-type test in mod.coherence.orphan. Implementations of one trait may not have
 overlapping receiver and ordinary trait-argument patterns, ignoring logical
-indices. Different bounds, associated outputs or logical inequality proofs do not
-separate overlapping heads. The frontend diagnoses overlap across the selected
+indices. Two patterns overlap if some types for their parameters make them one
+type, however each is written: `Snap<usize>` and `Snap<u64>` overlap on a target
+with 64-bit addresses, and `Snap<T>` and `Nat` everywhere. Different bounds,
+associated outputs or logical inequality proofs do not separate overlapping
+heads. The frontend diagnoses overlap across the selected
 build graph before bodies are checked, and the core checks it independently even
 without a use. Applying the unique candidate still requires all bounds and logical-
 index constraints. Ownership does not waive trait laws, no-blanket restrictions or

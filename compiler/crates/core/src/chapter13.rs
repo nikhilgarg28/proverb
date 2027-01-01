@@ -448,6 +448,15 @@ impl Form {
         }
     }
 
+    /// Calls `f` with each type in it.
+    pub fn each<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter().for_each(|g| g.each(f)),
+        }
+    }
+
     /// Whether `p` holds of some type in it.
     pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
         match self {
@@ -1897,6 +1906,17 @@ pub enum MemOp {
     /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
     /// that `h` is the address of. No permission is needed to read it.
     StaticGet,
+    /// A cell's content (`cell.primitive`): a value put into one, taken out
+    /// again, and the address of the one that a place lent with `&` holds.
+    /// The first two change no byte. What may be done at the address is for
+    /// a right to say (`cell.right`), not for the borrow. The last two lend
+    /// the content as a place, for as long as the cell and the right are both
+    /// lent.
+    CellNew,
+    CellInto,
+    CellAt,
+    CellGet,
+    CellGetMut,
 }
 
 impl MemOp {
@@ -2223,9 +2243,30 @@ pub struct StructDecl {
     /// has no type parameters, indices or fields.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub order: Option<Order>,
+    /// What the content of a cell is (`cell.primitive`), its type parameter:
+    /// a value has the bytes of one and no field, so nothing in the logic
+    /// tells its content. Only a trusted function builds one, opens it or
+    /// reaches a part.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub cell: Option<Ty>,
 }
 
 impl StructDecl {
+    /// The types of what a value holds: its fields, and what a cell hides
+    /// (`StructDecl.parts`). A question about size, cleanup, `Send` or
+    /// ownership goes over these, and one about its snapshot over the
+    /// fields alone.
+    pub fn parts(&self) -> impl Iterator<Item = &Ty> {
+        self.fields.iter().map(|f| &f.1).chain(&self.cell)
+    }
+
+    /// The fields of a value at run time: a cell's content is one
+    /// (`StructDecl.stored`).
+    pub fn stored(&self) -> impl Iterator<Item = (&str, &Ty)> {
+        let fields = self.fields.iter().map(|(f, t)| (f.as_str(), t));
+        fields.chain(self.cell.iter().map(|t| ("content", t)))
+    }
+
     /// The logical parameters that are no proofs, as positions
     /// (`Kernel.valueArgs`).
     pub fn values(&self) -> Vec<usize> {
@@ -3062,6 +3103,7 @@ pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
+mod idle;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
@@ -3072,6 +3114,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 mod naming;
+mod overlap;
 pub mod print;
 mod retyped;
 mod send;

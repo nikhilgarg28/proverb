@@ -53,12 +53,14 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
 inductive Need where
+  | equal (x : String) (n : Nat)
   | bound (x : String) (n : Nat)
   | apart (x y : String)
   | lt (x y : String)
   deriving DecidableEq, Repr
 
 inductive Atom where
+  | proveField (x f : String) (n : Nat)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
   | annotated (value : Atom) (ty : Ty)
@@ -66,6 +68,7 @@ inductive Atom where
   | nested (root : String) (fields : List String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
+  | passing (fn : String) (modes : List Mode) (args : List Atom)
   | callValue (fn : String) (arg : Atom)
   | element (x : String) (index : Nat)
   | record (name : String) (fields : List (String × Atom))
@@ -252,6 +255,7 @@ structure LogicLaws (K : Logic T L) : Prop where
 def Ty.word := Ty.int 64 false true
 
 def Need.prop (K : Logic T L) : Need → L
+  | .equal x n => (K.eqAt [(x,K.snap (Ty.int 32 false).core)] (K.var x) (K.const (.int n 32 false false))).getD K.falseProp
   | .bound x n => K.inBounds (K.indexModel 64 (K.var x)) (K.lenOf (.lit n))
   | .apart x y => K.ne (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
   | .lt x y => K.inBounds (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))

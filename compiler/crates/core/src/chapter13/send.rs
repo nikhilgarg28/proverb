@@ -101,7 +101,7 @@ impl<'p> Kernel<'p> {
             return Some(Declared {
                 params: &d.type_params,
                 phantom: d.phantom,
-                parts: d.fields.iter().map(|f| &f.1).collect(),
+                parts: d.parts().collect(),
             });
         }
         let d = declared(&program.enums, name)?;
@@ -325,6 +325,50 @@ impl<'p> Kernel<'p> {
             || (!q.copy || self.copy(st, t))
                 && (q.maybe_linear || self.discard(st, 64, t))
                 && (q.maybe_local || self.send(st, t))
+    }
+
+    /// Each type argument in `t` has the classes its parameter asks for
+    /// (`Kernel.argumentClasses`, `core.check.instance`), and so has each
+    /// that its evidence names. It is asked of every type that a
+    /// declaration or a body writes: a value has a type that is written
+    /// where it is made, and substitution keeps the classes of an argument.
+    pub fn argument_classes(&self, st: &mut Store, t: &Ty) -> bool {
+        let p = self.program;
+        match t {
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let params = declared(&p.structs, name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| declared(&p.enums, name).map(|d| &d.type_params));
+                params
+                    .is_none_or(|ps| (ps.iter().zip(args)).all(|(q, t)| self.has_classes(st, q, t)))
+                    && evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Assoc { args, evidence, .. } => {
+                evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.argument_classes(st, t),
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.argument_classes(st, t)),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                (params.iter().chain([&**ret])).all(|t| self.argument_classes(st, t))
+            }
+            Ty::Any { binders, body, .. } => {
+                let under = self.under_any(binders);
+                let mut bounds = binders.iter().flat_map(|b| &b.0);
+                bounds.all(|b| b.types().all(|t| under.argument_classes(st, t)))
+                    && under.argument_classes(st, body)
+            }
+            _ => true,
+        }
     }
 
     /// The types an evidence gives to the parameters of the implementations

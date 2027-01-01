@@ -4511,26 +4511,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
             {
-                let mut ok = true;
+                let mut ok = Ok(());
                 super::consts::written_here(st, &mut |w| {
-                    if let super::consts::Written::Ty(t) = w {
-                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    use super::consts::Written;
+                    if ok.is_err() {
+                        return;
                     }
+                    ok = match w {
+                        Written::Ty(t) => self.k.written_type(self.st, t, &s.logic),
+                        // the call asks for the level of the argument itself
+                        Written::Argument(_, _, t) => self.k.written_classes(self.st, t),
+                        Written::Const(_) => Ok(()),
+                    };
                 });
-                need!(
-                    ok,
-                    Rule::LevelCheck,
-                    "an argument of a type has the wrong level"
-                );
+                ok.map_err(|e| in_rest(e, n))?;
             }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
-                Err(e) => {
-                    let mut e = e.here();
-                    e.path[0] += n;
-                    return Err(e);
-                }
+                Err(e) => return Err(in_rest(e, n)),
             }
         }
     }
@@ -6025,14 +6024,20 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 Rule::Level,
                 "a member cannot introduce a level parameter"
             );
-            signature_levels(
-                k,
-                st,
-                m,
-                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
-                &t.indices,
-                sig,
-            )?;
+            // a call gives the classes that the default asks beyond the
+            // trait's, also one that reaches an override (`member_bounds`)
+            let mut scope = lead.clone();
+            if let Some(f) = lookup(&t.defaults, m.as_str())
+                && let Some(default) = k.sig(st, &super::Callee::Fn { g: *f }, &[])
+            {
+                for (q, asked) in scope.iter_mut().zip(&default.type_params) {
+                    q.copy = asked.copy;
+                    q.maybe_linear = asked.maybe_linear;
+                    q.maybe_local = asked.maybe_local;
+                }
+            }
+            scope.extend(sig.type_params.iter().cloned());
+            signature_levels(k, st, m, &scope, &t.indices, sig)?;
         }
     }
     need!(
@@ -6273,7 +6278,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         let same = p
             .overlap_candidates(i)
-            .filter(|j| super::kernel::impls_overlap(j, i))
+            .filter(|j| super::overlap::impls_overlap(k, st, j, i))
             .count();
         if same != 1 {
             fail!(
@@ -6466,7 +6471,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
                 fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
             };
-            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+            let all = models.into_iter().chain(dicts).collect();
+            let want = super::kernel::apply_interface(st, interface, all);
 
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
@@ -6754,6 +6760,7 @@ fn mem_op_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
@@ -6872,6 +6879,25 @@ fn mem_op_ok(
         (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
             static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
         }
+        (M::CellNew, [t], [(Mode::Val, v)]) => {
+            is_param(v, t)
+                && matches!(&sig.ret, FnResult::Owned { ty }
+                    if cell(ty).is_some_and(|c| is_param(&c, t)))
+        }
+        (M::CellInto, [t], [(Mode::Val, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+        }
+        (M::CellAt, [t], [(Mode::Shr, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if ptr(ty, t))
+        }
+        (M::CellGet, [t, ..], [(Mode::Shr, c), (Mode::Shr, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(false, t)
+        }
+        (M::CellGetMut, [t, ..], [(Mode::Shr, c), (Mode::Mut, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(true, t)
+        }
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -6969,11 +6995,12 @@ pub fn intrinsic_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom, static_mut);
+        return mem_op_ok(op, sig, phantom, static_mut, cell);
     }
     if let I::Atomic { op } = i {
         return atomic_ok(op, sig, phantom);
@@ -8387,7 +8414,7 @@ fn merged_ok(p: &Program) -> Chk<()> {
 /// fields, under its own type parameters.
 fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let under = k.scoped(d.type_params.clone());
-    if d.phantom && !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+    if d.phantom && !d.parts().all(|t| under.phantom(st, t)) {
         let detail = "a field of a type declared Phantom has a runtime representation";
         return Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
     }
@@ -8404,6 +8431,33 @@ fn struct_order_ok(d: &super::StructDecl) -> Chk<()> {
         return Err(CoreError::new(Rule::CheckPrim, detail).in_decl(&d.name));
     }
     Ok(())
+}
+
+/// `cell.primitive`: the content of a cell is its one type parameter, and
+/// the declaration says nothing else of it.
+fn struct_cell_ok(d: &super::StructDecl) -> Chk<()> {
+    let Some(content) = &d.cell else {
+        return Ok(());
+    };
+    let own = matches!((&d.type_params[..], content), ([q], Ty::Param { name })
+        if q.name == *name && !q.r#const);
+    let classes = d.c_abi || d.linear || d.copy || d.phantom || d.foreign || d.merged;
+    let ok = own
+        && d.fields.is_empty()
+        && d.plain
+        && !classes
+        && d.drop.is_none()
+        && d.own.is_none()
+        && d.align.is_none()
+        && d.order.is_none()
+        && d.sealed.is_some();
+    match ok {
+        true => Ok(()),
+        false => {
+            let detail = "the declaration is not that of a cell's content";
+            Err(CoreError::new(Rule::CellPrimitive, detail).in_decl(&d.name))
+        }
+    }
 }
 
 /// `core.type.exact`: a parameter that a struct's declaration says is a proof
@@ -9692,6 +9746,13 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// An error of statement `n` of a chain, located in the chain.
+fn in_rest(e: CoreError, n: u32) -> CoreError {
+    let mut e = e.here();
+    e.path[0] += n;
+    e
+}
+
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
 /// `indices` are the logical parameters of the trait that a member is in.
@@ -9711,13 +9772,7 @@ fn signature_levels(
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
             l.extend(sig.gives.iter().take(sig.results).cloned());
         }
-        if !under.type_levels_in(st, t, &l) {
-            return Err(CoreError::new(
-                Rule::LevelCheck,
-                "an argument of a type has the wrong level",
-            )
-            .in_decl(name));
-        }
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(name))?;
         if let Some((x, _)) = sig.params.get(i) {
             l.push((x.clone(), under.snap(st, t)));
         }
@@ -9760,6 +9815,29 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     Ok(())
 }
 
+/// The types that a struct names, each field's under the ones before it.
+fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
+    let under = k.scoped(d.type_params.clone());
+    let mut l = d.indices.clone();
+    for (x, t) in &d.fields {
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
+        l.push((x.clone(), under.snap(st, t)));
+    }
+    Ok(())
+}
+
+/// The types that an enum names.
+fn enum_levels(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    let fields = d.variants.iter().flat_map(|v| &v.1);
+    k.declaration_levels(st, &d.name, &d.type_params, &[], fields)
+}
+
+/// The type of a static.
+fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    k.declaration_levels(st, &d.name, &[], &[], [&d.ty])
+}
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
@@ -9786,31 +9864,13 @@ fn declaration_checks(
         let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
         let functions = library.map_or(0, |l| l.functions());
         for d in p.structs.iter().skip(structs) {
-            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
-            let under = k.scoped(d.type_params.clone());
-            let mut l = d.indices.clone();
-            for (x, t) in &d.fields {
-                if !under.type_levels_in(st, t, &l) {
-                    return Err(CoreError::new(
-                        Rule::LevelCheck,
-                        "an argument of a type has the wrong level",
-                    )
-                    .in_decl(&d.name));
-                }
-                l.push((x.clone(), under.snap(st, t)));
-            }
+            struct_levels(k, st, d)?;
         }
         for d in p.enums.iter().skip(enums) {
-            k.declaration_levels(
-                st,
-                &d.name,
-                &d.type_params,
-                &[],
-                d.variants.iter().flat_map(|v| &v.1),
-            )?;
+            enum_levels(k, st, d)?;
         }
         for d in p.statics.iter().skip(statics) {
-            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
+            static_levels(k, st, d)?;
         }
         let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
         for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
@@ -9827,6 +9887,7 @@ fn declaration_checks(
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
     merged_ok(p)?;
     p.structs.iter().try_for_each(struct_order_ok)?;
+    p.structs.iter().try_for_each(struct_cell_ok)?;
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
@@ -9909,6 +9970,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
 /// What the declaration of a struct owes on its own, in the order of
 /// [`declaration_checks`].
 fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    struct_levels(k, st, d)?;
     struct_cleanup_ok(d)?;
     drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
@@ -9918,12 +9980,14 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
         merged_ok(k.program())?;
     }
     struct_order_ok(d)?;
+    struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
     own_model_ok(k, st, d)
 }
 
 /// The same for an enum.
 fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    enum_levels(k, st, d)?;
     enum_cleanup_ok(d)?;
     drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
@@ -9955,7 +10019,13 @@ fn primitive_ok(
     }
     let under = k.scoped(sig.type_params.clone());
     let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref()) {
+    if !intrinsic_ok(
+        i,
+        sig,
+        &mut |t| under.phantom(st, t),
+        static_mut.as_ref(),
+        &|t| under.cell_of(t),
+    ) {
         return fail("the signature is not the primitive operation's");
     }
     if i.proved() {
@@ -10584,6 +10654,7 @@ impl Session {
                 }
                 Table::Static => {
                     if let Some(d) = p.statics.get(i) {
+                        static_levels(&k, st, d).ok()?;
                         static_ok(&k, st, d).ok()?;
                     }
                 }
@@ -11090,6 +11161,13 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    // The types that the body opens are in scope in all of it: two of one
+    // name would share their bounds.
+    let mut named = std::collections::BTreeSet::new();
+    if !k.scope.iter().all(|p| named.insert(p.name)) {
+        let shared = "two types that a body opens have one name";
+        return Err(CoreError::new(Rule::AnyOpen, shared).here());
+    }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);

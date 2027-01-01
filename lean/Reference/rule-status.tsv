@@ -138,11 +138,12 @@ core.check.enter.tuple	outside the fragment
 core.check.evidence	outside the fragment
 core.check.float	outside the fragment
 core.check.fn-address	outside the fragment
+core.check.fn-address.lifetime	outside the fragment
 core.check.foreign	outside the fragment
 core.check.generic	outside the fragment
 core.check.generic-logic	outside the fragment
 core.check.hold	outside the fragment
-core.check.hold.exit	outside the fragment
+core.check.hold.exit	partly	Reference.Shared.holdExit	Empty holds at returns and arrivals. Aliases are outside this fragment.
 core.check.impl	outside the fragment
 core.check.impl.founded	outside the fragment
 core.check.impl.founded.assoc	outside the fragment
@@ -150,6 +151,7 @@ core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
 core.check.join	partly	Proverb.CoreSpec.Checks.join	Certified for supported lowered joins. Includes the constructor's premises, not just shape agreement.
+core.check.join.release	outside the fragment
 core.check.len	outside the fragment
 core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emitted Core fragment.
 core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.
@@ -316,11 +318,11 @@ fn.contract	outside the fragment
 fn.contract.ambient	outside the fragment
 fn.contract.determined	outside the fragment
 fn.contract.determined.gives	outside the fragment
-fn.contract.discharge	applies, not modelled		Ordinary calls with proof requirements stop here. Array-index proof search is covered separately.
+fn.contract.discharge	partly	Reference.Shared.instantiateCall	Borrowed u32 argument equality requirements at call entry.
 fn.contract.entries	outside the fragment
 fn.contract.explicit	outside the fragment
 fn.contract.explicit.named	outside the fragment
-fn.contract.final	partly	Reference.Shared.fnContractFinal	Substitution of call-time and final snapshots in the two-element call facts. Indexed postcondition agreement awaits an interpretation of the source projection with the checked bound proof (milestone 5).
+fn.contract.final	partly	Reference.Shared.instantiateCall	Borrowed u32 output equalities to input snapshots. Array swaps also instantiate their final equations.
 fn.contract.find	outside the fragment
 fn.contract.find.choice	outside the fragment
 fn.contract.fungible	outside the fragment
@@ -584,7 +586,7 @@ logic.prop.match.parts	outside the fragment
 logic.prop.match.proof	outside the fragment
 logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
-logic.prove	outside the fragment
+logic.prove	partly	Reference.Shared.sourceNode	Statement proofs of u32 field equalities by reflexivity or a visible fact.
 logic.prove.due	outside the fragment
 logic.prove.procedure	outside the fragment
 logic.prove.strategy	outside the fragment
@@ -965,6 +967,23 @@ pkg.workspace.root	outside the fragment
 pkg.workspace.selection	outside the fragment
 ptr.borrow	outside the fragment
 ptr.offset	outside the fragment
+refs.alive	outside the fragment
+refs.alive.trait	outside the fragment
+refs.closure	outside the fragment
+refs.early	outside the fragment
+refs.end	outside the fragment
+refs.final	outside the fragment
+refs.final.rules	outside the fragment
+refs.fn-pointer	outside the fragment
+refs.fn-pointer.extern	outside the fragment
+refs.lifetime	outside the fragment
+refs.lower	outside the fragment
+refs.part	outside the fragment
+refs.share	outside the fragment
+refs.shorter	outside the fragment
+refs.type	outside the fragment
+refs.use	outside the fragment
+refs.value	outside the fragment
 rt.driver	outside the fragment
 rt.io	outside the fragment
 rt.nested	outside the fragment
@@ -1229,10 +1248,10 @@ values.drop.param	outside the fragment
 values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.
 values.drop.union	outside the fragment
 values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
-values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultaneous mutable accesses to the same array. General conflicts between modes and places are deferred.
+values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks ordinary local and field argument conflicts and the existing mutable element pair. Aliases remain outside.
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
-values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
-values.exclusive.fields	outside the fragment
+values.exclusive.extent	partly	Reference.Shared.passArguments	Value arguments finish before simultaneous borrows. Place availability is checked at entry.
+values.exclusive.fields	partly	Reference.Shared.overlappingArguments	Ordinary call arguments rooted at locals with field-only paths.
 values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initialization, and assignment histories at branches and loops.
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
@@ -1242,14 +1261,14 @@ values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
 values.modes.call-site	partly	Reference.Shared.valuesModesCallSite	One value argument or two mutable elements. Generic and permission arguments are deferred.
-values.modes.meaning	partly	Reference.Shared.logicVersion	Threads updated contents back to the parent place after a mutable element call.
+values.modes.meaning	partly	Reference.Shared.logicVersion	Shared reads preserve the input. Mutable local and field calls install fresh output versions. General postconditions remain outside.
 values.modes.operators	outside the fragment
 values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and mutable-borrow parameters from the CST. Other positions are deferred.
 values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
 values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
 values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
 values.open.assign	partly	Reference.Shared.valuesOpenAssign	Reinitializes moved fields of open records. Nested refills pack initialized ancestors. Empty and moved roots remain gaps.
-values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
+values.open.borrowed	partly	Reference.Shared.valuesOpenBorrowed	Checks that mutable parameters are whole at each function exit. Lexical aliases remain outside.
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
