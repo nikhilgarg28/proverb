@@ -852,7 +852,7 @@ impl<'b> Body<'b> {
         };
         let exit = |value: bool| {
             let (_, j) = sides.iter().find(|(v, _)| *v == value).expect("a side");
-            ArmExit::Join(j.clone())
+            ArmExit::Join(j.clone(), vec![])
         };
         let exits = [exit(true), exit(false)];
         let scope = self.seg.flow.scope.clone();
