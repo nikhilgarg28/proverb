@@ -4668,7 +4668,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckAccessorPass, "a yielded place is not whole")
                     };
                     need!(
-                        self.k.conv_ty(self.st, &s.logic, &t, u),
+                        self.k.conv_ty(self.st, &s.logic, &t, u)
+                            || (!*ex
+                                && t == Ty::Str
+                                && matches!(u, Ty::Slice { elem }
+                                if matches!(elem.as_ref(), Ty::Int { width: 8, signed: false, size: false }))),
                         Rule::CheckAccessorPass,
                         "a yielded place has another type"
                     );
