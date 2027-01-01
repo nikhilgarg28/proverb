@@ -7,7 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::{Heap, Abort};\npub extern fn demo_read(x: u32) -> u32 needs(&Heap, &Abort) { x }\npub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\npub fn ordinary(x: u32) -> u32 { x }\n",
+    "app/src/lib.prvb": "use std::perm::{Heap, Abort};\npub extern \"C\" fn demo_read(x: u32) -> u32 needs(&Heap, &Abort) { x }\npub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\npub fn ordinary(x: u32) -> u32 { x }\n",
     "app/client.rs": "fn main() { demo::demo_read(2); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
   }
 }

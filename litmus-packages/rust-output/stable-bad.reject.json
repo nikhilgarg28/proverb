@@ -1,0 +1,17 @@
+{
+  "question": "Add fn before() {} in front of id. Can the name of id change?",
+  "spec": [
+    "rustout.stable"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/candidate.rs": "fn before() {}\nfn id_2(x: u32) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/candidate.rs",
+    "contains": "id"
+  }
+}

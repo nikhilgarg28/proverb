@@ -1,7 +1,9 @@
 {
   "question": "May this definition request a safe Rust entry?",
   "spec": [
-    "rustout.rustabi"
+    "rustout.rustabi",
+    "trust.abi.export",
+    "trust.abi.foreign"
   ],
   "rfc": "0248",
   "entry": "app",
@@ -10,7 +12,7 @@
     "app/src/lib.prvb": "pub extern \"Rust\" fn id(n: u32) -> u32 needs(@(n < 100)) { n }\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0248 proposes the extern \"Rust\" qualifier. Its grammar is pending."
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
   },
   "error": {
     "path": "app/src/lib.prvb",
