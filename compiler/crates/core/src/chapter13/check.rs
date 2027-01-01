@@ -5199,17 +5199,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckLoop,
                     "the locals unavailable at the loop head do not settle"
                 );
-                // A loop's exit takes no shapes: a partly moved local there
-                // merges as the plain rule says (`core.check.loop`).
+                // Breaks agree on partial shapes just like jumps. This
+                // leaves the fixed point for entry and continue unchanged.
                 let exits = self.take_jumps(&exit_name);
-                let (mut ue, moved_e, shaped_e) = Self::diffs_of(&exits);
-                ue.extend(shaped_e.into_iter().map(|e| e.0));
+                let (ue, moved_e, shaped_e) = Self::diffs_of(&exits);
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
                 let iteration: Vec<&str> = listed.iter().map(|l| l.var.as_str()).collect();
                 let (exit_listed, exit_params) =
                     &self.common_params(&s, exit_listed, exit_params, &exits, &iteration)?;
-                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
+                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &shaped_e)?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
                     .map(|()| None)
