@@ -10,5 +10,5 @@ struct Point { x: u32, y: u64 }
 fn clear(p: &mut Partial<Point>) {}
 
 fn f(x: &mut Point) {
-    clear(&mut x); //~ error[P0200]: the borrower could leave a field `Uninit`
+    clear(x); //~ error[P0200]: the borrower could leave a field `Uninit`
 }

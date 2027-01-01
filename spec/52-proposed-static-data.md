@@ -91,7 +91,7 @@ and the snapshots differ. A function pointer and a closure have no
 #[model(derive(PartialEquiv, Equiv))]
 enum Level { Off, On(u8) }                          // accept
 
-fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
+fn same<T: Structural>(a: &T, b: &T) -> bool { *a == *b }
 // same(&x, &y) with x, y: f64                      // reject: `f64` is not `Structural`
 ```
 

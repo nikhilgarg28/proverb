@@ -21,10 +21,10 @@ fn nested(x: Outer) needs(@(snap!(x.inner.flag) === true)) {}
 fn turn_on(flag: &mut bool) -> (old: bool)
     gives(@(snap!(old) === snap!(flag)), @(snap!(final!(flag)) === true)) {
     let old = flag;
-    flag = true;
-    old
+    *flag = true;
+    *old
 }
-fn set_answer(n: &mut u8) gives(@(final!(n) === 42)) { n = 42; }
+fn set_answer(n: &mut u8) gives(@(final!(n) === 42)) { *n = 42; }
 fn checked_answer() -> u8 {
     let mut n: u8 = 0;
     set_answer(&mut n);

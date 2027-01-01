@@ -18,7 +18,7 @@ struct Wire { tag: u8, data: [[u32; 2]; 2] }
 fn main() -> u32 {
     let a = Local { code: 3, words: [[1u32, 2], [3, 42]] };
     {
-        let b = &a.coerce_ref<Wire>();
+        let b = &*a.coerce_ref<Wire>();
         if b.tag != 3 || b.data[0][1] != 2 { return 1; }
     }
     let image: Snap<Wire> = Wire { tag: snap!(a).code, data: snap!(a).words };
@@ -60,11 +60,11 @@ struct Named { rgb: [u8; 3] }
 struct Plain { rgb: [u8; 3] }
 
 fn plain(xs: &[Named]) -> usize {
-    let ys = &xs.coerce_ref<[Plain]>();
+    let ys = &*xs.coerce_ref<[Plain]>();
     ys.len()
 }
 fn named(xs: &[Plain]) -> usize {
-    let ys = &xs.coerce_ref<[Named]>();
+    let ys = &*xs.coerce_ref<[Named]>();
     ys.len()
 }
 fn main() -> u32 {
@@ -85,19 +85,19 @@ fn a_regrouped_slice_counts_by_bytes_or_by_parts() {
 use foundation::mem::Coerce;
 
 fn bytes(s: &[[u8; 3]]) -> usize needs(@(s.len() * 3 <= usize::MAX)) {
-    let f = &s.coerce_ref<[u8]>();
+    let f = &*s.coerce_ref<[u8]>();
     f.len()
 }
 fn units(s: &[[(); 3]]) -> usize needs(@(s.len() * 3 <= usize::MAX)) {
-    let f = &s.coerce_ref<[()]>();
+    let f = &*s.coerce_ref<[()]>();
     f.len()
 }
 fn empty(s: &[[[u32; 0]; 3]]) -> usize needs(@(s.len() * 3 <= usize::MAX)) {
-    let f = &s.coerce_ref<[[u32; 0]]>();
+    let f = &*s.coerce_ref<[[u32; 0]]>();
     f.len()
 }
 fn triples(s: &[u8]) -> usize needs(@(s.len() % 3 === 0)) {
-    let f = &s.coerce_ref<[[u8; 3]]>();
+    let f = &*s.coerce_ref<[[u8; 3]]>();
     f.len()
 }
 fn main() -> u32 {

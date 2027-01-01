@@ -19,7 +19,7 @@ fn main() {
     later = 3u32;
     let x = &1u32;
     let y = Some(&c);
-    let _ = (later, x, y);
+    let _ = (later, *x, y);
 }
 use std::perm::Abort;
 // accepted: an entry declared `mut`, as a parameter

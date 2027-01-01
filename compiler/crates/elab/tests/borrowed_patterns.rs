@@ -46,7 +46,7 @@ fn field_bindings_hold_the_selected_field() {
 fn conditional_binding_ends_on_success_and_on_a_failed_link() {
     for (body, ok) in [
         (
-            "if let Slot::Full(a) = &p { p = Slot::Empty; a } else { 0u32 }",
+            "if let Slot::Full(a) = &p { *p = Slot::Empty; *a } else { 0u32 }",
             false,
         ),
         ("if let Slot::Full(a) = &p { a } else { 0u32 }", true),

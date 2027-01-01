@@ -3,7 +3,7 @@ use std::lifetime::{Lending, Scope};
 struct Bag { n: u32 }
 
 fn enter_by_path(b: &Lending<Bag>) {
-    Scope::enter(&b);
+    Scope::enter(&*b);
 }
 
 fn exit_as_method(b: &Lending<Bag>) {
@@ -11,7 +11,7 @@ fn exit_as_method(b: &Lending<Bag>) {
 }
 
 fn entered_by_using(b: &Bag) -> u32 {
-    using b.lend() as r { 1 }
+    using *b.lend() as r { 1 }
 }
 
 struct Note { n: u32 }

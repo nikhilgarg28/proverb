@@ -104,7 +104,7 @@ pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
                     && !<ModelOf<Self> as TotalOrder>::le(other, self)
                     && !(self == other),
             Ordering::Equal =>
-                self == other
+                *self == *other
                     && <ModelOf<Self> as TotalOrder>::le(self, other)
                     && <ModelOf<Self> as TotalOrder>::le(other, self),
             Ordering::Greater =>

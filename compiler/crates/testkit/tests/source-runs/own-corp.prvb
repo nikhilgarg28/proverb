@@ -889,7 +889,7 @@ impl Corp for Shelf {
                     i,
                     n,
                     al,
-                    held,
+                    *held,
                     f,
                     fresh_sized(
                         (corp::put_fresh(v, i, n, al).blocks)(i),
@@ -1446,7 +1446,7 @@ logic fn may_store<T: ?Discard>(
         |m: Mem| |rest: Blocks| |
             h: @(
                 <Shelf as Corp>::books(
-                    view(m, typeid<Shelf>()),
+                    *view(m, typeid<Shelf>()),
                     <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
                 )
             ),
@@ -1480,7 +1480,7 @@ logic fn may_store<T: ?Discard>(
             let after = written(m, rest, a, n, al, bare(), Option::Some(rec_of(v, cp)), held);
             let kept: @(
                 <Shelf as Corp>::books(
-                    view(typed::stored(m, a, v, cp), typeid<Shelf>()),
+                    *view(typed::stored(m, a, v, cp), typeid<Shelf>()),
                     <Blocks as Charter>::join(
                         block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
                         rest,
@@ -1536,7 +1536,7 @@ logic fn may_take<T: ?Discard>(
         |m: Mem| |rest: Blocks| |
             h: @(
                 <Shelf as Corp>::books(
-                    view(m, typeid<Shelf>()),
+                    *view(m, typeid<Shelf>()),
                     <Blocks as Charter>::join(
                         block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
                         rest,
@@ -1546,19 +1546,19 @@ logic fn may_take<T: ?Discard>(
         | {
             let held: @(
                 books(
-                    view(m, typeid<Shelf>()),
+                    *view(m, typeid<Shelf>()),
                     merge(rest, block(a.addr().blk, n, al, only(a, rec_of(v, cp)))),
                 )
             ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
             let there =
                 claimed_block(
-                    view(m, typeid<Shelf>()),
+                    *view(m, typeid<Shelf>()),
                     rest,
                     a.addr().blk,
                     n,
                     al,
                     only(a, rec_of(v, cp)),
-                    held,
+                    *held,
                 );
             let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
                 ours(m, a.addr().blk, n, al, there);
@@ -1566,18 +1566,18 @@ logic fn may_take<T: ?Discard>(
                 corp::view_recs_own(m, typeid<Shelf>(), a, mine);
             let says: @((view(m, typeid<Shelf>()).recs)(a) === only(a, rec_of(v, cp))(a)) =
                 says_at(
-                    view(m, typeid<Shelf>()),
+                    *view(m, typeid<Shelf>()),
                     a.addr().blk,
                     only(a, rec_of(v, cp)),
                     a,
                     claimed_says(
-                        view(m, typeid<Shelf>()),
+                        *view(m, typeid<Shelf>()),
                         rest,
                         a.addr().blk,
                         n,
                         al,
                         only(a, rec_of(v, cp)),
-                        held,
+                        *held,
                     ),
                     _,
                 );
@@ -1595,7 +1595,7 @@ logic fn may_take<T: ?Discard>(
             let after = written(m, rest, a, n, al, only(a, rec_of(v, cp)), Option::None, held);
             let kept: @(
                 <Shelf as Corp>::books(
-                    view(with_rec(m, a, Option::None), typeid<Shelf>()),
+                    *view(with_rec(m, a, Option::None), typeid<Shelf>()),
                     <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
                 )
             ) = prove!(_) by |g: Goal| g.learn(names!(emptied)).simplify(names!(turned)).check();

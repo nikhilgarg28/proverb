@@ -13,7 +13,7 @@ impl Predicate<u32> for Zero {
     type NeedsMut = ();
 
     fn test(&mut self, x: &u32) -> bool needs(&(), &mut ()) {
-        x == 0
+        *x == 0
     }
 }
 
@@ -21,7 +21,7 @@ struct Rising {}
 
 impl Adjacent<u32> for Rising {
     fn test_pair(&mut self, left: &u32, right: &u32) -> bool {
-        left < right
+        *left < *right
     }
 }
 
@@ -116,7 +116,7 @@ fn reads<k: Lifetime, F: ?Send + Generate<Output = Ref<k, [u32]>, Needs = Alive<
     let a = data();
     let mut g = 0usize;
     for group in groups {
-        let view = &group.deref();
+        let view = &*group.deref();
         let mut at = 0usize;
         for i in 0usize..5 {
             if plan.group[i] == g {
@@ -144,11 +144,11 @@ fn marks<
     let mut mark = 0u32;
     for mut group in groups {
         mark = mark.wrapping_add(1);
-        let view = &mut group.deref_mut();
+        let view = &mut *group.deref_mut();
         for i in 0usize..view.len() {
             if i < view.len() {
                 let marked = view[i].wrapping_add(mark);
-                view[i] = marked;
+                *view[i] = marked;
             }
         }
     }
@@ -178,29 +178,29 @@ fn chunks_cover_the_view_from_either_end() -> TestResult {
             for w in 1usize..7 {
                 let a = data();
                 let s = &a[lo..hi];
-                using s.lend() as r {
+                using *s.lend() as r {
                     ok = ok && reads(r.chunks(w), chunks(lo, hi, w, false, false));
                     ok = ok && reads(r.rchunks(w), chunks(lo, hi, w, true, false));
                     ok = ok && reads(r.chunks_exact(w), chunks(lo, hi, w, false, true));
                     ok = ok && reads(r.rchunks_exact(w), chunks(lo, hi, w, true, true));
                 }
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.chunks_mut(w));
                 }
                 ok = ok && marked(&b, chunks(lo, hi, w, false, false));
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.rchunks_mut(w));
                 }
                 ok = ok && marked(&b, chunks(lo, hi, w, true, false));
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.chunks_exact_mut(w));
                 }
                 ok = ok && marked(&b, chunks(lo, hi, w, false, true));
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.rchunks_exact_mut(w));
                 }
                 ok = ok && marked(&b, chunks(lo, hi, w, true, true));
@@ -217,7 +217,7 @@ fn splits_end_groups_at_the_elements_that_match() -> TestResult {
         for hi in lo..6 {
             let a = data();
             let s = &a[lo..hi];
-            using s.lend() as r {
+            using *s.lend() as r {
                 ok = ok && reads(r.split(Zero {}), splits(lo, hi, 9, false, false));
                 ok = ok && reads(r.rsplit(Zero {}), splits(lo, hi, 9, true, false));
                 ok = ok && reads(r.split_inclusive(Zero {}), splits(lo, hi, 9, false, true));
@@ -227,28 +227,28 @@ fn splits_end_groups_at_the_elements_that_match() -> TestResult {
                 }
             }
             let mut b = data();
-            using b[lo..hi].lend_mut() as r {
+            using *b[lo..hi].lend_mut() as r {
                 marks(r.split_mut(Zero {}));
             }
             ok = ok && marked(&b, splits(lo, hi, 9, false, false));
             let mut b = data();
-            using b[lo..hi].lend_mut() as r {
+            using *b[lo..hi].lend_mut() as r {
                 marks(r.rsplit_mut(Zero {}));
             }
             ok = ok && marked(&b, splits(lo, hi, 9, true, false));
             let mut b = data();
-            using b[lo..hi].lend_mut() as r {
+            using *b[lo..hi].lend_mut() as r {
                 marks(r.split_inclusive_mut(Zero {}));
             }
             ok = ok && marked(&b, splits(lo, hi, 9, false, true));
             for n in 0usize..6 {
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.splitn_mut(n, Zero {}));
                 }
                 ok = ok && marked(&b, splits(lo, hi, n, false, false));
                 let mut b = data();
-                using b[lo..hi].lend_mut() as r {
+                using *b[lo..hi].lend_mut() as r {
                     marks(r.rsplitn_mut(n, Zero {}));
                 }
                 ok = ok && marked(&b, splits(lo, hi, n, true, false));
@@ -265,11 +265,11 @@ fn chunk_by_starts_a_group_where_a_pair_fails() -> TestResult {
         for hi in lo..6 {
             let a = data();
             let s = &a[lo..hi];
-            using s.lend() as r {
+            using *s.lend() as r {
                 ok = ok && reads(r.chunk_by(Rising {}), runs(lo, hi));
             }
             let mut b = data();
-            using b[lo..hi].lend_mut() as r {
+            using *b[lo..hi].lend_mut() as r {
                 marks(r.chunk_by_mut(Rising {}));
             }
             ok = ok && marked(&b, runs(lo, hi));

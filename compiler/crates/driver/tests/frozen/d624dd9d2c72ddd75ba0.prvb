@@ -9,8 +9,8 @@ fn inspect<T: ?Discard>(t: &T, take: bool) -> bool { take }
 
 fn collect<T: ?Discard>(d: Delivery<T>, take: bool, seen: &mut u32) -> T {
     match d {
-        Delivery::Mail(t) if { seen = 1; inspect(&t, take) } => t,
-        Delivery::Desk(t) if { seen = 2; inspect(&t, take) } => t,
+        Delivery::Mail(t) if { *seen = 1; inspect(&t, take) } => t,
+        Delivery::Desk(t) if { *seen = 2; inspect(&t, take) } => t,
         _ => unpack(d),
     }
 }

@@ -33,7 +33,7 @@ pub extern fn keep_unknown(_p: Ptr<Holds>) {}
 
 // the object itself and what points to it need no `Current`
 pub extern fn show(w: &mut window, _p: Ptr<window>) {
-    window_show(&mut w)
+    window_show(w)
 }
 
 fn main() -> u32 { 0 }

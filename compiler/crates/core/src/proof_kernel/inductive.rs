@@ -1991,7 +1991,7 @@ mod tests {
             .map(|i| {
                 let held = |x: &str, t: Term| app(c(x), t);
                 let b = pi(
-                    held("Box", at(i + 1)),
+                    *held("Box", at(i + 1)),
                     pi(held("Opt", held("Box", at(i + 2))), at(i)),
                 );
                 Inductive {

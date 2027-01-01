@@ -6,8 +6,8 @@ pub(mod) const LIMIT: u32 = 100;
 
 pub fn area(s: &Shape) -> u32 {
     match s {
-        Shape::Square(side) => side * side,
-        Shape::Oblong(Rect { w, h: height }) => w * height,
+        Shape::Square(side) => *side * *side,
+        Shape::Oblong(Rect { w, h: height }) => *w * *height,
         Shape::Nothing => 0,
     }
 }

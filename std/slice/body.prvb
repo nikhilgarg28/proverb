@@ -2931,7 +2931,7 @@ logic fn opposite<X: ?Send + Logical + Copy>(
     |all: @(Traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1))| {
         let left: @(length(take_list(mid, orig)) === mid) = take_length(orig, mid)(_);
         let right: @(length(drop_list(mid, take_list(n, orig))) + mid === n) =
-            view_length(orig, mid, n, _, _);
+            *view_length(orig, mid, n, _, _);
         let right_is: @(length(drop_list(mid, take_list(n, orig))) === w) = _;
         let front: List<X> = unfold!(overwrite_from(take_list(mid, a1), orig, 0));
         let now: List<X> = unfold!(
@@ -3192,7 +3192,7 @@ logic fn turned_inside<X: ?Send + Logical + Copy>(
     |all: @(turned(drop_list(lo, take_list(hi, orig)), ys))| {
         let parts: @(unfold!(turned(drop_list(lo, take_list(hi, orig)), ys))) = all;
         let view: @(length(drop_list(lo, take_list(hi, orig))) + lo === hi) =
-            view_length(orig, lo, hi, _, fits);
+            *view_length(orig, lo, hi, _, fits);
         let full: @(width === length(ys)) = _;
         let turn: @(
             forall |i: Nat|
@@ -3241,7 +3241,7 @@ logic fn turned_outside<X: ?Send + Logical + Copy>(
     |all: @(turned(drop_list(lo, take_list(hi, orig)), ys))| {
         let parts: @(unfold!(turned(drop_list(lo, take_list(hi, orig)), ys))) = all;
         let view: @(length(drop_list(lo, take_list(hi, orig))) + lo === hi) =
-            view_length(orig, lo, hi, _, fits);
+            *view_length(orig, lo, hi, _, fits);
         let full: @(width === length(ys)) = _;
         |k: Nat, b, _o, a| {
             let clear: @(k < lo || lo + width <= k) = if decide!(k < lo) {

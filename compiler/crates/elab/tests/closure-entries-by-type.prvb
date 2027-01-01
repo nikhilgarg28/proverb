@@ -19,7 +19,7 @@ fn asserted(limit: u32) -> bool needs(&Abort) {
 
 fn below(limit: &u32) -> bool {
     let mut ok = false;
-    using <k> limit.lend() as r {
+    using <k> *limit.lend() as r {
         ok = both([r, &Alive<k>] |x| x < r.get());
     }
     ok
@@ -35,7 +35,7 @@ fn same<k: Lifetime>(r: Ref<k, u32>, other: u32) -> bool needs(&Alive<k>) {
 
 fn reads(value: &u32, other: u32) -> bool {
     let mut ok = false;
-    using value.lend() as r {
+    using *value.lend() as r {
         ok = same(r, other);
     }
     ok

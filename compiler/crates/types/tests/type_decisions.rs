@@ -10,7 +10,7 @@ fn errors(text: &str) -> String {
 fn components_and_declaration_identity_control_comparisons() {
     assert!(errors("fn f(a: [bool; 0], b: [bool; 0]) -> bool { a < b }").is_empty());
     assert!(
-        errors("struct NoEq {} fn f(a: [NoEq; 0], b: [NoEq; 0]) -> bool { a == b }")
+        errors("struct NoEq {} fn f(a: [NoEq; 0], b: [NoEq; 0]) -> bool { a == *b }")
             .contains("P0206")
     );
     assert!(
@@ -18,7 +18,7 @@ fn components_and_declaration_identity_control_comparisons() {
             .contains("P0206")
     );
     assert!(errors("fn f(a: Option<bool>, b: Option<bool>) -> bool { a < b }").is_empty());
-    assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == b }").contains("P0206"));
+    assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == *b }").contains("P0206"));
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
         use std::proof::Goal;
@@ -27,7 +27,7 @@ fn components_and_declaration_identity_control_comparisons() {
             logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() }
         }
         impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
-        fn f(a: S, b: S) -> bool { a == b }";
+        fn f(a: S, b: S) -> bool { a == *b }";
     assert!(errors(source).is_empty());
 }
 #[test]
@@ -83,7 +83,7 @@ fn operators_retain_only_their_selected_dictionaries() {
         struct Outer<T> { value: T }
         impl<T: Equal> Equal for Outer<T> { fn eq(&self, other: &Self) -> bool { true } }
         fn compare(a: Outer<Inner<Yes>>, b: Outer<Inner<Yes>>) -> bool { a == b && a != b }
-        fn unavailable(a: (Outer<Inner<Yes>>, No), b: (Outer<Inner<Yes>>, No)) -> bool { a == b }";
+        fn unavailable(a: (Outer<Inner<Yes>>, No), b: (Outer<Inner<Yes>>, No)) -> bool { a == *b }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let typed = proverb_types::check_with_locals(&resolved, 1);
@@ -135,11 +135,11 @@ fn operators_retain_only_their_selected_dictionaries() {
 #[test]
 fn comparison_evidence_preserves_the_callers_payload_bound() {
     let source = "
-        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }
-        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { a != b }
+        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { *a == *b }
+        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { *a != *b }
         fn direct<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a.eq(&b) }
-        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { a == b }
-        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { a == b }";
+        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { *a == *b }
+        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { *a == *b }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let typed = proverb_types::check_with_locals(&resolved, 1);
@@ -255,9 +255,9 @@ fn comparison_derives() {
         logic fn choices(a: Choice,b: Choice) -> Prop { a != b }
         logic fn records(a: ModelOf<Record>,b: ModelOf<Record>) -> Prop { a == b }
         logic fn generic<T: Logical + Copy + Equiv>(a:T, b:T)->Prop { a == b }
-        fn records_eq(a: Record, b: Record) -> bool { a == b }
-        fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
-        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
+        fn records_eq(a: Record, b: Record) -> bool { a == *b }
+        fn maybe(a: Maybe, b: Maybe) -> bool { a == *b }
+        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == *b }
     "#;
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());

@@ -8,7 +8,7 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
-    "app/rust/src/lib.rs": "pub fn same<T: PartialEq>(a: &T, b: &T) -> bool { a == b }\n",
+    "app/rust/src/lib.rs": "pub fn same<T: PartialEq>(a: &T, b: &T) -> bool { *a == *b }\n",
     "app/src/main.prvb": "use rust::helpers::same;\nuse rust::prelude::{Rust, Type};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn equal<T: Type + rust::prelude::PartialEq>(a: &T, b: &T) -> (r: bool) needs(&Rust, &T::Needs) gives(@(r <==> *a == *b)) { same(a, b) }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    0\n}\n"
   },
   "error": {

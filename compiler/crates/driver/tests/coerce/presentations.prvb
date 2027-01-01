@@ -77,7 +77,7 @@ fn carry<k: Lifetime>(x: L<k>) -> (y: W<k>)
 
 fn main() -> u32 {
     let y = change(Local { tag: 3, h: Inner { n: 42 } });
-    let z = &borrow(&y);
+    let z = &*borrow(&y);
     if z.tag != 3 {
         return 1;
     }

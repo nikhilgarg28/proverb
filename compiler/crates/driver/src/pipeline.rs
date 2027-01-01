@@ -532,7 +532,7 @@ fn export_signature(
                 proverb_types::Mode::Mut => Mode::Mutable,
             },
             of: of(f.ret_mode, f.ret),
-            view: names.result(f),
+            *view: names.result(f),
         },
         promises,
     }

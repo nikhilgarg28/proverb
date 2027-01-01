@@ -10,21 +10,21 @@ struct Holder { t: Ticket, n: u32 }
 fn twice(p: &mut Pair) {
     let a = &mut p.x;
     let b = &mut p.x;
-    a = 1;
-    b = 2;
+    *a = 1;
+    *b = 2;
 }
 
 // the place read, not through its `&mut` alias (P0307)
 fn root_read(p: &mut Pair) -> u32 {
     let a = &mut p.x;
-    a = 1;
+    *a = 1;
     p.x
 }
 
 // ... and in a proposition (P0307)
 fn in_proof(p: &mut Pair) {
     let a = &mut p.x;
-    a = 7;
+    *a = 7;
     prove(p.x == 7);
 }
 
@@ -32,13 +32,13 @@ fn in_proof(p: &mut Pair) {
 fn shared_changed(p: &mut Pair) -> u32 {
     let a = &p.x;
     p.x = 2;
-    a
+    *a
 }
 
 // moved out through an alias by `&` (P0308)
 fn moved_shared(h: &mut Holder) -> Ticket {
     let r = &h.t;
-    r
+    *r
 }
 
 // moved out of a parameter taken by `&` (P0308)
@@ -50,14 +50,14 @@ fn moved_param(h: &Holder) -> Ticket {
 fn left_moved(h: &mut Holder) -> Ticket {
     let r = &mut h.t;
     let old = r;
-    return old;
+    return *old;
 }
 
 // ... and where its block ends (P0309)
 fn block_ends(h: &mut Holder, t: Ticket) -> Ticket {
     let old = {
         let r = &mut h.t;
-        r
+        *r
     };
     h.t = t;
     old
@@ -69,6 +69,6 @@ fn read_moved(h: &mut Holder, t: Ticket) -> Ticket {
     let r = &mut h.t;
     let old = r;
     let n = r.id;
-    r = t;
-    old
+    *r = t;
+    *old
 }

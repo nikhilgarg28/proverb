@@ -82,7 +82,7 @@ fn a_payload_is_owned_or_borrowed_and_each_opening_is_fresh() {
             "fn borrow(m: &Message, other: &u32, stop: bool) -> &u32 {
             let Any::<F>(p) = &m;
             if stop { return other; }
-            p.1
+            &p.1
         }",
             None,
         ),
@@ -90,7 +90,7 @@ fn a_payload_is_owned_or_borrowed_and_each_opening_is_fresh() {
             "fn early(m: &Message, stop: bool) -> &u32 {
             let Any::<F>(p) = &m;
             if stop { return p.1; }
-            p.1
+            &p.1
         }",
             None,
         ),

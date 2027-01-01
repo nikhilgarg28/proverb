@@ -1180,7 +1180,7 @@ mod tests {
             ("fn get() -> u32 { ANSWER }", true),
             ("fn get() -> u32 { VALUE }", true),
             (
-                "fn read(x: &u32) -> u32 { x } fn get() -> u32 { read(&ANSWER) }",
+                "fn read(x: &u32) -> u32 { *x } fn get() -> u32 { read(&ANSWER) }",
                 true,
             ),
             ("fn write() { ANSWER = 0u32; }", false),
@@ -1564,7 +1564,7 @@ fn example(stop: bool) {
     fn values_precede_later_operand_effects() {
         let source = r#"
 struct Pair { second: u32, first: u32 }
-fn reset(x: &mut u32) -> (r: u32) gives(@(r === 2), @(final!(x) === 100)) { x = 100; 2 }
+fn reset(x: &mut u32) -> (r: u32) gives(@(r === 2), @(final!(x) === 100)) { *x = 100; 2 }
 fn consume(x: u32, y: u32) needs(@(x === 40), @(y === 2)) {}
 fn check() {
     let mut x = 40u32;
@@ -1637,9 +1637,9 @@ fn check() {
     #[test]
     fn only_a_copied_argument_is_read_before_a_call_takes_its_place() {
         use c::error::Rule::{CheckApart, CheckHold, ElabHole};
-        const DECLS: &str = "fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { to = n; }
-        fn add(to: &mut u32, n: u32) needs(@(n < 100)) gives(@(final!(to) === n + 1)) { to = n + 1; }
-        fn copy(to: &mut u32, from: &u32) { to = from; }
+        const DECLS: &str = "fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { *to = n; }
+        fn add(to: &mut u32, n: u32) needs(@(n < 100)) gives(@(final!(to) === n + 1)) { *to = n + 1; }
+        fn copy(to: &mut u32, from: &u32) { *to = *from; }
         fn both(a: &mut u32, b: &mut u32) {}
         ";
         let check = |body: &str| check_example(&format!("{DECLS}{body}"));
@@ -1690,7 +1690,7 @@ fn check() {
     fn a_borrowed_match_checks_access_even_without_pattern_bindings() {
         let src = "fn f(mut n: u32) -> u32 {
             let alias = &n;
-            match &mut n { 7 => alias, _ => 0 }
+            match &mut n { 7 => *alias, _ => 0 }
         }";
         assert_eq!(
             check_example(src).unwrap_err().rule,
@@ -2101,7 +2101,7 @@ logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
         check_example(
             r#"
 fn replace(x: &mut u8, y: u8)
-    gives(@(snap!(final!(x)) === snap!(y)), @(final!(x) === y)) { x = y; }
+    gives(@(snap!(final!(x)) === snap!(y)), @(final!(x) === y)) { *x = y; }
 "#,
         )
         .unwrap();

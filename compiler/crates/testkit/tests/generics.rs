@@ -69,7 +69,7 @@ fn a_generic_aggregate_is_checked_with_an_opaque_field_type() {
 fn declared_copy_evidence_survives_elaboration() {
     inspect(
         r#"
-        fn duplicate<T: Copy>(x: &T) -> T { x }
+        fn duplicate<T: Copy>(x: &T) -> T { *x }
         fn main() -> u32 { let x = 12; duplicate(&x) }
     "#,
         |p, root| {
@@ -359,7 +359,7 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             touch<k>();
         }
         fn example(n: u32) {
-            using<key> n.lend() as reference {
+            using<key> *n.lend() as reference {
                 multiple<key>();
             }
         }
@@ -727,9 +727,9 @@ fn an_accessor_reserves_its_permission_only_until_release() {
         use std::lifetime::{Alive, Lifetime, Ref};
         #[attr(Erase)] fn relay<k: Lifetime>() needs(Alive<k>) gives(Alive<k>) {}
         fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Alive<k>) gives(Alive<k>) {
-            let view = &r.deref();
+            let view = &*r.deref();
             relay<k>();
-            view
+            *view
         }
     "#;
     // `view` holds the only Alive while `relay` needs it by value: a held

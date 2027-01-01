@@ -248,7 +248,7 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
             gives(@(out === p), @(final!(p) === final!(out))) { p }
         fn main() -> u32 {
             let mut n: u32 = 7;
-            { let value = &mut view(&mut n); prove!(value === 7); value = 42; }
+            { let value = &mut *view(&mut n); prove!(value === 7); *value = 42; }
             prove!(n === 42);
             n
         }
@@ -300,7 +300,7 @@ fn a_linear_enum_needs_a_consuming_use_even_with_plain_payloads() {
         "0",
         "match t { _ => 0 }",
         "match t { Ticket::Seat(n) if n == 1 => n, _ => 0 }",
-        "match &t { Ticket::Seat(n) => n, Ticket::Row(n) => n }",
+        "match &t { Ticket::Seat(n) => *n, Ticket::Row(n) => n }",
     ] {
         let source = format!(
             "#[derive(!Discard)] enum Ticket {{ Seat(u32), Row(u32) }}
@@ -1208,7 +1208,7 @@ fn an_owned_permission_result_moves_the_named_token() {
     for (body, code) in [
         (stale.as_str(), "P0310"),
         (
-            "fn leak<k: Lifetime>(token: &Alive<k>) -> Alive<k> { token }",
+            "fn leak<k: Lifetime>(token: &Alive<k>) -> Alive<k> { *token }",
             "P0308",
         ),
         (
@@ -1426,8 +1426,8 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
         #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
         fn terminal<k: Lifetime>(own: Alive<k>, flag: bool) -> Alive<k> {
             return match flag {
-                true => relay(own),
-                false => relay(own)
+                true => relay(*own),
+                false => relay(*own)
             };
         }";
     let paired = source
@@ -1811,7 +1811,7 @@ fn a_known_variant_refutes_the_other_arms() {
         "fn f(p: Slot<u32>) -> u32 needs(@(p === Slot::Full(3))) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
         "fn f(p: Slot<u32>) -> u32 needs(@(match p { Slot::Full(_) => true, Slot::Empty => false })) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
         "fn f(n: u32) -> u32 { let p = Slot::Full(n); match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
-        "fn f<T>(p: &mut Slot<T>, n: T) { p = Slot::Full(n); match &mut p { Slot::Full(_) => {}, Slot::Empty => unreachable(_) } }",
+        "fn f<T>(p: &mut Slot<T>, n: T) { *p = Slot::Full(n); match &mut p { Slot::Full(_) => {}, Slot::Empty => unreachable(_) } }",
     ];
     for body in refuted {
         let source = format!("{decl}{body}");
@@ -2064,7 +2064,7 @@ fn a_lent_payload_states_the_final_enum() {
     let source = format!(
         "{decl}fn put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)\n\
          gives(@(out === next), @(final!(p) === Slot<T>::Full(final!(out)))) {{\n\
-         p = Slot::Full(next);\n\
+         *p = Slot::Full(next);\n\
          match &mut p {{ Slot::Full(v) => v, Slot::Empty => unreachable(_) }} }}"
     );
     if let Some(error) = litmus::report(&source).all().next() {
@@ -2264,7 +2264,7 @@ fn a_match_holds_the_place_an_accessor_yields() {
     let decl = "enum Slot<T> { Empty, Full(T) }\nstruct Packet<T> { slot: Slot<T> }\n\
         fn get<T>(p: &Packet<T>) -> (out: &Packet<T>) { p }\n";
     for body in [
-        "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { match &get(&p).slot { Slot::Empty => d, Slot::Full(x) => x } }",
+        "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { match &get(&p).slot { Slot::Empty => *d, Slot::Full(x) => *x } }",
         "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { match &get(&p).slot { Slot::Empty => { return d; }, Slot::Full(x) => x } }",
         "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { let v = match &get(&p).slot { Slot::Empty => d, Slot::Full(x) => x }; v }",
     ] {
@@ -2286,7 +2286,7 @@ fn a_let_pattern_on_a_borrowed_place_binds_by_borrow() {
         #[derive(!Discard)]\nstruct Pair { a: u32, b: Ticket }\n\
         fn eat(t: Ticket) { let Ticket { id } = t; }\n";
     for body in [
-        "fn f(p: &Pair) -> u32 { let Pair { a, .. } = p; a }",
+        "fn f(p: &Pair) -> u32 { let Pair { a, .. } = p; *a }",
         "fn f(p: &Pair) -> u32 { let Pair { a, b } = p; a }",
         "fn f(p: &Pair) -> u32 { match p { Pair { a, .. } => a } }",
         "fn f(p: &mut Pair) -> u32 { let Pair { a, .. } = p; a = 7; 7 }",
@@ -2669,7 +2669,7 @@ fn a_proof_block_ending_in_an_if_takes_each_branch() {
 /// that writes the place it states runs after it is proved (M1-612).
 #[test]
 fn a_proof_argument_sees_the_state_where_it_is_written() {
-    let decl = "fn write(n: &mut u32) -> u32 gives(@(final!(n) === 41)) { n = 41; 7 }\n\
+    let decl = "fn write(n: &mut u32) -> u32 gives(@(final!(n) === 41)) { *n = 41; 7 }\n\
         fn check(p: @(42 === 42), n: u32) -> u32 { n }\n";
     let accepted = format!(
         "{decl}fn f() -> u32 {{ let mut n: u32 = 42; check(prove(n === 42), write(&mut n)) }}"
@@ -2987,7 +2987,7 @@ fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
     expect_accepted(&make("read(&mut right.owned) # (right.et)"));
     expect_accepted(&make("let p = right.et; read(&mut right.owned) # (p)"));
     expect_accepted(&make(
-        "change(&mut right); read(&mut right.owned) # (right.et)",
+        "change(right); read(&mut right.owned) # (right.et)",
     ));
     expect_source_error(
         &make("let p = right.et; change(&mut right); read(&mut right.owned) # (p)"),
@@ -3357,11 +3357,11 @@ fn a_place_an_accessor_yields_is_held_for_a_call() {
     let program = |body: &str| {
         format!(
             "struct Pair {{ a: u32, b: u32 }}
-            fn left(p: &Pair) -> &u32 {{ p.a }}
-            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
-            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
-            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
-            fn set(x: &mut u32) {{ x = 5; }}
+            fn left(p: &Pair) -> &u32 {{ &p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ &mut p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ *x = 1; *y = 2; *x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ *y = 2; *x }}
+            fn set(x: &mut u32) {{ *x = 5; }}
             fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
         )
     };
@@ -3601,8 +3601,8 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
         "use std::lifetime::LendMut;
          fn f(input: Option<()>) -> Option<u32> {
              let mut n = 1u32;
-             using n.lend_mut() as mut r {
-                 let got: Option<u32> = try { input?; r.deref_mut() };
+             using *n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; *r.deref_mut() };
                  n = 2u32;
                  got
              }
@@ -3618,7 +3618,7 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
 fn what_a_loan_reads_is_one_fact_at_any_type() {
     let uses = "use std::lifetime::{Lend, LendMut};";
     for program in [
-        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f(x: &[u32]) { using *x.lend() as r { prove!(model!(r) === model!(x)); } }",
         "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
         "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
         "struct P { a: u32, b: bool }
@@ -3663,8 +3663,8 @@ fn a_field_is_lent_while_another_is_lent_by_mut() {
              let mut pair = (1u32, 42u32);
              let n = pair.1;
              let mut out = 0u32;
-             using pair.0.lend_mut() as mut left {
-                 using pair.1.lend() as right { out = right.get(); prove!(out === n); }
+             using *pair.0.lend_mut() as mut left {
+                 using *pair.1.lend() as right { out = right.get(); prove!(out === n); }
              }
              out
          }",
@@ -3702,16 +3702,16 @@ fn a_field_is_lent_while_another_is_lent_by_mut() {
 fn a_value_with_no_model_of_its_own_is_lent() {
     let uses = "use std::lifetime::{Lend, LendMut};";
     for program in [
-        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using *x.lend() as _r { 1 } }",
         "struct P { t: (u32, u8) }
-         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn f(x: &[P; 3]) -> u32 { using *x.lend() as _r { 1 } }
          fn g() -> u32 {
              let mut p = P { t: (1, 2) };
              using p.lend_mut() as mut _r { 1 }
          }",
         "struct P { a: u32, b: u32, h: @(a <= b) }
-         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
-         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+         fn f(x: &P) -> u32 { using *x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using *x.lend() as _r { 1 } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
     }
@@ -3784,7 +3784,7 @@ fn a_restated_accessor_may_yield_two_places() {
                 fn halves(self, whole: &mut Pair<{of}>) -> (a: &mut {of}, b: &mut {of})
                     needs(@({needs}))
                     gives(@({gives}))
-                {{ (whole.a, whole.b) }}
+                {{ (&mut whole.a, &mut whole.b) }}
             }}
             fn main() -> u32 {{ 42 }}"
         )

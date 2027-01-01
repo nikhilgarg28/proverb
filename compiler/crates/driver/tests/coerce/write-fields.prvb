@@ -42,7 +42,7 @@ fn edit(x: &mut Source) -> (y: &mut Dest)
 fn main() -> u32 {
     let mut x = Source { tag: 3, n: Inner { v: 2 } };
     {
-        let y = &mut edit(&mut x);
+        let y = &mut *edit(&mut x);
         y.value.bits = 42;
     }
     let z = cast(x);

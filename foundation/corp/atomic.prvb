@@ -1078,7 +1078,7 @@ pub logic fn begins<K: ?Send + Corp, T: Typed>(
                             (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
                                 && clearable(m, a, layout_size<T>())
                                 && K::books(
-                                    view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                    *view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
                                     <<K as Corp>::Stake as Charter>::join(
                                         <<K as Corp>::Stake as Charter>::join(y, d),
                                         rest,
@@ -1105,7 +1105,7 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
                         (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
                             && clearable(m, a, layout_size<T>())
                             && K::books(
-                                view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                *view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(
                                     <<K as Corp>::Stake as Charter>::join(y, d),
                                     rest,
@@ -1133,7 +1133,7 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
                         forall |rest: <K as Corp>::Stake|
                             K::brings(a, T::word(v), d)
                                 ==> K::books(
-                                    view(m, typeid<K>()),
+                                    *view(m, typeid<K>()),
                                     <<K as Corp>::Stake as Charter>::join(
                                         <<K as Corp>::Stake as Charter>::join(x, d),
                                         rest,
@@ -1143,7 +1143,7 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
                                         (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
                                             && (m.recs)(a) === Option::Some(atomic_rec<T>())
                                             && K::books(
-                                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                                *view(with_rec(m, a, Option::None), typeid<K>()),
                                                 <<K as Corp>::Stake as Charter>::join(
                                                     y(T::word(v))(d),
                                                     rest,
@@ -1165,7 +1165,7 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
                     forall |rest: <K as Corp>::Stake|
                         K::brings(a, T::word(v), d)
                             ==> K::books(
-                                view(m, typeid<K>()),
+                                *view(m, typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(
                                     <<K as Corp>::Stake as Charter>::join(x, d),
                                     rest,
@@ -1175,7 +1175,7 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
                                     (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
                                         && (m.recs)(a) === Option::Some(atomic_rec<T>())
                                         && K::books(
-                                            view(with_rec(m, a, Option::None), typeid<K>()),
+                                            *view(with_rec(m, a, Option::None), typeid<K>()),
                                             <<K as Corp>::Stake as Charter>::join(
                                                 y(T::word(v))(d),
                                                 rest,

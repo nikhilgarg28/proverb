@@ -1668,7 +1668,7 @@ impl AbstractSnapshots {
 
     fn term(&self, k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Tm {
         fn go(
-            view: &AbstractSnapshots,
+            *view: &AbstractSnapshots,
             k: &c::kernel::Kernel<'_>,
             st: &mut Store,
             id: Id,
@@ -1897,9 +1897,9 @@ impl FactSearch {
             let goal = if let Some(concrete) = prop_of(a)
                 && let Some((n, public)) = stated
             {
-                view.paired(kernel, st, l, n, public, concrete)
+                *view.paired(kernel, st, l, n, public, concrete)
             } else {
-                view.generalize(kernel, st, a)
+                *view.generalize(kernel, st, a)
             };
             if traces_opaque()
                 && prop_of(&goal).is_some_and(|t| kernel.sort_of(st, &view.scope, &t) != Some(0))

@@ -12432,7 +12432,7 @@ logic fn empty_misses(
     g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
     h: @(
         agrees(
-            view(m, typeid<Heap>()),
+            *view(m, typeid<Heap>()),
             hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
         )
     ),
@@ -12536,13 +12536,13 @@ impl Heap {
         g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
         hv: @(
             hbooks(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
             )
         ),
     ) -> @(
         <Heap as Corp>::books(
-            view(stored(m, a, v, cp), typeid<Heap>()),
+            *view(stored(m, a, v, cp), typeid<Heap>()),
             <HeapStake as Charter>::join(
                 one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
                 rest,
@@ -12565,8 +12565,8 @@ impl Heap {
             );
         let found =
             swap_books(
-                view(m, typeid<Heap>()),
-                view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()),
+                *view(m, typeid<Heap>()),
+                *view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()),
                 a,
                 sz,
                 al,
@@ -12574,9 +12574,9 @@ impl Heap {
                 Option::Some(rec_of(v, cp)),
                 rest,
                 hv,
-                view_rec_blocks(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>()),
+                *view_rec_blocks(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>()),
                 er,
-                view_rec_same(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>(), g),
+                *view_rec_same(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>(), g),
                 |r: Rec| |e: @(Option::Some(rec_of(v, cp)) === Option::Some(r))| {
                     let known3 = some_width(rec_of(v, cp), r, e);
                     let found = typed::record_width(v, cp);
@@ -12602,7 +12602,7 @@ impl Heap {
         rest: HeapStake,
         h: @(
             <Heap as Corp>::books(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::None)),
                     rest,
@@ -12612,7 +12612,7 @@ impl Heap {
     ) -> @(
         (m.tags)(a.addr().blk) === typeid<Heap>() && store(m, a, v, cp, stored(m, a, v, cp))
             && <Heap as Corp>::books(
-                view(stored(m, a, v, cp), typeid<Heap>()),
+                *view(stored(m, a, v, cp), typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
                     rest,
@@ -12621,7 +12621,7 @@ impl Heap {
     ) {
         let h2: @(
             <Heap as Corp>::books(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::None)),
                     rest,
@@ -12630,7 +12630,7 @@ impl Heap {
         ) = h;
         let says =
             agrees_of(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
                 h2,
             );
@@ -12654,7 +12654,7 @@ impl Heap {
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
             let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) =
-                view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+                *view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
             let z: @(true === false) =
                 fits_none(
                     (view(m, typeid<Heap>()).blocks)(a.addr().blk),
@@ -12771,7 +12771,7 @@ impl Heap {
             |m: Mem| |rest: HeapStake| |
                 h: @(
                     <Heap as Corp>::books(
-                        view(m, typeid<Heap>()),
+                        *view(m, typeid<Heap>()),
                         <HeapStake as Charter>::join(
                             one_cell(a, CellSides::whole(sz, al, Option::None)),
                             rest,
@@ -12797,7 +12797,7 @@ impl Heap {
         rest: HeapStake,
         h: @(
             <Heap as Corp>::books(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
                     rest,
@@ -12808,7 +12808,7 @@ impl Heap {
         (m.tags)(a.addr().blk) === typeid<Heap>()
             && typed::take(m, a, v, cp, with_rec(m, a, Option::None))
             && <Heap as Corp>::books(
-                view(with_rec(m, a, Option::None), typeid<Heap>()),
+                *view(with_rec(m, a, Option::None), typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::None)),
                     rest,
@@ -12817,7 +12817,7 @@ impl Heap {
     ) {
         let h2: @(
             <Heap as Corp>::books(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 <HeapStake as Charter>::join(
                     one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
                     rest,
@@ -12826,14 +12826,14 @@ impl Heap {
         ) = h;
         let cf =
             cell_facts(
-                view(m, typeid<Heap>()),
+                *view(m, typeid<Heap>()),
                 a,
                 sz,
                 al,
                 Option::Some(rec_of(v, cp)),
                 rest,
                 agrees_of(
-                    view(m, typeid<Heap>()),
+                    *view(m, typeid<Heap>()),
                     hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest),
                     h2,
                 ),
@@ -12865,13 +12865,13 @@ impl Heap {
                 );
             let b: @(
                 hbooks(
-                    view(with_rec(m, a, Option::None), typeid<Heap>()),
+                    *view(with_rec(m, a, Option::None), typeid<Heap>()),
                     hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
                 )
             ) =
                 swap_books(
-                    view(m, typeid<Heap>()),
-                    view(with_rec(m, a, Option::None), typeid<Heap>()),
+                    *view(m, typeid<Heap>()),
+                    *view(with_rec(m, a, Option::None), typeid<Heap>()),
                     a,
                     sz,
                     al,
@@ -12879,9 +12879,9 @@ impl Heap {
                     Option::None,
                     rest,
                     h2,
-                    view_rec_blocks(m, a, Option::None, typeid<Heap>()),
+                    *view_rec_blocks(m, a, Option::None, typeid<Heap>()),
                     er,
-                    view_rec_same(m, a, Option::None, typeid<Heap>(), g),
+                    *view_rec_same(m, a, Option::None, typeid<Heap>(), g),
                     |r: Rec| |e: @(Option::None === Option::Some(r))| {
                         let impossible: @(true === false) = no_width(r, e);
                         unreachable(_)
@@ -12891,7 +12891,7 @@ impl Heap {
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
             let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) =
-                view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+                *view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
             let z: @(true === false) =
                 fits_none(
                     (view(m, typeid<Heap>()).blocks)(a.addr().blk),
@@ -12933,7 +12933,7 @@ impl Heap {
             |m: Mem| |rest: HeapStake| |
                 h: @(
                     <Heap as Corp>::books(
-                        view(m, typeid<Heap>()),
+                        *view(m, typeid<Heap>()),
                         <HeapStake as Charter>::join(
                             one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
                             rest,
@@ -13354,7 +13354,7 @@ logic fn observed_read<T: ?Discard + ?Send>(
         |m: Mem| |rest: HeapStake| |
             h: @(
                 <Heap as Corp>::books(
-                    view(m, typeid<Heap>()),
+                    *view(m, typeid<Heap>()),
                     <HeapStake as Charter>::join(x, rest),
                 )
             ),
@@ -13387,7 +13387,7 @@ logic fn observed_read<T: ?Discard + ?Send>(
             } else {
                 let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
                 let n: @((w.blocks)(a.addr().blk) === Option::None) =
-                    view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
+                    *view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
                 let z: @(true === false) =
                     fits_none((w.blocks)(a.addr().blk), a.addr().off, sz, al, n, fa);
                 unreachable(_)

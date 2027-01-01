@@ -21,7 +21,7 @@ struct Stay { x: u32, _one: OneThread }
 impl Give for Stay {}
 
 fn lose<T: ?Send>(_x: T) -> u32 { 1 }
-fn twice<T: Copy + ?Send>(x: &T) -> (T, T) { (x, x) }
+fn twice<T: Copy + ?Send>(x: &T) -> (T, T) { (*x, *x) }
 fn send<T: ?Discard>(x: T) -> T { x }
 
 fn asked<T: ?Discard>(x: T) -> u32 where T: Discard { lose(x) }
@@ -51,6 +51,6 @@ struct Pair<T: ?Send> where T: Send { v: T }
 fn made(p: Plain) -> Pair<Plain> { Pair { v: p } }
 fn unmade(s: Stay) -> Pair<Stay> { Pair { v: s } }
 
-fn both<T: ?Discard>(x: &T) -> T where T: Copy { x }
+fn both<T: ?Discard>(x: &T) -> T where T: Copy { *x }
 
 fn main() {}

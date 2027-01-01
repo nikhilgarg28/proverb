@@ -763,7 +763,7 @@ pub logic fn stores<K: ?Send + Corp, T: ?Discard + ?Send>(
                             (m.tags)(a.addr().blk) === typeid<K>()
                                 && store(m, a, v, cp, stored(m, a, v, cp))
                                 && K::books(
-                                    view(stored(m, a, v, cp), typeid<K>()),
+                                    *view(stored(m, a, v, cp), typeid<K>()),
                                     <<K as Corp>::Stake as Charter>::join(y, rest),
                                 )
                         )
@@ -790,7 +790,7 @@ pub logic fn takes<K: ?Send + Corp, T: ?Discard + ?Send>(
                             (m.tags)(a.addr().blk) === typeid<K>()
                                 && take(m, a, v, cp, with_rec(m, a, Option::None))
                                 && K::books(
-                                    view(with_rec(m, a, Option::None), typeid<K>()),
+                                    *view(with_rec(m, a, Option::None), typeid<K>()),
                                     <<K as Corp>::Stake as Charter>::join(y, rest),
                                 )
                         )
@@ -845,7 +845,7 @@ pub logic fn writes<K: ?Send + Corp, T: ?Discard + ?Send>(
                                     stored(with_rec(m, a, Option::None), a, v, cp),
                                 )
                                 && K::books(
-                                    view(
+                                    *view(
                                         stored(with_rec(m, a, Option::None), a, v, cp),
                                         typeid<K>(),
                                     ),
@@ -936,7 +936,7 @@ pub logic fn writes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
                                 stored(with_rec(m, a, Option::None), a, v, cp),
                             )
                             && K::books(
-                                view(stored(with_rec(m, a, Option::None), a, v, cp), typeid<K>()),
+                                *view(stored(with_rec(m, a, Option::None), a, v, cp), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -964,7 +964,7 @@ pub logic fn reads_from_take<K: ?Send + Corp, T: ?Discard + ?Send>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
-                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                *view(with_rec(m, a, Option::None), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1002,7 +1002,7 @@ pub logic fn replaces<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>
                                     stored(with_rec(m, a, Option::None), a, v, after),
                                 )
                                 && K::books(
-                                    view(
+                                    *view(
                                         stored(with_rec(m, a, Option::None), a, v, after),
                                         typeid<K>(),
                                     ),
@@ -1036,7 +1036,7 @@ pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && take(m, a, old, before, with_rec(m, a, Option::None))
                             && K::books(
-                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                *view(with_rec(m, a, Option::None), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(mid, rest),
                             )
                     )
@@ -1050,7 +1050,7 @@ pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && store(m, a, v, after, stored(m, a, v, after))
                             && K::books(
-                                view(stored(m, a, v, after), typeid<K>()),
+                                *view(stored(m, a, v, after), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1070,7 +1070,7 @@ pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?
                                 stored(with_rec(m, a, Option::None), a, v, after),
                             )
                             && K::books(
-                                view(
+                                *view(
                                     stored(with_rec(m, a, Option::None), a, v, after),
                                     typeid<K>(),
                                 ),
@@ -1085,14 +1085,14 @@ pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?
                 (m.tags)(a.addr().blk) === typeid<K>()
                     && take(m, a, old, before, with_rec(m, a, Option::None))
                     && K::books(
-                        view(with_rec(m, a, Option::None), typeid<K>()),
+                        *view(with_rec(m, a, Option::None), typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(mid, rest),
                     )
             ) =
                 remove(m)(rest)(ok);
             let clear: @(
                 K::books(
-                    view(with_rec(m, a, Option::None), typeid<K>()),
+                    *view(with_rec(m, a, Option::None), typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(mid, rest),
                 )
             ) = _;
@@ -1106,7 +1106,7 @@ pub logic fn replaces_from_take_store<K: ?Send + Corp, T: ?Discard + ?Send, U: ?
                         stored(with_rec(m, a, Option::None), a, v, after),
                     )
                     && K::books(
-                        view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()),
+                        *view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(y, rest),
                     )
             ) =
@@ -1187,7 +1187,7 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
-                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                *view(with_rec(m, a, Option::None), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1202,7 +1202,7 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         <<K as Corp>::Stake as Charter>::join(x, frame),
                         rest,
@@ -1212,7 +1212,7 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let before: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         x,
                         <<K as Corp>::Stake as Charter>::join(frame, rest),
@@ -1221,7 +1221,7 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
             ) = {
                 let prior: @(
                     K::books(
-                        view(m, typeid<K>()),
+                        *view(m, typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(
                             <<K as Corp>::Stake as Charter>::join(x, frame),
                             rest,
@@ -1238,7 +1238,7 @@ pub logic fn takes_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
                 (m.tags)(a.addr().blk) === typeid<K>()
                     && take(m, a, v, cp, with_rec(m, a, Option::None))
                     && K::books(
-                        view(with_rec(m, a, Option::None), typeid<K>()),
+                        *view(with_rec(m, a, Option::None), typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(
                             y,
                             <<K as Corp>::Stake as Charter>::join(frame, rest),
@@ -1286,7 +1286,7 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && store(m, a, v, cp, stored(m, a, v, cp))
                             && K::books(
-                                view(stored(m, a, v, cp), typeid<K>()),
+                                *view(stored(m, a, v, cp), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1302,7 +1302,7 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         <<K as Corp>::Stake as Charter>::join(x, frame),
                         rest,
@@ -1312,7 +1312,7 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let before: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         x,
                         <<K as Corp>::Stake as Charter>::join(frame, rest),
@@ -1321,7 +1321,7 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
             ) = {
                 let prior: @(
                     K::books(
-                        view(m, typeid<K>()),
+                        *view(m, typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(
                             <<K as Corp>::Stake as Charter>::join(x, frame),
                             rest,
@@ -1337,7 +1337,7 @@ pub logic fn stores_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
             let after: @(
                 (m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp))
                     && K::books(
-                        view(stored(m, a, v, cp), typeid<K>()),
+                        *view(stored(m, a, v, cp), typeid<K>()),
                         <<K as Corp>::Stake as Charter>::join(
                             y,
                             <<K as Corp>::Stake as Charter>::join(frame, rest),
@@ -1373,7 +1373,7 @@ pub logic fn stores_of<K: ?Send + Corp, T: ?Discard + ?Send>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && store(m, a, v, cp, stored(m, a, v, cp))
                             && K::books(
-                                view(stored(m, a, v, cp), typeid<K>()),
+                                *view(stored(m, a, v, cp), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1399,7 +1399,7 @@ pub logic fn takes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && take(m, a, v, cp, with_rec(m, a, Option::None))
                             && K::books(
-                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                *view(with_rec(m, a, Option::None), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )
@@ -1652,7 +1652,7 @@ pub logic fn reads_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         |m: Mem| |rest: <K as Corp>::Stake| |
             h: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         <<K as Corp>::Stake as Charter>::join(x, frame),
                         rest,
@@ -1662,7 +1662,7 @@ pub logic fn reads_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let prior: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         <<K as Corp>::Stake as Charter>::join(x, frame),
                         rest,

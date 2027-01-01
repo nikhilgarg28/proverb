@@ -11,7 +11,7 @@ const PAIR: &str = "
 struct Pair { a: u32, b: u32 }
 
 fn left(p: &Pair) -> &u32 {
-    p.a
+    &p.a
 }
 
 fn take(_x: &u32) -> u32 { 0 }
@@ -37,7 +37,7 @@ fn stop(main: &str) -> Option<String> {
 #[test]
 fn a_read_through_an_accessor_is_held_and_released() {
     assert_eq!(
-        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; left(&p) }"),
+        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; *left(&p) }"),
         None
     );
     assert_eq!(

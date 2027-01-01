@@ -9,13 +9,13 @@ fn pair<A, B>(x: A, y: B, f: |&A, &B| -> bool) -> bool { f(&x, &y) }
 
 fn key(n: &u32, limit: u32) -> bool {
     let mut ok = false;
-    using n.lend() as r { ok = test(r, [limit] |_x| limit == 5); }
+    using *n.lend() as r { ok = test(r, [limit] |_x| limit == 5); }
     ok
 }
 
 fn same_key_held(n: &u32) -> u32 {
     let mut out = 0;
-    using n.lend() as r {
+    using *n.lend() as r {
         let kept = change(r, [r] |_x| r);
         out = kept.get();
     }
@@ -24,16 +24,16 @@ fn same_key_held(n: &u32) -> u32 {
 
 fn two_keys(a: &u32, b: &u32) -> bool {
     let mut ok = false;
-    using a.lend() as r {
-        using b.lend() as s { ok = pair(r, s, |_x, _y| true); }
+    using *a.lend() as r {
+        using *b.lend() as s { ok = pair(r, s, |_x, _y| true); }
     }
     ok
 }
 
 fn other_key_held(a: &u32, b: &u32) -> u32 {
     let mut out = 0;
-    using a.lend() as r {
-        using b.lend() as s {
+    using *a.lend() as r {
+        using *b.lend() as s {
             let kept = change((r, 1u32), [s] |x| { let _s = s; (x.0, 2u32) });
             out = kept.0.get().wrapping_add(kept.1);
         }

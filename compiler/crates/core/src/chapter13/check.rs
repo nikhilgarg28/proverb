@@ -2309,7 +2309,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     })?;
                     inst = inst.bind(x, v);
                     used.push(Use::from((rp.clone(), Mode::Shr)));
-                    held.push((rp, Mode::Shr));
+                    *held.push((rp, Mode::Shr));
                 }
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
@@ -2338,7 +2338,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
                     used.push(Use::from((rp.clone(), Mode::Mut)));
-                    held.push((rp, Mode::Mut));
+                    *held.push((rp, Mode::Mut));
                 }
                 (Some(Arg::Group { ps, shape, proofs }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, ps, false)?;
@@ -2350,7 +2350,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let v = self.grouped(&s, x, &g, &w)?;
                     inst = inst.bind(x, v);
                     used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
-                    held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
+                    *held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, places, false)?;
@@ -2362,7 +2362,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     inst = inst.bind(x, v);
                     used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
-                    held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
+                    *held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Muts { ps: places, shape }), Some((x, (Mode::Mut, p)))) => {
                     let parts = self.parts(&s, x, places, true)?;
@@ -2420,7 +2420,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             mode: Mode::Mut,
                             way,
                         });
-                        held.push((rp, Mode::Mut));
+                        *held.push((rp, Mode::Mut));
                     }
                 }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
@@ -5924,7 +5924,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
-                    held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
+                    *held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
                         finals,

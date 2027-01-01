@@ -10602,7 +10602,7 @@ impl<'p> Kernel<'p> {
                     Some(v) => Ok(*v),
                     None => {
                         let v = self.datum_in(st, &of, &d.init, (None, false), held)?;
-                        held.insert(x, v);
+                        *held.insert(x, v);
                         Ok(v)
                     }
                 };

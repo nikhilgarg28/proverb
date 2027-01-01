@@ -1,6 +1,6 @@
 use std::perm::{Asset, Share};
 fn send<k: Asset<Piece>, e: Piece>(v: &mut u32, token: Share<Piece, k, e>) -> Share<Piece, k, e> {
-    v = 42;
+    *v = 42;
     token
 }
 fn main() -> u32 {

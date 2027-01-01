@@ -52,7 +52,7 @@ fn an_implementation_keeps_the_promises_of_its_trait() {
 fn a_call_may_name_the_key_of_its_block() {
     accepted(&with(
         KEYS,
-        "fn f(l: &Lock) -> u32 { using<t> l as x { read<t>(&x) } }",
+        "fn f(l: &Lock) -> u32 { using<t> *l as x { read<t>(&x) } }",
     ));
     accepted(
         "use std::lifetime::{Alive, Lend, Lifetime, Ref};
@@ -88,7 +88,7 @@ fn a_block_keeps_its_key_and_its_permission() {
     for (item, code) in [
         (
             "fn eat<t: Turn>() needs(pass: Pass<t>) { let Pass { _s } = pass; }
-             fn f(l: &Lock) -> u32 { using<t> l as x { eat<t>(); 1u32 } }",
+             fn f(l: &Lock) -> u32 { using<t> *l as x { eat<t>(); 1u32 } }",
             "P0316",
         ),
         (
@@ -106,7 +106,7 @@ fn a_block_keeps_its_key_and_its_permission() {
             "P0234",
         ),
         (
-            "fn f(l: &Lock) -> (t: Turn, x: View<t>) gives(Pass<t>) { using<t> l as x { (t, x) } }",
+            "fn f(l: &Lock) -> (t: Turn, x: View<t>) gives(Pass<t>) { using<t> *l as x { (t, x) } }",
             "P0224",
         ),
     ] {
@@ -202,7 +202,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
 fn an_exclusive_scope_holds_its_place() {
     for (item, code) in [
         (
-            "fn f(g: &mut Gate) -> u32 { using g as a { g.v } }",
+            "fn f(g: &mut Gate) -> u32 { using *g as a { g.v } }",
             "P0307",
         ),
         (
@@ -235,7 +235,7 @@ fn a_tuple_of_scopes_is_its_parts() {
             "P0229",
         ),
         (
-            "fn f(d: &(Door, Door)) -> (r: u32) gives(@(r === d.0.v)) { using d as (_x, y) { y } }",
+            "fn f(d: &(Door, Door)) -> (r: u32) gives(@(r === d.0.v)) { using *d as (_x, y) { y } }",
             "P0312",
         ),
         (
@@ -290,7 +290,7 @@ fn what_names_a_key_stays_in_its_block() {
     let view = "struct V<k: Nat> { v: u32 }
         fn mk<k: Nat>(x: u32) -> V<k> { V { v: x } }";
     for item in [
-        "fn f(l: &Lock) -> u32 { let y = loop { using l as x { break x; } }; y.v }",
+        "fn f(l: &Lock) -> u32 { let y = loop { using *l as x { break x; } }; y.v }",
         "fn f(l: &Lock) -> u32 { let y = loop { using<t> l as x { break (t, x); } }; y.1.v }",
         "fn f(l: &Lock) -> u32 { let y = using<t> l as _x { mk<{t.n}>(1u32) }; y.v }",
         "fn f(l: &Lock) { let p; using<t> l as _x { p = mk<{t.n}>(1u32); } let _q = p; }",
@@ -309,7 +309,7 @@ fn what_names_a_key_stays_in_its_block() {
 fn a_result_is_at_the_key_it_returns() {
     accepted(&with(
         KEYS,
-        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) { using<j> l as x { (j, x) } }",
+        "fn f<S: Scope>(l: &S) -> (k: S::Key, x: S::Inside<{k}>) { using<j> *l as x { (j, x) } }",
     ));
     rejected(
         &with(
@@ -345,6 +345,6 @@ fn hiding_a_reference_does_not_hide_its_key() {
         rejected(&format!("{prelude} fn f(t: &u32) {{ {body} }}"), "P0234");
     }
     accepted(&format!(
-        "{prelude} fn f(t: &u32) {{ let m = using t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
+        "{prelude} fn f(t: &u32) {{ let m = using *t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
     ));
 }

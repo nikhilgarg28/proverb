@@ -181,8 +181,8 @@ logic fn written_same(m: Mem, a: Loc, r: Rec, t: TypeId) -> @(
 ) {
     let e =
         funext(
-            view(after_store(m, a, r), t).blocks,
-            view(m, t).blocks,
+            *view(after_store(m, a, r), t).blocks,
+            *view(m, t).blocks,
             |i: Nat| written_block(m, a, r, t, i),
         );
     trans(e, sym(written_blocks(view(m, t), a, r)))
@@ -274,7 +274,7 @@ logic fn room_tag<T: ?Discard + ?Send>(
         id_eq_sound((m.tags)(a.addr().blk), t, _)
     } else {
         let n: @((view(m, t).blocks)(a.addr().blk) === Option::None) =
-            view_blocks_other(m, t, a.addr().blk, _);
+            *view_blocks_other(m, t, a.addr().blk, _);
         let no = room_there<T>((view(m, t).blocks)(a.addr().blk), a, h, n);
         unreachable(_)
     }
@@ -518,7 +518,7 @@ pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
         | |
             k: @(
                 K::books(
-                    view(m, typeid<K>()),
+                    *view(m, typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(
                         <<K as Corp>::Stake as Charter>::join(x, d),
                         rest,
@@ -618,7 +618,7 @@ pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
             ) = _;
             let b2: @(
                 K::books(
-                    view(stored(m, a, v, cp), t),
+                    *view(stored(m, a, v, cp), t),
                     <<K as Corp>::Stake as Charter>::join(y, rest),
                 )
             ) =

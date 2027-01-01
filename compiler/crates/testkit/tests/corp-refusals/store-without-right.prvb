@@ -24,7 +24,7 @@ logic fn without_a_right<K: Corp, T: ?Discard>(
                         (m.tags)(a.addr().blk) === typeid<K>()
                             && store(m, a, v, copyable<T>(), stored(m, a, v, copyable<T>()))
                             && K::books(
-                                view(stored(m, a, v, copyable<T>()), typeid<K>()),
+                                *view(stored(m, a, v, copyable<T>()), typeid<K>()),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
                             )
                     )

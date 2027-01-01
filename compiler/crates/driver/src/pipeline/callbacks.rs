@@ -33,10 +33,18 @@ fn signature(sigs: &Sigs, id: FnId) -> &FnSig {
 /// called `prefix`. A captured receiver and the generated method's receiver
 /// are distinct.
 fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
-    if n.kind() != K::SelfLower {
-        return Tokens::named(n, src);
+    if n.kind() == K::SelfLower {
+        return Tokens::invented(format!("{prefix}Outer"), n, src);
     }
-    Tokens::invented(format!("{prefix}Outer"), n, src)
+    // In the body, the name of an entry is the value, whichever way the
+    // closure holds it. Only the `x` of `&*x` is a borrow there.
+    let entry = std::iter::successors(n.parent(), |n| n.parent())
+        .take_while(|n| n.kind() != K::CaptureList)
+        .find(|n| n.kind() == K::Capture);
+    if entry.is_some_and(|entry| entry.child(K::Star).is_none()) {
+        return Tokens::place(n, src);
+    }
+    Tokens::named(n, src)
 }
 
 /// The value that the capture entry with the type `ty` stands for, with its
@@ -347,7 +355,7 @@ impl Indices<'_> {
                 Index {
                     of: id,
                     name: Tokens::invented(name, at, self.src),
-                    held: false,
+                    *held: false,
                     fixed: false,
                 }
             });
@@ -1101,7 +1109,7 @@ fn callback(
             site,
             sigs,
             body: enclosing,
-            view,
+            *view,
             src,
             generics: scope.params,
         };

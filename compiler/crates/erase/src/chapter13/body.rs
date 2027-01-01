@@ -4095,7 +4095,7 @@ impl Fx<'_, '_> {
             let mut held = vec![];
             for (_, field) in self.cx.struct_fields(&at)? {
                 if self.rty(&field)?.is_runtime() {
-                    held.push(field);
+                    *held.push(field);
                 }
             }
             let [only] = held.as_slice() else {

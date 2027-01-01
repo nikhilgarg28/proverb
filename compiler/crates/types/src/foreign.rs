@@ -860,7 +860,7 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
                 while let Some(ty) = todo.pop() {
                     let of = values.as_struct(ty).filter(|_| result.0 == Mode::Val);
                     let Some(of) = of else {
-                        held.push((result.0, ty, result.2));
+                        *held.push((result.0, ty, result.2));
                         continue;
                     };
                     let (name, which) = values.c_name(ty);

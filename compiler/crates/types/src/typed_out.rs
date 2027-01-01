@@ -1023,7 +1023,7 @@ impl<'a> Emit<'a> {
             opened,
             file,
             text: &resolved.world.file(file).text,
-            view: View {
+            *view: View {
                 global: &sigs.interner,
                 local: &body.local,
             },
@@ -6854,7 +6854,7 @@ impl<'a> Emit<'a> {
                             node: t::NodeId(c.index()),
                             ty: self.locals[key.0 as usize].ty,
                             period: self.impl_ref(*c, period)?,
-                            held,
+                            *held,
                             key,
                             pin: self.declare(*c, "_", held, false),
                         };
@@ -10299,7 +10299,7 @@ pub(crate) fn mentioned_field(view: &View<'_>, t: Ty) -> Option<u32> {
     match view.kind(t) {
         Kind::FieldParam(i) => Some(i),
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-            view.list(l).iter().find_map(|&t| mentioned_field(view, t))
+            *view.list(l).iter().find_map(|&t| mentioned_field(view, t))
         }
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             mentioned_field(view, e)

@@ -100,7 +100,7 @@ fn twice(f: |&u32| -> u32, n: u32) -> u32 {
 fn main() -> i32 {
     let k = 4u32; let limit = 9u32;
     let a = twice([&k] |x| { let kept = x; k }, &limit); let b = k;
-    let _c = twice([limit] |x| { let more = 1u32; x }, limit); let d = 'é'; let e = k;
+    let _c = twice([limit] |x| { let more = 1u32; *x }, limit); let d = 'é'; let e = k;
     0i32
 }
 ";

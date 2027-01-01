@@ -1194,8 +1194,8 @@ use foundation::mem::IntoBytes;
 fn main() -> u32 {
     let mut word = 0u32;
     {
-        let float = &mut word.view_mut<f32>();
-        float.view_mut<u32>() = 42;
+        let float = &mut *word.view_mut<f32>();
+        *float.view_mut<u32>() = 42;
     }
     word
 }
@@ -1216,7 +1216,7 @@ fn flat(p: &[[u32; 2]]) -> (r: &[u32])
 }
 
 fn update(p: &mut [[u32; 2]]) {
-    let r = &mut p.view_mut<[u32]>();
+    let r = &mut *p.view_mut<[u32]>();
     if r.len() == 4 {
         r[2] = 42;
     }
@@ -1225,7 +1225,7 @@ fn update(p: &mut [[u32; 2]]) {
 fn main() -> u32 {
     let mut rows = [[1u32, 2], [3, 4]];
     update(&mut rows[0..2]);
-    let ns = &flat(&rows[0..2]);
+    let ns = &*flat(&rows[0..2]);
     if ns.len() != 4 || ns[1] != 2 || ns[3] != 4 {
         return 1;
     }
@@ -1316,10 +1316,10 @@ fn table<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, [u32]>> needs(&Alive<k>)
 }
 
 fn count(b: &[u8], n: usize, good: bool) -> bool {
-    using b.lend() as r {
+    using *b.lend() as r {
         match table(r) {
             Some(t) => {
-                let a = &t.deref();
+                let a = &*t.deref();
                 good && a.len() == n
             },
             None => !good,
@@ -1332,7 +1332,7 @@ fn bit<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, bool>> needs(&Alive<k>) {
 }
 
 fn accepts(b: &[u8], v: u32) -> bool {
-    using b.lend() as r {
+    using *b.lend() as r {
         match bit(r) {
             Some(t) => if t.get() {
                 v == 1
@@ -1346,7 +1346,7 @@ fn accepts(b: &[u8], v: u32) -> bool {
 
 fn main() -> u32 {
     let x = [0u32; 12];
-    let b = &x.view<[u8]>();
+    let b = &*x.view<[u8]>();
     if b.len() != 48 {
         return 2;
     }
@@ -1373,14 +1373,14 @@ fn main() -> u32 {
         return 3;
     }
     let bytes = [0u8; 1];
-    using bytes[0..0].lend() as r {
+    using *bytes[0..0].lend() as r {
         match r.try_view<[()]>() {
             Some(_) => return 1,
             None => {},
         }
     }
     let units = [(); 5];
-    using units[0..5].lend() as r {
+    using *units[0..5].lend() as r {
         match r.try_view<[u8]>() {
             Some(_) => return 2,
             None => {},
@@ -1399,14 +1399,14 @@ fn checked_views_return_the_exclusive_source_on_failure() {
 use foundation::mem::IntoBytes;
 
 fn change(b: &mut [u8]) -> bool {
-    using b.lend_mut() as r {
+    using *b.lend_mut() as r {
         match r.try_view<u32>() {
             Ok(mut word) => {
-                word.deref_mut() = 42;
+                *word.deref_mut() = 42;
                 true
             },
             Err(mut original) => {
-                let a = &mut original.deref_mut();
+                let a = &mut *original.deref_mut();
                 if a.len() == 1 {
                     a[0] = 7;
                 }
@@ -1419,7 +1419,7 @@ fn change(b: &mut [u8]) -> bool {
 fn main() -> u32 {
     let mut words = [0u32; 3];
     {
-        let b = &mut words.view_mut<[u8]>();
+        let b = &mut *words.view_mut<[u8]>();
         if b.len() != 12 {
             return 2;
         }
@@ -1458,11 +1458,11 @@ fn align_to_at_every_offset_and_length() {
 use foundation::mem::IntoBytes;
 
 fn cut(b: &[u8], start: usize, n: usize) -> bool {
-    using b.lend() as r {
+    using *b.lend() as r {
         let (x, y, z) = r.align_to<u32>();
-        let left = &x.deref();
-        let middle = &y.deref();
-        let right = &z.deref();
+        let left = &*x.deref();
+        let middle = &*y.deref();
+        let right = &*z.deref();
         let gap = (4usize - start % 4) % 4;
         let p = if gap > n {
             n
@@ -1478,7 +1478,7 @@ fn cut(b: &[u8], start: usize, n: usize) -> bool {
 
 fn main() -> u32 {
     let x = [0u32; 12];
-    let b = &x.view<[u8]>();
+    let b = &*x.view<[u8]>();
     if b.len() != 48 {
         return 2;
     }
@@ -1506,11 +1506,11 @@ fn align_to_writes_three_disjoint_ranges() {
 use foundation::mem::IntoBytes;
 
 fn set(s: &mut [u8]) -> bool {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let (mut x, mut y, mut z) = r.align_to<u32>();
-        let a = &mut x.deref_mut();
-        let b = &mut y.deref_mut();
-        let c = &mut z.deref_mut();
+        let a = &mut *x.deref_mut();
+        let b = &mut *y.deref_mut();
+        let c = &mut *z.deref_mut();
         if a.len() != 3 || b.len() != 1 || c.len() != 2 {
             return false;
         }
@@ -1524,7 +1524,7 @@ fn set(s: &mut [u8]) -> bool {
 fn main() -> u32 {
     let mut words = [0u32; 3];
     {
-        let bytes = &mut words.view_mut<[u8]>();
+        let bytes = &mut *words.view_mut<[u8]>();
         if bytes.len() != 12 {
             return 1;
         }
@@ -1547,11 +1547,11 @@ fn align_to_groups_whole_elements_and_preserves_empty_values() {
         r#"
 fn main() -> u32 {
     let rows = [[7u8; 3]; 7];
-    using rows[..].lend() as r {
+    using *rows[..].lend() as r {
         let (x, y, z) = r.align_to<u16>();
-        let left = &x.deref();
-        let middle = &y.deref();
-        let right = &z.deref();
+        let left = &*x.deref();
+        let middle = &*y.deref();
+        let right = &*z.deref();
         if left.len() > 1 || right.len() != 1 - left.len() {
             return 1;
         }
@@ -1563,11 +1563,11 @@ fn main() -> u32 {
         }
     }
     let units = [(); 5];
-    using units[..].lend() as r {
+    using *units[..].lend() as r {
         let (x, y, z) = r.align_to<u64>();
-        let left = &x.deref();
-        let middle = &y.deref();
-        let right = &z.deref();
+        let left = &*x.deref();
+        let middle = &*y.deref();
+        let right = &*z.deref();
         if left.len() != 5 || middle.len() != 0 || right.len() != 0 {
             return 4;
         }

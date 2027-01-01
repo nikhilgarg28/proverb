@@ -58,7 +58,7 @@ pub(crate) fn hold_inline(sigs: &mut Sigs) {
             for t in parts(sigs, id) {
                 reach(&sigs.interner, &inline, t, &mut |n| {
                     if let Reach::Param(i) = n {
-                        held.push(i as usize)
+                        *held.push(i as usize)
                     }
                 });
             }
@@ -283,7 +283,7 @@ fn held(
             };
             for (p, &h) in list(l).into_iter().zip(own) {
                 if h {
-                    held(
+                    *held(
                         store,
                         inline,
                         binders,

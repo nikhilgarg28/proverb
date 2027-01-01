@@ -972,7 +972,7 @@ impl [u8] {
                     trimmed_start(self) === drop_list<Nat>(lo, take_list<Nat>(self.len(), self))
                 ) =
                     rest_of(done, prove!(length<Nat>(self) === self.len()));
-                viewed(self, lo, self.len());
+                *viewed(self, lo, self.len());
                 let _v: @(trimmed_start(self) === self[lo..self.len()]) = trans(_r, _);
                 return &self[lo..self.len()];
             }
@@ -1027,7 +1027,7 @@ impl [u8] {
                     );
                 let _r: @(trimmed_end(self) === drop_list<Nat>(0, take_list<Nat>(hi, self))) =
                     from_first(stop);
-                viewed(self, 0, hi);
+                *viewed(self, 0, hi);
                 let _v: @(trimmed_end(self) === self[0..hi]) = trans(_r, _);
                 return &self[0..hi];
             }

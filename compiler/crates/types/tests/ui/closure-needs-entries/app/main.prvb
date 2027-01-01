@@ -6,7 +6,7 @@ use std::perm::Fungible;
 fn call(f: |u32| -> u32) -> u32 { f(1) }
 
 fn accepted(n: u32) -> u32 needs(&Abort) {
-    using<k> n.lend() as r {
+    using<k> *n.lend() as r {
         r.get() + call(|x| needs(&Alive<k>, mut a: &mut Abort) { x })
     }
 }

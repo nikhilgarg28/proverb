@@ -2070,7 +2070,7 @@ impl Fx<'_, '_> {
             }));
         }
         let elem = if op == c::MemOp::AlignOf {
-            view_element(t)
+            *view_element(t)
         } else {
             None
         };
