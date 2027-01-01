@@ -568,7 +568,7 @@ fn readable_c_omits_redundant_loop_and_function_tails() {
         ..Program::default()
     };
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
-    assert!(c.contains("if (state == UINT32_C(2))"), "{c}");
+    assert!(c.contains("if ((state == UINT32_C(2)))"), "{c}");
     assert!(!c.contains("continue;"), "{c}");
     assert!(!c.contains("core function reached its end"), "{c}");
     for optimized in [false, true] {

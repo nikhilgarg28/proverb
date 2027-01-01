@@ -869,7 +869,7 @@ impl<'p> Emit<'p> {
         let mut condition = self.operand(o);
         let (mut head, mut yes, mut no) = (head, yes, no);
         loop {
-            self.line(format!("{head} ({}) {{", without_parens(&condition)));
+            self.line(format!("{head} ({condition}) {{"));
             self.depth += 1;
             self.stmt(yes);
             self.depth -= 1;
@@ -1081,25 +1081,4 @@ pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) ->
     } else {
         format!("((uint{bits}_t)_Alignof({}))", c_type(p, t))
     }
-}
-
-/// `a == b` for `(a == b)`. Clang takes two pairs around a comparison for a
-/// mistyped assignment, and warns.
-fn without_parens(c: &str) -> &str {
-    let Some(inside) = c.strip_prefix('(').and_then(|c| c.strip_suffix(')')) else {
-        return c;
-    };
-    let mut depth = 0i32;
-    for x in inside.bytes() {
-        match x {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            _ => {}
-        }
-        // `(a) == (b)`
-        if depth < 0 {
-            return c;
-        }
-    }
-    inside
 }
