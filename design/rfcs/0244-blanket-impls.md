@@ -97,6 +97,14 @@ Without supertraits, mutually dependent proofs still have to pass
 `logic.fn.total`. The [two laws](../../litmus-packages/blanket/law-body.reject.json)
 call one another through the selected impls with no decrease.
 
+Logic has no evidence variable for a bound on an associated type.
+In [this example](../../litmus-packages/blanket/law-associated.reject.json),
+the law of `F: Claim` would follow from `F::Out: Claim` and `u8::Out`
+would be `u8`. Before allowing such calls, chapter 99 requires tracking
+the dependencies. Include the associated bound in the trait graph and
+the witness chosen for each definition in the grounding check, including
+its nested premises. Otherwise the proof could use itself.
+
 This revises RFC 0089 G6. At `U: A + B` there can be two open terms,
 the dictionary parameter for `B` and the blanket witness built from
 `A`. Prefer the bound. Consequently
@@ -126,9 +134,9 @@ dictionary is proposed.
 | `gen.impl.const` | `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/const-value.reject.json` |
 | `mod.coherence` | `litmus-packages/blanket/downstream-hit.reject.json`, `litmus-packages/blanket/downstream.accept.json`, `litmus-packages/blanket/uncovered.reject.json` |
 | `core.check.impl.founded.assoc` | `litmus-packages/blanket/forward.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/nested.reject.json` |
-| `logic.fn.total` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-body.reject.json` |
+| `logic.fn.total` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-body.reject.json`, `litmus-packages/blanket/law-associated.reject.json` |
 | `core.check.trait.acyclic` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-cycle.reject.json`, `litmus-packages/blanket/model-cycle.reject.json` |
-| `gen.any.no-impl` | `litmus-packages/blanket/hidden.reject.json`, `litmus-packages/blanket/packed.accept.json` |
+| `gen.any.no-impl` | `litmus-packages/blanket/hidden.reject.json`, `litmus-packages/blanket/packed.accept.json`, `litmus-packages/blanket/opened.accept.json` |
 
 ## Interactions
 
