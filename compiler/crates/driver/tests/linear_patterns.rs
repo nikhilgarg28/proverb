@@ -505,12 +505,72 @@ fn main() -> u32 {
 }
 
 #[test]
-fn field_joins_do_not_relax_loop_exits_or_borrowed_fields() {
+fn break_and_try_drops_run_before_the_exit() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); }
+}
+struct S { a: G, b: G }
+fn pair() -> S { S { a: G { tag: 65i32 }, b: G { tag: 66i32 } } }
+fn take(_g: G) {}
+fn split(s: S, c: bool) {
+    loop { if c { take(s.a); break; } break; }
+    let _ = putchar(46i32);
+    take(s.b);
+}
+fn opposite(s: S, c: bool) {
+    loop { if c { take(s.a); break; } take(s.b); break; }
+    let _ = putchar(46i32);
+}
+fn attempt(s: S, o: Option<u32>) {
+    let _x: Option<u32> = try { let v = o?; take(s.a); v };
+    let _ = putchar(46i32);
+    take(s.b);
+}
+fn main() -> u32 {
+    split(pair(), true);
+    split(pair(), false);
+    opposite(pair(), true);
+    opposite(pair(), false);
+    attempt(pair(), Some(1u32));
+    attempt(pair(), None);
+    0
+}"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"A.BA.BAB.BA.A.BA.B", "{profile}");
+    }
+}
+
+#[test]
+fn break_shapes_preserve_only_surviving_fields() {
+    check(
+        "fn f(p: (Ticket, Ticket)) -> Ticket { loop { eat(p.0); break; } p.1 }",
+        None,
+    );
+    check(
+        "fn f(s: (Ticket, u32), c: bool) -> u32 { loop { if c { eat(s.0); break; } break; } s.1 }",
+        Some("P0305"),
+    );
+
     for (body, code) in [
         (
-            "fn f(s: S) -> u32 { loop { take(s.a); break; } s.b.n }",
-            "P0305",
+            "fn f(s: S) { loop { take(s.a); break; } take(s.a); }",
+            "P0310",
         ),
+        ("fn f(s: S) { loop { take(s.a); continue; } }", "P0305"),
+        ("fn f(s: S, c: bool) { while c { take(s.a); } }", "P0305"),
         ("fn f(s: &mut S, c: bool) { if c { take(s.a); } }", "P0305"),
         (
             "fn f(s: S, c: bool) { if c { take(s.a); } take(s.a); }",

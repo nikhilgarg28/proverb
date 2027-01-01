@@ -11215,8 +11215,8 @@ struct LoopCx {
     level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
-    /// Owned locals to drop wherever an exit still has them whole.
-    exit_drops: Vec<String>,
+    /// Owned locals and fields still to drop on each exit.
+    exit_drops: Vec<(String, Part)>,
     /// The propositions of the loop's `gives`, each exit's to prove
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
@@ -15681,27 +15681,8 @@ impl<'a> Body<'a> {
         Ok((r?, path))
     }
 
-    /// The owned locals of `scope`, not plain, that some of `arrivals` have
-    /// whole and others moved-out.
-    fn doomed_at(&self, scope: &[String], arrivals: &[Flow]) -> Vec<String> {
-        scope
-            .iter()
-            .filter(|x| {
-                (self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
-                    || self.opaque_linear.contains_key(*x)
-                        && arrivals.iter().any(|a| self.empty_remainder(x, a)))
-                    && arrivals.iter().any(|a| a.whole.contains(*x))
-                    && arrivals
-                        .iter()
-                        .any(|a| !a.whole.contains(*x) && !a.open.contains_key(*x))
-            })
-            .cloned()
-            .collect()
-    }
-
-    /// At ordinary joins, a move of a product subsumes moves of its
-    /// fields. Otherwise keep the union of missing fields, recursively.
-    /// Loop exits still use doomed_at, which only handles whole locals.
+    /// At joins and loop exits, a move of a product subsumes moves of
+    /// its fields. Otherwise keep the union of missing fields recursively.
     fn join_ends(&self, scope: &[String], arrivals: &[Flow]) -> Vec<(String, Part)> {
         fn include(target: &mut Opened, incoming: &Opened) {
             for (f, part) in incoming {
@@ -15833,6 +15814,10 @@ impl<'a> Body<'a> {
         let Some(xs) = self.doomed.get(j).cloned() else {
             return Ok(());
         };
+        self.drop_join_ends(xs)
+    }
+
+    fn drop_join_ends(&mut self, xs: Vec<(String, Part)>) -> R<()> {
         for (x, target) in xs.into_iter().rev() {
             match target {
                 Part::Moved if self.seg.flow.open.contains_key(&x) => {
@@ -18376,7 +18361,7 @@ impl<'a> Body<'a> {
         self.end_to(depth)?;
         let exit_drops = self.loops[i].exit_drops.clone();
         if !exit_drops.is_empty() {
-            self.drop_whole(&exit_drops)?;
+            self.drop_join_ends(exit_drops)?;
             self.end_to(depth)?;
         }
         // The cleanup still belongs to this path and can use its tag
@@ -18884,6 +18869,18 @@ impl<'a> Body<'a> {
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
             let mut next = self.agree_linear(&base.scope, &seen)?;
+            // Only exits can insert field drops. A partial owned value
+            // cannot disappear into the loop head's unavailable set.
+            for x in &base.scope {
+                if !next.open.contains_key(x)
+                    && self.owned.get(x).is_some_and(|ty| !self.plain(ty))
+                    && seen
+                        .iter()
+                        .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
+                {
+                    return Err(self.inconsistent_move());
+                }
+            }
             // what a pass writes is added below, once the passes are known
             next.written = base.written.clone();
             let more: Vec<t::LocalId> = cx
@@ -18900,7 +18897,7 @@ impl<'a> Body<'a> {
             }
             if next == head && more.is_empty() && !newly_stale {
                 if exit_drops.is_empty() {
-                    exit_drops = self.doomed_at(&base.scope, &cx.breaks);
+                    exit_drops = self.join_ends(&base.scope, &cx.breaks);
                     if !exit_drops.is_empty() {
                         // Rebuild the exits now that their join's drops are known.
                         // The head still has to agree with every back edge.
@@ -18995,16 +18992,6 @@ impl<'a> Body<'a> {
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
-        // Unlike a regular join, a loop exit cannot introduce a
-        // partial shape (core.check.join), even with just one break.
-        // An owned plain local becomes unavailable instead (values.open.join).
-        if flow.open.iter().any(|(x, fields)| {
-            !all_there(fields)
-                && base.open.get(x) != Some(fields)
-                && !self.owned.get(x).is_some_and(|ty| self.plain(ty))
-        }) {
-            return Err(self.inconsistent_move());
-        }
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
