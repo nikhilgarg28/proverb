@@ -1,7 +1,8 @@
 # How does a thread wait until a value behind a lock meets a condition?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0231, accepted 2027-01-01
 - **Blocks:** queues between threads, thread pools, and the background thread of the LevelDB port
 - **Rules:** `std.lock.block`, `std.lock.when`, `std.cell.lock`, `fn.closure.function`
 
@@ -31,3 +32,4 @@ proofs know of the value, and a closure can be one.
 - 2027-01-01: a second review found that the design holds. The RFC now says why an entry keeps its place while a fiber
   sleeps (it is lent until it is taken out), and the examples bind the scope before `using`, so they don't need
   RFC 0233. Proposed.
+- 2027-01-01: accepted (`design/decisions/rfc-0231-accepted.md`).

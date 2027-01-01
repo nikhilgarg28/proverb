@@ -1,6 +1,6 @@
 # RFC 0231: `lock_when`, with conditions checked by whoever unlocks
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/waiting-for-a-condition.md
 - **Supersedes:** none
 
