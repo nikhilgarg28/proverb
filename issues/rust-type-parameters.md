@@ -42,3 +42,40 @@ under `rust`, perhaps in a prelude. The draft has this as `rust::prelude::Type`.
 
 The draft had left Proverb types as arguments to a second RFC. Nikhil wants both solved before anything is built
 ([decision](../design/decisions/proverb-types-in-rust-first.md)). So RFC 0234 is a draft again.
+
+### 2027-01-01, a design for both: the same bytes on both sides
+
+The reviews of RFC 0234 found eight ways to break safety. Most come from one cause. A Rust value is a pointer in Proverb (a handle), and a Proverb value was going to be a pointer in Rust. So `&T`, `&mut T` and `&[T]` mean
+something else on each side, and each needed a rule, a copy or a type of its own (`Lent`, `Ref`, `RefMut`, `Handle`, `Element`).
+
+**Proposal.** A value has the same bytes on both sides.
+
+- A Proverb type in Rust is a type with its size and alignment, whose bytes are the program's. Its Rust traits call the program's methods, and its `Drop` the program's.
+- A Rust type in Proverb is a type with its size and alignment, whose bytes are Rust's. It lies in a local, a field or an array as any value does. It is no longer a pointer to a box.
+- So `&T`, `&mut T`, `&[T]` and a returned `&'a mut T` cross as they are, for every `T`. The five helper types go.
+
+| Problem from the reviews | Answer |
+|---|---|
+| `mem::swap` or `take` of a `&mut Name` owned the value twice | The bytes really move. Tried |
+| A program could swap two handles behind a `&mut` | It swaps the Rust values, as Rust does. Tried |
+| `&(Counter, u32)` has no Rust value to lead to | A tuple, `Option` or `String` of Proverb is a Proverb type like any other, with its own bytes |
+| Rust picks `H` in `hash<H: Hasher>` after Proverb is compiled | `H` can be one type that forwards to a `&mut dyn Hasher`. Tried. For serde's `S`, rustc can list its picks, also for a trait of that shape. Tried in Rust only. The two compilers would then take turns until no pick is new |
+| `Any` could give a `Fin<10>` back as a `Fin<5>`, with a false proof | A type with a logical argument, at any depth, can't be an argument |
+| Rust may forget or drop any value | The type can be discarded, and its `Drop` needs at most `&Rust` |
+| Kept code of the program runs when nobody lends permissions | A method that Rust calls needs at most `&Rust`, and counts as Rust code: it runs wherever Rust code may. No data race follows, since `Globals` only lets code ask for a `static mut`, which is checked when it runs |
+| `#[proverb::needs(Heap)]` on a function that runs such kept code | The author's promise covers that code too. If it doesn't hold, the program does something that its permissions don't show. No memory is broken |
+| Lifetimes hidden in a result, as `Box<dyn Display + 'a>` | A Proverb type with a lifetime can't be an argument at first. RFC 0227 has the rule that would make it safe (`Outlasts`). Not examined |
+
+**What it costs.**
+
+- It changes RFC 0228, where a Rust value is a handle, and the bridge that is built.
+- Each compiler has to know the sizes of the other's types. They can be found in rounds, since a type never contains itself without a pointer. Not tried: the trials wrote the sizes by hand.
+- `HashMap<String, u32>` in a program has Proverb's `String` as its key. A crate's function that returns a `HashMap<String, u32>` has Rust's. They are two types, and the second is written `HashMap<rust_std::string::String, u32>`.
+- `std` has to implement Rust's traits for its own types.
+
+**Trials**, each with Cranelift, LLVM, C and a release build, and each fails if one expected value is changed:
+
+- A struct with a `Drop` in a Rust `HashSet`, `HashMap` and `Box<dyn Any>`, swapped, sorted in a slice, kept in a global and taken back, and returned as `&'a mut`. Each value is dropped exactly once.
+- A Rust `HashMap` in a field of a Proverb struct, swapped by Proverb's `std::mem::swap`, moved with the struct, changed through a returned `&'a mut u32`, and dropped once.
+
+Not tried: types with lifetimes, threads, sizes found by the compilers, and generic code of the program around it.
