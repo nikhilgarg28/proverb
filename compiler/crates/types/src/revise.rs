@@ -185,8 +185,8 @@ pub(crate) struct Changes<'a> {
     /// Those to collect again, or for the first time.
     pub collect: Vec<Declared>,
     pub gone: Vec<Declared>,
-    /// Only client free functions changed outside the retained code graph.
-    pub free_functions: bool,
+    /// Only client functions and fresh records with inherent methods changed.
+    pub independent_edits: bool,
     /// A validated permutation with unchanged generated signatures.
     pub reordered: Option<ImplId>,
     pub is_generated: IsGenerated,
@@ -399,7 +399,7 @@ impl Sigs {
         if self.declaring_templates
             && changes.reordered.is_none()
             && !outputs
-            && !changes.free_functions
+            && !changes.independent_edits
         {
             return None;
         }

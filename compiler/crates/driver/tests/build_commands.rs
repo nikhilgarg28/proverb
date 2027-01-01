@@ -18801,7 +18801,7 @@ fn adding_a_function_keeps_unrelated_bodies_with_macros() {
         for i in 0..3000 {
             src.push_str(&format!("fn spare{i}() -> u32 {{ {i}u32 }}\n"));
         }
-        for i in 0..4 {
+        for i in 0..5 {
             w.write("src/lib.prvb", &src);
             let (events, done) = request();
             assert_eq!(done["success"], true, "{events:?}");
@@ -18818,6 +18818,12 @@ fn adding_a_function_keeps_unrelated_bodies_with_macros() {
             if i == 1 {
                 src.insert_str(0, &add);
             }
+            if i == 3 {
+                src.push_str(
+                    "struct Added { v: u32 }\nimpl Added { fn value(&self) -> u32 { self.v } }\n",
+                );
+                src = src.replace("added2();", "Added { v: added2() }.value();");
+            }
             if i == 2 {
                 src.insert_str(src.find("#[test]").unwrap(), &add);
                 src = src.replace("Ok(())", "let _a = added2(); Ok(())");
@@ -18827,7 +18833,10 @@ fn adding_a_function_keeps_unrelated_bodies_with_macros() {
         assert!(child.wait().unwrap().success());
     }
     assert!(
-        counts.len() == 12 && counts.iter().all(|(_, _, n)| *n <= 2),
+        counts.len() == 16
+            && counts
+                .iter()
+                .all(|(_, i, n)| *n <= if *i == 4 { 40 } else { 2 }),
         "{counts:?}"
     );
 }

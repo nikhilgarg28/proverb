@@ -502,7 +502,7 @@ impl ResidentBodies {
         (base, unchecked): (Option<&mut Snapshot>, &mut Unchecked),
     ) -> Option<Option<Followed<'a>>> {
         let world = &resolved.world;
-        // A change to free functions can retain the code graph when
+        // Free functions and fresh records can retain the code graph when
         // resolution leaves the entire declaring closure alone. Check
         // indirect changes and the old and new stages below.
         let requests = saved.sigs.member_requests();
@@ -511,10 +511,10 @@ impl ResidentBodies {
         // A local producer can keep its published methods too. The
         // checks below exclude changed resolution in the declaring
         // closure, including ordinary helpers, and new code signatures.
-        let free_functions = (members || local)
+        let independent_edits = (members || local)
             && edit.changed.is_empty()
             && (!edit.added.is_empty() || !edit.removed.is_empty());
-        if free_functions && !edit.bodies.is_empty() {
+        if independent_edits && !edit.bodies.is_empty() {
             // A caller can start using the added function in the same edit.
             // Recheck it in reach(), unless the old body helped produce
             // declarations or is part of the private macro program.
@@ -531,7 +531,7 @@ impl ResidentBodies {
                 }
             }
         }
-        let constants_only = !members && local && !free_functions;
+        let constants_only = !members && local && !independent_edits;
         // A fixed trait body edit can coexist with unrelated computed
         // requests. Never include a simultaneous edit to their helpers.
         // refresh_trait_bodies checks each changed entry and its header.
@@ -544,7 +544,7 @@ impl ResidentBodies {
                 .changed
                 .iter()
                 .all(|&at| world.file(at.0).parsed.tree.node(at.1).kind() == Kind::MacroItem);
-        if members && !free_functions {
+        if members && !independent_edits {
             if !edit.added.is_empty() || !edit.removed.is_empty() || !edit.bodies.is_empty() {
                 return None;
             }
@@ -630,7 +630,7 @@ impl ResidentBodies {
             // A removed method can report its removed impl as its root.
             // Check the old unit before looking up any such addresses in
             // the new tree. Evidence changes need fresh member lookup.
-            if free_functions && (at != root || kind != Kind::FnItem) {
+            if independent_edits && (at != root || kind != Kind::FnItem) {
                 return None;
             }
             if kind == Kind::UseItem {
@@ -656,7 +656,12 @@ impl ResidentBodies {
                 roots = (Some(file), all.map(|root| root.index()).collect());
             }
             let root = roots.1[roots.1.partition_point(|&root| root <= at) - 1];
-            if free_functions && (at != root || node((file, root)).kind() != Kind::FnItem) {
+            if independent_edits
+                && !matches!(
+                    node((file, root)).kind(),
+                    Kind::FnItem | Kind::StructItem | Kind::ImplItem
+                )
+            {
                 return None;
             }
             if node((file, root)).kind() == Kind::UseItem {
@@ -866,14 +871,21 @@ impl ResidentBodies {
             return None;
         }
 
-        let reordered = if free_functions {
+        let reordered = if independent_edits {
             // Include indirect changes from resolution. Neither definitions,
             // subjects nor trait evidence can change in this set.
-            if !gone
-                .iter()
-                .chain(&collect)
-                .all(|d| d.kind == Kind::FnItem && d.item.is_some())
-            {
+            if !collect.iter().all(|d| {
+                let at = (d.file, d.node);
+                match d.kind {
+                    Kind::FnItem => d.item.is_some(),
+                    Kind::StructItem | Kind::ImplItem => {
+                        edit.added.contains(&at)
+                            && node(at).child(Kind::Attr).is_none()
+                            && node(at).child(Kind::Bounds).is_none()
+                    }
+                    _ => false,
+                }
+            }) {
                 return None;
             }
             for d in gone.iter().chain(&known) {
@@ -914,7 +926,7 @@ impl ResidentBodies {
             None
         };
         let changes = Changes {
-            free_functions,
+            independent_edits,
             reordered,
             movement,
             files,
@@ -930,13 +942,32 @@ impl ResidentBodies {
             resolved,
             threads,
         )?;
-        if free_functions {
+        if independent_edits {
             // A new code helper needs a fresh private program even if
             // it has no callers yet. Use the same test as cold collection.
             let stages = resolved.code_stages();
             let result = world.lang_item("result");
-            for d in &changes.collect {
-                let id = sigs.fn_of_item.unrecorded().get(&d.item?)?;
+            // Only a fresh receiver cannot affect existing method lookup.
+            for &(_, id) in &revised.added_impls {
+                let imp = &sigs.impls.unrecorded()[id.0 as usize];
+                let crate::ty::Kind::Adt(receiver, _) = sigs.interner.global_kind(imp.self_ty)
+                else {
+                    return None;
+                };
+                if imp.interface.is_some()
+                    || !changes
+                        .collect
+                        .iter()
+                        .any(|d| d.kind == Kind::StructItem && d.item == Some(receiver))
+                {
+                    return None;
+                }
+            }
+            for &id in revised
+                .collected
+                .iter()
+                .chain(revised.added.iter().map(|(_, id)| id))
+            {
                 let f = sigs.fns.original(id.0 as usize)?;
                 if crate::items::code_signature(&sigs.interner, f, &stages, result) {
                     return None;
