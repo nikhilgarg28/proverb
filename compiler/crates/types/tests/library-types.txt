@@ -11336,10 +11336,10 @@ std/sync/mutex.prvb:
   183:5 c: <C as Model>::M
   184:5 x: <Result<RefMut<k, T>, Cancelled> as Model>::M
   187:20 v: <T as Model>::M
-  212:35 s: <When<o, T, C> as Model>::M
-  212:53 x: <Result<RefMut<k, T>, Cancelled> as Model>::M
-  216:19 _s: <When<o, T, C> as Model>::M
-  216:38 _v: <Taken<o, T> as Model>::M
+  213:9 s: <When<o, T, C> as Model>::M
+  214:9 x: <Result<RefMut<k, T>, Cancelled> as Model>::M
+  219:19 _s: <When<o, T, C> as Model>::M
+  219:38 _v: <Taken<o, T> as Model>::M
 std/sync/lock.prvb:
   29:26 word: Snap<u32>
   29:43 d: Lies<Inside<p, v, T>>
