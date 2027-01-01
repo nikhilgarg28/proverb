@@ -1164,6 +1164,10 @@ pub fn change<T>(mut x: T, mut f: impl FnMut(&mut T)) -> T { f(&mut x); f(&mut x
 pub fn weigh<F: Fn(usize) -> X, X: Into<u64>>(f: F) -> u64 { f(1).into() + f(2).into() }
 pub struct Seen<T: Clone>(pub T);
 impl<T: Clone> Seen<T> { pub fn new(x: T) -> Self { Seen(x) } pub fn with<R>(&self, f: impl FnOnce(&Seen<T>) -> R) -> R { f(self) } }
+pub trait Typed { type Value; fn value(&self) -> Self::Value; }
+pub struct Number(u32);
+impl Typed for Number { type Value = u32; fn value(&self) -> u32 { self.0 } }
+impl Number { pub fn new() -> Self { Number(6) } pub fn map(&self, f: impl Fn(<Number as Typed>::Value) -> u32 + Send + 'static) -> u32 { f(self.value()) } }
 pub trait Sink { fn put(&mut self, text: &str) -> usize; }
 pub trait Shape { fn show<W: Sink>(&self, to: &mut W) -> usize; }
 struct Count(usize);
@@ -1179,7 +1183,7 @@ pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }";
 fn rust_keeps_closures_of_the_program() {
     let f = Fixture::new(
         JOBS,
-        "use rust::helpers::{apply, change, count, forward, left, look, maybe, never, once, there, twice, weigh, Jobs, Kept, Seen, Shape, Sink, Token};
+        "use rust::helpers::{apply, change, count, forward, left, look, maybe, never, once, there, twice, weigh, Jobs, Kept, Number, Seen, Shape, Sink, Token};
 use rust::{rust_FnMut_u32_u32, rust_FnOnce_T0_T1, rust_FnOnce_u32_u32};
 struct Point { x: u32, t: Token }
 impl Drop for Point { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
@@ -1244,6 +1248,7 @@ fn all() -> u32 needs(&rust::Rust) {
     if apply(1u32, Both { n: 3 }) != 4 || !apply(9u64, Both { n: 3 }) { return 20; }
     let s = Outer { a: 1 };
     if count(&s) != 9 { return 21; }
+    if Number::new().map([k] |x| -> u32 { x.wrapping_mul(k) }) != 18 { return 22; }
     0
 }",
         "    check(all() == 0);

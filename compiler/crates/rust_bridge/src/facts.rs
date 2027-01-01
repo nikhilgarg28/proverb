@@ -3277,9 +3277,14 @@ impl<'tcx> Reader<'tcx> {
             let p = tcx.instantiate_bound_regions_with_erased(p);
             (p.projection_term.args.type_at(0) == me).then(|| p.term.expect_type())
         });
-        let inputs = tcx.erase_and_anonymize_regions(of.trait_ref.args.type_at(1));
-        let ret = tcx.erase_and_anonymize_regions(ret.unwrap_or(tcx.types.unit));
-        Some((of.def_id(), inputs, ret))
+        // `<Parser as Typed>::Value` is a type that is known here
+        let plain = |t| {
+            let t = tcx.erase_and_anonymize_regions(t);
+            tcx.try_normalize_erasing_regions(self.env(), ty::Unnormalized::new(t))
+                .unwrap_or(t)
+        };
+        let inputs = plain(of.trait_ref.args.type_at(1));
+        Some((of.def_id(), inputs, plain(ret.unwrap_or(tcx.types.unit))))
     }
 
     /// Makes the traits for the closures that these bounds ask for.
