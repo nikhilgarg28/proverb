@@ -527,6 +527,8 @@ structure Logic (Tm LT : Type) where
   /-- `len(&p)` of a slice of content `t`: its length, a `usize`
   (`core.check.len`). -/
   len : CTy Tm LT → Tm → Tm
+  /-- Forget UTF-8 validity and retain the byte list and its length bound. -/
+  textBytes : Tm → Tm
   /-- The number of elements of a slice of content `t`, the model of its
   `len` (`core.check.element`). -/
   count : CTy Tm LT → Tm → Tm

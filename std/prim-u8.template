@@ -262,7 +262,7 @@ impl u8 {
 
 // Text exposes its UTF-8 storage through a shared byte slice.
 impl str {
-    pub fn bytes(&self) -> (b: &[u8]) gives(@(<[u8] as Model>::model(snap!(b)) === <str as Model>::model(snap!(self)))) {
+    pub fn bytes(&self) -> (b: &[u8]) gives(@(foundation::logical::snapshots<u8>(snap!(b)) === <str as foundation::mem::IntoBytes>::bytes(snap!(self)))) {
         &foundation::mem::shared_text_bytes(&self)
     }
 }

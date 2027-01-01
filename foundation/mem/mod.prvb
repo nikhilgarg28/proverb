@@ -10663,7 +10663,9 @@ pub logic fn checked_record(
 // A shared view keeps the text's descriptor and model. There is no inverse
 // conversion without a proof of UTF-8 validity.
 pub fn shared_text_bytes(s: &str) -> (b: &[u8])
-    gives(@(<[u8] as Model>::model(snap!(b)) === <str as Model>::model(snap!(s))))
+    gives(@(snapshots<u8>(snap!(b)) === <str as IntoBytes>::bytes(snap!(s))))
 {
+    let _bytes = prove!(text_bytes(snap!(s)) === <str as IntoBytes>::bytes(snap!(s)))
+        by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
     &s
 }

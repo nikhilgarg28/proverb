@@ -4667,15 +4667,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let Content::Whole(w) = c else {
                         fail!(Rule::CheckAccessorPass, "a yielded place is not whole")
                     };
-                    need!(
-                        self.k.conv_ty(self.st, &s.logic, &t, u)
-                            || (!*ex
-                                && t == Ty::Str
-                                && matches!(u, Ty::Slice { elem }
-                                if matches!(elem.as_ref(), Ty::Int { width: 8, signed: false, size: false }))),
-                        Rule::CheckAccessorPass,
-                        "a yielded place has another type"
-                    );
+                    let w = if !*ex
+                        && t == Ty::Str
+                        && matches!(u, Ty::Slice { elem }
+                        if matches!(elem.as_ref(), Ty::Int { width: 8, signed: false, size: false }))
+                    {
+                        self.k.text_bytes(self.st, w)
+                    } else {
+                        need!(
+                            self.k.conv_ty(self.st, &s.logic, &t, u),
+                            Rule::CheckAccessorPass,
+                            "a yielded place has another type"
+                        );
+                        w
+                    };
                     hs.extend(self.rooted(sig, s, s.holds.len() + 1, &rp, *ex)?);
                     if *ex {
                         need!(

@@ -981,9 +981,10 @@ one is exclusive are apart (`core.check.accessor-def`). -/
 inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm LT) → List Tm →
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
-  | cons {S p rp T U t ex ps cs ts rps hs1 hs} :
+  | cons {S p rp T U t u ex ps cs ts rps hs1 hs} :
       PlaceOk K D S p rp T (.whole t) →
-      (K.convTy S.logic [] T U ∨ (ex = false ∧ T = .str ∧ U = .slice (.int 8 false false))) →
+      ((K.convTy S.logic [] T U ∧ u = t) ∨
+       (ex = false ∧ T = .str ∧ U = .slice (.int 8 false false) ∧ u = K.textBytes t)) →
       Rooted sig S rp ex hs1 →
       (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
       (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
@@ -996,7 +997,7 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
           (PlaceSep K rp q.1 (.given P) ∨ PlaceSep K q.1 rp (.given P))) ∨
         (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
           (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
-      Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
+      Yields S (p :: ps) ((ex, U) :: cs) (u :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/
 

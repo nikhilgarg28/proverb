@@ -1834,7 +1834,7 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
   | p :: ps, (ex, U) :: cs => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.accessor.pass" "a yielded place is not whole")
-    -- Text and its bytes have the same descriptor and snapshot. The original
+    -- Text and its bytes share a descriptor. Drop only the validity proof. The original
     -- place remains held. An exclusive view could invalidate UTF-8.
     let bytes := match ex, T, U with
       | false, .str, .slice (.int 8 false false) => true
@@ -1865,7 +1865,7 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
       | some (i, lo, hi) => O.same S.logic i hi || (K.nextIndex i).any (fun j => O.same S.logic j lo)
       | none => false)
       (err "core.check.accessor-def" "an exclusive yielded place overlaps another")
-    pure (t :: ts, (rp, ex) :: rps, hs1 ++ hs)
+    pure ((if bytes then K.textBytes t else t) :: ts, (rp, ex) :: rps, hs1 ++ hs)
   | _, _ => throw (err "core.check.accessor.pass" "the places yielded differ in number from the result")
 
 /-! ## Statements -/
