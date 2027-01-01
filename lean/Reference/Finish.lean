@@ -221,19 +221,33 @@ end
 
 abbrev Bindings := List (String × String)
 
+def Header.bindings (h : Header) : Bindings :=
+  (h.params.map Prod.fst ++ h.needNames.filterMap id).map fun x => (x,x)
+
+-- The inputs see the old scope. Only the continuation sees the new proof names.
+def Atom.bindOutputs (fresh : String → String) : Atom → Atom × Bindings
+  | .passing f ms xs a =>
+    (.passing f ms xs {a with gives := a.gives.map fresh},
+      a.gives.values.map fun x => (x,fresh x))
+  | .annotated a t =>
+    let (a',bs) := a.bindOutputs fresh
+    (.annotated a' t,bs)
+  | a => (a,[])
+
 mutual
 def Atom.rename (name : String → String) : Atom → Atom
   | .localVar x => .localVar (name x)
   | .nested x fs => .nested (name x) fs
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
-  | .passing f ms xs proofs => .passing f ms (renameArgs name xs) proofs
-  | .prove (.positive x) h => .prove (.positive (name x)) h
-  | .prove (.same x y) h => .prove (.same (name x) (name y)) h
+  | .passing f ms xs proofs => .passing f ms (renameArgs name xs) {proofs with needs := proofs.needs.rename name}
+  | .prove (.above x n) h => .prove (.above (name x) n) (h.map name)
+  | .prove (.same x y) h => .prove (.same (name x) (name y)) (h.map name)
   | .callValue f a => .callValue f (a.rename name)
   | .proveEq x f rhs => .proveEq (name x) f (match rhs with
     | .localVar y => .localVar (name y)
-    | .literal n => .literal n)
+    | .literal n => .literal n
+    | .u32Literal n => .u32Literal n)
   | .writeIndex x n result => .writeIndex (name x) n (result.rename name)
   | .indexed x (.localVar i) => .indexed (name x) (.localVar (name i))
   | .indexed x (.literal n) => .indexed (name x) (.literal n)
@@ -266,8 +280,11 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .done => .done
   | .implicitReturn => .implicitReturn
   | .afterTerminal t k => .afterTerminal (t env) (k env)
-  | .ret a proofs => .ret (use a) proofs
-  | .bind x a k m => .bind (fresh x) (use a) (k ((x,fresh x)::env)) m
+  | .ret a proofs => .ret (use a) (proofs.rename name)
+  | .bind x a k m =>
+    let proofName := fun y => if (env.lookup y).isSome then "$proof." ++ p ++ "." ++ y else y
+    let (value,bs) := (use a).bindOutputs proofName
+    .bind (fresh x) value (k (bs ++ (x,fresh x)::env)) m
   | .letPlace pat root k =>
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
     let names := pat.bindings.map fun (_,x) => (x,binder x)
@@ -355,8 +372,10 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
-        | .positive x => input.locals.lookup x == some (.int 32 false)
-        | .same x y => input.locals.lookup x == some (.int 32 false) && input.locals.lookup y == some (.int 32 false)
+        | .above x n => (input.locals.lookup x).any fun
+          | .int bits false _ => decide (n < 2^bits)
+          | _ => false
+        | .same x y => (input.locals.lookup x).any fun t => scalar t && input.locals.lookup y == some t
         | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32) ||
           (word x && decide (n < 2^64))
         | .bound x _ => word x
@@ -571,6 +590,18 @@ def typeCheck (p : String) (input : TypeInput) (parts : List String)
     (rules := typingRules) : Build Unit :=
   RuleSite.check .typing p parts input rules
 
+def checkNeed (p : String) (q : Need) (w : World) (env : Names) (rules := typingRules) :
+    Build Unit := do
+  match q with
+  | .above x _ =>
+    if let some (.int _ true _) := env.lookup x then
+      return ← .blocked (atType p "types.primitive") "signed positivity"
+  | .same x _ =>
+    if (env.lookup x).any (fun t => !scalar t) then
+      return ← .blocked (atType p "types.primitive") "non-scalar equality"
+  | _ => pure ()
+  typeCheck p ⟨.need q,w,env,true⟩ ["contract operand types"] rules
+
 def typeAnswer (p : String) (input : TypeInput) (part : String) (checks : List String := []) : Build Ty :=
   Build.stage (RuleSite.run .typing p (part::checks) input typingRules) fun ans =>
     match ans.lookup part with
@@ -615,7 +646,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
   | .prove q _ =>
-    typeCheck p ⟨.need q,w,env,true⟩ ["contract operand types"]
+    checkNeed p q w env
     return .unit
   | .proveEq x f rhs =>
     let lhs := f.elim (Atom.localVar x) (Atom.field x)
@@ -623,6 +654,9 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     let ty := if actual == some Ty.word then Ty.word else Ty.int 32 false
     typeCheck p {here with node := .expect actual (some ty)} ["type agreement"]
     match rhs with
+    | .u32Literal n =>
+      typeCheck p {here with node := .expect actual (some (.int 32 false))} ["type agreement"]
+      typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
     | .literal n =>
       let atom := if ty == Ty.word then Atom.num n 64 false true else .num n 32 false
       typeCheck p {here with node := .atom atom} ["literal fits"]
@@ -1120,9 +1154,9 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.
     typeCheck x ⟨.enumDecl x,p.world,env,true⟩ ["Copy declaration"] rules
   let resultEnv := (p.header.resultName,p.header.result)::env
   for (_,q) in p.header.gives do
-    typeCheck "gives" ⟨.need q,p.world,resultEnv,true⟩ ["contract operand types"] rules
+    checkNeed "gives" q p.world resultEnv rules
   for q in p.header.needs do
-    typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"] rules
+    checkNeed "needs" q p.world env rules
 
 -- The shared fragment can transfer a linear parameter intact after
 -- observations. Partial linear moves still need source-level tracking of

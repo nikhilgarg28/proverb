@@ -10,7 +10,7 @@ structure Search (T L : Type) where
   compute : L → Option T
   linear : List (String × L) → L → Option T
   world : World := {}
-  written : List (String × L) → T → L → Bool := fun _ _ _ => false
+  checks : World → List (String × L) → T → L → Bool
   counter : World → List (String × L) → L → Bool := fun _ _ _ => false
 
 inductive Goal (T : Type) where
@@ -277,8 +277,8 @@ private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : 
     | none => pure endOld
   Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs after))
 
--- The equality fragment has two proof sources, a visible fact or
--- reflexivity. The selected term must still check in the entry context.
+-- Search only proposes. An invalid proposal is a model error, while
+-- an invalid term supplied by the program is a rejection.
 def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
@@ -288,13 +288,15 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
     | return ← RuleSite.modelError .lower p "hole term"
+  unless s.checks s.world flow.logic t goal do
+    return ← RuleSite.modelError .lower p "invalid proof candidate"
   Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
 
 def proofAt (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
     (goal : L) (name : Option String) : Build T := do
   let some x := name | return ← equalityProof K s p rule flow goal
   let t := K.var x
-  unless s.written flow.logic t goal do return ← .reject (lowerAt p rule)
+  unless s.checks s.world flow.logic t goal do return ← .reject (lowerAt p rule)
   Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
 
 -- Exec.fresh is global within a function. A call binds its mutable
@@ -320,7 +322,7 @@ private def callSlots (edge : String → Direction → List String) (p : String)
   | .transfer d => edge p d
   | .prepare steps k => stepSlots steps ++ callSlots edge p k
   | .store steps k => stepSlots steps ++ callSlots edge (p ++ ".next") k
-  | .ret _ cs _ _ => cleanupSlots cs
+  | .ret _ cs _ _ _ => cleanupSlots cs
   | .result _ _ _ cs => "" :: cleanupSlots cs
   | .unpack _ k => callSlots edge p k
   | .bind _ _ _ k | .declare _ _ k | .prove _ _ k _ => callSlots edge (p ++ ".next") k
@@ -368,10 +370,9 @@ def Emission.join (e : Emission T L) (j : JoinSummary T L) : JoinSummary T L :=
     args := j.args.map fun | .term t => .term (e.term t)}
 
 def returnProofs (emit : Emission T L) (K : Logic T L) (s : Search T L) (p : String) (h : Header)
-    (flow : Flow T L) (o : Operand T L) (slots : Contract.Slots (Option String) := .omitted) :
+    (flow : Flow T L) (v : T) (slots : Contract.Slots (Option String) := .omitted) :
     Build (List (LArg T L)) := do
-  let .ok supplied := Contract.align ((h.sig K).gives.map Prod.fst) slots
-    | return ← .reject (lowerAt p "fn.contract.explicit")
+  let supplied ← contractSlots (lowerAt p) ((h.sig K).gives.map Prod.fst) slots
   unless supplied.length == h.finalEquals.length + h.gives.length do
     return ← .blocked (lowerAt p "fn.contract.final") "unavailable postcondition type"
   let mut proofs := []
@@ -382,13 +383,6 @@ def returnProofs (emit : Emission T L) (K : Logic T L) (s : Search T L) (p : Str
       | return ← .blocked (lowerAt p "fn.contract.final") "final equality"
     proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.final" flow goal name.join)) :: proofs
   for ((_,q),name) in h.gives.zip (supplied.drop h.finalEquals.length) do
-    let v ← match o with
-      | .const c => Build.done (K.const c)
-      | .copy (.loc x) => do
-        let some ⟨_,_,.whole v⟩ := flow.lookup x
-          | return ← .blocked (lowerAt p "fn.contract.return") "unavailable result"
-        pure v
-      | _ => .blocked (lowerAt p "fn.contract.return") "result operand"
     let inst := ({} : Inst T L).bind h.resultName v
     let goal := K.subst inst (q.prop K ((h.resultName,.val,h.result)::h.params))
     proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.return" flow goal name.join)) :: proofs
@@ -494,8 +488,8 @@ def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header
       return ← Build.act (coreAt p "core.check.loop") dead
     let rest ← lowerWith emit K s h edge (p ++ ".next") k live next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
-  | .ret o cs flow slots =>
-    Build.stage (returnProofs emit K s p h flow o slots) fun proofs =>
+  | .ret o cs flow value slots =>
+    Build.stage (returnProofs emit K s p h flow value slots) fun proofs =>
     Build.stage (operand p o) fun op =>
     if cs.isEmpty then
       Build.act (coreAt p "core.check.return") (.ret op proofs)

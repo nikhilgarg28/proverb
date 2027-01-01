@@ -136,8 +136,8 @@ def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Excep
   let x ← simplePath f (← node f b 0)
   let y ← node f b 1
   if f.has b "Gt" then
-    unless f.kind y == "Lit" && f.text (← child f y "Int") == "0" do throw "expected positive constraint"
-    return .positive x
+    unless f.kind y == "Lit" do throw "expected literal threshold"
+    return .above x (← literalNat (f.text (← child f y "Int")))
   if f.has b "EqEqEq" && f.kind y == "PathExpr" then return .same x (← simplePath f y)
   if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
   if f.has b "NeEq" then return .apart x (← simplePath f y)
@@ -446,7 +446,13 @@ where
           unless fields.length ≤ 1 do throw "expected a local or field"
           let r ← node f b 1
           let value ← if f.kind r == "PathExpr" then ProofValue.localVar <$> simplePath f r
-            else ProofValue.literal <$> literalNat (f.text (← child f r "Int"))
+            else do
+              let .integer n false suffix ← integer (f.text (← child f r "Int")) false
+                | throw "expected integer comparison"
+              match suffix with
+              | none => pure (.literal n)
+              | some (.int 32 false false) => pure (.u32Literal n)
+              | _ => throw "unsupported proof literal suffix"
           return .statement (.proveEq x fields.head? value) (← next ())
         | "CallExpr" =>
           if (variantPath f (← node f e 0)).isSome then
@@ -666,7 +672,7 @@ def convert (f : File) : Except String (List Input) := do
     for item in items do
       if f.kind item == "FnItem" then checkImplicitArgs f w item
   return rest.reverse.map fun (_,h,b) =>
-    ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
+    ⟨w,h,b.fold resolve "body" h.bindings⟩
 
 def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
   let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"

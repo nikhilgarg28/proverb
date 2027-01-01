@@ -6,6 +6,10 @@ encoding of propositions. Only the represented terms have typing rules. -/
 namespace Reference.Shared.Sample
 open Proverb.CoreSpec
 
+inductive Relation where
+  | lt | ne | eq
+  deriving DecidableEq
+
 inductive Term where
   | var (x : String)
   | boundProof (i n : Nat)
@@ -13,6 +17,7 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
+  | eliminate (impossible : Term) (relation : Relation) (lhs rhs : Term)
   | unfoldDef (name : String)
   | project (proof : Term) (field : String)
   | recordBase (name : String)
@@ -70,11 +75,18 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
     | .equal i j => return .equal j i
     | _ => none
   | .trans p q => do
-    let .equal a b ← inferIn world ctx p | none
-    match ← inferIn world ctx q with
-    | .equal c d => if b = c then some (.equal a d) else none
-    | .lt c d => if b.index = c then some (.lt a.index d) else none
-    | _ => none
+    match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .equal a b, .equal c d => if b = c then some (.equal a d) else none
+    | .equal a b, .lt c d => if b.index = c then some (.lt a.index d) else none
+    | .lt a b, .equal c d => if b = c.index then some (.lt a d.index) else none
+    | _, _ => none
+  | .eliminate impossible relation a b => do
+    let .lt x y ← inferIn world ctx impossible | none
+    guard (x = y)
+    match relation with
+    | .lt => some (.lt a b)
+    | .ne => some (.ne a b)
+    | .eq => some (.equal a b)
   | _ => none
 
 abbrev infer := inferIn {}
@@ -249,13 +261,43 @@ def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → O
     return .boundProof i len
   | _, _ => none
 
+-- A literal index forgets its width. Recover the actual endpoint
+-- from the equation before composing any proofs of scalar equality.
+private def indexChain (ctx : Counter.Ctx) (x y : Term) : Option Term := do
+  let endpoints := ctx.flatMap fun e => match Counter.constraint e with
+    | .equal a b => [a,b]
+    | _ => []
+  let left ← endpoints.find? (fun a => decide (a.index = x))
+  (endpoints.filter (fun b => decide (b.index = y))).findSome? (equalityChain ctx left)
+
+-- spec: logic.hole.equal
+private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
+  ctx.findSome? fun (name,q) => do
+    let .lt a b := q | none
+    let proof ← if x = a then some (.var name : Term)
+      else some (.trans (← indexChain ctx x a) (.var name))
+    if b = y then return proof
+    return .trans proof (← indexChain ctx b y)
+
+-- A derived x < x is a contradiction. Its proof is rechecked by inferIn.
+private def impossibleBound (ctx : Counter.Ctx) (goal : SortOf) : Option Term :=
+  ctx.findSome? fun (name,q) => do
+    let .lt a b := q | none
+    let proof ← if a = b then some (.var name : Term)
+      else some (.trans (.var name) (← indexChain ctx b a))
+    match goal with
+    | .lt x y => return .eliminate proof .lt x y
+    | .ne x y => return .eliminate proof .ne x y
+    | .equal x y => return .eliminate proof .eq x y
+    | _ => none
+
 def search : Search Term SortOf where
-  written ctx t goal := decide (infer ctx t = some goal)
-  fact ctx q := lookup ctx q <|> match q with
-    | .lt (.var x) n => boundFromDef ctx n (ctx.length+1) (.var x)
+  checks w ctx t goal := decide (inferIn w ctx t = some goal)
+  fact ctx q := lookup ctx q <|> (match q with
+    | .lt x n => boundFromDef ctx n (ctx.length+1) x <|> rewriteBound ctx x n
     | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
-    | _ => none
+    | _ => none) <|> impossibleBound ctx q
   compute
     | .lt (.numeral i) (.numeral n) => if i < n then some (.boundProof i n) else none
     | .ne (.numeral i) (.numeral j) => if i ≠ j then some (.apartProof i j) else none
@@ -298,6 +340,7 @@ def Term.rename (f : String → String) : Term → Term
   | .reflexivity t => .reflexivity (t.rename f)
   | .symmetry t => .symmetry (t.rename f)
   | .trans t u => .trans (t.rename f) (u.rename f)
+  | .eliminate t r x y => .eliminate (t.rename f) r (x.rename f) (y.rename f)
   | .project t x => .project (t.rename f) x
   | .field t x => .field (t.rename f) x
   | .setField t x u => .setField (t.rename f) x (u.rename f)
@@ -447,7 +490,8 @@ private theorem infer_visible (w : World) (hidden : List String) (ctx : List (St
   | apartProof i j => exact found
   | reflexivity t => exact found
   | recordBase _ => exact found
-  | field prior _ ih | project prior _ ih | setField prior _ _ ih _ | symmetry prior ih =>
+  | field prior _ ih | project prior _ ih | setField prior _ _ ih _ | symmetry prior ih
+  | eliminate prior _ _ _ ih _ _ =>
     unfold inferIn at found ⊢
     cases premise : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) prior with
     | none =>

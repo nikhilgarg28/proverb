@@ -54,7 +54,7 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
 inductive Need where
-  | positive (x : String)
+  | above (x : String) (n : Nat)
   | same (x y : String)
   | equal (x : String) (n : Nat)
   | bound (x : String) (n : Nat)
@@ -62,12 +62,15 @@ inductive Need where
   | lt (x y : String)
   deriving DecidableEq, Repr
 
+abbrev Need.positive (x : String) : Need := .above x 0
+
 inductive ArrayIndex where
   | localVar (name : String)
   | literal (n : Nat)
   deriving Repr, DecidableEq
 
 inductive ProofValue where
+  | u32Literal (n : Nat)
   | localVar (x : String)
   | literal (n : Nat)
   deriving Repr, DecidableEq
@@ -280,7 +283,11 @@ structure LogicLaws (K : Logic T L) : Prop where
 def Ty.word := Ty.int 64 false true
 
 def Need.prop (K : Logic T L) (params : Params) : Need → L
-  | .positive x => K.inBounds (K.indexModel 32 (K.const (.int 0 32 false false))) (K.indexModel 32 (K.var x))
+  | .above x n =>
+    let (bits,size) := match params.lookup x with
+      | some (_,.int w false z) => (w,z)
+      | _ => (32,false)
+    K.inBounds (K.indexModel bits (K.const (.int n bits false size))) (K.indexModel bits (K.var x))
   | .same x y => (K.eqAt (params.map fun (n,_,t) => (n,K.snap t.core)) (K.var x) (K.var y)).getD K.falseProp
   | .equal x n =>
     let size := params.any fun (y,_,t) => y == x && t == Ty.word

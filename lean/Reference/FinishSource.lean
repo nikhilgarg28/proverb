@@ -925,7 +925,7 @@ inductive Construction (T L : Type) where
 inductive Plan (T L : Type) where
   | prepare (steps : List (Construction T L)) (next : Plan T L)
   | done
-  | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L)
+  | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L) (value : T)
       (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
@@ -1264,16 +1264,21 @@ def readBorrow (K : Logic T L) (w : World) (flow : Flow T L) (a : Atom) : Option
   let .whole v := part.content | none
   return v
 
+def contractSlots (site : String → Node) (names : List String) (slots : Contract.Slots α) :
+    Build (List (Option α)) :=
+  match Contract.align names slots with
+  | .ok xs => pure xs
+  | .error rule => .reject (site rule)
+
 -- spec: fn.contract.discharge fn.contract.final
 def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
     (entry after : Flow T L) (args : List Atom) (values : List (String × T))
     (proofs : Contract.Arguments) (result : String) :
     Build (List (L × Option String) × List String × Flow T L) := do
   let sig := h.sig K
-  let .ok inputs := Contract.align (sig.needs.map (·.name)) proofs.needs
-    | return ← .reject (src p "fn.contract.explicit")
-  let .ok outputs := Contract.align (sig.gives.map Prod.fst) proofs.gives
-    | return ← .reject (src p "fn.contract.explicit")
+  let inputs ← contractSlots (src p) (sig.needs.map (·.name)) proofs.needs
+  let outputs ← contractSlots (src p) (sig.gives.map Prod.fst) proofs.gives
+  unless proofs.gives.values.Nodup do return ← .reject (src p "fn.contract.scope")
   if sig.needs.isEmpty && sig.gives.isEmpty then return ([],[],after)
   let mut inst : Inst T L := {}
   let mut saved := values
@@ -1294,7 +1299,7 @@ def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
     (name.getD ("$post." ++ p ++ "." ++ toString i),K.subst post a)
   let names := facts.map Prod.fst
   unless names.Nodup && names.all (fun x => !after.names.contains x && x != result) do
-    return ← .reject (src p "fn.contract.scope")
+    return ← RuleSite.modelError .source p "result proof binder not fresh"
   if !goals.isEmpty then Build.act (src p "fn.contract.discharge") ()
   if !h.finalEquals.isEmpty then Build.act (src p "fn.contract.final") ()
   return (goals,names,after.addLogic facts)
@@ -1585,7 +1590,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
   | .implicitReturn =>
     Build.stage (select K rules w s p .unit) fun v =>
     Build.stage (exits rules w p s.flow) fun cs =>
-    pure (.ret v.op cs s.flow,s)
+    pure (.ret v.op cs s.flow v.value,s)
   | .afterTerminal t _ => t s
   | .transfer d =>
     RuleSite.check .source p ["loop target"] ⟨.transfer d,w,s⟩ rules
@@ -1633,7 +1638,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
   | .ret a proofs =>
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (exits rules w p v.after) fun cs =>
-    pure (v.wrap (.ret v.op cs v.after proofs),{s with flow := v.after, live := false})
+    pure (v.wrap (.ret v.op cs v.after v.value proofs),{s with flow := v.after, live := false})
   | .letPlace pat root k => do
     unless (s.flow.lookup root).any (fun l => l.access == .owned) do
       return ← .blocked (src p "ops.pat.let-place") "let pattern on borrowed place"
@@ -1694,21 +1699,28 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
   -- spec: logic.prove
   | .statement (.prove q byName) k => do
     let vars ← match q with
-      | .positive x => pure [x]
+      | .above x _ => pure [x]
       | .same x y => pure [x,y]
       | _ => Build.blocked (src p "logic.prove") "proof form"
     let mut inst : Inst T L := {}
+    let mut params : Params := []
     for x in vars do
       let v ← selectLocal K rules w s p x
+      let ty ← match v.ty with
+        | .int w signed size => pure (Ty.int w signed size)
+        | .bool => pure Ty.bool
+        | .tuple [] => pure Ty.unit
+        | _ => Build.blocked (src p "logic.prove") "non-scalar proof"
+      params := (x,.val,ty)::params
       inst := inst.bind x v.value
-    let goal := K.subst inst (q.prop K (vars.map fun x => (x,.val,.int 32 false)))
+    let goal := K.subst inst (q.prop K params)
     let (rest,u) ← k s
     return (.prove s.flow goal rest byName,u)
   | .statement (.proveEq x f rhs) k => do
     let a ← select K rules w s p (f.elim (Atom.localVar x) (Atom.field x))
     let b ← match rhs with
       | .localVar y => do pure (← select K rules w s p (.localVar y)).value
-      | .literal n =>
+      | .literal n | .u32Literal n =>
         let size := match a.ty with | .int _ false true => true | _ => false
         pure (K.const (.int n (if size then 64 else 32) false size))
     let some goal := K.eqAt s.flow.logic a.value b

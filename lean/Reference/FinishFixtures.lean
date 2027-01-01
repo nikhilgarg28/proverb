@@ -398,7 +398,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
     | t => throw s!"unsupported item {t}"
   if fs.isEmpty then throw "no functions"
   w := {w with functions := (fs.map fun (x,h,_) => (x,h)) ++ w.functions}
-  return fs.reverse.map fun (_,h,b) => ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
+  return fs.reverse.map fun (_,h,b) => ⟨w,h,b.fold resolve "body" h.bindings⟩
 
 def read (text : String) : Except String (List Input) := do
   let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)

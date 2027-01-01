@@ -35,11 +35,11 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
   | finish : BodyValid K rules w p names s .done .done
   | ret : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (exits rules w p v.after) cs →
-      out = v.wrap (.ret v.op cs v.after) →
+      out = v.wrap (.ret v.op cs v.after v.value) →
       BodyValid K rules w p names s (.ret a) out
   | implicitUnit : Build.Yields (select K rules w s p .unit) v →
       Build.Yields (exits rules w p s.flow) cs →
-      BodyValid K rules w p names s .implicitReturn (.ret v.op cs s.flow)
+      BodyValid K rules w p names s .implicitReturn (.ret v.op cs s.flow v.value)
   | bind : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (bindName rules w {s with flow := v.after} p y) () →
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
@@ -119,10 +119,11 @@ mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
-  · rename_i q name; cases q <;> simp only [Atom.rename,identityName h]
+  · rename_i q name; cases q <;> simp [Atom.rename,identityName h,show TypingCandidate.name names = id from funext (identityName h)]
   · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
+    simp [show TypingCandidate.name names = id from funext (identityName h),Contract.Slots.rename_id]
   · rw [renameIdentity h]
   · rename_i x i; cases i <;> simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
@@ -151,7 +152,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
     obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-    change Work.Outcome.accept (Plan.ret v.op cs s.flow,s) = Work.Outcome.accept (plan,output) at h
+    change Work.Outcome.accept (Plan.ret v.op cs s.flow v.value,s) = Work.Outcome.accept (plan,output) at h
     cases h
     exact .implicitUnit picked cleanup
   | @ret a direct =>
@@ -159,7 +160,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     all_goals
       obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
       obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-      change Work.Outcome.accept (v.wrap (.ret v.op cs v.after),_) = Work.Outcome.accept (plan,output) at h
+      change Work.Outcome.accept (v.wrap (.ret v.op cs v.after v.value),_) = Work.Outcome.accept (plan,output) at h
       cases h
       apply BodyValid.ret _ cleanup rfl
       rw [renameIdentity namesOk]
@@ -396,15 +397,15 @@ inductive CleanupValid (K : Logic T L) (p : String) :
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : Build.Checked (returnProofs {} K search p h flow (.const v)) proofs →
+  | ret : Build.Checked (returnProofs {} K search p h flow value) proofs →
       CleanupValid K p live cs (.ret (.const v) proofs) body →
-      BodyValid K h p live (.ret (.const v) cs flow) body
-  | direct : Build.Checked (returnProofs {} K search p h flow o) proofs →
-      Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
-  | saved : Build.Checked (returnProofs {} K search p h flow o) proofs →
+      BodyValid K h p live (.ret (.const v) cs flow value) body
+  | direct : Build.Checked (returnProofs {} K search p h flow value) proofs →
+      Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow value) (.ret o proofs)
+  | saved : Build.Checked (returnProofs {} K search p h flow value) proofs →
       Build.Yields (operand p o) o → name ∉ live →
       CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
-      BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))
+      BodyValid K h p live (.ret o cs flow value) (.var name h.result.core (.assign (.loc name) (.use o) rest))
   | bind : Build.Yields (operand p o) o → x ∉ live →
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
@@ -559,7 +560,7 @@ private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T 
 
 inductive Straight : Plan T L → Prop
   | done : Straight .done
-  | ret : Straight (.ret o cs flow)
+  | ret : Straight (.ret o cs flow value)
   | bind : Straight next → Straight (.bind x ty o next)
   | prepare : Straight next → Straight (.prepare steps next)
   | unpack : Straight next → Straight (.unpack x next)
@@ -632,7 +633,7 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
     change Work.Outcome.accept (.ret (.const .unit) []) = Work.Outcome.accept out at result
     cases result
     exact .done
-  | @ret o cs flow =>
+  | @ret o cs flow value =>
     simp only [lowerWith] at accepted
     obtain ⟨proofs,verified,continued⟩ := Build.stage_checked accepted
     have ran := continued.1
