@@ -30,7 +30,7 @@ logic fn same_slot(s: Snap<Slot<u32>>, t: Snap<Slot<u32>>,
 fn read<a: Loc>(ptr: Ptr<u32>, g: &Grant<u32, a, HALF>) -> u32
     needs(@(ptr.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
-    let value = g.get(ptr);
+    let value = *g.get(ptr);
     value
 }
 

@@ -33,7 +33,7 @@ fn argument(cx: &Cx<'_>, t: &RTy, own: &mut Vec<RTy>) -> RustArgument {
         | RTyKind::Char
         | RTyKind::Float(_) => return RustArgument::Same(t.to_string()),
         RTyKind::Tuple(parts) if parts.is_empty() => return RustArgument::Same("()".into()),
-        RTyKind::Named { name, args } if cx.rust.is_some_and(|r| r.types.contains(&**name)) => {
+        RTyKind::Named { name, args, .. } if cx.rust.is_some_and(|r| r.types.contains(&**name)) => {
             return RustArgument::Rust(name.to_string(), arguments(cx, args, own));
         }
         _ => {}

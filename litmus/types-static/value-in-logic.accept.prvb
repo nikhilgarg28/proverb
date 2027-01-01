@@ -7,7 +7,7 @@ static LARGE: u32 = 40;
 fn read(h: Static<u32>) -> (r: u32)
     gives(@(r === model!(h)))
 {
-    h.get()
+    *h.get()
 }
 
 fn main() -> u32 {

@@ -13,5 +13,5 @@ impl<a: AllocId> Tagged<a> for Owned<a> { fn tag(&self) -> u32 { self.v } }
 fn ask<a: AllocId, T: Tagged<a>>(t: &T, of: &Owned<a>) -> u32 { t.tag() }
 
 fn cross<a: AllocId, b: AllocId>(x: &Owned<a>, y: &Owned<b>) -> u32 {
-    ask(&x, &y) //~ error[P0225]: Owned<a> implements Tagged<a>, not Tagged<b>
+    ask(x, y) //~ error[P0225]: Owned<a> implements Tagged<a>, not Tagged<b>
 }

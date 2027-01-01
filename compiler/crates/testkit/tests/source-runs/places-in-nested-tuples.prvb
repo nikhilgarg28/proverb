@@ -15,8 +15,8 @@ impl Step for Add {
     type State = u32;
 
     fn step(&self, state: &mut u32, by: u32) -> u32 {
-        state = state.wrapping_add(by);
-        state
+        *state = state.wrapping_add(by);
+        *state
     }
 }
 
@@ -34,22 +34,22 @@ impl<F: Step> Step for Counted<F> {
 }
 
 fn twice<F: Step>(f: &F, state: &mut F::State) -> u32 {
-    f.step(&mut state, 1).wrapping_add(f.step(&mut state, 2))
+    f.step(state, 1).wrapping_add(f.step(state, 2))
 }
 
 /// Counts the steps `twice` takes.
 fn counted<F: Step>(f: F, count: &mut u32, state: &mut F::State) -> u32 {
     let f = Counted { inner: f };
-    twice(&f, (&mut count, &mut state))
+    twice(&f, (&mut *count, &mut *state))
 }
 
 /// Counts them twice.
 fn recounted<F: Step>(f: F, a: &mut u32, b: &mut u32, state: &mut F::State) -> u32 {
-    counted(Counted { inner: f }, &mut a, (&mut b, &mut state))
+    counted(Counted { inner: f }, a, (&mut *b, &mut *state))
 }
 
 fn whole(p: &mut (u32, (u32, bool))) gives(@(final!(p) === (5, (6, true)))) {
-    p = (5, (6, true));
+    *p = (5, (6, true));
 }
 
 fn inner(p: &mut (u32, (u32, bool))) {
@@ -57,7 +57,7 @@ fn inner(p: &mut (u32, (u32, bool))) {
 }
 
 fn exchange(p: &mut (u32, (u32, bool)), by: (u32, (u32, bool))) -> (u32, (u32, bool)) {
-    replace(&mut p, by)
+    replace(p, by)
 }
 
 fn second<T: Copy>(p: &mut (u32, T), by: T) -> T {

@@ -6,9 +6,9 @@
         fn main() -> u32 {
             let mut x = 5u32;
             {
-                using x.lend_mut() as mut r {
-                    let view = &mut r.deref_mut();
-                    view = 42u32;
+                using *x.lend_mut() as mut r {
+                    let view = &mut *r.deref_mut();
+                    *view = 42u32;
                 }
             }
             prove(x === 5); //~ error[P0312]: a fact that cannot be proved

@@ -435,10 +435,12 @@ fn a_program_in_memory_calls_rust() {
 #[test]
 #[ignore = "needs rustc-dev"]
 fn one_form_that_cannot_cross_leaves_the_others() {
-    // With text the result would keep what it was given.
+    // Bytes give a function pointer, which can't cross. Text is kept by the result,
+    // so it comes after the forms that are only lent.
     let f = Fixture::new(
         "pub trait Keeps { type Kept; fn keep(self) -> Self::Kept; }
          impl<'a> Keeps for &'a str { type Kept = Vec<&'a str>; fn keep(self) -> Self::Kept { vec![self] } }
+         impl<'a> Keeps for &'a [u8] { type Kept = fn(&'a u8); fn keep(self) -> Self::Kept { |_| () } }
          impl Keeps for u32 { type Kept = u32; fn keep(self) -> u32 { self + 1 } }
          impl Keeps for u64 { type Kept = u64; fn keep(self) -> u64 { self + 2 } }
          pub fn keep<K: Keeps>(k: K) -> K::Kept { k.keep() }",
@@ -446,6 +448,15 @@ fn one_form_that_cannot_cross_leaves_the_others() {
         "    check(keep(1u32) == 2u32);\n    check(keep_u64(1u64) == 3u64);",
     );
     f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::{keep, keep_str};",
+        "    let s = &\"two\";
+    using s.lend() as r { let _kept = keep_str(r); };
+    check(keep(1u32) == 2u32);",
+    );
+    f.succeeds(&["run"]);
+    f.main("use rust::helpers::{keep, keep_bytes};", "");
+    f.fails(&["check"], "keep_bytes");
 }
 
 #[test]
@@ -1425,6 +1436,154 @@ struct Bad { at: u8 }";
 
 /// A closure that owns a Rust value drops it, whoever ends the closure
 /// (`fn.closure.move.class`).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_closure_is_given_tuples() {
+    let f = Fixture::new(
+        "pub struct Day { pub year: u16, pub month: u8 }
+         #[derive(Clone, Copy)]
+         pub struct Date { pub year: u16, pub month: u8 }
+         pub struct Stamp { pub date: Option<Date> }
+         pub fn dated(s: Stamp) -> u32 { s.date.map_or(0, |d| d.year as u32) }
+         pub fn each(text: &str, mut f: impl FnMut((usize, char)) -> u32) -> u32 { text.char_indices().map(|x| f(x)).sum() }
+         pub fn count(text: &str, f: impl Fn(&(usize, char)) -> bool) -> u32 { text.char_indices().filter(|x| f(x)).count() as u32 }
+         pub fn pairs<K, V, R>(k: K, v: V, f: impl FnOnce((K, V)) -> R) -> R { f((k, v)) }
+         pub fn maybe<T, R>(x: T, f: impl FnOnce(Option<T>) -> R) -> R { f(Some(x)) }
+         pub fn day(f: impl FnOnce(Day) -> u32) -> u32 { f(Day { year: 2027, month: 1 }) }",
+        // Its `map` makes the bridge print every `map` that it knows. `Option` has one.
+        "use rust::helpers::{Date, Stamp, count, dated, day, each, maybe, pairs};
+struct Own {}
+impl Own { fn map(&self) -> u32 { 1 } }",
+        "    let n = each(\"abc\", |x: (usize, char)| -> u32 { let (at, c) = x; if c == 'b' { u32::truncate(at).wrapping_add(10) } else { 1 } });
+    check(n == 13);
+    check(count(\"abab\", |x| -> bool { x.1 == 'a' && x.0 > 0 }) == 1);
+    check(pairs(7u8, 300u32, |x: (u8, u32)| -> u32 { let (k, v) = x; if k == 7 { v } else { 0 } }) == 300);
+    check(maybe(4u32, |x: Option<u32>| -> u32 { match x { Some(n) => n, None => 0 } }) == 4);
+    check(day(|d| -> u32 { if d.month == 1 { 2027 } else { 0 } }) == 2027);
+    check(dated(Stamp { date: Some(Date { year: 1999, month: 2 }) }) == 1999);
+    check(Own {}.map() == 1);",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        f.succeeds(&["run", "--backend", backend]);
+    }
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn open_type_parameters_get_usual_types() {
+    let f = Fixture::new(
+        "use std::collections::HashMap;
+         use std::hash::{BuildHasher, Hash};
+         pub struct Table<K, V, S = std::hash::RandomState>(HashMap<K, V, S>);
+         impl<K: Hash + Eq, V> Table<K, V> { pub fn new() -> Self { Table(HashMap::new()) } }
+         impl<K: Hash + Eq, V, S: BuildHasher> Table<K, V, S> {
+             pub fn add(&mut self, k: K, v: V) { self.0.insert(k, v); }
+             pub fn len(&self) -> usize { self.0.len() }
+             pub fn append<S2: BuildHasher>(&mut self, other: &mut Table<K, V, S2>) { self.0.extend(other.0.drain()) }
+         }
+         pub trait Number: Copy { fn up(self) -> Self; }
+         impl Number for u32 { fn up(self) -> Self { self + 1 } }
+         impl Number for u64 { fn up(self) -> Self { self + 2 } }
+         pub trait Span<T> { fn low(self) -> T; }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::Range<T> { fn low(self) -> T { self.start.up() } }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::RangeInclusive<T> { fn low(self) -> T { self.start().up() } }
+         pub fn low<T: Number, R: Span<T>>(r: R) -> T { r.low() }
+         pub struct Name(String);
+         impl From<String> for Name { fn from(s: String) -> Self { Name(s) } }
+         impl From<&str> for Name { fn from(s: &str) -> Self { Name(s.into()) } }
+         pub fn both(a: impl Into<Name>, b: impl Into<Name>) -> u32 { (a.into().0.len() * 10 + b.into().0.len()) as u32 }
+         pub struct Words(&'static str);
+         impl Iterator for Words { type Item = &'static str; fn next(&mut self) -> Option<&'static str> { Some(self.0) } }
+         pub trait Copies: Iterator { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T>; }
+         impl<I: Iterator> Copies for I { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T> { 0 } }",
+        "use rust::helpers::{Table, both, low, low_u64};",
+        "    let (mut a, mut b) = (Table<u8, u32>::new(), Table<u8, u32>::new());
+    a.add(1, 10); b.add(2, 20); b.add(3, 30);
+    a.append(&mut b);
+    check(a.len() == 3 && b.len() == 0);
+    check(low(4u32..9) == 5);
+    check(low_u64(4..9) == 6);
+    check(both(\"ab\", \"c\") == 21);",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::{Copies, Words};",
+        "    Words::same(Words::next());",
+    );
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("next: `'static` in a value"), "{said}");
+    assert!(said.contains("str: Sized`, which isn't true"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn text_is_kept_and_lent_twice() {
+    // `T` is `&'k [u8]` or `&'k str` where the result keeps it
+    let helpers = "pub trait Feed { fn poll(self: std::pin::Pin<&mut Self>) -> u32; }
+         impl Feed for &[u8] { fn poll(self: std::pin::Pin<&mut Self>) -> u32 { self.iter().map(|b| *b as u32).sum() } }
+         pub struct Both<A, B>(A, B);
+         pub struct Head(u8);
+         impl Head {
+             pub fn new(n: u8) -> Self { Head(n) }
+             pub fn then<R: Feed>(self, rest: R) -> Both<Head, R> { Both(self, rest) }
+         }
+         pub fn sum(x: Both<Head, &[u8]>) -> u32 { x.0.0 as u32 + std::pin::pin!(x.1).poll() }
+         pub fn forever<R: Feed + 'static>(rest: R) -> Both<Head, R> { Both(Head(0), rest) }
+         pub fn longest(text: &str, by: impl Fn(&&str) -> u32) -> u32 { text.lines().map(|l| by(&l)).max().unwrap_or(0) }";
+    let f = Fixture::new(
+        helpers,
+        "use rust::helpers::{Head, longest, sum};",
+        "    let bytes = [1u8, 2u8, 3u8];
+    let s = &bytes[..];
+    let n = using s.lend() as r { sum(Head::new(4).then(r)) };
+    check(n == 10);
+    check(longest(\"ab\\nabcd\\nc\", |l| -> u32 { u32::truncate(l.len()) }) == 4);",
+    );
+    f.succeeds(&["run"]);
+    // The result can't outlive the bytes, and `'static` is not any lifetime.
+    f.main(
+        "use rust::helpers::{Head, sum};",
+        "    let bytes = [1u8, 2u8, 3u8];
+    let s = &bytes[..];
+    let both = using s.lend() as r { Head::new(4).then(r) };
+    check(sum(both) == 10);",
+    );
+    f.fails(&["check"], "P0234");
+    let (_, said) = f.proverb(&["bridge", "show", "helpers::forever"]);
+    assert!(said.contains("Closed + rust_Feed"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_generic_value_that_borrows_is_read() {
+    // that `'a` outlives `'b` in `&'b Entry<'a, K, V>` is shown by the value
+    let f = Fixture::new(
+        "pub struct Table<K, V>(Vec<(K, V)>);
+         pub struct Entry<'a, K, V> { of: &'a mut Table<K, V>, at: usize }
+         impl<K, V> Table<K, V> {
+             pub fn new() -> Self { Table(vec![]) }
+             pub fn add(&mut self, k: K, v: V) { self.0.push((k, v)) }
+             pub fn entry(&mut self, at: usize) -> Entry<'_, K, V> { Entry { of: self, at } }
+         }
+         impl<'a, K, V> Entry<'a, K, V> {
+             pub fn key(&self) -> &K { &self.of.0[self.at].0 }
+             pub fn get_mut(&mut self) -> &mut V { &mut self.of.0[self.at].1 }
+         }",
+        "use rust::helpers::{Entry, Table};",
+        "    let mut t = Table<u8, u32>::new();
+    t.add(3, 30); t.add(4, 40);
+    let n = using t.lend_mut() as r {
+        let mut e = Table::entry(r, 1);
+        let k = using e.lend() as b { let k = Entry::key(b); k.* };
+        using e.lend_mut() as b { let mut v = Entry::get_mut(b); v.* = (v.*).wrapping_add(2); };
+        let v = using e.lend_mut() as b { let v = Entry::get_mut(b); v.* };
+        if k == 4 { v } else { 0 }
+    };
+    check(n == 42);",
+    );
+    f.succeeds(&["run"]);
+}
+
 #[test]
 #[ignore = "needs rustc-dev"]
 fn a_closure_owns_a_rust_value() {

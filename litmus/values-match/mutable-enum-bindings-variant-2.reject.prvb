@@ -4,8 +4,8 @@
 enum Pair { Both(u32, u32), Empty }
 
 fn edit(owner: &mut Pair) {
-    match &mut owner {
-        Pair::Both(a, b) => { b = a; a = 42u32; },
+    match &mut *owner {
+        Pair::Both(a, b) => { *b = *a; *a = 42u32; },
         Pair::Empty => {},
     }
 }
@@ -13,7 +13,7 @@ fn edit(owner: &mut Pair) {
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
     gives(@(p === Wrapped<T>::Full(incoming)), @(final!(p) === Wrapped<T>::Full(incoming))) {
-    match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } } //~ error[P0312]: no fact in scope proves what this needs
+    match &mut *p { Wrapped::Full(value) => { let old = *value; *value = incoming; old } } //~ error[P0312]: no fact in scope proves what this needs
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)
@@ -21,7 +21,7 @@ fn write_if_full(p: &mut Slot, n: u32)
         Slot::Here(_) => final!(p) === Slot::Here(n),
         Slot::Empty => final!(p) === Slot::Empty,
     })) {
-    match &mut p { Slot::Here(value) => { value = n; }, Slot::Empty => {} }
+    match &mut *p { Slot::Here(value) => { *value = n; }, Slot::Empty => {} }
 }
 fn main() -> u32 {
     let mut full = Slot::Here(1u32);

@@ -4,6 +4,6 @@
 // (`life.lend`, `ops.using.order`).
 fn main() -> u32 {
     let mut n = 5u32;
-    using n.lend_mut() as mut r { r.deref_mut() = 7u32; }
+    using *n.lend_mut() as mut r { *r.deref_mut() = 7u32; }
     n
 }

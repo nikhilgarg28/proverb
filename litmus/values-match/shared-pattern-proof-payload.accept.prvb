@@ -3,8 +3,8 @@
 
 #[derive(Copy)] enum Reading { Sample(u32), Empty }
 fn view(x: &Reading) -> u32 {
-    match &x {
-        h: Reading::Sample(n) => { prove(x === Reading::Sample(n)) by h; n },
+    match &*x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(n)) by h; *n },
         Reading::Empty => 0,
     }
 }

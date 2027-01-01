@@ -42,7 +42,7 @@ logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>()
 use std::perm::{Asset, Share};
 
 fn inspect<key: Asset<Piece>, e: Piece>(data: u32, held: &mut Share<Piece, key, e>) -> u32 needs(@(e === Piece::empty())) {
-    let validity = Share::validate(&held);
+    let validity = Share::validate(held);
     data
 }
 
