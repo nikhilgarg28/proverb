@@ -57,7 +57,7 @@ theorem arrives_enters {S S0 Sb : State Tm LT} {R : List String} {sig : JoinSig 
       sig.shaped Sb) :
     Sb.holds = S.holds ∧ (∀ h ∈ S0.holds, h.name ∉ R → h ∈ S.holds) ∧
       ∀ x ∈ R, ∀ h ∈ Sb.holds, h.name ≠ x := by
-  obtain ⟨_, _, _, _, _, _, _, same⟩ := arrives
+  obtain ⟨_, _, _, _, _, _, _, same, _⟩ := arrives
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, rfl⟩ := enters
   rw [base] at same
   refine ⟨same.symm, ?_, ?_⟩

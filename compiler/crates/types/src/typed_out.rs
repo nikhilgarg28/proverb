@@ -836,6 +836,9 @@ struct Emit<'a> {
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
+    /// The step of a chain that is being written, by the chain's node and
+    /// the step's place in it, where that is not its last.
+    earlier_step: Option<(u32, usize)>,
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
@@ -1044,6 +1047,7 @@ impl<'a> Emit<'a> {
             logic: false,
             mentions_final: false,
             givens: None,
+            earlier_step: None,
             loop_binds: None,
             pointer_binds: None,
             loop_gives_nodes: Vec::new(),
@@ -3768,10 +3772,18 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call at `n`. Of a chain of steps, the one being written.
+    fn call_at(&self, n: Node<'_>) -> Option<&'a crate::BodyCall> {
+        let body = self.body;
+        match self.earlier_step {
+            Some((at, i)) if at == n.index() => body.chains.get(&at)?.get(i).map(|(c, _)| c),
+            _ => body.calls.get(&n.index()),
+        }
+    }
+
     /// The function a call calls, a logic function included.
     fn any_callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
-        let body = self.body;
-        let Some(call) = body.calls.get(&n.index()) else {
+        let Some(call) = self.call_at(n) else {
             return unsupported(n, "a call the compiler could not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
@@ -4060,12 +4072,7 @@ impl<'a> Emit<'a> {
                     });
                 }
                 // Projected types are resolved in the caller's context.
-                let ty = match self
-                    .body
-                    .calls
-                    .get(&n.index())
-                    .and_then(|c| c.contract.get(slot))
-                {
+                let ty = match self.call_at(n).and_then(|c| c.contract.get(slot)) {
                     Some(&ty) => self.ty(n, ty)?,
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
@@ -5626,9 +5633,62 @@ impl<'a> Emit<'a> {
         let Some(base) = base else {
             return unsupported(n, "a step from nothing");
         };
-        let call = self.operator_member_call(n, &[base])?;
+        let chain = self.body.chains.get(&n.index());
+        let Some(chain) = chain else {
+            let call = self.operator_member_call(n, &[base])?;
+            let ty = self.expr_ty(n)?;
+            return Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))));
+        };
+        let mut from = None;
+        for (i, &(_, to)) in chain.iter().enumerate() {
+            self.earlier_step = Some((n.index(), i));
+            let made = self.any_callee(n);
+            self.earlier_step = None;
+            let (sig, callee) = made?;
+            let args = vec![self.step_from(n, base, from, sig)?];
+            self.earlier_step = Some((n.index(), i));
+            let needs = self.call_needs(n, sig, &callee.types);
+            self.earlier_step = None;
+            let needs = needs?;
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            };
+            let ty = self.ty(n, to)?;
+            let call = Box::new(self.node_expr(n, ty, call));
+            from = Some(self.node_expr(n, ty, t::ExprKind::Deref(call)));
+        }
+        let (sig, callee) = self.callee(n)?;
+        let args = vec![self.step_from(n, base, from, sig)?];
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let call = t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        };
         let ty = self.expr_ty(n)?;
         Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
+    }
+
+    /// The argument of a step of the chain at `n`: the place `from` that the
+    /// step before it yields, or `base` for the first.
+    fn step_from(
+        &mut self,
+        n: Node<'a>,
+        base: Node<'a>,
+        from: Option<t::Expr>,
+        sig: &FnSig,
+    ) -> R<t::Expr> {
+        let &[m] = Self::modes(sig).as_slice() else {
+            return unsupported(n, "a step with other arguments");
+        };
+        let Some(place) = from else {
+            return self.argument(base, m);
+        };
+        let (ty, mode) = (place.ty, mode(m));
+        let place = Box::new(place);
+        Ok(self.node_expr(n, ty, t::ExprKind::Borrow { mode, place }))
     }
 
     /// `n` without the parentheses around it, and without a `*` that makes

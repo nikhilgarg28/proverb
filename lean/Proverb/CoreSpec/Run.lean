@@ -1079,6 +1079,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
     return .ret []
+  if let .sharedStatic x := op then
+    let some b := (← get).statics.lookup x | stuck s!"no static {x}"
+    return .retPlaces [b]
   if op == .ptrAddress && types.isEmpty then
     let [p] := args | stuck "a slice address query with the wrong arguments"
     let addr ← match p with
