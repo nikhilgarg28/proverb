@@ -461,6 +461,8 @@ pub fn lent_assoc(name: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    #[serde(default)]
+    pub partial_of: Option<PathId>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed_layout: bool,

@@ -88,6 +88,7 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                partial_of: None,
                 fixed_layout: false,
                 coerce_field: None,
                 foreign: false,

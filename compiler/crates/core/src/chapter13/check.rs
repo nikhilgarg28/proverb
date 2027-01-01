@@ -10407,6 +10407,12 @@ fn declaration_checks(
         let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
         let functions = library.map_or(0, |l| l.functions());
         for d in p.structs.iter().skip(structs) {
+            if !super::protection::link_ok(st, p, d) {
+                return Err(
+                    CoreError::new(Rule::SyntaxDecls, "invalid partial struct layout")
+                        .in_decl(&d.name),
+                );
+            }
             struct_levels(k, st, d)?;
         }
         for d in p.enums.iter().skip(enums) {

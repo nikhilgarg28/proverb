@@ -440,6 +440,7 @@ JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs =>
+      let kvs := if s.partialOf.isSome then kvs else kvs.erase "partialOf"
       let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
@@ -458,6 +459,7 @@ instance (priority := high) : ToJson StructDecl where
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "partialOf" then kvs else kvs.insert "partialOf" .null
       let kvs := if kvs.contains "fixedLayout" then kvs else kvs.insert "fixedLayout" (.bool false)
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])

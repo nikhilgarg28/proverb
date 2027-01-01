@@ -9538,6 +9538,72 @@ fn require_expanded_derives(
     Ok(())
 }
 
+// Only the expansion can request a link. A projection through a bound
+// or a handwritten implementation needs the layout proof from converts.
+fn partial_source(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> Option<ItemId> {
+    let w = &resolved.world;
+    let it = w.item(item);
+    let name = it.name.strip_suffix("Partial")?;
+    let file = w.file(it.file);
+    if !file.in_derive(it.name_span.start) {
+        return None;
+    }
+    let origin = file.expansion.as_ref()?.origin(it.name_span.start)?.at;
+    let source = w
+        .module(it.module)
+        .names
+        .get(name)?
+        .iter()
+        .copied()
+        .find(|&id| {
+            let original = w.item(id);
+            original.file == it.file
+                && file
+                    .parsed
+                    .tree
+                    .node(original.node)
+                    .child(K::Bounds)
+                    .is_some_and(|bs| bs.children().any(|b| b.span() == origin))
+        })?;
+    let tr = w.std_item("partial", "Partible")?;
+    fn supported(
+        resolved: &Resolved,
+        sigs: &Sigs,
+        tr: ItemId,
+        id: ItemId,
+        stack: &mut Vec<ItemId>,
+    ) -> bool {
+        if stack.contains(&id) {
+            return false;
+        }
+        stack.push(id);
+        let a = &sigs.adts[&id];
+        let ok = a.fields.iter().all(|f| {
+            if a.bounds
+                .iter()
+                .any(|b| b.receiver == f.ty && b.interface == tr)
+            {
+                return false;
+            }
+            let Kind::Adt(child, _) = sigs.interner.global_kind(f.ty) else {
+                return true;
+            };
+            sigs.impls_of.get(&child).into_iter().flatten().all(|i| {
+                let imp = &sigs.impls[i.0 as usize];
+                if !matches!(imp.interface, Some((Def::Item(t), _)) if t == tr) {
+                    return true;
+                }
+                let file = resolved.world.file(imp.file);
+                file.in_derive(file.parsed.tree.node(imp.node).span().start)
+                    && supported(resolved, sigs, tr, child, stack)
+            })
+        });
+        stack.pop();
+        ok
+    }
+    supported(resolved, sigs, tr, source, &mut Vec::new()).then_some(source)
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -9668,12 +9734,16 @@ pub fn emit_adt(
             // type with no bytes for a parameter. A phantom, logical
             // value or empty record is not an ignorable proof or unit.
             let drops = implements_drop(sigs, adt.item);
+            let partial = partial_source(resolved, sigs, item);
+            // Slot<()> is not syntactically unit. Preserve the original
+            // transparent index. Coercion still checks every actual field.
+            let repr = partial.map_or(adt, |id| &sigs.adts[&id]);
             let coerce_field = (|| {
-                if !adt.fixed_repr?.2 || adt.not_discard || drops || adt.logical {
+                if !repr.fixed_repr?.2 || adt.not_discard || drops || adt.logical {
                     return None;
                 }
                 let mut field = None;
-                for (i, f) in adt.fields.iter().enumerate() {
+                for (i, f) in repr.fields.iter().enumerate() {
                     if f.proof
                         || matches!(e.view.kind(f.ty), Kind::Tuple(xs) if e.view.list(xs).is_empty())
                     {
@@ -9690,6 +9760,7 @@ pub fn emit_adt(
                 field
             })();
             t::DeclKind::Struct(t::StructDecl {
+                partial_of: partial.map(|id| e.path(item_path(resolved, sigs, id))),
                 fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 coerce_field,
                 ambient: adt.ambient,

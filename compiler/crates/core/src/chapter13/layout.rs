@@ -206,7 +206,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         })
     };
     let mut placed = Parts::NONE;
-    for (name, ty) in &decl.fields {
+    for (name, ty) in decl.in_layout_order(&decl.fields) {
         if matches!(ty, Ty::Logical { .. }) {
             continue;
         }
@@ -582,7 +582,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let field_types = s.parts();
+                let field_types = s.in_layout_order(s.parts());
                 let ls = fields(w, depth, field_types.clone(), Some(at))?;
                 let l = if w.written {
                     // Decide whether the fields repeat on the declaration.

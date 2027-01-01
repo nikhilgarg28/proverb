@@ -967,7 +967,7 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
     | some d => do
       let s ← bindTypes' d.typeParams args
       let evs := evidenceFor d.typeParams es
-      pure (d.stored.map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
+      pure ((d.inLayoutOrder d.stored).map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
 

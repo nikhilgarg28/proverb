@@ -2691,3 +2691,102 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         }
     });
 }
+
+#[test]
+fn partial_layout_declarations() {
+    use super::{Len, StructDecl, Ty};
+    use serde_json::json;
+    let mut st = super::new_store();
+    let slot: super::EnumDecl = from_json(
+        &mut st,
+        json!({
+            "name":"std::heap::Slot","typeParams":[{"name":"T","bounds":[]}],
+            "union":true,"plain":true,"variants":[["Uninit",[]],["Init",[{"param":{"name":"T"}}]]]
+        }),
+    );
+    let s: StructDecl = from_json(
+        &mut st,
+        json!({
+            "name":"S","typeParams":[],"indices":[],"plain":true,
+            "fields":[["x","bool"],["y",{"array":{"elem":"char","len":{"lit":{"n":2}}}}]]
+        }),
+    );
+    let wrapped = |t: Ty| Ty::Named {
+        name: "std::heap::Slot".into(),
+        args: vec![t].into(),
+        indices: vec![].into(),
+        evidence: Default::default(),
+    };
+    let array = |n| Ty::Array {
+        elem: Box::new(wrapped(Ty::Char)),
+        len: Len::Lit { n },
+    };
+    let companion = StructDecl {
+        name: "P".into(),
+        partial_of: Some("S".into()),
+        fields: vec![("x".into(), wrapped(Ty::Bool)), ("y".into(), array(2))],
+        ..s.clone()
+    };
+    let mut check = |a: StructDecl, b: StructDecl, e: super::EnumDecl, ok: bool| {
+        let mut input = Program::default();
+        input.structs.push(a);
+        input.structs.push(b);
+        input.enums.push(e);
+        let program = input.complete_after(&mut st, super::prelude());
+        let result = super::check::check_program(&mut st, &program);
+        if ok {
+            result.unwrap()
+        } else {
+            assert_eq!(result.unwrap_err().detail, "invalid partial struct layout")
+        }
+    };
+    check(s.clone(), companion.clone(), slot.clone(), true);
+    for change in [
+        |d: &mut StructDecl| d.partial_of = Some("Missing".into()),
+        |d: &mut StructDecl| d.partial_of = Some("P".into()),
+        |d: &mut StructDecl| d.fields.reverse(),
+        |d: &mut StructDecl| d.fields.clear(),
+        |d: &mut StructDecl| d.fields[0].0 = "z".into(),
+        |d: &mut StructDecl| d.fields[0].1 = Ty::Bool,
+        |d: &mut StructDecl| d.align = Some(Len::Lit { n: 64 }),
+        |d: &mut StructDecl| d.fixed_layout = true,
+        |d: &mut StructDecl| d.coerce_field = Some(0),
+        |d: &mut StructDecl| d.c_abi = true,
+        |d: &mut StructDecl| d.proofs.push("x".into()),
+    ] {
+        let mut bad = companion.clone();
+        change(&mut bad);
+        check(s.clone(), bad, slot.clone(), false);
+    }
+    let mut bad = companion.clone();
+    bad.fields[1].1 = array(3);
+    check(s.clone(), bad, slot.clone(), false);
+    let mut bad = companion.clone();
+    bad.type_params = slot.type_params.clone();
+    check(s.clone(), bad, slot.clone(), false);
+    let mut bad = companion.clone();
+    bad.fields[0].1 = wrapped(Ty::Char);
+    check(s.clone(), bad, slot.clone(), false);
+    check(
+        s.clone(),
+        companion.clone(),
+        super::EnumDecl {
+            union: false,
+            ..slot.clone()
+        },
+        false,
+    );
+    check(
+        StructDecl {
+            partial_of: Some("P".into()),
+            fields: vec![],
+            ..s
+        },
+        StructDecl {
+            fields: vec![],
+            ..companion
+        },
+        slot,
+        false,
+    );
+}
