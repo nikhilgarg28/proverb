@@ -6206,6 +6206,7 @@ def oracle (P : Program) : Oracle KTm KTy where
       | .holdCall _ f args .. => targetTys all f ++ argsTys all args
       | .enter _ f .. => targetTys all f
       | .ret o _ => operandTys all o
+      | .retPlaces _ _ o => o.toList.flatMap (operandTys all)
       | _ => []).all (typeLevelsOk P L)
   memberBounds := memberBounds P
   implements T b := meets P T b
@@ -6888,6 +6889,7 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
   | .holdCall _ f args _ _ _ s _ => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .enter _ f _ args _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .ret o _ => operandTys argsOf o
+  | .retPlaces _ _ o => o.toList.flatMap (operandTys argsOf)
   | .case _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTysWith argsOf b ++ stmtTysWith argsOf s
