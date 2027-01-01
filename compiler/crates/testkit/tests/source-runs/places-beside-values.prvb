@@ -1,0 +1,291 @@
+//~ exit 42
+// The result of an accessor is one place, several, or places beside values
+// (`fn.accessor.one`, `fn.accessor.mixed`). Each place is read, written and
+// lent by itself, and each value, one with a `Drop` or a linear one, is made
+// and ends exactly once. `DROPS` adds the weights of what was dropped.
+use std::marker::Drop;
+use std::perm::Globals;
+
+static mut DROPS: u32 = 0;
+
+struct Tracked {
+    weight: u32,
+}
+
+impl Drop for Tracked {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        if let Some(mut cell) = DROPS.acquire() {
+            cell.get_mut() = cell.get().wrapping_add(self.weight);
+            DROPS.release(cell);
+        }
+    }
+}
+
+// The weights dropped since the last call.
+fn dropped() -> u32 needs(&Globals) {
+    let Some(mut cell) = DROPS.acquire() else { return 1000 };
+    let n = cell.get().wrapping_add(0);
+    cell.get_mut() = 0;
+    DROPS.release(cell);
+    n
+}
+
+fn tracked(weight: u32) -> Tracked { Tracked { weight } }
+
+#[derive(!Discard)]
+struct Ticket {
+    n: u32,
+}
+
+fn punch(t: Ticket) -> u32 {
+    let Ticket { n } = t;
+    n
+}
+
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+struct Nest {
+    t: (u32, u32),
+    b: u32,
+}
+
+fn one(p: &mut Pair) -> &mut u32 { p.a }
+
+fn two(p: &mut Pair) -> (x: &mut u32, y: &mut u32) { (p.a, p.b) }
+
+fn mixed(p: &mut Pair) -> (x: &mut u32, n: u32) { (p.a, p.b) }
+
+fn around(p: &mut Pair) -> (x: &mut u32, n: u32, y: &mut u32) { (p.a, 7, p.b) }
+
+// One place that is a tuple, which is not a tuple of places.
+fn nested(p: &mut Nest) -> (t: &mut (u32, u32), n: u32) { (p.t, p.b) }
+
+fn kept(p: &mut Pair, weight: u32) -> (x: &mut u32, k: Tracked) { (p.a, tracked(weight)) }
+
+fn ticket(p: &mut Pair, n: u32) -> (x: &mut u32, t: Ticket) { (p.a, Ticket { n }) }
+
+fn all(p: &mut Pair, k: Tracked, n: u32) -> (x: &mut u32, k: Tracked, t: Ticket, y: &mut u32) {
+    (p.a, k, Ticket { n }, p.b)
+}
+
+fn passed_on(p: &mut Pair, k: Tracked, n: u32) -> (
+    x: &mut u32,
+    k: Tracked,
+    t: Ticket,
+    y: &mut u32,
+) {
+    all(&mut p, k, n)
+}
+
+#[derive(Drop)]
+struct Owner {
+    k: Tracked,
+    n: u32,
+}
+
+fn owned(o: &mut Owner) -> (k: &mut Tracked, was: u32) { (o.k, o.k.weight) }
+
+fn set(x: &mut u32, to: u32) { x = to; }
+
+fn sum(t: &(u32, u32)) -> u32 { t.0.wrapping_add(t.1) }
+
+fn places() -> u32 {
+    let mut p = Pair { a: 1, b: 2 };
+    {
+        let x = &mut one(&mut p);
+        x = 5;
+    }
+    {
+        let (x, y) = &mut two(&mut p);
+        let old = x;
+        x = y;
+        y = old;
+    }
+    if p.a != 2 || p.b != 5 {
+        return 1;
+    }
+    {
+        let (x, n) = &mut mixed(&mut p);
+        let read = x;
+        x = n;
+        if read != 2 || x != 5 || n != 5 {
+            return 2;
+        }
+        set(&mut x, 6);
+        if n == 5 {
+            x = x.wrapping_add(1);
+        }
+        while x < 9 {
+            x = x.wrapping_add(n);
+        }
+    }
+    if p.a != 12 || p.b != 5 {
+        return 3;
+    }
+    {
+        let (x, n, y) = &mut around(&mut p);
+        if x == 12 {
+            y = x;
+        }
+        x = n;
+    }
+    if p.a != 7 || p.b != 12 {
+        return 4;
+    }
+    mixed(&mut p).0 = 8;
+    around(&mut p).2 = 9;
+    if p.a != 8 || p.b != 9 || mixed(&mut p).1 != 9 {
+        return 5;
+    }
+    let (x, n) = mixed(&mut p);
+    p.a = 0;
+    if x != 8 || n != 9 {
+        return 6;
+    }
+    let mut q = Nest { t: (1, 2), b: 3 };
+    {
+        let (t, n) = &mut nested(&mut q);
+        let old = t;
+        t = (old.1, n);
+        if sum(&t) != 5 {
+            return 7;
+        }
+        t.0 = 10;
+    }
+    // the second number of the place, and not the value beside it
+    (nested(&mut q).0).1 = 20;
+    if sum(&nested(&mut q).0) != 30 {
+        return 8;
+    }
+    0
+}
+
+fn drops() -> u32 needs(&Globals) {
+    let mut p = Pair { a: 1, b: 2 };
+    {
+        let (x, k) = &mut kept(&mut p, 3);
+        x = k.weight;
+        if dropped() != 0 {
+            return 1;
+        }
+    }
+    if dropped() != 3 || p.a != 3 {
+        return 2;
+    }
+    kept(&mut p, 4).0 = 6;
+    if dropped() != 4 || p.a != 6 {
+        return 3;
+    }
+    {
+        let k = kept(&mut p, 5).1;
+        if dropped() != 0 || k.weight != 5 {
+            return 4;
+        }
+    }
+    if dropped() != 5 {
+        return 5;
+    }
+    let _ = kept(&mut p, 6);
+    {
+        let (_, _) = &mut kept(&mut p, 10);
+    }
+    if dropped() != 16 {
+        return 6;
+    }
+    // written over: the old value ends where it is assigned
+    {
+        let (x, mut k) = &mut kept(&mut p, 7);
+        k = tracked(20);
+        if dropped() != 7 {
+            return 7;
+        }
+        x = k.weight;
+    }
+    if dropped() != 20 || p.a != 20 {
+        return 8;
+    }
+    for i in 0..3 {
+        let (x, _k) = &mut kept(&mut p, 1);
+        if i == 1 {
+            continue;
+        }
+        x = 30;
+    }
+    if dropped() != 3 {
+        return 9;
+    }
+    0
+}
+
+fn tickets() -> u32 needs(&Globals) {
+    let mut p = Pair { a: 1, b: 2 };
+    {
+        let (x, t) = &mut ticket(&mut p, 5);
+        x = punch(t);
+    }
+    let (x, t) = ticket(&mut p, 6);
+    let n = punch(t);
+    if x != 5 || n != 6 {
+        return 1;
+    }
+    {
+        let (x, k, t, y) = &mut passed_on(&mut p, tracked(8), 9);
+        y = punch(t);
+        x = k.weight;
+    }
+    if p.a != 8 || p.b != 9 || dropped() != 8 {
+        return 2;
+    }
+    0
+}
+
+// A value with a `Drop` in the place, and not beside it.
+fn replaced() -> u32 needs(&Globals) {
+    {
+        let mut o = Owner { k: tracked(1), n: 0 };
+        {
+            let (k, was) = &mut owned(&mut o);
+            k = tracked(2);
+            if dropped() != 1 || was != 1 || k.weight != 2 {
+                return 1;
+            }
+        }
+        owned(&mut o).0 = tracked(4);
+        if dropped() != 2 || o.n != 0 {
+            return 2;
+        }
+    }
+    if dropped() != 4 {
+        return 3;
+    }
+    0
+}
+
+fn main() -> u32 needs(globals: Globals) {
+    let a = places();
+    if a != 0 {
+        return a;
+    }
+    let b = drops() # (&globals);
+    if b != 0 {
+        return b.wrapping_add(10);
+    }
+    let c = tickets() # (&globals);
+    if c != 0 {
+        return c.wrapping_add(20);
+    }
+    let d = replaced() # (&globals);
+    if d != 0 {
+        return d.wrapping_add(30);
+    }
+    42
+}
