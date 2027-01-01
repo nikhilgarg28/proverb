@@ -247,6 +247,8 @@ core.type.logical	outside the fragment
 corp.adopt	outside the fragment
 corp.apart	outside the fragment
 corp.claim	outside the fragment
+corp.convert	outside the fragment
+corp.convert.values	outside the fragment
 corp.owns	outside the fragment
 corp.send	outside the fragment		No Corp or Send values.
 corp.trait	outside the fragment
@@ -488,6 +490,7 @@ gen.trait.perm	outside the fragment
 gen.trait.perm.modes	outside the fragment
 gen.trait.super	outside the fragment
 heap.bytes	outside the fragment
+heap.convert	outside the fragment
 heap.grant	outside the fragment
 heap.grants	outside the fragment
 layout.enum	outside the fragment
@@ -1007,6 +1010,7 @@ reprchange.authority	outside the fragment
 reprchange.borrow	outside the fragment
 reprchange.derived	outside the fragment
 reprchange.image	outside the fragment
+reprchange.inner	outside the fragment
 reprchange.owner	outside the fragment
 reprchange.parts	outside the fragment
 reprchange.shared	outside the fragment

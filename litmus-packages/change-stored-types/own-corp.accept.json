@@ -1,0 +1,13 @@
+{
+  "question": "Can code for any `Corp` change the type of a cell, where the `Corp` allows it?",
+  "spec": [
+    "corp.convert"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{Corp, Holding, convert_at, relabels};\nuse foundation::logical::List;\nuse foundation::mem::{Loc, Slot, reinterprets};\nuse foundation::perm::Charter;\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\nlogic fn image(l: Snap<Local>) -> Snap<Wire> { Wire { x: l.a, y: l.b } }\n\n#[attr(Erase)]\nfn send<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S, a: Loc, v: Snap<Local>>(\n    h: Holding<S, K, x>,\n) -> Holding<S, K, y>\n    needs(\n        @(\n            relabels<K, Local, Wire>(\n                x,\n                a,\n                List::Cons(Slot::Init(v), List::Nil),\n                List::Cons(Slot::Init(image(v)), List::Nil),\n                y,\n            )\n        ),\n    )\n{\n    let (new, done, h2) = convert_at<Local, Wire, S, K, x, a>(\n        h,\n        List::Cons(Slot::Init(v), List::Nil),\n        |l: Snap<Local>| |w: Snap<Wire>| w === image(l),\n        |new: List<Snap<Slot<Wire>>>| y,\n    );\n    h2\n}\n"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Can a `Vec` change the struct of its elements without copying them?",
+  "spec": [
+    "reprchange.inner",
+    "corp.convert.values"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::heap::Malloc;\nuse std::vec::Vec;\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\nfn send(v: Vec<Local, Malloc>) -> Vec<Wire, Malloc> {\n    v.reinterpret_inner(|l| Wire { x: l.a, y: l.b })\n}\n"
+  }
+}
