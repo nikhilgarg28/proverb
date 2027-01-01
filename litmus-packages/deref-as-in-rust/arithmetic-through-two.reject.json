@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`**b`"
-  },
-  "unparsed": {
-    "app/main.prvb": "a prefix `*` awaits a parser build"
   }
 }
