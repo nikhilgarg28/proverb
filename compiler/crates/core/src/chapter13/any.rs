@@ -442,11 +442,11 @@ impl Ty {
                 t.free_names(st, inside, name, var);
             }
             Ty::Array { elem, len } => {
-                len.param().is_some_and(|x| read(inside, name, x));
+                len.param().map(|x| read(inside, name, x));
                 elem.free_names(st, inside, name, var);
             }
             Ty::Const { arg } => {
-                arg.param().is_some_and(|x| read(inside, name, x));
+                arg.param().map(|x| read(inside, name, x));
             }
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
