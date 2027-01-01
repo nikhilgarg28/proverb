@@ -29,3 +29,9 @@ same day, with (a) recommended. None is decided.
 
 "I'm okay with using needs more than once assuming there's nothing unsound about it? Why does rust not allow it." So (a) is agreed on the condition that it is sound. By hand, lending each part again is what Rust accepts as `f((&*t.0, &mut *t.1))`. The review of the draft is to confirm
 it for the two cases that Rust's tuples don't have, a side of a `Merged` and a group that isn't known. Rust has [a project goal](https://goals.rust-lang.org/2026/reborrow-traits.html) to do it for a program's own types.
+
+### 2027-01-01, review of the draft by a fresh reader
+
+By reading only. Lending a group again is sound in principle, and the text left four holes, all closed since: a group that isn't known could be lent twice for one lifetime; a contract's
+promise about its parameter could be read as one about the caller's tuple; a local tuple of references had no origins; and the sides of a `Merged` would each have had a final value. It also found that a result can't
+name a group's lifetime without a change to the core, so that is gone, that a bound on `NeedsMut` alone had no counterpart, for which there is now `Copy`, and that `?Send` was missing. The counts for std were right.

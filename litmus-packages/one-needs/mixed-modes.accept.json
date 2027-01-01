@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Source {\n    type Needs<'a>: Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\nfn read() needs(&Cache) {}\nfn write() needs(&mut Journal) {}\n\npub struct Both;\nimpl Source for Both {\n    type Needs<'a> = (&'a Cache, &'a mut Journal);\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>) { read(); write(); 1 }\n}\n"
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Source {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\nfn read() needs(&Cache) {}\nfn write() needs(&mut Journal) {}\n\npub struct Both;\nimpl Source for Both {\n    type Needs<'a> = (&'a Cache, &'a mut Journal);\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>) { read(); write(); 1 }\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "lifetimes with a quote await a parser build"

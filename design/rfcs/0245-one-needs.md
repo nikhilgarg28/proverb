@@ -65,7 +65,7 @@ Twelve implementations in std have `type Needs = Alive<k>`. RFC 0227 makes those
 ### A group of borrows
 
 `Borrows<'a>` is the bound for "nothing but borrows for `'a`". The compiler decides it, as it decides `Typed`. It can't be `Fungible`, the bound that `Needs` has today. `Fungible` has a law that two values of
-the type have the same snapshot. The snapshot of a `&'a mut T` contains its origin, so that two borrows are never taken for one. With both, `same(&x, &y)` would prove that two borrows are
+the type have the same snapshot. The snapshot of a value that holds a `&'a mut T` contains its origin, so that two borrows are never taken for one. With both, `same(&x, &y)` would prove that two borrows are
 one, and `alias!` and the final values of RFC 0227 would prove false things. What has to be `Fungible` is what each part leads to, as today. So the requirement on an entry isn't relaxed.
 
 `'a` occurs only as the lifetime of the parts. `&'a mut Tied<'a>` is refused, because such a type can't be lent for a shorter time.
@@ -75,7 +75,8 @@ one, and `alias!` and the final values of RFC 0227 would prove false things. Wha
 An entry `needs(I::Needs<'_>)` means the parts, each in its mode. They are found one by one, by their types, as `perm.tuple.parts` does now. So they may come from different places:
 one from the caller's own `needs`, one from a local.
 
-The lifetime matters only where a result names it. `fn look<'a>(&self) -> &'a u32 needs(Self::Needs<'a>)` keeps the permissions borrowed as long as the result is used. Everywhere else it is `'_`.
+In a signature the lifetime is always `'_`. A result can't name it. The first draft allowed that, and the review showed that it doesn't fit the translation below: the core's loans of an entry end with the call. A function whose result borrows from a permission names that
+permission in an entry of its own, `needs(value: &'a T)`, as RFC 0227 has it. None of std's traits with both types needs more.
 
 ### Using it again
 
@@ -96,6 +97,9 @@ add(t);
 add(t);              // accepted here, "use of moved value" in Rust
 ```
 
+This is sound because it is only short for what Rust accepts written out, `add((&*t.0, &mut *t.1))`. Each call gets new references, and `t` can't be used while they are. They are new in proofs too: what a contract says of its parameter is about them, so a
+function that promises `alias!(r, t)` promises nothing about the caller's own `t`. That is so for a single `&mut` already. An unknown group counts as one exclusive borrow of everything in it.
+
 A `let`, a field or a `return` still moves it. A group that isn't known, as `I::Needs<'_>`, can only be given to a call. That is so for `I::NeedsMut` today: a trial with a by-value
 parameter of such a type gives P0263.
 
@@ -103,8 +107,8 @@ parameter of such a type gives P0263.
 
 A tuple `(&mut J, &mut J)` has to go on meaning two permissions, as the function may use both at once. So "one is enough" still needs a word.
 
-`Merged` has one trap once its sides are references. A `&'a T` can be copied and kept for `'a`. Taken from one side and kept while the other side changes the same permission, it would show an old state. So no borrow from a side lasts for `'a`, and one from a `&mut` part
-ends before the other side is used.
+`Merged` has one trap once its sides look like references. If each side were a reference of its own, each would end with a value of its own, and both would have to be what the one permission holds then. Two different numbers would be equal. So a `Merged` stays what it is in the core today: one place
+with two sides, where a change of one side makes the other unknown. It is lent again as a whole.
 
 **One part reads what the other changes.** An iterator that waits, with a closure that only asks `cancelled()` through `&Suspend`, is refused today, and stays refused. One type makes this look as if it should work, but it is a limit of the core:
 a call there lends the `&` parts and the `&mut` parts side by side. Lifting it means a new rule in the core's `Merged`, which is trusted. It would only accept more programs, so it can
@@ -114,6 +118,11 @@ come later without a change to any signature. Until then the closure lists `&mut
 
 `Gives` doesn't change: what a `drop` gives is owned. A type is `Discard` if its `Needs` has no parts and it gives `()`. The derive works out what it does today and writes one type. For a struct with a field that
 reads `Journal` and one that changes it, that is `&'a mut Journal`.
+
+### A bound on one half
+
+Today a bound can say `NeedsMut = ()` and leave `Needs` open, so that generic code may share what the closure reads. The test `compiler/crates/testkit/tests/source-runs/slice-contracts.prvb` does that. With one type it is `where F::Needs<'_>: Copy`, since a group of `&` alone can be copied. A bound
+`NeedsMut = Malloc` with `Needs` open, as in `litmus-packages/drop-contracts/derive-lists-a-type-once.accept.json`, has no counterpart. Such a function lists the whole `T::Needs<'_>`.
 
 ### What the compiler does
 
@@ -128,6 +137,7 @@ rule in the core. And a reference to a permission without size would be passed a
 - The language still has to explain `Merged`.
 - There is one more bound to know, `Borrows`, and `<'_>` at each use.
 - `Deref` and `Index` keep `type Needs` borrowed with `&`, because one permission may serve several steps of an expression. So two forms of `Needs` remain.
+- A bound that fixes only what is borrowed with `&mut`, other than to nothing, can't be written any more.
 - No program works that couldn't be written before, but for the tuple that is lent again.
 
 I think it is still worth doing, because of the signatures that combine two parts, and because the two types were a way around a limit that goes away. If it were only for the plain
@@ -139,13 +149,13 @@ The proposed text is [chapter 245](../../spec/245-proposed-one-needs.md).
 
 | Rule | Examples |
 |---|---|
-| `perm.borrows` | `litmus-packages/one-needs/group-as-fungible.reject.json`, `litmus-packages/one-needs/lifetime-inside-a-part.reject.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/owned-part.reject.json` |
-| `perm.borrows.entry` | `litmus-packages/one-needs/entry-with-a-mode.reject.json`, `litmus-packages/one-needs/exclusive-part-shared-held.reject.json`, `litmus-packages/one-needs/one-for-two-parts.reject.json`, `litmus-packages/one-needs/parts-from-different-places.accept.json`, `litmus-packages/one-needs/result-ends-then-used.accept.json`, `litmus-packages/one-needs/result-keeps-the-parts.reject.json`, `litmus-packages/one-needs/side-kept-in-the-result.reject.json`, `litmus-packages/one-needs/written-out.accept.json` |
-| `perm.borrows.again` | `litmus-packages/one-needs/parameter-used-twice.accept.json`, `litmus-packages/one-needs/tuple-moved-by-a-let.reject.json`, `litmus-packages/one-needs/tuple-of-references-twice.accept.json`, `litmus-packages/one-needs/tuple-with-a-value-moved.reject.json`, `litmus-packages/one-needs/unknown-group-stored.reject.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
-| `perm.borrows.merged` | `litmus-packages/one-needs/both-sides-at-once.reject.json`, `litmus-packages/one-needs/one-reads-one-changes.reject.json`, `litmus-packages/one-needs/reads-beside-a-change.accept.json`, `litmus-packages/one-needs/side-kept-in-the-result.reject.json`, `litmus-packages/one-needs/two-parts-one-permission.accept.json` |
+| `perm.borrows` | `litmus-packages/one-needs/group-as-fungible.reject.json`, `litmus-packages/one-needs/lifetime-inside-a-part.reject.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/only-shared-parts.accept.json`, `litmus-packages/one-needs/owned-part.reject.json`, `litmus-packages/one-needs/unknown-group-for-two.reject.json` |
+| `perm.borrows.entry` | `litmus-packages/one-needs/entry-with-a-mode.reject.json`, `litmus-packages/one-needs/exclusive-part-shared-held.reject.json`, `litmus-packages/one-needs/one-for-two-parts.reject.json`, `litmus-packages/one-needs/parts-from-different-places.accept.json`, `litmus-packages/one-needs/result-names-the-group.reject.json`, `litmus-packages/one-needs/unknown-group-for-two.reject.json`, `litmus-packages/one-needs/written-out.accept.json` |
+| `perm.borrows.again` | `litmus-packages/one-needs/behind-a-shared-reference.reject.json`, `litmus-packages/one-needs/no-alias-of-the-place.reject.json`, `litmus-packages/one-needs/parameter-used-twice.accept.json`, `litmus-packages/one-needs/result-ended-then-again.accept.json`, `litmus-packages/one-needs/result-in-use.reject.json`, `litmus-packages/one-needs/tuple-moved-by-a-let.reject.json`, `litmus-packages/one-needs/tuple-of-references-twice.accept.json`, `litmus-packages/one-needs/tuple-with-a-value-moved.reject.json`, `litmus-packages/one-needs/unknown-group-stored.reject.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
+| `perm.borrows.merged` | `litmus-packages/one-needs/both-sides-at-once.reject.json`, `litmus-packages/one-needs/merged-written-with-one-place.accept.json`, `litmus-packages/one-needs/one-reads-one-changes.reject.json`, `litmus-packages/one-needs/reads-beside-a-change.accept.json`, `litmus-packages/one-needs/two-parts-one-permission.accept.json` |
 | `gen.trait.perm.one` | `litmus-packages/one-needs/bound-without-needs.accept.json`, `litmus-packages/one-needs/entry-left-out.reject.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/two-parts-one-permission.accept.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
 | `fn.closure.needs.one` | `litmus-packages/one-needs/closure-by-value.reject.json`, `litmus-packages/one-needs/closure-in-two-modes.accept.json` |
-| `values.drop.needs` | `litmus-packages/one-needs/derive-lists-once.accept.json`, `litmus-packages/one-needs/drop-in-two-modes.accept.json`, `litmus-packages/one-needs/drop-need-not-held.reject.json`, `litmus-packages/one-needs/drop-without-parts-is-discard.accept.json` |
+| `values.drop.needs` | `litmus-packages/one-needs/derive-lists-once.accept.json`, `litmus-packages/one-needs/derive-over-a-parameter.accept.json`, `litmus-packages/one-needs/drop-in-two-modes.accept.json`, `litmus-packages/one-needs/drop-need-not-held.reject.json`, `litmus-packages/one-needs/drop-without-parts-is-discard.accept.json` |
 
 None of the examples has been run. They wait for a parser with `'a`.
 
@@ -167,7 +177,7 @@ isn't new. It refuses a parameter that takes such a type by value (P0263). The t
 | Diagnostics | Messages name `Needs<'_>` and the part that is missing, never the two types in the core. P0263 for a group that is stored says that it can only be given to a call. A permission that two sides want in two modes is named with both sides, and the message suggests `&mut` in the one that reads |
 | Trust model and Lean model | The core and the trust model don't change. The Lean model of the type checker gets the bound, the entry and the argument that is borrowed again |
 
-About 250 files of std's users, tests and examples name `NeedsMut` today. They are rewritten in the build, among them decided examples, with the `expectation-change` label. Their outcomes stay, but for examples that are about
+About 250 files under `litmus`, `litmus-packages`, `examples` and `packages` name `NeedsMut` today, 191 fixtures under `lean`, and about 60 files under `compiler`. They are rewritten in the build, among them decided examples, with the `expectation-change` label. Their outcomes stay, but for examples that are about
 having two types, such as `litmus-packages/permission-modes/generic-omits-mut.reject.json`. A tool can do most of it: each pair becomes one entry. A `Merged` pair has to be looked at, since a tuple and a `Merged` become one.
 
 ## Alternatives
