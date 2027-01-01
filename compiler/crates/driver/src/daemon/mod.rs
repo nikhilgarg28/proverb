@@ -20,7 +20,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 use wire::{Environment, Identity, Reply, Request};
@@ -43,7 +43,14 @@ pub fn request(arguments: Vec<String>, started_ns: Option<u64>) -> Outcome {
             arguments,
             environment,
         };
-        place.ask(&request)
+        let mut children = vec![];
+        let outcome = place.ask(&request, &mut children)?;
+        // This process may go on as the user's program, which knows nothing
+        // of them.
+        for mut daemon in children {
+            let _ = daemon.wait();
+        }
+        Ok(outcome)
     };
     run().unwrap_or_else(|e: io::Error| {
         eprintln!("error: cannot reach the compiler's daemon: {e}");
@@ -61,7 +68,8 @@ pub fn prepare(arguments: &[String]) {
         let directory = std::env::current_dir()?;
         let workspace = workspace(&directory, arguments);
         if workspace.join("Proverb.toml").is_file() {
-            Place::of(&workspace)?.connect()?;
+            // It stays, so it is no child.
+            Place::of(&workspace)?.connect(&mut vec![])?;
         }
         io::Result::Ok(())
     };
@@ -198,8 +206,10 @@ impl Place {
     }
 
     /// The new daemon inherits a socket that already listens, so there is
-    /// nothing to wait for.
-    fn connect(&self) -> io::Result<UnixStream> {
+    /// nothing to wait for. One that ends with its command becomes a child of
+    /// this process, which has to wait for it in the end: not every container
+    /// has an init that does so for orphans.
+    fn connect(&self, children: &mut Vec<Child>) -> io::Result<UnixStream> {
         if let Some(daemon) = self.find()? {
             return Ok(daemon);
         }
@@ -213,29 +223,35 @@ impl Place {
         }
         let listener = UnixListener::bind(&self.socket)?;
         let log = File::create(self.log())?;
-        let started = Command::new(std::env::current_exe()?)
-            .arg(DETACH)
+        let stays = !server::idle_limit().is_zero();
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg(if stays { DETACH } else { STAY })
             .arg(&self.socket)
             .current_dir("/")
             .stdin(Stdio::from(OwnedFd::from(listener)))
             .stdout(log.try_clone()?)
-            .stderr(log)
-            .status()?;
-        if !started.success() {
-            let log = self.log();
-            return Err(io::Error::other(format!(
-                "{started}; see {}",
-                log.display()
-            )));
+            .stderr(log);
+        if stays {
+            let started = command.status()?;
+            if !started.success() {
+                let log = self.log();
+                return Err(io::Error::other(format!(
+                    "{started}; see {}",
+                    log.display()
+                )));
+            }
+        } else {
+            children.push(command.spawn()?);
         }
         UnixStream::connect(&self.socket)
     }
 
-    fn ask(&self, request: &Request) -> io::Result<Outcome> {
+    fn ask(&self, request: &Request, children: &mut Vec<Child>) -> io::Result<Outcome> {
         let mut crashed = false;
         // One daemon can miss a command as it leaves, and so can the next.
         for _ in 0..20 {
-            match self.exchange(&self.connect()?, request)? {
+            match self.exchange(&self.connect(children)?, request)? {
                 Exchange::Ended(outcome) => return Ok(outcome),
                 Exchange::Missed => {}
                 Exchange::Crashed if crashed => {
