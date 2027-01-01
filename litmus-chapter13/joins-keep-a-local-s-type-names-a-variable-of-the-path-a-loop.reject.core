@@ -63,6 +63,10 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
 fn zero() -> (result: val Tag<; 0>);
 
 fn seen<; n: Nat>(x: &Tag<; n>) -> (result: val bool; pf: Eq.{1} Nat n 0);
@@ -78,8 +82,4 @@ fn main() -> (result: val bool; pf: Eq.{1} Nat 1 0) {
     var s: bool;
     s := seen<; q>(&r) -> (z);
     return (copy s; z)
-}
-
-body pair_get {
-    return (copy x.a)
 }

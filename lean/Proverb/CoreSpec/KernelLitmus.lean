@@ -2486,7 +2486,8 @@ def partCases : List TraitCase :=
 
 /-- A name that only the way to a join point binds, in a type the join point
 is checked with (`core.check.join`). The body may bind the same name to
-something else, so each of the refused programs would prove a falsehood. -/
+something else. But for the one with a later parameter, each refused program
+would prove a falsehood. -/
 def pathNameCases : List TraitCase :=
   let T : KTm := c "Bool.true"
   let F : KTm := c "Bool.false"
@@ -2503,7 +2504,7 @@ def pathNameCases : List TraitCase :=
   -- the way binds `o.1`, which is what the join point calls that field
   let way (leave : S) : S := .letE "o.1" (.ty boolTy) T (sink leave)
   let shaped (name : String) (body : S) : TraitCase :=
-    { name := s!"a parameter's type names a variable of the path, {name}", sig := claim, fns := [("sink", sinkSig)],
+    { name := s!"a parameter's type names a variable of the path, {name}", sig := claim, fns := [("pair_get", pairGetSig), ("sink", sinkSig)],
       body := .unpack o body, expect := "core.check.join" }
   -- `False` from `y : x = true` and `h : x = false`
   let absurdity (x y h : KTm) : KTm :=
@@ -2519,7 +2520,7 @@ def pathNameCases : List TraitCase :=
   let typed (name : String) (body : S) : TraitCase :=
     { name := s!"a local's type names a variable of the path, {name}", expect := "core.check.join"
       sig := { ret := .owned .bool, gives := [("pf", .ty (eq nat (.nat 1) (.nat 0)))] }
-      fns := [("zero", { params := [], ret := .owned (tag (.nat 0)) }),
+      fns := [("pair_get", pairGetSig), ("zero", { params := [], ret := .owned (tag (.nat 0)) }),
         ("seen", { generic := [("n", .ty nat)], params := [("x", .shr, tag (v "n"))], ret := .owned .bool
                    gives := [("pf", .ty (eq nat (v "n") (.nat 0)))] })]
       body := .var "r" (tag (v "q")) body }

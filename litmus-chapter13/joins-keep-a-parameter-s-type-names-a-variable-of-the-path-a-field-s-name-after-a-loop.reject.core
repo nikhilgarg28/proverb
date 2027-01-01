@@ -63,6 +63,10 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
 fn sink(o: Opt) -> (result: val bool);
 
 fn main(c: bool, o: (Opt, bool)) -> (result: val bool; pf: Eq.{1} Bool result Bool.true) {
@@ -75,8 +79,4 @@ fn main(c: bool, o: (Opt, bool)) -> (result: val bool; pf: Eq.{1} Bool result Bo
         break l(Eq.refl.{1} Bool Bool.true)
     };
     return (copy o.1; y)
-}
-
-body pair_get {
-    return (copy x.a)
 }
