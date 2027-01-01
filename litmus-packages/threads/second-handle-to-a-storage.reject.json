@@ -1,7 +1,7 @@
 {
   "question": "Can a program make the handle of a static by hand, and so have two?",
   "spec": [
-    "static.shared"
+    "static.shared.start"
   ],
   "rfc": "0134",
   "issue": "issues/threads-and-shared-memory.md",
@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`at`"
+    "contains": "Stored"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "question": "Does a starting value also make an atomic in a function?",
+  "spec": [
+    "static.shared"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Atomic"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Atomic;\n\nfn f() -> u64 {\n    let a: Atomic<u64> = 0;             // here `Atomic::new(0)` says it\n    a.into_inner()\n}\n"
+  }
+}

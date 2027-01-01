@@ -1,0 +1,13 @@
+{
+  "question": "Can a type outside std say what is written for its statics?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::{Atomic, Relaxed};\n\npub struct Gate {\n    #[attr(Start)]\n    open: Atomic<bool>,\n    passed: Atomic<u64>,\n}\n\nimpl Global for Gate { type Start = bool; }\n\nstatic DOOR: Gate = true;               // `passed` starts as 0\n\nfn pass() -> bool needs(&Globals) {\n    DOOR.passed.fetch_add(1, Relaxed);\n    DOOR.open.load(Relaxed)\n}\n"
+  }
+}

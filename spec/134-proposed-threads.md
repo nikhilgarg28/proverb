@@ -321,16 +321,12 @@ rights that a root helps to obtain are separate values, and none of them can be 
 ## Values that several threads reach
 
 r[static.shared]
-A static may have a type that implements `std::marker::Global`. What is written after `=` is then
-a constant of the type `Global::Start`:
+A static may have a type that holds a cell (`cell.bytes`), such as an `Atomic` or a `Mutex`. It is
+then a *shared static*. `std::marker::Global` says what is written for a value that no constant
+expression can make:
 
 ```proverb
-trait Global {
-    type Start;                                 // what is written after `=`
-    type Storage;                               // where it is kept
-    fn at(place: Ptr<Self::Storage>) -> Self;   // the handle to its storage
-}
-#[repr(C)] struct Stored<S, T> { start: S, state: T }
+trait Global { type Start: ?Discard; }
 
 static NEXT: Atomic<u64> = 0;
 static LOG: Mutex<Log> = Log { lines: 0 };
@@ -339,31 +335,45 @@ static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Ato
 static SLOTS: [Mutex<Log>; 2] = [Log { lines: 0 }, Log { lines: 0 }];
 ```
 
-An `impl` of `Global` has a `Stored<Start, T>` for some `T` as its `Storage`, or it is an error.
-Its `start` has the written value at first. Its `state` is for what else the type needs, as a lock
-does, and has only zero bytes at first. The storage exists for the whole run, at one address, and
-nothing is allocated. (Each machine of a simulation has its own, `sim.world`.) No code runs before
-`main` or at exit.
+In the initializer of a static, where a value of a type `T` that implements `Global` is expected,
+there is written a constant expression of the type `T::Start`, for which this rule holds again.
+Where a value is expected is as in `types.static.form`. `[e; N]` makes `N` values from `e`, each
+with cells of its own. A starting value forms a `T` nowhere else. A `PrimitiveCell` doesn't
+implement `Global`.
 
-A struct, a tuple or an array that has parts, all of which implement `Global`, does so too. Its
-`Start` and its `Storage` are a struct, a tuple or an array of those of the parts, and its handle
-has the handle of each part, made from the address of that part's storage. So the storage of
-`SLOTS` is a `[Stored<Log, T>; 2]`, where each lock lies beside its own value.
+The static is that value. It lies in writable memory for the whole run, at one address, aligned as
+its type, and nothing is allocated. (Each machine of a simulation has its own, `sim.world`.) No code
+runs before `main` or at exit.
 
-`NAME` is the handle. It never changes, so `types.borrow.still` holds of it, and any number of
-threads may use it at once. As with every static that is not `static mut`, it can only be lent
-with `&`. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
-are errors.
+`NAME` is a place, and so are its parts. As with every static that is not `static mut`, it can only
+be lent with `&`, and any number of threads may use it at once. So `LOG.lock()` works any number of
+times, and `LOG.into_inner()` and `LOG.get_mut()` are errors. The logic knows of its snapshot only
+the type, and that it is the same at each use.
 
-Only the use of a static calls `at`, as only `using` calls `enter` (`ops.using.only`). `at` has no
-`needs` and only works out the handle from the address, so every use gives the same one. An
-implementation outside std is `trusted` for three claims: that its handle is all that reaches the
-storage, that two calls of `at` for one place give one handle, and that zero bytes are a good
-`state`.
+r[static.shared.start]
+A struct that implements `Global` has one field with the mark `#[attr(Start)]`, or none if `Start`
+has no bytes. The marked field has
+
+- the type `Start`, or `PrimitiveCell<Start>`, and then starts with the written value;
+- or a type that implements `Global` with the same `Start`, and then starts from the written value;
+- or a struct type that doesn't implement `Global` and that has one marked field, for which the same
+  holds. Its other fields start as the next paragraph says.
+
+Every other field with bytes starts *empty*. The empty value of an integer is 0, of a `bool` `false`,
+of an `Option` `None`, of a type that implements `Global` the value started from the empty value of
+its `Start`, of a `PrimitiveCell` the one with an empty content, and of another struct, a tuple or an
+array the one whose parts are all empty. A struct with a field without bytes, other than one of a
+type that implements `Global`, has no empty value, and no other type has one. It is an error if a
+field that has to start empty has a type without an empty value.
+
+A field without bytes, such as an id, a permission or a proof, is not computed. An implementation for
+a struct with such a field, its own or that of a struct reached by marks, is `trusted`. It claims
+that for every starting value there are values of these fields that go with the rest, as if the
+type's own functions had made the whole. Without `trusted` it is an error.
 
 r[static.shared.globals]
-Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does. A
-function that is given the handle, as with `add_line(&LOG)`, needs no root for that.
+Code that names a shared static needs `&Globals`, as `acquire` of a `static mut` does. A function
+that is given the value by `&`, as with `add_line(&LOG)`, needs no root for that.
 
 r[static.shared.class]
 What a shared static or a `static mut` holds has a type with `Send` that may be dropped with no

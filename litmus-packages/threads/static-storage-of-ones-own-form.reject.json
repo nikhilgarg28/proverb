@@ -1,7 +1,7 @@
 {
   "question": "Can a type choose any storage for its statics, so that nobody knows where the starting value goes?",
   "spec": [
-    "static.shared"
+    "static.shared.start"
   ],
   "rfc": "0134",
   "issue": "issues/threads-and-shared-memory.md",
@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "Stored"
+    "contains": "Storage"
   }
 }

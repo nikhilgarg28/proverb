@@ -1,0 +1,17 @@
+{
+  "question": "Can the written value go to two fields?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "high"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\npub struct Range {\n    #[attr(Start)]\n    low: Atomic<u64>,\n    #[attr(Start)]\n    high: Atomic<u64>,\n}\n\nimpl Global for Range { type Start = u64; }\n"
+  }
+}
