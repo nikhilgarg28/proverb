@@ -15,7 +15,7 @@
 4. A type outside std can take part, and needs `trusted` only if its value contains permissions or proofs that nothing made.
 
 RFC 0217 announced the first and the third point in its table of changes. This RFC gives the rule. Nothing of it is built.
-Accepting it authorizes the build, and changes to two accepted examples, listed under "What was run".
+Accepting it authorizes the build, and changes to three accepted examples, listed under "What was run".
 
 ## Motivation
 
@@ -104,6 +104,10 @@ starting value works as in a static, so `open: s` stands for an atomic that star
 The body is checked where it is written. So it can only fill in fields that its author may see, and a private field of
 another module's type stays out of reach. No other code may call `start`, as only `using` calls `enter`.
 
+Three limits keep this a description of data. `s` stands exactly once in the body unless its type is `Copy`, so no value is
+doubled or lost. `Start` is another type than the one it is for. And no `start` may need itself: with
+`fn start(s: bool) -> Gate { s }`, `s` would stand for `start(s)` again, without end.
+
 `Gate` could also do without the `impl`. Its user would then write `Gate { open: true, passed: 0 }`, which works only where
 the fields are visible.
 
@@ -125,7 +129,8 @@ impl<T: ?Discard> Global for Mutex<T> {
 Its one claim is: *for every `s`, a function that takes `s` alone, needs no permission and makes new cells could return this
 value.* So a type whose `new` takes a permit can't make permits out of statics. The `..` is new syntax, and is allowed nowhere else. Rust has the same spelling, still unstable, for fields that take their
 default value. Without `trusted`, both `..` and a cell
-written as its content are errors. `Gate` needs neither, since its atomics are covered by `Atomic`'s own implementation.
+written as its content are errors. `Gate` needs neither, since its atomics are covered by `Atomic`'s own implementation. The `..` leaves out only fields that
+the author may see.
 
 Each cell that comes into being this way is a new one, with an id that no other cell has: in each static, in each element of
 `[0; 64]`, and in each machine of a simulation. Proofs rely on that (`cell.id`).
@@ -144,14 +149,15 @@ A bare `PrimitiveCell` can't be a static, and has no `Global`. Its right would h
   known. Otherwise a proof would learn that an atomic still has its first value.
 - A static whose type holds no cell stays in read-only memory, also where its type implements `Global`.
 - A `static mut` may be written with starting values too. It keeps its own rules for everything else.
-- `ThreadLocal<T>` keeps its rule (`static.thread`): it is written as a `T` and isn't a shared static. `static.lazy` stays.
+- `ThreadLocal<T>` keeps its rule (`static.thread`): it is written as a `T` and isn't a shared static. What is written may hold
+  starting values, and each thread's copy has cells of its own. `static.lazy` stays.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `static.shared` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-array-of-locks.accept.json`, `litmus-packages/threads/static-struct-with-plain-fields.accept.json`, `litmus-packages/threads/static-mut-with-an-atomic.accept.json`, `litmus-packages/threads/static-lock-moved-out.reject.json`, `litmus-packages/threads/static-atomic-copied-out.reject.json`, `litmus-packages/threads/static-made-by-new.reject.json`, `litmus-packages/threads/static-of-another-handle.reject.json`, `litmus-packages/threads/starting-value-in-a-function.reject.json`, `litmus-packages/threads/static-bare-cell.reject.json`, `litmus-packages/threads/static-storage-of-ones-own-form.reject.json`, `litmus-packages/threads/second-handle-to-a-storage.reject.json` |
-| `static.shared.start` | `litmus-packages/threads/static-of-ones-own-type.accept.json`, `litmus-packages/threads/start-called-by-hand.reject.json`, `litmus-packages/threads/start-with-a-private-field.reject.json`, `litmus-packages/threads/static-permission-not-vouched-for.reject.json` |
+| `static.shared.start` | `litmus-packages/threads/static-of-ones-own-type.accept.json`, `litmus-packages/threads/start-of-a-generic-type.accept.json`, `litmus-packages/threads/start-called-by-hand.reject.json`, `litmus-packages/threads/start-that-needs-itself.reject.json`, `litmus-packages/threads/start-repeats-its-value.reject.json`, `litmus-packages/threads/start-with-a-cell.reject.json`, `litmus-packages/threads/start-with-a-private-field.reject.json`, `litmus-packages/threads/static-permission-not-vouched-for.reject.json` |
 | `types.struct.literal` | `litmus/type-numeric/permission-field.accept.prvb`, `litmus-packages/threads/static-permission-not-vouched-for.reject.json` |
 | `static.mut.init` | `litmus-packages/threads/static-mut-with-an-atomic.accept.json`, `litmus/static-mut-cell/initializer-calls.reject.prvb` |
 | `static.shared.globals` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-atomic-unmarked.reject.json` |
@@ -163,15 +169,14 @@ Nothing. The compiler has no shared statics yet, and the examples are on paper. 
 and locks stored in place, and statics of plain types in read-only memory. The backends already put a static that holds a
 cell into writable memory.
 
-Two accepted examples have to change:
+Three accepted examples have to change:
 
 - `static-storage-of-ones-own-form` stays refused. The expected message named `Stored`, and now names `Storage`, which
   `Global` no longer has.
 - `references-with-lifetimes/borrow-of-an-atomic-static` (RFC 0227) writes `= Atomic::new(0)` and names the static without
   `&Globals`. Both contradict the rules of RFC 0134 that stood when it was written. It becomes `= 0` with `needs(&Globals)`.
   What it tests, the lifetime of the borrow, stays.
-
-`second-handle-to-a-storage` stays as it is, and refused: an `Atomic` has no `at`.
+- `second-handle-to-a-storage` stays refused, since an `Atomic` has no `at`. It no longer imports `Stored`.
 
 ## Interactions
 
@@ -214,4 +219,5 @@ any initializer at compile time. In all three the lock's own state is ordinary d
 
 The build has three steps, each with the Lean model first: the new form of data in the core; the type checker's rule for
 starting values and for `start`; `Atomic` and `Mutex` in std, with programs that use them from several threads on
-all three backends. `Once` and `Lazy` follow with their own types.
+all three backends. `Once` and `Lazy` follow with their own types. std's `Atomic` holds
+its content in an inner form of a cell today, and becomes a struct with a `PrimitiveCell` so that its `start` can be written.

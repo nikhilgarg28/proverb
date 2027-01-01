@@ -1,0 +1,17 @@
+{
+  "question": "Can a starting value that is not `Copy` become several values?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Copy"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Mutex;\n\npub struct Four<T: Send> { all: [Mutex<T>; 4] }\n\nimpl<T: Send> Global for Four<T> {\n    type Start = T;\n    fn start(s: T) -> Four<T> { Four { all: [s; 4] } }\n}\n"
+  }
+}

@@ -13,11 +13,12 @@ says that a static is the value. The rule of RFC 0134 still describes a handle a
 **Recommendation:** accept it. What a user writes stays the same, a struct with locks needs no implementation of its own, and
 less is trusted.
 
-Accepting also covers changes to two accepted examples: the message of `static-storage-of-ones-own-form` and the spelling in
-`borrow-of-an-atomic-static`.
+Accepting also covers changes to three accepted examples: the message of `static-storage-of-ones-own-form`, the
+spelling in `borrow-of-an-atomic-static` and an import in `second-handle-to-a-storage`.
 
 ## Log
 
 - 2027-01-01: written after `Atomic` and `Mutex` in place were built.
 - 2027-01-01: a fresh review found that the first draft, with a marked field and zeros for the rest, could make values of
   other authors' private types, and that its `trusted` claim was too weak. `Global::start` replaces both.
+- 2027-01-01: a second read found that a `start` could need itself or double a value. Both are ruled out.

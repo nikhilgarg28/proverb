@@ -1,0 +1,13 @@
+{
+  "question": "Can a generic type with locks have starting values?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::{Atomic, Mutex};\n\npub struct Counted<T: Send> { value: Mutex<T>, uses: Atomic<u64> }\n\nimpl<T: Send> Global for Counted<T> {\n    type Start = T;\n    fn start(s: T) -> Counted<T> { Counted { value: s, uses: 0 } }\n}\n\nstatic NAME: Counted<Option<u8>> = None;\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Can a cell be written as its content by anybody?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "trusted"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::cell::PrimitiveCell;\nuse std::sync::Atomic;\n\npub struct Slot { value: PrimitiveCell<u32>, word: Atomic<u32> }\n\nimpl Global for Slot {\n    type Start = u32;\n    fn start(s: u32) -> Slot { Slot { value: s, word: 0 } }     // who has the right to the cell?\n}\n"
+  }
+}

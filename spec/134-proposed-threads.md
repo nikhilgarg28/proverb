@@ -343,10 +343,12 @@ there is written a constant expression of the type `T::Start`, for which this ru
 expression that has the type `T` already, such as a struct literal of a `T` whose fields are visible,
 is that value instead. `T` is known before the expression is looked at, as in `types.static.form`, and
 is no type parameter. `[e; N]` makes `N` values from `e`. A starting value forms a `T` nowhere else.
+A `ThreadLocal<T>` is no shared static (`static.thread`), but what is written for it may hold starting
+values too.
 
 The static is that value. It lies in writable memory for the whole run, at one address, aligned as
 its type, and nothing is allocated. Each machine of a simulation has its own (`sim.world`). Each cell
-in a static, in an element of an array and in a machine's copy is a new cell in the sense of
+in a static, in an element of an array and in the copy of a machine or a thread is a new cell in the sense of
 `cell.id`. No code runs before `main` or at exit.
 
 `NAME` is a place, and so are its parts. It can only be lent with `&`, and any number of threads may
@@ -357,12 +359,15 @@ r[static.shared.start]
 The body of `start` is a constant expression in which the parameter may also stand, and in which a
 starting value may be written as in the initializer of a static. It is checked where it is written,
 with the visibility and the proofs of any other function there. It doesn't run: a static's data is this
-expression with the written value in place of the parameter. Nothing else uses `start`, and a call of
-it is an error.
+expression with the written value in place of the parameter. `Start` is another type than the
+implementing one. The parameter stands exactly once in the body, and not in the element of a
+`[e; N]`, unless its type is `Copy`. Nothing else uses `start`, and a call of
+it is an error. A starting value of a type `T` needs the `start` of `T`, at its type arguments, and no
+`start` may need itself, be it through others.
 
 In an implementation that is `trusted`, two more things may be written in the body: the content of a
 `PrimitiveCell` in place of the cell, and `..` at the end of a struct literal in place of fields that
-have no bytes, such as ids, permissions and proofs. An implementation is `trusted` only if it does one
+are visible there and have no bytes at any type arguments, such as ids, permissions and proofs. An implementation is `trusted` only if it does one
 of the two. It claims that for every `s` a function that takes `s` alone, needs no permission and makes
 new cells could return this value.
 
@@ -656,7 +661,9 @@ parts of a location have no declaration, so asm code cannot use them.
 | `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
-| `static.item` | `e` may hold starting values (`static.shared`) |
+| `const.expr`, `static.item`, `core.syntax.decls` | the initializer of a static, and the body of a `start`, may hold starting values (`static.shared`), and the body its parameter |
+| `const.eval.order` | a starting value needs the body of its type's `start` |
+| `syntax.body-to-come` | `..` may end a struct literal in a `trusted` `start` (`static.shared.start`) |
 | `static.read` | a shared static is named with `&Globals`, and what lies in its cells changes |
 | `core.check.static`, `core.dyn.static` | the content of a shared static is not the term of its initializer but one unknown term of its type; its block holds what the starting values stand for, and the permissions that a `trusted` `start` leaves out |
 | `types.class.literal` | the type of a shared static need not be `Literal`, as that of a `static mut` |
