@@ -7,5 +7,5 @@ struct Outer { a: Inner }
 fn part(p: &mut Outer) -> &mut u32 {
     let x = &mut p.a;
     x.b = 3;
-    p.a.b //~ error[P0307]: `p.a` is used only through `x` to the end of the block
+    &mut p.a.b //~ error[P0307]: `p.a` is used only through `x` to the end of the block
 }

@@ -31,7 +31,7 @@ fn run<T>(s: Step<T>) -> u32 {
 }
 
 fn same(x: &u32) -> u32 {
-    x
+    *x
 }
 
 fn second(x: &(u64, u32)) -> u32 {

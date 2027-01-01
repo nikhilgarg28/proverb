@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use foundation::mem::FULL;\nuse foundation::typed::Loc;\nuse std::heap::Grant;\n\n#[derive(!Discard)]\nstruct Parcel<a: Loc> { h: Grant<u32, a, FULL> }\n\nfn sent<T: ?Discard>(_x: &T) {}\n\nfn send_it<a: Loc>(p: &Parcel<a>) {\n    sent(&p);\n}\n"
+    "app/main.prvb": "use foundation::mem::FULL;\nuse foundation::typed::Loc;\nuse std::heap::Grant;\n\n#[derive(!Discard)]\nstruct Parcel<a: Loc> { h: Grant<u32, a, FULL> }\n\nfn sent<T: ?Discard>(_x: &T) {}\n\nfn send_it<a: Loc>(p: &Parcel<a>) {\n    sent(p);\n}\n"
   }
 }

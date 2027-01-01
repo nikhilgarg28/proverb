@@ -9,7 +9,7 @@ fn add(times: u32) needs(&Globals) {
     while left > 0 {
         if let Some(mut cell) = COUNT.acquire() {
             let next = cell.get().wrapping_add(1);
-            cell.get_mut() = next;
+            *cell.get_mut() = next;
             COUNT.release(cell);
             left = left - 1;
         }

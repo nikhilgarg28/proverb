@@ -36,13 +36,13 @@ fn cell<T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, c: &Claim<Heap, (Loc, Nat), Cell
     needs(@(p.loc() === a), low: @(k < n))
     gives(@(q.loc() === p.loc().elem<T>(k)))
 {
-    let fits = valid<HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(&c);
+    let fits = valid<HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(c);
     let ok: @(within<Heap>(Cells::stake(c.state, (a, n)), p.loc().elem<T>(k), layout_size<T>())) = {
         let there: @(within<Heap>(Cells::stake(c.state, (a, n)), a.elem<T>(k), layout_size<T>())) =
             Cells::inside(c.state, a, n, k, fits, low);
         prove!(_) by |g: Goal| g.substitute().check()
     };
-    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, &c, k) # (ok)
+    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, c, k) # (ok)
 }
 
 fn main() -> u32 { 0 }

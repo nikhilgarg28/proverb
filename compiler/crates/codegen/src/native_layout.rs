@@ -261,7 +261,10 @@ pub enum StaticPart<'s> {
     /// The length of a slice, a `usize`.
     Length(&'s Operand),
     /// The variant of an enum that stores one.
-    Tag(u32),
+    Tag {
+        value: u64,
+        bytes: usize,
+    },
 }
 
 /// Give `visit` each part of the first bytes of `s` and its offset, in
@@ -318,7 +321,13 @@ where
                 let v = *self.variants.next().ok_or(SHORT)?;
                 let layout = (self.layout)(t).ok_or(MISSING)?;
                 if !p.enums[id].untagged && layout.null.is_none() {
-                    (self.visit)(at, StaticPart::Tag(v as u32))?;
+                    (self.visit)(
+                        at,
+                        StaticPart::Tag {
+                            value: p.tag_value(id, v),
+                            bytes: (p.tag_bits(id) / 8) as usize,
+                        },
+                    )?;
                 }
                 for (field, offset) in p.enums[id].variants[v]
                     .fields
@@ -604,6 +613,7 @@ mod tests {
             linkage: Linkage::Internal,
             untagged,
             tag: None,
+            tag_values: vec![],
             variants: variants
                 .iter()
                 .map(|fields| proverb_erase::Variant {
@@ -775,6 +785,7 @@ mod tests {
                         .collect(),
                     untagged,
                     tag: None,
+                    tag_values: vec![],
                 }],
                 ..Program::default()
             };

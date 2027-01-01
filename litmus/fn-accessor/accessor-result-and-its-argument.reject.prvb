@@ -3,8 +3,8 @@
 
 struct Pair { a: u32, b: u32 }
 
-fn first(p: &mut Pair) -> &mut u32 { p.a }
+fn first(p: &mut Pair) -> &mut u32 { &mut p.a }
 fn two(p: &mut Pair) -> (a: &mut u32, b: &mut u32) {
-    (first(&mut p), p.a) //~ error[P0307]: `p` is held by the call to `first`
+    (first(p), p.a) //~ error[P0307]: `p` is held by the call to `first`
 }
 //~ if-run: two exclusive results name one place

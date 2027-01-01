@@ -3,4 +3,4 @@
 //~ rfc: 0005
 
 fn at(x: &mut u32) -> &mut u32 { x }
-fn f(x: &mut u32) { at(&mut x) = 7u32; }
+fn f(x: &mut u32) { *at(x) = 7u32; }

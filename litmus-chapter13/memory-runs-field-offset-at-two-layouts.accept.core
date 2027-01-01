@@ -1,0 +1,19 @@
+#[plain]
+struct Row<T> { first: u8, second: T }
+
+#[intrinsic(add wrapping)]
+fn addSize(a0: usize, a1: usize) -> (result: val usize);
+
+fn second<T>() -> (result: val usize) {
+    return (offset_of!(Row<T>, second))
+}
+
+fn main() -> (result: val usize) {
+    var b: usize;
+    b := second<u8>();
+    var w: usize;
+    w := second<u64>();
+    var r: usize;
+    r := addSize(copy b, copy w);
+    return (copy r)
+}

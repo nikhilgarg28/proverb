@@ -1,0 +1,20 @@
+//~ exit 32
+trait Source { type Item; }
+struct Numbers {}
+impl Source for Numbers { type Item = u32; }
+struct Pairs {}
+impl Source for Pairs { type Item = (u32, u32); }
+struct M<A> { a: A }
+impl<A: Source> Source for M<A> { type Item = (A::Item, u32); }
+struct Holder<S: Source> { s: S, item: S::Item }
+enum Maybe<S: Source> { Yes(S, S::Item), No }
+struct Wrap<S: Source> { inner: Holder<S> }
+fn read<S: Source>(w: &Wrap<S>) -> u32 { 5 }
+fn main() -> u32 {
+    let w = Wrap { inner: Holder { s: Numbers {}, item: 17u32 } };
+    let m = Maybe::Yes(Numbers {}, 2u32);
+    let k = match m { Maybe::Yes(_, v) => v, Maybe::No => 0u32 };
+    let n = read(&w);
+    let i = w.inner.item;
+    i.wrapping_add(8).wrapping_add(k).wrapping_add(n)
+}

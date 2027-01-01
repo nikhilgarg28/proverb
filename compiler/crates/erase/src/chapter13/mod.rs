@@ -201,8 +201,8 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
-    /// The target the program was checked for, little-endian and with the
-    /// pointer-sized C model, which Core does not state.
+    /// The target the program was checked for, with the pointer-sized C
+    /// model, which Core does not state.
     pub fn target(&self) -> proverb_target::Target {
         use proverb_target::{Endian, PointerWidth, Target};
         let width = match self.program.pointer_width {
@@ -211,7 +211,14 @@ impl<'p> Checked13<'p> {
         };
         Target {
             scalar_align: self.program.scalar_align,
-            ..Target::new(width, Endian::Little)
+            ..Target::new(
+                width,
+                if self.program.big_endian {
+                    Endian::Big
+                } else {
+                    Endian::Little
+                },
+            )
         }
     }
 
@@ -245,7 +252,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) rust: Option<&'p crate::Rust>,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
-    prebuilt: usize,
+    prebuilt: link::Prebuilt,
     /// Found when a body first calls a member with a default at a receiver
     /// that only its caller knows.
     overridden: std::sync::OnceLock<Arc<Overridden>>,
@@ -414,7 +421,7 @@ impl<'p> Cx<'p> {
             specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
             rust: None,
-            prebuilt: 0,
+            prebuilt: Default::default(),
             overridden: Default::default(),
             may_misalign: Default::default(),
             inline: Default::default(),

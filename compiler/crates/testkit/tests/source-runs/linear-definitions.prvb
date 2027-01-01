@@ -79,5 +79,5 @@ fn main() -> u32 {
         && twice(5) == 1 && twice(6) == 0 && difference(9, 2) == 1 && scaled(6) == 1
         && half(14) == 1 && half(13) == 0 && shifted(14) == 1
         && signed(-4, 10) == 1 && signed(-3, 10) == 0
-        && before(&s, &s, &s, &s, &s, &s, &s, &s, &s, &s, &s, &s, 4) == 12 { 42 } else { 0 }
+        && before(s, s, s, s, s, s, s, s, s, s, s, s, 4) == 12 { 42 } else { 0 }
 }

@@ -1,0 +1,11 @@
+//~ question: May a slice be coerced to chunks when some elements would be left?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn chunks(s: &[u8]) -> &[[u8; 16]] {
+    s.coerce_ref() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

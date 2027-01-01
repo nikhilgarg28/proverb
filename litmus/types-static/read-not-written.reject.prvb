@@ -4,6 +4,6 @@
 
 fn f() {
     let n: Static<u32> = 7u32;
-    n.* = 0u32; //~ error[P0228]: is never written
+    *n = 0u32; //~ error[P0228]: is never written
 }
 //~ if-run: writes to read-only data of the compiled program

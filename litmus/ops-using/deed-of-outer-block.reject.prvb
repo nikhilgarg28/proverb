@@ -31,8 +31,8 @@ impl Scope for Gate {
 fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go }
 
 fn bad(a: &Gate, b: &Gate) -> u32 {
-    using<j> a as x {
-        using<k> b as y {
+    using<j> *a as x {
+        using<k> *b as y {
             let ended = end<k>(true);
             y
         } //~ error[P0316]: the inner block used its own permission up

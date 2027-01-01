@@ -9,7 +9,7 @@ fn same_stake<C: Charter, k: Asset<C>, x: C, y: C>(
     b: &Share<C, k, y>,
     apart: @(!C::valid(C::join(x, y))),
 ) -> @(x === y) {
-    let either = Share::one_or_two(&a, &b);
+    let either = Share::one_or_two(a, b);
     _
 }
 

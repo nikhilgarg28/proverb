@@ -1,0 +1,27 @@
+//~ question: Does a type inside two newtypes keep its own proof?
+//~ spec: coerce.match, coerce.value
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+#[repr(transparent)]
+struct Meters<T> {
+    value: T,
+}
+
+#[repr(transparent)]
+struct Kilo<T> {
+    value: T,
+}
+
+fn twice(x: &mut NonZero) -> &mut Kilo<Meters<NonZero>> {
+    x.coerce_mut()
+}
+
+fn main() {}

@@ -4,52 +4,52 @@
 logic fn key(n: Nat) -> Nat { n }
 
 fn selected_guard(n: &mut u32) -> u32 {
-    match &mut n {
+    match &mut *n {
         0 => 0u32,
-        slot if slot == 2u32 => { slot = 42u32; slot },
+        slot if *slot == 2u32 => { *slot = 42u32; *slot },
         _ => 0u32,
     }
 }
 
 fn borrow_bool(b: &mut bool) -> bool {
-    match &mut b { false => false, slot => { slot = true; slot } }
+    match &mut *b { false => false, slot => { *slot = true; *slot } }
 }
 
 fn read(n: &u32) -> (r: u32) gives(@(key(r) === key(n))) {
-    match &n { 0 => n, slot => slot }
+    match &*n { 0 => *n, slot => *slot }
 }
 
 
 fn check(mut n: u32) -> u32 {
     let before = n;
     match &mut n {
-        slot if slot == 42u32 => 0u32,
+        slot if *slot == 42u32 => 0u32,
         h: 7 => { prove(before === 7) by h; n },
-        current => current,
+        current => *current,
     }
 }
 
 fn fallthrough(n: &mut u32) -> (r:u32) gives(@(key(r) === key(42))) {
-    match &mut n {
-        slot if slot == 0u32 => { slot = 42u32; },
-        slot => { slot = 42u32; },
+    match &mut *n {
+        slot if *slot == 0u32 => { *slot = 42u32; },
+        slot => { *slot = 42u32; },
     };
-    n
+    *n
 }
 
 fn branch_exit(mut n:u32) -> u32 {
     loop {
         let _ = match &mut n {
             1 => { n = 42u32; break; },
-            slot if { if slot == 0u32 { return 42u32; } false } => 0u32,
-            current => { current = 42u32; break; },
+            slot if { if *slot == 0u32 { return 42u32; } false } => 0u32,
+            current => { *current = 42u32; break; },
         };
     }
     n
 }
 
 fn letter(c: &mut char) -> char {
-    match &mut c { 'a' => 'a', slot => { slot = 'z'; slot } }
+    match &mut *c { 'a' => 'a', slot => { *slot = 'z'; *slot } }
 }
 
 fn main() -> u32 {

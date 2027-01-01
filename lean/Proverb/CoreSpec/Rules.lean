@@ -47,6 +47,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
+  | offsetOf {S record field} : OperandUses S (.offsetOf record field) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
   | staticAddr {S p} : OperandUses S (.staticAddr p) []
 
@@ -228,16 +229,29 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (rps.zipWith (fun rp path => ⟨rp, .mut, x :: path⟩) paths ++ used)
         (rps.map (·, .mut) ++ held)
 
+/-- Only an actual borrowed source supplies a bound on the number of
+bytes. The bound belongs to its incoming snapshot. It does not apply to
+a different snapshot in a contract or under a binder. -/
+def partsLoan (fs : FnSig Tm LT) : Option (String × String × String) :=
+  match fs.params, fs.ret with
+  | [(x,.shr,.param a)], .places [(false,.param b)]
+  | [(x,.mut,.param a)], .places [(true,.param b)] => some (x,a,b)
+  | _, _ => none
+
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
 type with earlier parameters replaced. -/
-inductive LArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (loan : Option (String × String × String)) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → Inst Tm LT → Prop
-  | nil {S σ} : LArgsOk S σ [] [] σ
+  | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
-      K.hasType S.logic t (K.subst σ q.ty) →
-      LArgsOk S (σ.bind q.name t) as qs σ2 →
-      LArgsOk S σ (.term t :: as) (q :: qs) σ2
+      (let goal := K.subst σ q.ty
+       let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ goal
+       let condition := K.partsEntry bound S.module S.logic σ goal
+       let (A, intro) := K.partsNeed σ goal condition
+       K.hasType (S.imageScope K σ A intro).logic t A ∨ K.hasType S.logic t goal) →
+      LArgsOk loan S (σ.bind q.name t) as qs σ2 →
+      LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
@@ -249,7 +263,7 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
   | nil {S σ} : GivesOk S σ [] [] S σ
   | cons {S S' σ σ' x xs w A gs} :
       S.fresh x →
-      GivesOk (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs S' σ' →
+      GivesOk (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature
@@ -268,7 +282,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
-      LArgsOk K S1 σ1 largs fs.needs σ2 →
+      LArgsOk K (partsLoan fs) S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic used us →
       Passes S f args largs us fs σ2 S1 ws held
 
@@ -698,6 +712,13 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
 
+/-- A single place must be reassembled. Only a tuple of places
+yielded separately is allowed to close by components. -/
+def AccessorValues (l : Local Tm LT) (ts : List Tm) : Prop :=
+  match l.access with
+  | .yielded _ => YieldedWhole l.content ts
+  | _ => ∃ t, l.content = .whole t ∧ ts = [t]
+
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to
 the path. A hold of an accessor call gives each argument passed by `&mut`
@@ -714,7 +735,7 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       Releases S x [] S1
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
-      S.lookup x = some l → YieldedWhole l.content ts →
+      S.lookup x = some l → AccessorValues l ts →
       WritesAll K D (S.dropHold x) ws S1 →
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
@@ -756,13 +777,14 @@ def Place.noStatic : Place Tm LT → Bool
   | .stat _ => false
   | .field p _ => p.noStatic
   | .elem p o _ => p.noStatic && o.noStatic
+  | .fixed p _ _ => p.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
   | .anyPayload p => p.noStatic
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ | .param _ => true
+  | .const _ | .param _ | .offsetOf .. => true
   | .fnAddr .. | .staticAddr _ => false
 end
 
@@ -1341,7 +1363,7 @@ parameters whole at their own names and its `needs` block in `L`
 parameters. An erased function's signature and body also meet
 `core.check.erase`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
-  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
+  (D.sizedSignature sig = true ∧ (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body)) ∧
   Checks K D sig []
     { locals := sig.called.params.map fun q =>
         (q.1, { ty := q.2.2

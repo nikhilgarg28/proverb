@@ -7,7 +7,7 @@ fn enable<T: ?Discard>(x: &mut Pair<T>)
     gives(@(model!(final!(x)).flag === true),
           @(model!(final!(x)).item === model!(x).item)) {
     let flag = &mut x.flag;
-    flag = true;
+    *flag = true;
 }
 
 struct Counts { left: u32, right: u32 }
@@ -17,9 +17,9 @@ fn exchange(p: &mut Counts)
           @(model!(final!(p)).right === model!(p).left)) {
     let left = &mut p.left;
     let right = &mut p.right;
-    let old = left;
-    left = right;
-    right = old;
+    let old = *left;
+    *left = *right;
+    *right = old;
 }
 
 struct PairRead<T: Copy> { first: T, second: T }
@@ -27,7 +27,7 @@ struct PairRead<T: Copy> { first: T, second: T }
 fn read_into<T: Copy>(p: &mut PairRead<T>, out: &mut T)
     gives(@(model!(final!(out)) === model!(p).first)) {
     let field = &p.first;
-    out = field;
+    *out = *field;
 }
 
 fn carry<T: Copy>(p: &mut PairRead<T>)
@@ -37,9 +37,9 @@ fn carry<T: Copy>(p: &mut PairRead<T>)
     let sink = &mut p.second;
     {
         let b = &p.first;
-        sink = b;
+        *sink = *b;
     }
-    sink = a;
+    *sink = *a;
 }
 
 fn consume(x: Pair<Ticket>) -> u32 {
