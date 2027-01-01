@@ -1760,3 +1760,22 @@ fn use_leaves(
     }
     prefix.truncate(depth);
 }
+
+/// Whether it declares generic Rust functions. They have no C prototype: their
+/// parameters cross by address, and rustc has checked what may leave a thread
+/// (`rust.generic.instances`).
+pub fn generic_for_rust(path: &str) -> bool {
+    path.ends_with("/generic.prvb") && made_for_rust(path)
+}
+
+/// Whether the compiler made a file for the Rust crates of a program.
+pub fn made_for_rust(path: &str) -> bool {
+    let mut parts = std::path::Path::new(path)
+        .components()
+        .rev()
+        .map(|part| part.as_os_str());
+    parts.any(|part| part == "bridge")
+        && ["rust", "proverb-cache", "target"]
+            .iter()
+            .all(|name| parts.next() == Some(name.as_ref()))
+}

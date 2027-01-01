@@ -33,7 +33,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    erase_attr, lang_attr, open_declaration,
+    erase_attr, generic_for_rust, lang_attr, made_for_rust, open_declaration,
 };
 /// Later stages share it.
 pub use proverb_work::map_items as in_parallel;

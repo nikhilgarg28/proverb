@@ -18567,6 +18567,28 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
     assert_eq!(fs::read_to_string(&module).unwrap(), source);
 }
 
+/// `fn.closure.move.trait`: associated types are taken from the body, each of
+/// those in the result.
+#[test]
+fn a_closure_gives_each_associated_type_of_its_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "trait Step { type Out; type Bad; fn run(&self, x: u32) -> Result<Out, Bad>; }
+trait Same { type Out; fn run(&self, x: u32) -> Result<Out, Out>; }
+fn step<F: Step>(f: F, x: u32) -> Result<F::Out, F::Bad> { f.run(x) }
+fn same<F: Same>(f: F, x: u32) -> Result<F::Out, F::Out> { f.run(x) }
+fn main() -> u32 {
+    let a = match step([] |x| -> Result<u64, bool> { if x == 1 { Ok(4) } else { Err(true) } }, 2) { Ok(_) => false, Err(e) => e };
+    let b = match same([] |x| -> Result<u64, u64> { if x == 1 { Ok(4) } else { Err(5) } }, 1) { Ok(n) => n == 4, Err(_) => false };
+    if a && b { 7u32 } else { 8u32 }
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
+}
+
 #[test]
 fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
     let w = Workspace::new();

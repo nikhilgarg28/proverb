@@ -483,6 +483,92 @@ pub struct Program {
     /// of its declaration (`foreign.callback`): C has one for all of them.
     #[serde(default)]
     pub imported_instances: std::collections::BTreeMap<usize, String>,
+    /// The functions without a body that are instances of generic Rust
+    /// functions (`rust.generic.instances`).
+    #[serde(default)]
+    pub rust_calls: std::collections::BTreeMap<usize, RustCall>,
+    /// The generic Rust types of which the program has values.
+    #[serde(default)]
+    pub rust_rooms: Vec<RustRoom>,
+}
+
+/// The generic Rust code that a program can use, as the bridge to its crates
+/// declares it, by the paths of the declarations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rust {
+    /// The generic imports that are functions of Rust, and how many of their
+    /// parameters are values.
+    pub functions: std::collections::BTreeMap<String, usize>,
+    /// The types that are Rust's, with and without type parameters.
+    pub types: std::collections::BTreeSet<String>,
+    /// The structs for the bytes of a value of a generic Rust type. What they
+    /// declare says nothing about their size.
+    pub rooms: std::collections::BTreeSet<String>,
+    /// Rust's traits that a program can implement, and the functions by which
+    /// Rust calls such an implementation, with the number of their parameters
+    /// that are values (`rust.generic.implement`).
+    pub traits: std::collections::BTreeMap<String, Vec<(String, usize)>>,
+    /// The size and alignment that rustc gives such a struct at its type
+    /// arguments, by the name of that instance. An unknown one is taken to
+    /// be empty, and a build asks rustc for it (`rust.generic.sizes`).
+    pub sizes: std::collections::BTreeMap<String, (u64, u64)>,
+}
+
+/// An instance of a generic Rust function. The C function takes the address of
+/// the place for the result, that of each argument, and for each of `own` the
+/// address of a pointer to the function that drops a value, or null.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustCall {
+    /// The name of the C function.
+    pub symbol: String,
+    /// The name of the import.
+    pub function: String,
+    pub arguments: Vec<RustArgument>,
+    /// The types of the program in the arguments, each once.
+    pub own: Vec<RustType>,
+    /// What these implement of Rust's traits, as far as the bounds ask for it:
+    /// the position in `own`, and the trait with its type arguments. After the
+    /// addresses for `own`, the function takes those of pointers to each
+    /// function of these traits.
+    pub implemented: Vec<(usize, String, Vec<RustArgument>)>,
+    /// How many addresses the C function takes.
+    pub parameters: usize,
+}
+
+/// A type argument of generic Rust code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum RustArgument {
+    /// A type that is the same in both languages, by its name.
+    Same(String),
+    /// A Rust type by the path of its declaration, at its arguments.
+    Rust(String, Vec<RustArgument>),
+    /// A type of the program, by its position in `own`.
+    Own(usize),
+}
+
+/// A type of the program that Rust code is used with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustType {
+    pub name: String,
+    pub ty: TypeId,
+    /// A copy of its bytes is a value too.
+    pub copy: bool,
+    /// It holds a cell (`cell.holds`).
+    pub cell: bool,
+}
+
+/// The bytes of a value of a generic Rust type at these arguments, with the
+/// size and alignment that the program was erased with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustRoom {
+    /// The name of the instance in [`Rust::sizes`].
+    pub shown: String,
+    /// The path of the struct.
+    pub name: String,
+    pub arguments: Vec<RustArgument>,
+    pub own: Vec<RustType>,
+    pub size: u64,
+    pub align: u64,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {

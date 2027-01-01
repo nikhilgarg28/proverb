@@ -1509,7 +1509,11 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let linear := w.linearNames.contains name
   let allPlain := decl.variants.all fun (_,ts) =>
     ts.all fun t => !w.nonPlain (T := T) (L := L) t.core
-  let binds := arms.any fun (pat,_) =>
+  -- RFC 0239. The typed fragment admits only exhaustive, unguarded,
+  -- explicitly named variants. Some [] consumes even a nullary arm.
+  let endsToken := linear && !decl.variants.isEmpty &&
+    decl.variants.all (fun (_,fields) => fields.isEmpty)
+  let binds := endsToken || arms.any fun (pat,_) =>
     if linear && !allPlain then (pat.boundTypes w).any fun (_,t) => !w.copyTy t
     else !pat.names.isEmpty
   if linear && !binds && arms.any (fun (pat,_) => !pat.names.isEmpty) then
