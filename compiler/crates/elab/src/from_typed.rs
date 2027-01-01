@@ -14257,6 +14257,25 @@ impl<'a> Body<'a> {
         Ok(flow)
     }
 
+    // Only a payload that could require explicit use needs a tag proof.
+    // Ordinary Drop values must still run the usual cleanup on every path.
+    fn needs_variant_proof(&mut self, ty: &c::Ty) -> bool {
+        if self.linear(ty) {
+            return true;
+        }
+        if self.plain(ty) || self.own_drop(ty) {
+            return false;
+        }
+        match ty {
+            c::Ty::Param { name } => self.scope.iter().any(|p| p.name == *name && p.maybe_linear),
+            c::Ty::Named { args, .. } => args.iter().any(|t| self.needs_variant_proof(t)),
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.needs_variant_proof(t)),
+            c::Ty::Array { elem, .. } => self.needs_variant_proof(elem),
+            c::Ty::Assoc { .. } | c::Ty::Any { .. } => true,
+            _ => false,
+        }
+    }
+
     // An opaque witness may be plain after specialization. A variant
     // with no fields cannot carry that witness, regardless of its type.
     fn empty_remainder(&self, x: &str, flow: &Flow) -> bool {
@@ -15103,7 +15122,12 @@ impl<'a> Body<'a> {
         {
             return Err(self.unconsumed_linear());
         }
+        // Replace transfers the old snapshot, including its tag proof.
         let old = self.temp(ty);
+        let previous = match &p {
+            c::Place::Loc { x } => self.seg.flow.variants.remove(x),
+            _ => None,
+        };
         // The place changes too: a join after this lists it.
         self.wrote(&p);
         let owner = root(&p)
@@ -15114,6 +15138,9 @@ impl<'a> Body<'a> {
             c::Place::Loc { x: old.clone() },
             c::RVal::Replace { p, o },
         );
+        if let Some(vs) = previous {
+            self.seg.flow.variants.insert(old.clone(), vs);
+        }
         if let Some(x) = owner {
             self.record_local(&x);
         }
@@ -18177,9 +18204,7 @@ impl<'a> Body<'a> {
             if self.return_result(&l)? {
                 return Ok(());
             }
-            self.end_facts_from(inside);
         } else {
-            self.end_facts_from(inside);
             self.leave_scope(inside)?;
         }
         let depth = self.loops[i].depth;
@@ -18189,6 +18214,9 @@ impl<'a> Body<'a> {
             self.drop_whole(&exit_drops)?;
             self.end_to(depth)?;
         }
+        // The cleanup still belongs to this path and can use its tag
+        // proofs. End the block facts only when handing off to the exit.
+        self.end_facts_from(inside);
         self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
@@ -22416,9 +22444,6 @@ enum ChainEnd<'e> {
         dest: Dest,
         end: String,
         els: String,
-        // On replay keep the individual tag proofs through cleanup when
-        // the shared failure join would forget a disjunction of variants.
-        inline_fallback: Option<Option<&'e t::Expr>>,
         depth: usize,
         /// `if h: let ..`: `h` proves the links in `then`.
         name: Option<t::LocalId>,
@@ -23110,10 +23135,8 @@ impl<'a> Body<'a> {
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let mut separate = false;
         let (rest, ends) = self.with_drops(&end, &base.scope, |fx| {
             let ce = ChainEnd::If {
-                inline_fallback: separate.then_some(els),
                 then,
                 dest: dest.clone(),
                 end: end.clone(),
@@ -23131,10 +23154,6 @@ impl<'a> Body<'a> {
                     .collect();
                 Ok(((chain, arrivals), entries))
             })?;
-            // A common failure edge knows neither individual tag when
-            // several variants failed. If cleanup replays this tree,
-            // finish each such edge while it still knows its own tag.
-            separate = entries.len() > 1 && entries.iter().any(|e| !e.variants.is_empty());
             let rest = if entries.is_empty() {
                 chain
             } else {
@@ -23311,23 +23330,9 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         match ce {
-            ChainEnd::If {
-                els,
-                depth,
-                end,
-                dest,
-                inline_fallback,
-                ..
-            } => {
+            ChainEnd::If { els, depth, .. } => {
                 self.leave_scope(self.level)?;
                 self.end_to(*depth)?;
-                if let Some(fallback) = inline_fallback {
-                    match fallback {
-                        Some(e) => self.expr_into(e, dest.clone())?,
-                        None => self.unit_into(dest.clone()),
-                    }
-                    return self.leave_to(*depth, *depth, end, arrivals);
-                }
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -23953,8 +23958,19 @@ impl<'a> Body<'a> {
                     return self
                         .union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
                 }
-                let h = self.fresh("h");
                 let is_bool = ty == c::Ty::Bool;
+                // A retained local can reach cleanup through the fallback
+                // join. Temporaries still follow ordinary by-value matching.
+                let tracked = match &col.place {
+                    c::Place::Loc { x }
+                        if !is_bool && !is_temp(x) && self.owned.contains_key(x) =>
+                    {
+                        !self.linear(&ty)
+                            && (self.linear_left(x, &[]) || self.needs_variant_proof(&ty))
+                    }
+                    _ => false,
+                };
+                let h = self.fresh(if tracked { common::REMAINING } else { "h" });
                 let mut outs = vec![];
                 let mut origins = vec![];
                 // a Copy value matched by value is copied, not moved
@@ -24055,12 +24071,22 @@ impl<'a> Body<'a> {
                             self.owned.insert(x.clone(), u);
                         }
                     }
-                    if !moving
-                        && !is_bool
+                    if tracked
+                        && !moving
                         && let c::Place::Loc { x } = &col.place
-                        && self.owned.contains_key(x)
-                        && !self.linear(&ty)
                     {
+                        // A second test can exclude another variant but cannot
+                        // bring back one excluded by the first test.
+                        if flow.variants.get(x).is_some_and(|vs| !vs.contains(v)) {
+                            let t = self.hole();
+                            outs.push((v.clone(), None, c::Stmt::Absurd { t }));
+                            origins.push(vec![Origin {
+                                node: self.at,
+                                value: self.at,
+                                children: vec![],
+                            }]);
+                            continue;
+                        }
                         flow.variants.insert(x.clone(), BTreeSet::from([v.clone()]));
                     }
                     for x in &binds {
