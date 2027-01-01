@@ -6531,17 +6531,17 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   if abstract then
     let candidates ← boundMembers rt name
     let tok := (f.child n "Ident").getD n
-    -- A bound and its blanket are the same method. A different
-    -- applicable blanket is a real competitor (mod.method.clash).
-    let extra := (← concreteMembers rt name #[] #[]).filter fun (m, j) =>
-      !candidates.any (·.1 == m) && j.any fun j =>
-        w.instances[j]!.application.receiver matches .param _
-    let extra ← if candidates.isEmpty then pure extra else extra.filterM (methodHolds rt)
+    -- Bound methods take precedence over extension methods.
     if candidates.isEmpty then
+      let extra := (← concreteMembers rt name #[] #[]).filter fun (_, j) =>
+        j.any fun j => w.instances[j]!.application.receiver matches .param _
       if let #[choice] := extra then return ← concreteCall n recv rt choice exp
-    if candidates.size + extra.size != 1 then
       unknownArgs n
-      report (if candidates.isEmpty && extra.isEmpty then "P0203" else "P0219") tok
+      report (if extra.isEmpty then "P0203" else "P0219") tok
+      return .error
+    if candidates.size != 1 then
+      unknownArgs n
+      report "P0219" tok
       return .error
     let (i,bound) := candidates[0]!
     return ← selectedCall n recv rt rt {member := i, bound := some bound} exp

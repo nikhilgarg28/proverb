@@ -2249,7 +2249,18 @@ def blanketCases : List TraitCase :=
   let concrete := {impl "all" "Source" [] with assocTys := [("Item", .bool)]}
   let projected : Ty := .assoc "Source" "Item" [u] [] [.impl "all" [u] [] []]
   let pack : Ty := .any [([("A", [], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
-  [call "bound on U" u ps (proof u),
+  let projection (name : String) (scope : List TyParam) (rs : List Ev) (want := "core.check.return") : TraitCase :=
+    {test name [a, source] [{concrete with typeParams := [{name := "T", bounds := ["A"]}]}] want with
+     sig := {callerSig with typeParams := scope, ret := .owned (.assoc "Source" "Item" [u] [] [.impl "all" [u] [] rs])}}
+  [projection "projection with premise" ps [.bound u 0 []] "ok",
+   projection "projection missing" ps [],
+   projection "projection invented" [{name := "U"}] [.bound u 0 []],
+   projection "projection misplaced" (ps ++ [{name := "V", bounds := ["A"]}]) [.bound (.param "V") 0 []],
+   {call "wrong binding" u ps (proof u) missing with
+     traits := [a, {source with name := "B"}], impls := [{via with assocTys := [("Item", .bool)]}],
+     fns := [("need", {callerSig with typeParams := [{name := "X", bounds := [
+       {trait := "B", bindings := [("Item", .char)]}]}]})]},
+   call "bound on U" u ps (proof u),
    {call "packed value" pack [] (.impl "via" [pack] [] []) with impls := [impl "via" "B" []]},
    call "hidden bound" pack [] (proof pack) missing,
    call "missing premise" u ps (.impl "via" [u] [] []) missing,
