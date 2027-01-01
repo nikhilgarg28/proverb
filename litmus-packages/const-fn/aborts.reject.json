@@ -7,13 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "const fn add(a: u8, b: u8) -> u8 { a + b }\nconst SUM: u8 = add(200, 100);\n"
+    "app/main.prvb": "const fn half(n: u32) -> u32 needs(&Abort) { if n % 2 == 1 { abort() } n / 2 }\nconst HALF: u32 = half(7);\n"
   },
   "unparsed": {
     "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "overflow"
+    "contains": "aborts"
   }
 }

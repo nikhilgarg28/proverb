@@ -3,7 +3,8 @@
 **The rules in this chapter are from [RFC 0243](../design/rfcs/0243-const-fn.md), which is a draft.**
 Rules marked "revised" add to their namesakes in chapters [3](03-values-and-places.md),
 [128](128-proposed-static-mut.md), [134](134-proposed-threads.md), [138](138-proposed-constants.md) and
-[222](222-proposed-repeated-variants.md), which keep their text until the build.
+[222](222-proposed-repeated-variants.md), which keep their text until the build. The chapter builds on the draft
+RFC 0241, by which a shared static is the value itself and not a handle to it.
 
 ## The mark
 
@@ -18,12 +19,17 @@ Each call in its body, in every branch, is one of these:
 - an operation that the compiler supplies for constants (`const.eval.supplied`);
 - a call that is erased, such as one of a logic function or of a function with `#[attr(Erase)]` (`fn.erase`).
 
-What an operator, a `for`, an index or the end of a value's life calls counts as written. So the body calls no
+What an operator, a `for` or the end of a value's life calls counts as written. So the body calls no
 method of a trait, no closure and no function pointer, and it drops no value whose drop runs code or, for a type
-parameter, might. It takes no atomic step, names no shared static and contains no assembly.
+parameter, might. To index an array or a slice with an integer or a range is an operation that the compiler supplies, and so are
+`abort()` and the methods of integers that have no body in std.
 
-A function of a trait or of an implementation of a trait, a `logic fn` and an `extern fn` can't be `const`. A
-function without a body can only in std, where the compiler supplies what it does.
+The body takes no atomic step, contains no assembly, and names no shared static and no `static mut`. It turns no address into a
+number, and compares no two addresses.
+
+A function of a trait or of an implementation of a trait, a `logic fn` and an `extern fn` can't be `const`. A function without a body can be `const` in std,
+where the compiler supplies what it does, and in a `spec mod`, where the implementation has the body and repeats the mark, as
+`mod.spec.restate` says of `trusted`.
 
 The mark is part of the signature. What calls the function relies on it, and no check of another function looks
 at the body.
@@ -32,36 +38,37 @@ at the body.
 
 r[const.fn.call]
 `const.expr`, revised: a call of a `const fn` is a constant expression if its arguments are. Of permissions the
-call gets `&Abort` and nothing else. So a function that needs a root, such as `&Globals` or `&Heap`, can't be
+call gets `&Abort` and nothing else, also none that other calls find by themselves (`fn.contract.ambient`). So a function that needs a root, such as `&Globals` or `&Heap`, can't be
 called there. Its proofs are found as in a function body.
 
 A constant calls no function if it is declared in a trait, in an implementation with type or const parameters,
-or in a `spec mod`. The type of a constant is `Literal`, as before, so no constant holds a cell.
+or in a `spec mod`. Neither does a constant expression that stands for a `Static<T>` (`types.static.form`), so a call in a function
+body never turns into data by itself. The type of a constant is `Literal`, as before, so no constant holds a cell.
 
 r[const.fn.value]
-The compiler runs the call for the target of the build. A constant then is its value, as if the value had been
+The compiler runs the call for the target of the build. A constant, or a plain static, then is its value, as if the value had been
 written in place of the expression. A proof knows the value and nothing else: what the function's contract says
 of its result isn't known of the constant.
 
 If the value has a proof field, the compiler looks for the proof as for a `_`, with the value known. It is an
-error if it finds none. It is also an error if the value has a logical field whose value isn't determined by a proof
-field, or the address of anything but a static or a function. A null pointer and the pointer of an empty
-container are no such addresses.
+error if it finds none.
 
 r[const.fn.bounds]
 A constant expression is an error if running it
 
 - aborts, or an operation in it has no result, as in `const.eval`;
 - takes more than 10 million steps, more than 256 MiB or more than 512 nested calls;
-- makes a NaN other than by a negation or `from_bits`;
+- computes a NaN other than by a negation or `from_bits`;
 - reaches code that a proof says can't be reached, which means that an assumption is false.
 
 The error is at the constant and shows the calls that were in progress. The limits are counted in steps and not
-in time, so they are the same on every machine.
+in time, so they are the same on every machine. They hold for each
+constant expression by itself. `proverb check` runs every constant expression of the package, those of statics included, so
+these errors don't wait for a build.
 
 r[const.fn.order]
 `const.eval.order`, revised: a constant or static whose initializer calls a `const fn` also needs what the signature
-and the *body* of that function name, and so on through the functions that the body calls. As before, it is an
+and the *body* of that function name, also in a proof that a `_` or an operator has found, and so on through the functions that the body calls. As before, it is an
 error if a constant, a static or a type needs itself.
 
 An array length, a count and a const argument may be computed by a function too, directly or through a
@@ -69,33 +76,47 @@ constant. That function then is checked before the declarations that need the le
 
 r[const.fn.dependents]
 `mod.signature` and `mod.check`, revised: the value of a constant belongs to the signature of its module, also where a
-function computes it. After an edit of a function that a constant calls, the constant is computed again. Code
+function computes it. So a signature that needs a computed array length is complete only when that function has been
+checked and run, and an error in the function is an error for what needs the length. After an edit of a function that a constant calls, the constant is computed again. Code
 that names the constant is checked again only if the value changed. For a static of `static.made` no other code is checked again
 in either case.
 
 ## Statics
 
 r[static.made]
-The initializer of a static may call a `const fn` of any result type that the static may have (`static.class`,
-`static.shared.class`), also as a part of a struct, a tuple, an enum or an array. If the type is `Literal` the static is
-as a constant (`const.fn.value`). Otherwise the static is *made* by its initializer:
+A *shared static* is a static without `mut` whose type holds a cell (`cell.bytes`). A static without `mut` is either
+shared or plain, and a plain one has a `Literal` type and is as a constant (`const.fn.value`).
 
-- It starts with the bytes that the call gives when the compiler runs it. No code runs for it before `main`.
-- Each call stands for a run of its own. So each cell in it is a new one (`cell.id`), in each static, in each
-  element of an array, and in each machine of a simulation.
-- A proof knows only its type. This holds for its plain fields too.
+A shared static and a `static mut` are *made* by their initializer. It may call a `const fn` of any result type
+that the static may have (`static.class`, `static.shared.class`), also as a part of a struct, a tuple, an enum or an array.
 
-The rule is the same for a `static mut` and for the content of a `ThreadLocal`. Atomics, locks, `Once` and
-`Lazy` are made by their `new`, which is a `const fn`, and a type of one's own by any `const fn`. No type of std is an
-exception here. `static.shared`, revised: a value of another type is not accepted in place of an atomic or a lock, as in
-`static NEXT: Atomic<u64> = 0;`.
+- The static starts with the bytes that the call gives when the compiler runs it. No code runs for it before `main`.
+- Each call stands for a run of its own. So each cell in it is a new one (`cell.id`): in each static, in each
+  element of an array, in each machine of a simulation, and in each thread's value of a `ThreadLocal`.
+- A proof knows only the type, and nothing about two uses of the name. This holds for plain fields too. The proofs and permissions in the value are
+  those that the function returned.
+- The value holds no address but that of a plain static or of a function. A null pointer, and the pointer of an empty container, aren't
+  addresses in this sense.
+
+`static.mut.init`, revised: the initializer of a `static mut` may call a `const fn`.
+
+`static.shared` and `static.lazy`, revised: atomics, locks, `Once` and `Lazy` are made by their `new`, which is a `const fn`, and a
+type of one's own by any `const fn`. A value of another type isn't accepted in their place, as in `static NEXT: Atomic<u64> = 0;`.
+`Once::new()` takes the place of `Unset`.
+
+`static.thread` stays: a `ThreadLocal<T>` is written as a `T`. That `T` may be made by a call now, as in
+`static SEEN: ThreadLocal<Atomic<u64>> = Atomic::new(0);`.
 
 ## Arrays
 
 r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for an `e` of every type and for every `N`. `e` is a constant
-expression. It names no variable and no type or const parameter, unless it calls no function. It is as if `e`
-had been written `N` times: each element is made on its own, and nothing is copied.
+expression. It names no variable. If it calls a function, it also names no type or const parameter, and no type
+argument that is inferred in it has one. The result may be of any type that a shared static may have.
+
+The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
+`const.fn.bounds` are those of `e` alone. The array has `N` copies of the bytes, but it is as if `e` had been run for each element: each
+cell in it is a new one.
 
 If `e` calls no function, each element is known to have its value, at every index. Otherwise an element is only
 known to have its type.
@@ -104,20 +125,30 @@ known to have its type.
 
 ## The core
 
+r[core.check.const.fn]
+A function in the core may have the mark `const`. Then its body, and each proof in it, names no static that is made. It calls
+only functions with the mark, functions that are erased, and the operations that the compiler supplies. It calls no function pointer and no
+member of a trait, and has no entry that is a root other than `&Abort`.
+
+The core checks this at the function, with the signatures of what it calls.
+
 r[core.syntax.static.made]
-The content of a static in the core (`core.syntax.decls`) is one of these:
+The content of a made static in the core (`core.syntax.decls`) is one of these:
 
 ```
 c ::= t                                a constant term
     | S { c.. } | S::V(c..) | [c..]    a struct or tuple, a variant, an array
     | run f<a..> = d                   what a call of f returns, which is the data d
     | [c; n]                           n elements, each made from c on its own
-d ::= number | bool | S { d.. } | S::V(d..) | [d..] | [d; n]
+d ::= number | bool | char | S { d.. } | S::V(d..) | [d..] | [d; n]
     | &static p | fn f<a..> | null | empty | absent
 ```
 
-`f` has no parameters, its entries are at most `&Abort`, and it has one result, of the type of that part. `absent` stands
-for each part that has no bytes. A static that has a `run` in it has no term: naming it gives a place of which only the type is known.
+`f` has the mark `const` and no parameters, and one result, of the type of that part. The compiler writes such a function for each call in an
+initializer: for `Atomic::new(0)` its body is that call. `absent` stands for each part that has no bytes. `p` is a place in a plain static.
+
+A static that is made has no term, and no handle leads to it. Naming it gives a place whose snapshot is a new unknown value of its type at each use.
+For a shared static that needs `&Globals`.
 
 r[core.check.static.made]
 The core checks `f` as any function, and that its result has the type of the part. It also checks that `d` has the
@@ -125,17 +156,17 @@ shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;
 - `absent` stands exactly where there are no bytes;
-- where a type with a proof field is given a proof for these data, the proof is checked.
+- where the compiler gives a proof for a proof field of these data, the proof is checked.
 
 It doesn't check that `f` returns `d`, or that `f` returns at all. That is trusted (`trusted.evaluator`).
 
 r[core.check.array.made]
-The core has one more array value:
+The core has one more array value, in which `f` and `d` are as in `core.check.static.made`:
 
 ```
-f<a..> : () -> (r: T) gives(@(P(r)))      entries at most &Abort, no runtime parameters
+f<a..> : () -> (r: T) gives(@(P(r)))      f has the mark const;  d has the shape of T
 ----------------------------------------------------------------------------------------
-[f<a..>(); n] : [T; n]     its content is a new list L with  len(L) = n  and  forall i < n, P(L[i])
+[run f<a..> = d; n] : [T; n]     its content is a new list L with  len(L) = n  and  forall i < n, P(L[i])
 ```
 
-At run time it is `n` calls of `f`, in order.
+It needs no permission, since `f` has run already. At run time it stores `d` in each element, and calls nothing.
