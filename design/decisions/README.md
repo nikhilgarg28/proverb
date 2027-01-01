@@ -21,6 +21,7 @@ when it is out of date.
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
+| [`alias!(a, b)` may be written wherever a proposition may, and is an error if it can't be proved; where it isn't written, the compiler still tries to find it](alias-may-be-written-anywhere.md) | 2027-01-01 00:10Z | `refs.final` | — |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [`push` and `Box::new` return a `Result` when memory runs out, over every allocator, and `or_abort()` is the only form that ends the program](allocation-returns-a-result.md) | 2026-12-25 21:36Z, 21:37Z, 21:43Z | `mem.alloc.failure` | — |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
@@ -341,6 +342,7 @@ when it is out of date.
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
 | [`RefCell` is not added for now, and `Cell<T>` is used as in Rust and has no borrow methods](refcell-is-left-for-later.md) | 2026-12-31 06:50Z | `std.cell.local` (proposed) | — |
+| [Proverb has one kind of reference, with Rust's meaning, and the six choices of RFC 0227 go the way it recommends](references-as-in-rust.md) | 2027-01-01 00:10Z | `core.check.join.release`, `core.check.fn-address.lifetime`, `refs.alive.trait`, `refs.final`, `refs.final.rules`, `values.place.tuple` | — |
 | [Nikhil: `RefMut<k, T>` has a model: the model of its referent when it was made (a logical field, like `Ref`'s `captured`), so `LendingMut`'s `entered` says the reference began as the lent place](refmut-keeps-its-starting-model.md) | 2026-12-19 06:33Z | ch10 `life.lend`, `life.shared-model`; `std::lifetime::RefMut`, `begin_mutable`, `LendingMut::entered` | — |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [A `Relaxed` load never sees a write that comes later, at the price of a branch after it on ARM](relaxed-loads-see-no-later-write.md) | 2026-12-26 09:58Z | `mach.thread`, `asm.instr.atomic` | — |

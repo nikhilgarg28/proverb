@@ -8,8 +8,8 @@
 ## Question
 
 [RFC 0227](../design/rfcs/0227-references-with-lifetimes.md) gives Proverb one kind of reference, `&'a T` and `&'a mut T`, with
-Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Six choices in it are open. The RFC's text follows
-the recommended option of each.
+Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. The owner agreed to the recommended option of each of its six choices on 2027-01-01. Left is
+whether to accept the RFC.
 
 ## Options
 
@@ -150,3 +150,11 @@ They ran on `spike/lean-drop-lifetimes`, and nothing of them is merged. None cha
 - A much cheaper stored borrow wasn't found.
 
 Two bugs of today's compiler turned up that have nothing to do with references. The RFC's section "What has been run" names them, with what the trials leave out.
+
+### 2027-01-01, the owner makes the six choices
+
+"All look good", to a list of the six with their alternatives: the recommended option of each ([decision](../design/decisions/references-as-in-rust.md)). On `alias!`, the owner added that it may be written anywhere, is an error if it can't be proved, and that the compiler still tries where it isn't
+written ([decision](../design/decisions/alias-may-be-written-anywhere.md)). The warning for a type without a `&mut` is gone.
+
+The owner also asked whether function pointers with lifetimes work with C. Callbacks do, and their C type stays the same. The text said nothing about `extern fn`, and there was a gap: a library that keeps a context after the call could get one with a borrow in it. `refs.fn-pointer.extern` is new, and refuses that.
+Accepting the RFC is still open.

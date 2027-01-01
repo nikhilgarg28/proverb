@@ -1,0 +1,16 @@
+{
+  "question": "May a context that is lent to C for the call hold a borrow?",
+  "spec": [
+    "refs.fn-pointer.extern"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/c.h": "#include <stdint.h>\nuint32_t count(uint32_t n, const void *ctx, _Bool (*keep)(const void *, uint32_t));\n",
+    "app/main.prvb": "import c \"c.h\" {\n    trusted \"calls keep with ctx and each number below n, and only during the call\"\n    fn count<C>(n: u32, ctx: &C, keep: extern fn(&C, u32) -> bool) -> u32;\n}\n\npub struct Limit<'a> { most: &'a u32 }\nextern fn below(l: &Limit<'_>, x: u32) -> bool { x < *l.most }\n\npub fn f(most: u32) -> u32 { count(10, &Limit { most: &most }, below) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

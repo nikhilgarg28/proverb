@@ -1,9 +1,9 @@
 # 227. Proposed: references with lifetimes (RFC 0227)
 
 **Every rule in this chapter is proposed by
-[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md), a draft. None binds until the
-owner accepts it.** The choices still open are on
-[references-with-lifetimes](../issues/references-with-lifetimes.md).
+[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md). None binds until the
+owner accepts it.** The owner made the six choices on
+[references-with-lifetimes](../issues/references-with-lifetimes.md) on 2027-01-01.
 
 A **borrow** is one evaluation of `&p` or `&mut p`. Its value is a **reference**.
 
@@ -107,6 +107,17 @@ A function pointer type may have references in its parameters and its result. A 
 each lifetime in the type, and `&Outlasts` where [refs.alive] has it. A function gives its address for such a type if its signature becomes that of the type once a lifetime of the type is
 put for each of its own. Two of its own may get the same one. [fn.pointer.from](04-functions.md) stays as it is otherwise: a `needs` block that
 lists something still rules a pointer out.
+
+r[refs.fn-pointer.extern]
+[refs.fn-pointer] holds for `extern fn` pointer types as well. Such a type may have a reference as its result, under the conditions that [foreign.borrow.result](115-proposed-foreign-boundary.md) has for the result of a declaration,
+and a defined `extern fn` may have lifetimes, also if it is exported by name. C sees neither a lifetime nor a permission. The C type is that of `foreign.callback.type`, where a result that is a reference to one value or object is `void *`, or `const void *` for `&`.
+
+Foreign code lends no `Alive`. A lifetime that a call chooses lasts for the call, and as long as a result with that lifetime is in use, as [foreign.borrow](115-proposed-foreign-boundary.md) says. For foreign code nobody checks this, so the text of the trusted declaration vouches for it. Any other lifetime has to last
+whenever foreign code may call the pointer:
+
+- In the declaration of an imported function, each lifetime in an `extern fn` pointer type is one that the pointer type binds.
+- The argument for a type parameter of an imported function has a `Live` of `()`, unless the function lends a value of that parameter, as a `&C` or `&mut C` among its own parameters, and neither it nor one of its pointer types takes a `Box` of it. In generic code, a type parameter as the argument has to be `Closed` then.
+  A context that is lent is lent for the call, and the `Live` of its type with it. One in a `Box` may be used after the call.
 
 ## Where a borrow ends
 
@@ -215,8 +226,12 @@ whose contract doesn't say, nothing is known of the place. Equal values never sh
 
 A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
 reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. A call of a trait's method on a type that the caller knows goes by the implementation's method. For a call on a type parameter, for a function pointer and in a group of functions that call each other,
-nothing is known in this way. There a `gives` block may promise it, as `alias!(final!(self), self)`. For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
-It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if it is one, or if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it. Written outside of a trait's contract for such a type, it gets a warning.
+nothing is known in this way. There a `gives` block has to promise it, as `alias!(final!(self), self)`.
+
+For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
+It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if it is one, or if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it.
+
+`alias!` may be written wherever a proposition may: in the contract of any function, as an invariant, in the type of a local or a field. Like any other, it has to be proved there, and it is an error if it can't be. So a function that promises it has the error in its own body when a change breaks the promise, and not at its callers. Where it isn't written and the compiler doesn't find it, that is no error, and the interface says nothing.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up
@@ -292,7 +307,7 @@ no type in `g`'s signature names one of `g`'s runtime parameters.
 | `values.modes.bare` (chapter 3) | A bare name of a reference is the reference, not the value there. |
 | `values.alias`, `values.alias.meaning`, `values.alias.extent`, `values.alias.whole` (chapter 3) | `let r = &p;` binds a reference, which ends after its last use. |
 | `values.match.modes`, `values.match.assign` (chapter 3), `ops.pat.modes` (chapter 31) | A binding under `&` or `&mut` is a reference, and ends after its last use. The scrutinee may be assigned then. `match x.field` with `x: &T` matches the field by value, as in Rust, and `match &x.field` borrows. |
-| `values.place.tuple` (chapter 3) | **Open** (choice 6). `(&mut a, &mut b)` is a tuple of two references, a `(&mut A, &mut B)`, as in Rust. It isn't taken where a `&mut (A, B)` is wanted. This goes for `values.place.tuple.proofs` (chapter 136) as well. The compiler still makes tuples of places for what a closure borrows, and the core's rules stay. |
+| `values.place.tuple` (chapter 3) | `(&mut a, &mut b)` is a tuple of two references, a `(&mut A, &mut B)`, as in Rust. It isn't taken where a `&mut (A, B)` is wanted. This goes for `values.place.tuple.proofs` (chapter 136) as well. The compiler still makes tuples of places for what a closure borrows, and the core's rules stay. |
 | `logic.capture` (chapter 5) | `snap!` of a name of a reference is the snapshot of what it leads to. |
 | `values.open.enum` (chapter 3) | A write through a reference in a payload that another part's type mentions is an error. |
 | `values.open.dependent` (chapter 3), `logic.version` (chapter 5), `elab.loop.writes` (chapter 132) | A write through a stored `&mut` counts as a write of the place that holds it (`refs.value`). |
@@ -305,6 +320,7 @@ no type in `g`'s signature names one of `g`'s runtime parameters.
 | `values.alias.fixed`, `values.alias.tuple` (chapter 3) | `x = e` replaces the reference, and `*x = e` writes. `let (a, b) = v.split_at_mut(k);` takes a tuple of references apart. |
 | `fn.capture.all` (chapter 123), `fn.closure.needs`, `fn.closure.needs.lent` (chapter 133) | `Live` is supplied without being listed. |
 | `fn.pointer`, `fn.pointer.from` (chapter 4) | Extended by `refs.fn-pointer`. |
+| `trust.abi.definition` (chapter 11), `foreign.borrow.result`, `foreign.callback`, `foreign.callback.type`, `foreign.roots` (chapter 115) | Extended by `refs.fn-pointer.extern`: lifetimes in a defined `extern fn`, a reference as the result of a pointer type, and which types a context may have. |
 | `values.modes`, `values.modes.where` (chapter 3) | `&` and `&mut` are modes only of a permission in a `needs` block. Elsewhere they make types. |
 | `fn.contract.final` (chapter 4) | `final!` also for a reference in the result (`refs.final`). For a reference it is the value that the borrow ends with, which is that at the return only if the reference is given up by then. |
 | `life.one-lifetime` (chapter 10) | *Shorten* turns a shared reference at one lifetime into one at a shorter. |
