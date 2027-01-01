@@ -1,0 +1,42 @@
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+ --> derive-misplaced.prvb:2:1
+  |
+2 | #[derive(Copy)]
+  | ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+ --> derive-misplaced.prvb:5:1
+  |
+5 | #[derive(!Discard)]
+  | ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+  --> derive-misplaced.prvb:10:1
+   |
+10 | #[derive(Copy)]
+   | ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+  --> derive-misplaced.prvb:12:5
+   |
+12 |     #[derive(Copy)]
+   |     ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+  --> derive-misplaced.prvb:16:1
+   |
+16 | #[derive(Copy)]
+   | ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+
+error[P0010]: only a struct, an enum or a union takes `#[derive(..)]`
+  --> derive-misplaced.prvb:19:1
+   |
+19 | #[derive(Copy)]
+   | ^^^^^^^^ what follows is none of these
+help: remove it, or move it to the type
+

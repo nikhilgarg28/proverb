@@ -1,0 +1,18 @@
+//~ question: Can a variant of an enum with its own `Drop` be repeated?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+enum Guard { Off, On(Name) }
+
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn guards() -> [Guard; 4] {
+    [Guard::Off; 4]
+}

@@ -17365,18 +17365,12 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "one-thread-object-anywhere.reject.json",
         "one-thread-object-on-its-thread.accept.json",
     ];
-    // `kind`, `search` and two providers in `[native.<name>]`
-    let declarations = [
-        "native-absolute-path.reject.json",
-        "native-library.accept.json",
-        "native-outside-the-package.reject.json",
-        "native-two-providers.reject.json",
-        "native-without-link.reject.json",
-    ];
+    // `headers` in `[native.<name>]`
+    let declarations = ["native-library.accept.json"];
     let pending = [&results[..], &threads, &library, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        118
+        122
     );
 }
 
@@ -17732,6 +17726,53 @@ fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
 }
 
 #[test]
+fn a_static_library_is_found_in_the_directories_its_package_names() {
+    let w = native_workspace(
+        "",
+        "[native.level]\nlink = \"level\"\nkind = \"static\"\nsearch = [\"vendor\"]\n",
+    );
+    native_library(&w, "level", 42);
+    fs::create_dir_all(w.0.join("level/vendor")).unwrap();
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    // No `LIBRARY_PATH`: the manifest says where the archive is.
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+    success(w.run(&["test", "--manifest-path", "level/Proverb.toml"]));
+    // Another archive at the same path is linked in the next build.
+    native_library(&w, "level", 43);
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(43), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_static_library_without_search_is_taken_from_the_linkers_directories() {
+    let w = native_workspace("", "[native.level]\nlink = \"level\"\nkind = \"static\"\n");
+    native_library(&w, "level", 42);
+    for backend in backends() {
+        let out = w
+            .command(&["run", "app", "--backend", backend])
+            .env("LIBRARY_PATH", w.0.join("native"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
 fn a_test_runner_is_linked_again_when_its_native_library_changes() {
     let w = native_workspace("", NATIVE_LEVEL);
     native_library(&w, "level", 42);
@@ -17768,7 +17809,7 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     };
     let table = |fields: &str| format!("[native.level]\n{fields}\n");
     for (fields, expected) in [
-        ("", "`native.level` needs `link`"),
+        ("", "`native.level` has no `link`"),
         ("link = 3", "`link` must be a string"),
         (
             "link = \"\"",
@@ -17781,12 +17822,16 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
             "`native.level.kind` must be \"dynamic\" or \"static\"",
         ),
         (
-            "link = \"level\"\nkind = \"static\"",
-            "does not support `kind = \"static\"` in `native.level` yet",
+            "link = \"level\"\nsearch = \"native\"",
+            "`native.level.search` must be a list of directories",
         ),
         (
-            "link = \"level\"\nsearch = [\"native\"]",
-            "does not support `search` in `native.level` yet",
+            "link = \"level\"\nsearch = [\"/usr/lib\"]",
+            "`/usr/lib` is outside the package",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native/../..\"]",
+            "`native/../..` is outside the package",
         ),
         (
             "link = \"level\"\nheaders = [\"include\"]",
@@ -17809,8 +17854,8 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     let out = w.run(&["build", "app"]);
     assert!(!out.status.success());
     for expected in [
-        "two packages of this build name different libraries for `native.level`",
-        "\"level\" here, and \"loud\" in",
+        "two providers of the native library `level`",
+        "level/Proverb.toml",
     ] {
         assert!(text(&out).contains(expected), "{}", text(&out));
     }
@@ -18142,4 +18187,128 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+/// `type Part: Source<Item = Self::Item>` holds of every implementation, so a
+/// bound by the trait brings it (`gen.assoc`): also at a trait's required
+/// member, as in `Serialize::serialize<S: Serializer>`.
+#[test]
+fn what_an_associated_types_bound_fixes_holds_in_generic_code() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    let serializer = r#"
+trait SStruct: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; fn field(&mut self, n: u32) -> Result<(), Self::Error>; fn end(self) -> Result<Self::Ok, Self::Error>; }
+trait Serializer: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; type Struct: SStruct<Ok = Self::Ok, Error = Self::Error> + ?Send;
+  fn strukt(self, len: usize) -> Result<Self::Struct, Self::Error>; }
+trait Serialize { fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error>; }
+struct P { x: u32, y: u32 }
+impl Serialize for P {
+  fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error> {
+    match s.strukt(2) {
+      Ok(t) => { let mut t = t;
+        match t.field(self.x) { Ok(_) => {} Err(e) => { return Err(e); } }
+        match t.field(self.y) { Ok(_) => {} Err(e) => { return Err(e); } }
+        t.end() }
+      Err(e) => Err(e),
+    }
+  }
+}
+fn twice<S: Serializer + ?Send>(p: &P, s: S) -> Result<S::Ok, S::Error> { p.serialize(s) }
+struct Sum { n: u32 }
+struct Part { n: u32 }
+impl SStruct for Part { type Ok = u32; type Error = u8; fn field(&mut self, n: u32) -> Result<(), u8> { self.n = self.n.wrapping_add(n); Ok(()) } fn end(self) -> Result<u32, u8> { Ok(self.n) } }
+impl Serializer for Sum { type Ok = u32; type Error = u8; type Struct = Part;
+  fn strukt(self, len: usize) -> Result<Part, u8> { Ok(Part { n: self.n }) } }
+fn main() -> u32 { let p = P { x: 4, y: 5 }; match twice(&p, Sum { n: 1 }) { Ok(10) => 0, Ok(n) => n, Err(_) => 99 } }
+"#;
+    let others = r#"
+trait Source { type Item; fn next(&mut self) -> Self::Item; }
+trait Whole { type Item; type Part: Source<Item = Self::Item>; fn start(&self) -> Self::Part; }
+trait Node { type Item; type Child: Node<Item = Self::Item>; fn item(&self) -> Self::Item; fn child(&self) -> Self::Child; }
+struct Count { n: u32 }
+struct From { n: u32 }
+impl Source for Count { type Item = u32; fn next(&mut self) -> u32 { self.n = self.n.wrapping_add(1); self.n } }
+impl Whole for From { type Item = u32; type Part = Count; fn start(&self) -> Count { Count { n: self.n } } }
+impl Node for From { type Item = u32; type Child = From; fn item(&self) -> u32 { self.n } fn child(&self) -> From { From { n: self.n.wrapping_add(1) } } }
+fn second<W: Whole>(w: &W) -> W::Item { let mut p = w.start(); let _ = p.next(); p.next() }
+struct Both<W: Whole> { w: W }
+impl<W: Whole> Both<W> { fn first(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+fn below<N: Node>(n: &N) -> N::Item { n.child().item() }
+fn main() -> u32 {
+    let f = From { n: 3 };
+    if second(&f) != 5 { return 1; }
+    let b = Both { w: From { n: 7 } };
+    if b.first() != 8 { return 2; }
+    if below(&f) != 4 { return 5; }
+    0
+}
+"#;
+    // `Ok` has a bound that fixes something in both traits, and is one type
+    let drops = r#"
+pub type Rust = std::perm::Abort;
+trait SStruct: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), Self::Error> needs(&Rust);
+    fn end(self) -> Result<Self::Ok, Self::Error> needs(&Rust);
+}
+trait Serializer: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    type Struct: ?Discard + ?Send + Lose + SStruct<Ok = Self::Ok, Error = Self::Error>;
+    fn int(self, x: u32) -> Result<Self::Ok, Self::Error> needs(&Rust);
+    fn structure(self, name: Static<str>, n: usize) -> Result<Self::Struct, Self::Error> needs(&Rust);
+}
+trait Ser: ?Send {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust);
+}
+impl Ser for u32 { fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) { s.int(self) } }
+struct Point { x: u32, y: u32 }
+impl Ser for Point {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {
+        let mut st = s.structure("Point", 2)?;
+        st.field("x", &self.x)?;
+        st.field("y", &self.y)?;
+        st.end()
+    }
+}
+pub struct POk { at: u32 } pub struct PErr { at: u32 } pub struct PSt { at: u32 } pub struct PS { at: u32 }
+impl Drop for POk { type Needs = Rust; DROP }
+impl Drop for PErr { type Needs = Rust; DROP }
+impl Drop for PSt { type Needs = Rust; DROP }
+impl Drop for PS { type Needs = Rust; DROP }
+impl SStruct for PSt { type Ok = POk; type Error = PErr;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), PErr> needs(&Rust) { self.at = self.at.wrapping_add(1); Ok(()) }
+    fn end(self) -> Result<POk, PErr> needs(&Rust) { let n = self.at; Ok(POk { at: n }) } }
+impl Serializer for PS { type Ok = POk; type Error = PErr; type Struct = PSt;
+    fn int(self, x: u32) -> Result<POk, PErr> needs(&Rust) { Ok(POk { at: x }) }
+    fn structure(self, name: Static<str>, n: usize) -> Result<PSt, PErr> needs(&Rust) { Ok(PSt { at: 40 }) } }
+fn go() -> u32 needs(&Rust) {
+    match (Point { x: 1, y: 2 }).ser(PS { at: 0 }) { Ok(a) => a.at, Err(_) => 1 }
+}
+fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
+"#;
+    let drops = drops
+        .replace("Lose", "Drop<Needs = Rust, NeedsMut = (), Gives = ()>")
+        .replace("DROP", "type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}");
+    for source in [serializer, others, &drops] {
+        w.write("src/main.prvb", source);
+        for backend in backends() {
+            let output = w.run(&["run", "--backend", backend]);
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+        }
+    }
+    w.write(
+        "src/main.prvb",
+        serializer.replace(
+            "type Error = u8; type Struct = Part;",
+            "type Error = u16; type Struct = Part;",
+        ),
+    );
+    let log = text(&w.run(&["check"]));
+    assert!(
+        log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
+        "{log}"
+    );
 }

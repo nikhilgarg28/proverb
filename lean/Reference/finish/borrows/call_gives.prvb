@@ -1,0 +1,14 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn write(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
+    x = v;
+}
+
+fn f(n: N) {
+    let mut n = n;
+    write(&mut n.x, 4);
+    prove!(n.x === 4);
+}

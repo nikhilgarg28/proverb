@@ -1,0 +1,13 @@
+//~ question: Is each element of an array of one union variant known to be that variant?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+union Cell { Empty, Full(Name) }
+
+fn cells() -> [Cell; 300] {
+    let a = [Cell::Empty; 300];
+    prove!(a[299] === Cell::Empty);
+    a
+}

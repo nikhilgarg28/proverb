@@ -1,0 +1,15 @@
+{
+ "question": "Is a union refused as `Phantom` when a variant has bytes?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nunion Place {\n    Here(u32),\n    Away,\n}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "runtime type"
+ }
+}
