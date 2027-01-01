@@ -542,46 +542,40 @@ macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Stru
         Some(e) => {
             for v in e.variants {
                 let a = v.bind();
-                let mut rhs: Arms = ``;
-                for w in e.variants {
-                    let b = w.bind();
-                    if v.name == w.name {
-                        let mut i = 0usize;
-                        let mut steps: Stmts = ``;
-                        let mut claim: Expr<Prop> = `true`;
-                        for x in a.fields {
-                            match b.fields.get(i) {
-                                Some(y) => {
-                                    let left: Some<
-                                        |T: Structural + Eq + PartialEq| -> Expr<Snap<T>>,
-                                    > =
-                                        x.require();
-                                    let part: Expr<Prop> = `same_model($left, $y)`;
-                                    if i == 0usize {
-                                        claim = part;
-                                    } else {
-                                        claim = `$claim && $part`;
-                                    }
-                                    let step: Stmts = `let p = field_identity($left, $y, _);`;
-                                    steps = `$steps $step`;
-                                }
-                                None => {},
+                let b = v.bind();
+                let mut i = 0usize;
+                let mut steps: Stmts = ``;
+                let mut claim: Expr<Prop> = `true`;
+                for x in a.fields {
+                    match b.fields.get(i) {
+                        Some(y) => {
+                            let left: Some<
+                                |T: Structural + Eq + PartialEq| -> Expr<Snap<T>>,
+                            > =
+                                x.require();
+                            let part: Expr<Prop> = `same_model($left, $y)`;
+                            if i == 0usize {
+                                claim = part;
+                            } else {
+                                claim = `$claim && $part`;
                             }
-                            i = i.wrapping_add(1usize);
+                            let step: Stmts = `let p = field_identity($left, $y, _);`;
+                            steps = `$steps $step`;
                         }
-                        let yes: Arms = `$(b.pat) => {
-                            let fields: @($claim) = _;
-                            $steps;
-                            let x: @($l === $r) = _;
-                            x
-                        },`;
-                        rhs = `$rhs $yes`;
-                    } else {
-                        let no: Arms = `$(b.pat) => {
-                            impossible_identity($l, $r, _)
-                        },`;
-                        rhs = `$rhs $no`;
+                        None => {},
                     }
+                    i = i.wrapping_add(1usize);
+                }
+                let yes: Arms = `$(b.pat) => {
+                    let fields: @($claim) = _;
+                    $steps;
+                    let x: @($l === $r) = _;
+                    x
+                },`;
+                let mut rhs: Arms = yes;
+                if e.variants.len() > 1usize {
+                    let no: Arms = `_ => impossible_identity($l, $r, _),`;
+                    rhs = `$rhs $no`;
                 }
                 let arm: Arms = `$(a.pat) => {
                     let p: @($l === $r) = match $r {

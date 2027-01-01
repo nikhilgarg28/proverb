@@ -143,3 +143,33 @@ fn payload_reads_require_the_same_binding_and_type() {
     );
     run(source, 43, "");
 }
+
+#[test]
+fn structural_equality_scales_to_large_payload_enums() {
+    let project = Workspace::new();
+    let cases = (0..100)
+        .map(|i| format!("V{i}(u32)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    project.write(
+        "main.prvb",
+        &format!(
+            r#"
+use std::logical::{{PartialEquiv, Equiv}};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+enum E {{ {cases} }}
+fn main() -> u32 {{
+    if E::V99(1u32) == E::V99(1u32) && E::V99(1u32) != E::V99(2u32)
+        && E::V0(1u32) != E::V99(1u32) {{ 43u32 }} else {{ 0u32 }}
+}}
+"#
+        ),
+    );
+    let output = project.run(&["run", "--threads", "1", "main.prvb"]);
+    assert_eq!(
+        output.status.code(),
+        Some(43),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
