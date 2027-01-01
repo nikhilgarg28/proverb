@@ -325,7 +325,7 @@ macro "callProof " n:num : tactic => `(tactic| (
          · exact ArgsOk.nil)
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
-    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
