@@ -489,6 +489,17 @@ macro "enterOwnedProof" : tactic => `(tactic| (
     repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
   · coreReflexivity))
 
+-- The reference fragment uses declared field types. Supply the
+-- instantiations at both records, including nested opened records.
+syntax "joinedContentProof" : tactic
+macro_rules
+  | `(tactic| joinedContentProof) => `(tactic| first
+    | exact JoinContent.whole
+    | exact JoinContent.opened rfl (by joinedContentProof)
+    | exact JoinFields.nil
+    | exact JoinFields.moved (by joinedContentProof)
+    | exact JoinFields.keep (Or.inl ⟨rfl, rfl⟩) (by joinedContentProof) (by joinedContentProof))
+
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
   apply And.intro
@@ -505,7 +516,7 @@ macro "arriveProof" : tactic => `(tactic| (
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.fields rfl (by
           eachMember (first | exact AgreeBut.listed (by decide) | exact AgreeBut.eq))⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
-  · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
+  · eachMember (exact ⟨_,rfl,by joinedContentProof⟩)))
 
 macro "endProof" : tactic => `(tactic| (
   apply Checks.endE

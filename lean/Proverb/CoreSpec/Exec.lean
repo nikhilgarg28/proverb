@@ -182,7 +182,7 @@ the locals found to differ from the join point's and the locals moved-out
 there. -/
 structure Gen (Tm LT : Type) where
   next : Nat := 0
-  diffs : List (String × List String × List String × List (String × Content Tm LT)) := []
+  diffs : List (String × List String × List String × State Tm LT) := []
   /-- Filling (`elab.hole`): holes and current values are resolved where
   they stand, and what each resolved to is listed by id. Otherwise a
   program holding one is rejected. -/
@@ -1173,41 +1173,83 @@ def differing (listed : List (Listed Tm)) (S base : State Tm LT) : Chk (List Str
     (err "core.check.join" "a local's type differs from that at the join point")
   pure ((mine.zip theirs).filterMap fun e => if e.1.2.content == e.2.2.content then none else some e.1.1)
 
-def recordDiffs (j : String) (d moved : List String) (partly : List (String × Content Tm LT)) :
+def recordDiffs (j : String) (d moved : List String) (S : State Tm LT) :
     M Tm LT Unit :=
-  modify fun g => { g with diffs := (j, d, moved, partly) :: g.diffs }
+  modify fun g => { g with diffs := (j, d, moved, S) :: g.diffs }
 
 /-- The jumps recorded for `j`, which are then forgotten. -/
 def takeJumps (j : String) :
-    M Tm LT (List (List String × List String × List (String × Content Tm LT))) := do
+    M Tm LT (List (List String × List String × State Tm LT)) := do
   let g ← get
   set { g with diffs := g.diffs.filter (·.1 != j) }
   pure ((g.diffs.filter (·.1 == j)).map Prod.snd)
 
 /-- Put back the jumps of an enclosing join point of the same name. -/
-def putJumps (j : String) (es : List (List String × List String × List (String × Content Tm LT))) :
+def putJumps (j : String) (es : List (List String × List String × State Tm LT)) :
     M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
-/-- The locals that differ at some jump to `j` and do not keep one shape
-there, those moved-out at every jump to it, and those partly moved in one
-shape at every jump, with the shape; the jumps are then forgotten. -/
-def takeDiffs (j : String) :
+/-- The target already has fresh leaves. Reconstruct their types from
+all arrivals, never by copying one jump's dependent types. Recursive
+calls descend into a strictly smaller opened component. -/
+partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
+    (rows : List (Content Tm LT × List String)) : Option (Content Tm LT) := do
+  let .opened gs ob := target | none
+  let ds ← D.fieldsOf T
+  guard (ds.map Prod.fst == gs.map Prod.fst)
+  let inputs ← rows.mapM fun (c, names) => do
+    let .opened fs _ := c | none
+    pure (fs, names)
+  let mut out := gs
+  for ((f, U), i) in ds.zipIdx do
+    let (_, A, c) ← gs[i]?
+    if c == .moved then
+      out := out.set i (f, U, .moved)
+    else
+      let actual ← inputs.mapM fun (fs, names) => do
+        let (_, B, d) ← fs[i]?
+        pure (fs, names, B, d)
+      let current := actual.all fun (fs, _, B, _) => initFieldType K fs U == some B
+      let selected := if current then initFieldType K out U else none
+      let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
+      match selected <|> (if common then some A else none) with
+      | some B =>
+        let d ← match c with
+          | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
+          | _ => pure c
+        out := out.set i (f, B, d)
+      | none =>
+        guard (actual.all fun
+          | (_, _, .logical .., .whole _) => true
+          | _ => false)
+        out := out.set i (f, U, .moved)
+  return .opened out ob
+
+def leafName (x : String) (p : List String) := x ++ "." ++ ".".intercalate p
+
+/-- Loops on which all partial shapes become unavailable do not need
+the resulting leaf types. -/
+def takeDiffs (j : String) (base : Option (State Tm LT) := none) :
     M Tm LT (List String × List String × List (String × Content Tm LT)) := do
   let es ← takeJumps j
   let d := (es.flatMap Prod.fst).eraseDups
   let moved := d.filter fun x => es.all fun e => e.2.1.contains x
-  let shaped := d.filterMap fun x =>
-    match es.head? with
-    | none => none
-    | some e0 =>
-      match e0.2.2.lookup x with
-      | none => none
-      | some c =>
-        if es.all (fun e => match e.2.2.lookup x with
-            | some c' => c'.sameShape c
-            | none => false) then some (x, c) else none
-  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped)
+  let mut shaped := []
+  for x in d do
+    let cs := es.filterMap fun e => (e.2.2.lookup x).map fun l => (l.content, e.2.2)
+    if let (c, _) :: _ := cs then
+      if c.partlyMoved && cs.length == es.length && cs.all (fun e => e.1.sameShape c) then
+        match base with
+        | none => shaped := (x, c) :: shaped
+        | some S =>
+          let some l := S.lookup x | throw (err "core.check.join" "no local for partial join")
+          let target := c.renameLeaves (fun p => K.var (leafName x p)) []
+          let rows := cs.map fun (a, s) =>
+            (a, (jumpNames s).filter fun n => !(jumpNames S).contains n)
+          let some result := joinFields K D l.ty target rows
+            | throw (err "core.check.join" "no common field type at partial join")
+          shaped := (x, result) :: shaped
+  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped.reverse)
 
 /-- `Arrives`, with the unavailable locals computed: every unlisted local
 that differs from the join point's must be one that may merge as
@@ -1224,14 +1266,12 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  recordDiffs j d moved partly
+  recordDiffs j d moved S
 
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
-  let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
-  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
     (e.2.wholePaths .bool []).map fun pT => (leafName e.1 pT.1, K.snap pT.2)
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
@@ -1983,7 +2023,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let outer ← takeJumps j
     let params ← paramsHere K D O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
-    let (U, moved, shaped) ← takeDiffs j
+    let (U, moved, shaped) ← takeDiffs K D j (some S)
     putJumps j outer
     let Sb ← enters K D O S listed params U moved shaped
     inChild 0 <| checkStmt sig J Sb body
@@ -1998,7 +2038,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let outerHead ← takeJumps l
     let outerExit ← takeJumps (l ++ ".exit")
     arrives K D O S l head inits
-    let _ ← takeDiffs l
+    let _ ← takeDiffs K D l
     let saved ← get
     let mut U : List String := []
     let mut stable := false
@@ -2011,11 +2051,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
         -- the head takes no shapes either: a partly moved local merges as
         -- unavailable there (`core.check.loop`)
-        let (d0, _, sh) ← takeDiffs l
+        let (d0, _, sh) ← takeDiffs K D l
         let d := d0 ++ sh.map Prod.fst
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
-    let (Ue0, movedE, shapedE) ← takeDiffs (l ++ ".exit")
+    let (Ue0, movedE, shapedE) ← takeDiffs K D (l ++ ".exit")
     -- a loop's exit takes no shapes: a partly moved local there merges as
     -- the plain rule says (`core.check.loop`)
     let Ue := Ue0 ++ shapedE.map Prod.fst
