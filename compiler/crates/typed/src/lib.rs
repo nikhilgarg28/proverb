@@ -472,6 +472,11 @@ pub struct StructDecl {
     /// [`LEFT_SIDE`] and [`RIGHT_SIDE`], may be one place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merged: bool,
+    /// The type that this one, the content of a cell, holds
+    /// (`cell.primitive`). It is written as a field, and is none here, since
+    /// nothing but the operations on a cell may name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<TyId>,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,

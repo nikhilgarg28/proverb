@@ -1,0 +1,14 @@
+{
+  "question": "Do two packages that list the same Rust crate have the same types?",
+  "spec": [
+    "rust.resolve"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nnear = { path = \"../near\", trusted = \"=0.1.0\" }\n\n[dependencies.rust]\nsemver = \"1.0.20\"\n",
+    "app/src/main.prvb": "use near::first;\nuse rust::semver::Version;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let v: Version = first();\n    let w = Version::new(1, 0, 0);\n    if v.eq(&w) { 0 } else { 1 }\n}\n",
+    "near/Proverb.toml": "manifest-version = 1\n[package]\nname = \"near\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nsemver = \"1\"\n",
+    "near/src/lib.prvb": "use rust::Rust;\nuse rust::semver::Version;\n\npub fn first() -> Version needs(&Rust) { Version::new(1, 0, 0) }\n"
+  }
+}

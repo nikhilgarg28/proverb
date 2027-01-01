@@ -1,0 +1,77 @@
+use rust::Rust;
+use rust::helpers::nothing;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+import c "t.h" {
+    trusted "trial" fn s_u32(s: &mut Ser, n: u32) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_open(s: &mut Ser, name: u32, n: u32) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_field_u32(s: &mut Ser, k: u32, v: &u32) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_field_inner(s: &mut Ser, k: u32, v: &Inner) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_field_list(s: &mut Ser, k: u32, v: &List) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_close(s: &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_seq(s: &mut Ser, n: u32) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_item_u32(s: &mut Ser, v: &u32) -> bool needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn s_seq_end(s: &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_setup(a: extern fn(&Outer, &mut Ser, &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), b: extern fn(&Inner, &mut Ser, &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), c: extern fn(&List, &mut Ser, &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_all(o: &Outer) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+}
+struct Ser { p: u64, t: u64 }
+// Rust's traits, as Proverb would declare them
+trait Serializer {
+    type Ok; type Struct: SerializeStruct; type Seq: SerializeSeq;
+    fn end_struct(s: Self::Struct) -> Self::Ok needs(&Rust);
+    fn end_seq(s: Self::Seq) -> Self::Ok needs(&Rust);
+    fn serialize_u32(self, n: u32) -> Self::Ok needs(&Rust);
+    fn serialize_struct(self, name: u32, n: u32) -> Self::Struct needs(&Rust);
+    fn serialize_seq(self, n: u32) -> Self::Seq needs(&Rust);
+}
+trait SerializeStruct { fn field<T: Field>(&mut self, k: u32, v: &T) needs(&Rust); }
+trait SerializeSeq { fn item(&mut self, v: &u32) needs(&Rust); }
+trait Serialize { fn serialize<S: Serializer>(&self, s: S) -> S::Ok needs(&Rust); }
+// the one type that stands for every `S`, its `Ok` and its parts
+impl Serializer for Ser { type Ok = Ser; type Struct = Ser; type Seq = Ser;
+    fn end_struct(s: Ser) -> Ser needs(&Rust) { let mut e = s; s_close(&mut e); e }
+    fn end_seq(s: Ser) -> Ser needs(&Rust) { let mut e = s; s_seq_end(&mut e); e }
+    fn serialize_u32(self, n: u32) -> Ser needs(&Rust) { let mut s = self; s_u32(&mut s, n); s }
+    fn serialize_struct(self, name: u32, n: u32) -> Ser needs(&Rust) { let mut s = self; s_open(&mut s, name, n); s }
+    fn serialize_seq(self, n: u32) -> Ser needs(&Rust) { let mut s = self; s_seq(&mut s, n); s }
+}
+// `serialize_field<T>` has one entry for each `T` that the program uses
+trait Field { fn put(&self, s: &mut Ser, k: u32) needs(&Rust); }
+impl Field for u32 { fn put(&self, s: &mut Ser, k: u32) needs(&Rust) { if !s_field_u32(&mut s, k, &self) { std::ops::abort() } } }
+impl Field for Inner { fn put(&self, s: &mut Ser, k: u32) needs(&Rust) { if !s_field_inner(&mut s, k, &self) { std::ops::abort() } } }
+impl Field for List { fn put(&self, s: &mut Ser, k: u32) needs(&Rust) { if !s_field_list(&mut s, k, &self) { std::ops::abort() } } }
+impl SerializeStruct for Ser {
+    fn field<T: Field>(&mut self, k: u32, v: &T) needs(&Rust) { v.put(&mut self, k) }
+}
+impl SerializeSeq for Ser {
+    fn item(&mut self, v: &u32) needs(&Rust) { if !s_item_u32(&mut self, &v) { std::ops::abort() } }
+}
+// ---- what a program writes
+struct Inner { n: u32 }
+struct List { xs: [u32; 3] }
+struct Outer { id: u32, inner: Inner, list: List }
+impl Serialize for Inner { fn serialize<S: Serializer>(&self, s: S) -> S::Ok needs(&Rust) { s.serialize_u32(self.n) } }
+impl Serialize for List { fn serialize<S: Serializer>(&self, s: S) -> S::Ok needs(&Rust) {
+    let mut q = s.serialize_seq(3);
+    q.item(&self.xs[0]); q.item(&self.xs[1]); q.item(&self.xs[2]);
+    S::end_seq(q)
+} }
+impl Serialize for Outer { fn serialize<S: Serializer>(&self, s: S) -> S::Ok needs(&Rust) {
+    let mut o = s.serialize_struct(0, 3);
+    o.field(1, &self.id);
+    o.field(2, &self.inner);
+    o.field(3, &self.list);
+    S::end_struct(o)
+} }
+// ---- the bridge again: each implementation once
+fn copy(s: &Ser) -> Ser { Ser { p: s.p, t: s.t } }
+extern fn pv_outer(me: &Outer, s: &mut Ser, out: &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { out = me.serialize(copy(&s)); }
+extern fn pv_inner(me: &Inner, s: &mut Ser, out: &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { out = me.serialize(copy(&s)); }
+extern fn pv_list(me: &List, s: &mut Ser, out: &mut Ser) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { out = me.serialize(copy(&s)); }
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    nothing();
+    t_setup(pv_outer, pv_inner, pv_list);
+    let o = Outer { id: 7, inner: Inner { n: 42 }, list: List { xs: [1, 2, 3] } };
+    t_all(&o)
+}

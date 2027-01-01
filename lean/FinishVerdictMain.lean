@@ -37,10 +37,10 @@ def runPhase (phase : Phase) (p : Input) : Result :=
     collect (check.run allRules Work.done)
   | .source => collect ((do
       let t ← typing p
-      source logic (sourceRules logic) t : Build _).run allRules Work.done)
-  | .lower => collect (program logic search p)
+      source (logicFor t.world) (sourceRules (logicFor t.world)) t : Build _).run allRules Work.done)
+  | .lower => collect (program (logicFor p.world) search p)
   | .core | .experiment | .breakPlan | .contradictionPlan =>
-    let w := program logic search p
+    let w := program (logicFor p.world) search p
     collect w (checkedCore p w)
 
 def verdictJson : Status → String × List String

@@ -32,8 +32,9 @@ When the second borrow ends, `value` is the snapshot of what is then in the cell
 r[cell.right.shared]
 A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
 values the cell may have, and what lies with each: `brings(v, d)` holds when the deposit `d`, a value of
-the type `P::Deposit`, may lie with the value `v`. A deposit has no bytes. An enum of such types may be
-one too, and its variant is then a logical value. The right is used up, together with a deposit for the
+the type `P::Deposit`, may lie with the value `v`. A deposit has no bytes: `Deposit` is declared with the
+bound `Phantom`. A union can be one, and says that a permission lies there with some values and not with
+others. The right is used up, together with a deposit for the
 value that is in the cell, and gives one of two claims, neither of which is `Copy`:
 
 - `AtomicRight<i, P>` allows atomic steps on the cell, also when it is only lent with `&`. It has
@@ -65,7 +66,7 @@ orders of `mach.atomic.step`.
 - A `store` puts in its own deposit and drops the one that lay there.
 - A step that only loads, such as a `compare_exchange` that fails, leaves the deposit and gives `P::show(d)`
   for some `d` with `brings(v, d)`. `show` is an erased function of the protocol, which gets the deposit
-  with `&` and nothing else. Its result has the type `P::Shown`, which is `Copy` and has no bytes. What it
+  with `&` and nothing else. Its result has the type `P::Shown`, which is declared `Copy + Phantom`, so it has no bytes. What it
   gives counts as *taken* in the sense of `mach.atomic.step`: after a load that doesn't acquire, it can be
   used only after a fence that does.
 
@@ -133,9 +134,10 @@ r[std.cell.local]
 `T` that may be dropped without any permission, and drops the old value after the new one is in place.
 
 r[std.cell.lock]
-`Mutex<T>` holds a word and a `T` in place, and `new(v)` cannot fail. The right to the `T` lies at the
-word exactly while the word says that the lock is free. What `lock` gives keeps the `Mutex` borrowed
-with `&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex`
+`Mutex<T>` holds a word, a `T` and a pointer to those that wait in `lock_when` in place, and `new(v)`
+cannot fail. The rights to the `T` and to the pointer lie at the word exactly while the word says that the
+lock is free. What `lock` gives keeps the `Mutex` borrowed with `&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex`
 with `&mut` knows that nobody holds the lock, since everyone who does keeps it borrowed. After the step
 that frees the lock, unlocking uses only the word's address as a number, to wake a sleeping thread, and
-touches no byte of the `Mutex`.
+touches no byte of the `Mutex`. The same holds of the entry of one that waits in `lock_when`: it is
+written to only with the lock held, and is woken by its address.
