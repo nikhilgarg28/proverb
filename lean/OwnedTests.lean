@@ -86,8 +86,10 @@ def checkAbort (p : Program) : IO Unit := do
   let .aborted := Run.run q "entry" | throw (IO.userError "Run did not abort")
 
 def loanCases : List (Fault × List Mode × Owned.Body) :=
-  [(.moveBorrowed,[.mut],.ret (.move (.loc "p")) []),
-   (.dropBorrowed,[.mut],dropAt "p" done),
+  [(.moveBorrowed,[.shr],.ret (.move (.loc "p")) []),
+   (.dropBorrowed,[.shr],dropAt "p" done),
+   (.returnOpen,[.mut],.ret (.move (.loc "p")) []),
+   (.returnOpen,[.mut],dropAt "p" done),
    (.returnOpen,[.mut],.unpack (.loc "p") done),
    (.writeShared,[.shr],.clear (.loc "p") done),
    (.overlap,[.mut,.shr],done)]
@@ -118,4 +120,4 @@ def main : IO Unit := do
       unless f.fault == want do throw (IO.userError s!"expected {repr want}, got {repr f}")
     | .error g => throw (IO.userError s!"gap at {repr want}: {g.form}")
     | _ => throw (IO.userError s!"missed {repr want}")
-  IO.println s!"{OwnedTests.failures.length + OwnedTests.loanCases.length} distinct ownership faults detected"
+  IO.println s!"{OwnedTests.failures.length + OwnedTests.loanCases.length} ownership fault cases detected"

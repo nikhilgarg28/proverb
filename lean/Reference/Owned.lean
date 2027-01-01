@@ -201,9 +201,7 @@ def covers (a b : Slot) : Bool := a.block == b.block && a.path.isPrefixOf b.path
 def access (s : Slot) (taking : Option Fault := none) : Action Unit := do
   for (_,base,exclusive) in (← get).frame.loans do
     if covers base s then
-      if let some fault := taking then
-        if base == s || !exclusive then throw (.fault ⟨s,fault⟩)
-      unless exclusive do throw (.fault ⟨s,.writeShared⟩)
+      unless exclusive do throw (.fault ⟨s,taking.getD .writeShared⟩)
 
 def write (s : Slot) (v : Stored) : Action Unit := do
   access s
