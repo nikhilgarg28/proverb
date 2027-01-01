@@ -1,0 +1,13 @@
+//~ question: Is bare self rejected on a runtime type even if the body ignores it?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+struct Meter { v: u32 }
+
+impl Meter {
+    logic fn read(self) -> Nat { 1 } //~ error[P0269]: write the receiver type of this logic fn
+}
+
+fn main() {}
+
+//~ if-run: The declaration would silently select a model receiver.
