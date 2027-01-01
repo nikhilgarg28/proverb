@@ -1176,7 +1176,8 @@ struct Forward<F>([u64; 4], F);
 impl<F: FnMut(&str) -> usize> Sink for Forward<F> { fn put(&mut self, text: &str) -> usize { (self.1)(text) + self.0[3] as usize } }
 pub fn count<S: Shape>(s: &S) -> usize { s.show(&mut Count(5)) }
 pub fn forward<S: Shape>(s: &S, f: impl FnMut(&str) -> usize) -> usize { s.show(&mut Forward([1, 2, 3, 1000], f)) }
-pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }";
+pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }
+pub fn many<T>(x: T, f: impl Fn(&[T]) -> u32) -> u32 { f(&[x]) }";
 
 #[test]
 #[ignore = "needs rustc-dev"]
@@ -1282,6 +1283,7 @@ fn all() -> u32 needs(&rust::Rust) {
         "Suspend",
     );
     refused("back", "", "a closure that returns");
+    refused("many", "", "a closure that is given `&[");
 }
 
 /// A type whose parameter has a default has one implementation, and one with a

@@ -3433,7 +3433,9 @@ impl<'tcx> Reader<'tcx> {
                 _ => self.form(t).map_err(|_| no())?,
             };
             let ok = match &form {
-                Form::WholeRef { .. } | Form::Whole { .. } | Form::Own { .. } => true,
+                // a slice of a program's type has a length beside its address
+                Form::WholeRef { proverb, .. } => !proverb.starts_with('['),
+                Form::Whole { .. } | Form::Own { .. } => true,
                 Form::Text { exclusive, .. } => !exclusive,
                 Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
                 _ => false,
