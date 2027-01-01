@@ -227,14 +227,13 @@ For a temporary struct or tuple scrutinee, the ignored parts remain in
 the temporary. When the match exits, ordinary cleanup drops any parts
 left in that temporary before the enclosing computation continues.
 
-For an enum scrutinee, a by-value arm that binds a payload field may
-take the variant apart. If the scrutinee is a `!Discard` enum whose
-payload fields are all plain, such an arm takes the variant apart and
-consumes the enum even when the binding only copies the field.
-A by-value match on a nonplain enum consumes it
-in every arm when any arm moves out of a variant. In other matches, a
-tag-only arm retains its place. An arm that takes an enum variant apart
-drops the unbound payload when the arm ends.
+In a by-value match whose scrutinee is an enum, if any arm moves out
+a payload field or binds a payload field of a `!Discard` enum whose
+payload fields are all plain, every arm that names a variant takes the
+enum apart and consumes it. An arm with only `_` or a name for the
+whole value keeps the enum whole. If no arm moves or binds such a
+field, the enum stays in place. An arm that takes an enum variant
+apart drops the unbound payload when the arm ends.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole

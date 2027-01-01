@@ -23,19 +23,23 @@ without using the seat again. Matching `Mix::Num(n)` and ignoring
 
 ## Design
 
-When the scrutinee itself is a `!Discard` enum, look at all variants.
-If all fields are plain, a by-value payload binding takes the enum
-apart even if the field is copied. A tag test alone binds no field.
-For a mixed enum, a copy alone leaves the obligation in place. An
-actual move still consumes the enum across arms as in RFC 0209.
+In a by-value match whose scrutinee is an enum, if any arm moves out
+a payload field or binds a payload field of a `!Discard` enum whose
+payload fields are all plain, every arm that names a variant takes the
+enum apart and consumes it. An arm with only `_` or a name for the
+whole value keeps the enum whole. If no arm moves or binds such a
+field, the enum stays in place.
 
-## Reworded rules
-
-| Rule |
-|---|
-| `values.match.move` |
+For example, after `Seat::Row(n)`, the arm `Seat::Stand => end(s)`
+uses an already consumed seat. With `_ => end(s)` the call is valid
+and required on that path. The same distinction applies when another
+arm moves a field with a destructor.
 
 ## Rules
+
+| Rule | Examples |
+|---|---|
+| `values.match.move` | `litmus-packages/plain-enum-payloads/wildcard-use.accept.json`, `litmus-packages/plain-enum-payloads/wildcard-forget.reject.json`, `litmus-packages/plain-enum-payloads/named-reuse.reject.json` |
 
 The two existing acceptance cases in `litmus/values-match/` are
 `plain-payload-consumes-linear-enum.accept.prvb` and
