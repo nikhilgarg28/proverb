@@ -1423,6 +1423,61 @@ struct Bad { at: u8 }";
     f.fails(&["check"], "Result");
 }
 
+/// A closure that owns a Rust value drops it, whoever ends the closure
+/// (`fn.closure.move.class`).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_closure_owns_a_rust_value() {
+    let uses = "use rust::helpers::{Jobs, Token, alive, lose, once};
+struct Busy { n: u32 }
+impl Drop for Busy { type Needs = (); type NeedsMut = std::thread::Suspend; type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }";
+    let f = Fixture::new(
+        "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+         static ALIVE: AtomicU32 = AtomicU32::new(0);
+         pub fn alive() -> u32 { ALIVE.load(SeqCst) }
+         pub struct Token(u32);
+         impl Token { pub fn new(n: u32) -> Self { ALIVE.fetch_add(1, SeqCst); Token(n) } pub fn n(&self) -> u32 { self.0 } }
+         impl Drop for Token { fn drop(&mut self) { ALIVE.fetch_sub(1, SeqCst); } }
+         pub struct Jobs(Vec<Box<dyn FnMut(u32) -> u32 + Send>>);
+         impl Jobs {
+             pub fn new() -> Self { Jobs(vec![]) }
+             pub fn add(&mut self, f: impl FnMut(u32) -> u32 + Send + 'static) { self.0.push(Box::new(f)) }
+             pub fn run(&mut self, x: u32) -> u32 { self.0.iter_mut().map(|f| f(x)).sum() }
+         }
+         pub fn once<T, R>(x: T, f: impl FnOnce(T) -> R) -> R { f(x) }
+         pub fn lose<T>(x: T, f: impl FnOnce(T) -> T) -> T { drop(f); x }",
+        uses,
+        "    let (t, u) = (Token::new(5), Token::new(6));
+    check(once(2u32, [t, u] |x: u32| -> u32 needs(&rust::Rust) { x.wrapping_add(t.n()).wrapping_add(u.n()) }) == 13);
+    check(alive() == 0);
+    let t = Token::new(6);
+    check(lose(1u32, [t] |x: u32| -> u32 needs(&rust::Rust) { x.wrapping_add(t.n()) }) == 1);
+    check(alive() == 0);
+    let t = Token::new(8);
+    let back = once(1u32, [t] |_x| -> Token { t });
+    check(back.n() == 8 && alive() == 1);
+    std::mem::drop(back);
+    {
+        let mut jobs = Jobs::new();
+        let t = Token::new(7);
+        let mut all = 0u32;
+        jobs.add([t, mut all] |x: u32| -> u32 needs(&rust::Rust) { all = all.wrapping_add(x).wrapping_add(t.n()); all });
+        check(jobs.run(1) == 8 && jobs.run(1) == 16 && alive() == 1);
+    }
+    check(alive() == 0);",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        f.succeeds(&["run", "--backend", backend]);
+    }
+    // Rust can't give what this `drop` asks for
+    f.main(
+        uses,
+        "let b = Busy { n: 1 }; let mut j = Jobs::new(); j.add([b] |x: u32| -> u32 { x.wrapping_add(b.n) });",
+    );
+    f.fails(&["run"], "generic Rust code, which may lose it");
+}
+
 /// Traits of a crate with types of their own, as serde has them
 /// (`rust.generic.picked`). Each value that Rust picks counts itself.
 const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};

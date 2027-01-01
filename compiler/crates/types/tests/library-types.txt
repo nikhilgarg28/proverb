@@ -15523,8 +15523,8 @@ std/lifetime/api.prvb:
   818:13 s: T, held by `&mut`
   820:18 x: <P as Split<T>>::Left, held by `&mut`
   820:21 y: <P as Split<T>>::Right, held by `&mut`
-  821:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  822:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  821:36 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  822:40 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
   887:5 a: <A as Model>::M
   888:5 b: <B as Model>::M
   890:13 x: Snap<A>
@@ -38325,7 +38325,7 @@ std/slice/body.prvb:
   349:21 there: @(..)
   351:26 m: Nat
   355:26 _b: _
-  359:27 x: Snap<T>
+  359:32 x: Snap<T>
   362:26 self: [T], held by `&mut`
   362:32 mid: usize
   362:48 a: [T]
