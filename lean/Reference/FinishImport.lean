@@ -352,6 +352,21 @@ where
           return wrap (.letPlace (← letPlacePattern f pattern) root (← next ()))
         let pat ← child f st "IdentPat"
         let x ← ident f pat
+        if let some ty := f.child st "ProofType" then
+          unless f.has st "Eq" do throw "missing proof initializer"
+          let v ← ns.back?.require "missing proof"
+          let q ← comparison f cs [] (← node f ty 0)
+          return .bind x (.prove q (← proofName f v)) (← next ()) (f.has pat "Mut")
+        if !f.has st "Colon" && f.has st "Eq" then
+          if let some v := ns.back? then
+            if f.kind v == "ProveExpr" then
+              if f.has pat "Mut" then throw "mutable proof needs a template"
+              let q ← comparison f cs [] (← child f v "ParenExpr")
+              let byName ← match f.nodes v with
+                | #[_] => pure none
+                | #[_,term] => proofName f term
+                | _ => throw "unsupported proof initializer"
+              return .bind x (.prove q byName) (← next ()) false
         let annotated := f.has st "Colon"
         let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
         if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
@@ -420,7 +435,9 @@ where
             return .assign x (.passing (xorName e) [.val,.val] [rhs,.localVar x]) (← next ())
           unless f.has e "Eq" do throw "assignment outside statement fragment"
           let (x,fields) ← assignmentPlace f (← node f e 0)
-          return .assign x (← atom f (← node f e 1)) (← next ()) fields
+          let rhs ← node f e 1
+          if fields.isEmpty && f.kind rhs == "Hole" then return .assign x .proofHole (← next ())
+          return .assign x (← atom f rhs) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
             match (f.nodes e)[0]? with

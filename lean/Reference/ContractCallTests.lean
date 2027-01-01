@@ -66,7 +66,30 @@ private def checkHoles : Except String Unit := do
   unless (infer [("h",.lt (.numeral 0) (.numeral 1))] invalid).isNone do
     throw "elimination without a contradiction"
 
+private def checkKept : Except String Unit := do
+  let header : Header := {params := [("c",.val,.bool)], result := .int 32 false}
+  let finish := Tree.statement (.prove (.positive "x") (some "h")) (.ret (.localVar "x"))
+  let run := fun (body : Tree) => resolved header
+    (.bind "x" (.num 5 32 false) (.bind "h" (.prove (.positive "x") none) body true) true)
+  let refresh := fun (n : Int) (k : Tree) =>
+    Tree.assign "x" (.num n 32 false) (.assign "h" .proofHole k)
+  let stale := fun (k : Tree) => Tree.assign "x" (.num 3 32 false) k
+  let branch := fun rhs => Tree.branch "c" (refresh 4 .done) rhs finish
+  unless (run (branch (refresh 3 .done))).isNone do throw "distinct proof arguments at join"
+  let some (.reject "logic.prove") := run (branch (stale .done))
+    | throw "stale branch proof"
+  let cycle := fun exit back => Tree.loop (.branch "c" exit .done back) finish
+  unless (run (cycle (.transfer .leave) (refresh 4 .done))).isNone do throw "kept loop head"
+  unless (run (cycle (refresh 3 (.transfer .leave)) (refresh 4 .done))).isNone do
+    throw "kept loop exit"
+  let some (.reject "logic.prove") := run (cycle (stale (.transfer .leave)) (refresh 4 .done))
+    | throw "stale break proof"
+  let back := Tree.branch "c" (stale (.transfer .again)) .done (refresh 4 .done)
+  let some (.reject "logic.kept.loop") := run (cycle (.transfer .leave) back)
+    | throw "stale continue proof"
+
 def check : Except String Unit := do
+  checkKept
   checkNames
   checkHoles
   unless (afterWrite "old").isNone do throw "old fact lost after write"

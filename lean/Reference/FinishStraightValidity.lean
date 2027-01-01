@@ -80,7 +80,8 @@ def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
   ValidWith K (sourceRules K) p plan
 
 def Direct : Atom → Prop
-  | .applied .. | .callValue .. => False
+  -- Proof binders add logical variables, not runtime locals.
+  | .prove .. | .proofHole | .applied .. | .callValue .. => False
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and

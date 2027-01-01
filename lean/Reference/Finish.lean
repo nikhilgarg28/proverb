@@ -47,7 +47,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .writeIndex _ _ result => atomType w env result
   | .integer .. | .annotated .. => none
-  | .unit | .prove .. | .proveEq .. => some .unit
+  | .unit | .proofHole | .prove .. | .proveEq .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s size => some (.int n s size)
@@ -645,6 +645,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeArgs w env p (h.params.map (·.2.2)) xs
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  | .proofHole => return .unit
   | .prove q _ =>
     checkNeed p q w env
     return .unit
@@ -1228,6 +1229,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .proofHole, .proofHole => true
   | .prove q a, .prove r b => q == r && a == b
   | .proveEq x f i, .proveEq y g j => x == y && f == g && i == j
   | .indexed x i, .indexed y j => x == y && i == j

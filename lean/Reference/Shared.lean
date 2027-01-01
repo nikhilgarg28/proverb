@@ -76,6 +76,7 @@ inductive ProofValue where
   deriving Repr, DecidableEq
 
 inductive Atom where
+  | proofHole
   | prove (goal : Need) (byName : Option String)
   | proveEq (x : String) (field : Option String) (rhs : ProofValue)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
@@ -170,6 +171,7 @@ theorem Assigned.merge_comm (a b : Assigned) : a.merge b = b.merge a := by
 structure Binding where
   mutable : Bool := false
   assigned : Assigned := .onNoPath
+  kept : Option (Need × String) := none
   deriving DecidableEq, Repr
 
 abbrev Params := List (String × Mode × Ty)
@@ -256,8 +258,12 @@ structure JoinSummary (T L : Type) where
   listed : List (Listed T) := []
   params : List (String × L) := []
   args : List (LArg T L) := []
+  edgeArgs : At (List (LArg T L)) := []
   facts : List (String × Origin T)
   entry : Flow T L
+
+def JoinSummary.argsFor (j : JoinSummary T L) (tag : Site) :=
+  j.args ++ (j.edgeArgs.lookup tag).getD []
 
 mutual
   def Ty.core : Ty → CTy T L
