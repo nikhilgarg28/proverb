@@ -1,0 +1,19 @@
+{
+  "question": "May this definition request a safe Rust entry?",
+  "spec": [
+    "rustout.rustabi"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern \"Rust\" fn id(n: u32) -> u32 needs(@(n < 100)) { n }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes the extern \"Rust\" qualifier. Its grammar is pending."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "proof"
+  }
+}

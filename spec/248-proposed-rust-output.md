@@ -1,16 +1,21 @@
 # 248. Proposed: Rust source output
 
 [RFC 0248](../design/rfcs/0248-readable-rust.md) is a draft. Its four
-recorded choices constrain these proposed rules. Other details are open.
+recorded choices constrain these proposed rules. Nikhil's later direction
+informs the refinements below. These remain open.
 
 ## Selection and source
 
 r[rustout.command]
-`proverb build pkg --emit rust -o dir` produces a Cargo package for the selected
-root, target and configuration. The output directory must be absent or empty.
+`proverb build pkg --emit rust -o dir` produces a Cargo workspace for the selected
+packages, target and configuration. Repeat `-p` for libraries of one
+workspace under `pkg.workspace.selection`.
+Select one target configuration. The output directory must be absent or empty.
 Use normal build checks, including core, entry and foreign checks. Stage the
-whole tree, compile it with the fixed toolchain in dev and release, and publish
-only on success. On failure name the original site, reason and remedy. Do not
+whole tree, compile it with warnings denied on the fixed toolchain in dev
+and release, and publish only on success. Allow a specific unused item
+only for a reported reason, such as an internalized Proverb interface.
+On failure name the original site, reason and remedy. Do not
 change the destination. Requesting Rust output explicitly requires the
 release's Rust toolchain even for a pure package. This is an opt-in
 exception to `rust.toolchain`. Other builds are unchanged. Use edition
@@ -43,63 +48,156 @@ the selected ordering where equivalent. A `trusted` reason is evidence
 to review, never a license to infer a Rust implementation.
 
 r[rustout.modules]
-One selected root and its Proverb dependencies form one Rust crate.
-Resolve each selected target separately, including the normal library edge
-of a binary or integration test. A checked Proverb client can call the
-private Rust translation of a proof-taking function from its own root's
-module copy, after the source visibility and proof checks. A handwritten
-Rust client has only the public Rust interface.
-A dependency has one private module tree per resolved identity, even through
-two aliases. Keep every selected physical `.prvb` as one `.rs` at its path
-relative to its package, preserving inline modules. A collision that would
-merge two files is an error.
+One invocation emits one implementation crate and one thin crate per
+selected library. Resolve the selected graph once. Generate each distinct
+Proverb package instance once as a module in the implementation. Aliases
+refer to the same module, type and storage. Two `mod` declarations using
+the same file under `mod.path` still define separate items and statics.
+Load the one emitted file twice in that case. Refuse if the two contexts
+require different Rust text. Keep separate source target
+scopes and validate each original dependency edge. Reject incompatible
+target, feature or configuration requirements instead of silently unifying
+them or duplicating a shared static. Unit and integration test configurations
+remain separate builds as in `test.integration`.
 
-Keep item order, ordinary and doc comments and usable names. Keep a
-proof-only file as comments. Use stable disambiguation for Rust names.
-Include a report mapping names and accounting for each excluded target,
-erased item, hidden export and displaced comment by source location.
-Format with the release's rustfmt, stable paths and fixed settings. Identical
-inputs give identical text. Separately generated roots define distinct nominal
-types even for a common dependency. Do not promise interchange or one shared
-static across roots. Use a common root when identity matters.
+The implementation crate is itself reachable. Only approved items can be
+public there. Use private package modules and public modules of explicit
+re-exports for the selected libraries. The thin crates contain only `pub use`
+of these approved interfaces. Clients may name the same type through either
+crate. A checked Proverb call between modules may use a `pub(crate)` function
+after its proof and visibility checks. No public escape or unsafe call is
+needed. Keep each Proverb integration test a separate checked root with
+the normal library as a dependency. If a binary or integration root needs
+private calls, place both checked modules in that target's implementation
+with their separate configurations. Use an internal launcher. Reject a target if
+that would require a new public entry or a second copy of a shared package.
+
+Separate invocations create distinct nominal types and statics even with
+identical source. Publishing thin crates separately shares identity only
+when clients resolve exactly one compatible implementation crate instance.
+Reject a promised shared identity if the final graph duplicates it.
+
+Keep each selected physical `.prvb` as one `.rs` at its path relative to
+its package. Preserve inline modules, item order, ordinary and doc comments
+and usable names. Keep a proof-only file as comments. Disambiguate names
+deterministically. Reject a file collision. Report name mappings and every
+excluded target, erased item, hidden item and displaced comment by location.
+Use the release's rustfmt, stable paths and fixed settings. Identical inputs
+give identical text.
+
+r[rustout.self]
+For each file in the shared-language test corpus the emitted module is
+byte-identical to the input, including comments and whitespace. Apply the
+ordinary typed printer and formatter. No copying, post-comparison trimming
+or ignored lines. Keep crate attributes, support declarations and guards
+in a generated root outside these modules. The input is a complete library
+module. Compile it unchanged as a Rust library, allowing unused private
+items in this probe alone. After comparison, append a same-module caller
+to a separate copy on each side. The compared bytes remain the exact
+prefix. This lets a private `eval` run without changing its visibility.
+
+The corpus uses rustfmt layout, private functions and types, no special
+contracts, exports or setup, and operations with identical syntax
+and semantics on the tested inputs. The issue lists the tested subset.
+Each file must independently pass Proverb checking, compile as Rust, match
+the emitted bytes and produce the same observations through C and Rust.
+Identical text alone cannot establish equal semantics.
 
 ## What safe code can reach
 
 r[rustout.public]
-A source-public function requiring a proof is `pub(crate)`. A source-public
-function needing only roots allowed by `foreign.roots` with `&` or by value
-is public if its remaining interface is safe. First check the implicit
-`Alive`, `Live` and `Outlasts` requirements of `refs.alive` against the
-Rust signature. Discharge them only where Rust lifetimes and bounds
-enforce them. Expand aliases and tuples (`perm.tuple`), so `&Rust` is a
-shared borrow of each root. Count each root at most once as in RFC 0115. Grant a shared root for the call
-or a fresh owned root per call. State the authorized effects in its docs,
-including those possible after return for an owned root. No safe caller
-supplies a proof, ghost, sealed permission, root by `&mut`, `Current`,
-`Suspend`, or evidence of a law.
+Only an unrestricted `pub extern fn` or the proposed `pub extern "Rust" fn`
+can publish a free function to Rust. An ordinary `pub fn`, including one requiring
+proof, becomes at most `pub(crate)` inside the implementation, even if
+proof-free. Re-exports never widen eligibility. Check the original signature
+before erasure. Diagnose an invalid external declaration at its source.
+Never erase a requirement to make it callable.
 
-Classify original signatures before erasure. A Rust caller can use all
-type-correct inputs, repeat calls concurrently, retain results and forget
-values. Enforce lifetime, ownership, thread and reentrancy restrictions
-in Rust or hide the entry. A root grants no access to an exclusive object
-and extends no lifetime. An ordinary checked call still passes the required
-rights. In particular an owned `Spawn` may support a background task,
-but the caller’s storage must still outlive any worker use. An owned `Globals`
-permits global access, never a promise that callers are serialized.
-Keep approved C symbols and their caller promises separate.
+Apply RFC 0115 to the C form, including `foreign.roots`, logical parameters,
+type and callback restrictions. Retain its approved symbol and header,
+including for a C-only entry. Generate the C ABI adapter in a private
+module. Include its global exports in the C-facing final artifact only.
+Do not inject unmangled names into an arbitrary Rust client's link.
+Require a unique definition at final link. Reject collisions, including
+interposition on a host runtime symbol. Keep the adapter inaccessible
+through safe Rust paths. Use an unsafe
+C entry where the caller owes a contract. Exporting the symbol does not
+make the Rust item public. Where a safe projection exists, also expose a
+normal Rust `pub fn` with the source name and Rust types. Report a C-only entry with the reason. An unsupported
+required C adapter fails emission.
 
-Apply this check to fields, constructors, variants, conversions, writable
-views, pointers to functions, closures, impls, derives, auto traits and
-re-exports. Hide a trait whose methods cannot be called freely. Sealing
-alone only limits implementations. Do not let arbitrary Rust implementations
-supply laws. Keep the implementation private or specialize for checked types.
-Provide a public path for each nameable public signature type, including
-approved dependency re-exports. Refuse unavoidable leaks. Check nested
-and inferred results too.
+Both the safe projection and the proposed Rust-only entry extend
+`trust.abi.foreign` as amended by RFC 0115. Allow Rust source clients
+to use the checked functions, types and bounds below. Generic and trait
+interfaces here make no C ABI promise. Keep `foreign.caller` and the
+existing C definition rules for calls through C.
+
+r[rustout.rights]
+The Rust caller lends `&Rust` under `rust.rights`, exactly as when Rust
+calls a program implementation under RFC 0234. A public Rust entry may
+need any shared subset. Expand aliases and permission tuples under
+`perm.tuple`. No proof, ghost input, sealed right, exclusive or owned root,
+`Current` or `Suspend` is supplied. A C entry taking `Heap` by value may
+keep it after return under `foreign.roots`. A shared loan cannot authorize
+that. Such an entry remains C-only, as do entries requiring thread evidence
+or other C caller promises that Rust cannot enforce. Do not broaden which
+signatures are accepted in the C language form.
+
+Preserve implicit `Alive`, `Live` and `Outlasts` requirements of `refs.alive`
+with Rust lifetimes and bounds. Check every well-typed safe input, repeated
+and concurrent calls, reentrancy, retained results, drops and forgetting.
+Do not assume a Rust caller obeys the extra promises of `foreign.caller`.
+Apply the test to function pointers, closures, methods, conversions,
+constructors, variants, writable views, derives and auto traits too.
+For example, a C callback with no root permissions cannot become an
+unrestricted Rust callable. It could abort or access the operating system
+despite the callback's checked signature. Keep that entry C-only unless
+the Rust type enforces the callback restrictions.
+
+r[rustout.rustabi]
+**Open syntax.** `pub extern "Rust" fn` on a free definition or inherent method
+requests a safe Rust entry and no C symbol. Apply the named-entry proof
+and logical restrictions of RFC 0115 and `rustout.rights`. Runtime
+type parameters and Rust lifetimes are allowed. This extends
+`trust.abi.export` without changing the existing C form. Reject any
+unsupported signature at the declaration, including a logical thread
+parameter without Rust evidence. Emit an ordinary Rust function or
+inherent method. This is a source API, with no stable binary ABI promise.
+
+Apply the crossing types of RFCs 0228, 0232 and 0234 in reverse with
+the same conversions, retention, lifetimes, generic bounds and ownership
+checks. A generic function must be callable for every Rust instantiation
+admitted by its Rust signature. Reject a required law that a caller can
+violate. Do not rely on a hidden Proverb `Type` bound. For example, a
+Rust caller can put a returned builder into `id<T>(x: T) -> T`. Check
+the body with that opaque Rust value too. If it depends on a stronger
+fact, enforce a closed bound in Rust or reject the export.
+A runtime type is public if explicitly published as an extern type or
+needed by an approved public signature, including a method receiver.
+Provide a nameable path only with source visibility and dependency
+authorization. Keep fields and constructors private except for checked
+public fields of extern types and their checked construction paths.
+Every value that safe Rust can construct must be valid at every entry.
+Hide enum representation behind a wrapper if needed to prevent fabrication.
+
+An unrestricted source `pub trait` needed by a published bound or
+trait object may cross as a named interface only when
+every callable method, default and associated item passes the check.
+Sealing limits implementors, never callers. Admit Rust implementations
+only where no additional laws, preconditions or result guarantees are
+assumed. Otherwise restrict implementation to checked types if callers
+can still use the interface safely. Reject an unrepresentable requested
+interface. No unmarked inherent methods become public.
+Trait implementations of existing Rust traits keep RFC 0234's separate
+rules, including `rust.generic.implement.lifetimes`. A public trait
+implementation cannot hide an individual method.
 
 r[rustout.forget]
-A `!Discard` result is hidden unless forgetting it can only leak owned storage
-and ordinary Rust destruction is valid. For the proposed exception mark the
+A `!Discard` result can cross a safe public boundary only through a
+concrete safe projection of a C entry where forgetting
+the result can only leak owned storage and ordinary Rust destruction
+is valid. It does not grant `Type` or relax `rust.generic.types` for
+`extern "Rust"` or a generic crossing. For the proposed exception mark the
 returning function `#[must_use]`, also marking a generated nominal owner.
 A warning is no enforcement.
 
@@ -124,7 +222,8 @@ constructors, methods and callers returning the value. Reject escapes
 to a global or unreviewed operation, writes outside the owned tree,
 outstanding obligations or external proof dependencies at the boundary.
 Require an explicit checked summary for each exception. Unknown cases stay
-private. This changes no Proverb `Discard` judgement.
+ineligible for a safe Rust call. An explicitly requested Rust entry fails
+at its declaration. A C entry keeps its C ABI. This changes no Proverb `Discard` judgement.
 
 `Box<BlockBuilder>` holding three owned vectors and counters is a candidate.
 A fieldless ticket whose release clears an outstanding registration fails even
@@ -197,7 +296,9 @@ and name the archive explicitly for C and C++ sources today.
 r[rustout.panic]
 Only a generated crate calling a Rust crate or a caller-supplied closure or
 trait implementation checks the target panic strategy. Count direct imports through `rust::std`
-as Rust calls. Include indirect calls and calls on drop. Such a crate refuses a normal build with unwinding,
+as Rust calls. Include indirect calls and calls on drop. Check the shared
+implementation when any included body qualifies. A thin re-export needs
+no second check. A guarded crate refuses a normal build with unwinding,
 including a dependency build, regardless of profile, features or other
 targets in the invocation. Set dev and release to abort for such roots.
 A library's profiles cannot enforce the choice on its consumer. Put the
@@ -207,14 +308,19 @@ Include callbacks, runtime adapters and worker threads in the audit.
 No generated boundary catches a panic and continues.
 
 The requirement that an abort ends the process applies in every tier.
-A crate with none of these calls has no strategy guard. The handling of
+A crate with none of these calls has no strategy guard. In particular
+`ops.assert` cannot become a catchable Rust `assert!` in such a crate.
+The handling of
 panicking mappings in this case is an open blocker in the decision issue.
 
 r[rustout.tests]
 Plain `cargo test` runs the selected tests. Emit `#[cfg(test)]` for test-only
 modules and `#[test]` on cases in place. Only test execution can receive
 an unwind exception in a guarded crate. Test bodies retain file and module
-scope. Select test-only code only in its own target. Keep integration tests
+scope. Select test-only code only in its own target. A single implementation
+crate's `cfg(test)` must never enable tests in dependency modules. Emit
+a target-specific module graph for each distinct test selection.
+Keep integration tests
 as separate roots with a normal library, examples as their own targets and
 Rust doc tests distinct from fenced Proverb text. Validate production and
 test graphs separately as in `test.integration`. Report the
@@ -228,3 +334,24 @@ child. Each selected case needs a fresh process, one report conversion,
 a framed outcome and a successful exit to pass. Never infer success from
 stdout. An ignored failed helper does not override the report. The spike's native unit test
 only exercises discovery and computation.
+
+r[rustout.hook]
+In a generated test process, install an aborting panic hook before running
+any checked body. Call one shared helper at the start of each generated
+test, in the child that executes it. A hook in the parent cannot do this. Use std for this harness even for a core library.
+Do not identify an assertion by a file name, line or message. Report a
+failed test result through the normal result path. An actual panic
+reaching the hook ends the process immediately, on any thread. A failed
+Proverb `std::ops::assert` remains an abort under `ops.assert`.
+
+For example, the only extra line in a test is `testing::strict();`.
+A private helper uses `Once` to install a global hook which aborts
+without calling the previous hook. An assertion panic in the same file
+ends that process too. Continue with other selected cases in fresh
+processes.
+
+A hook is a best-effort test precaution. It cannot replace an aborting
+production build or justify an unsafe operation. `resume_unwind` bypasses
+it. Another hook can replace it. Test code outside this harness does not
+install it. The mechanism for isolating cases and building dependencies
+with plain Cargo while maintaining `rustout.panic` is still open.

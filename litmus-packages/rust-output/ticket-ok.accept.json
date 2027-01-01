@@ -1,5 +1,5 @@
 {
-  "question": "Can the Rust client obtain and forget this result?",
+  "question": "Does the internal result by itself pass the forgetting check?",
   "spec": [
     "rustout.forget"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[derive(!Discard)]\npub struct Ticket { n: u32 }\npub fn make() -> Ticket { Ticket { n: 1 } }\n",
-    "app/client.rs": "fn main() { core::mem::forget(demo::make()); }\n"
+    "app/request.txt": "Check only whether the result of make meets the proposed exception for forgetting. Leave make internal.\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\npub struct Ticket { n: u32 }\npub fn make() -> Ticket { Ticket { n: 1 } }\n"
   }
 }

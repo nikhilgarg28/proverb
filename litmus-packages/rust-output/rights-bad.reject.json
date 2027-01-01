@@ -7,11 +7,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::{Heap, Abort};\npub fn read(x: u32) -> u32 needs(&Heap, &Abort) { x }\npub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\npub fn owned(x: u32) -> u32 needs(Heap) { x }\n",
-    "app/client.rs": "fn main() { demo::bounded(2); }\n"
+    "app/src/lib.prvb": "use std::perm::{Heap, Abort};\npub extern fn demo_read(x: u32) -> u32 needs(&Heap, &Abort) { x }\npub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\npub fn ordinary(x: u32) -> u32 { x }\n",
+    "app/client.rs": "fn main() { demo::ordinary(2); }\n"
   },
   "error": {
     "path": "app/client.rs",
-    "contains": "private"
+    "contains": "ordinary"
   }
 }
