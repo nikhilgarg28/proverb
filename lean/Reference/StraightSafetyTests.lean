@@ -54,26 +54,59 @@ def program (env : Lean.Environment) : Program :=
 /-- Carry the actual reachability witness while running the test. A
 coverage gap or exhausted test budget cannot count as a stuck state. -/
 def check (P : Program) (start : Machine) (want : Option Fault)
-    (m : Machine) (path : Reaches P start m) : Nat → IO Unit
+    (m : Machine) (path : Reaches P start m) (count : Nat) : Nat → IO Unit
   | 0 => throw (IO.userError "test ran out of steps")
   | fuel+1 => do
     match h : (advance P).run m with
-    | .ok (none,n) => check P start want n (.next path h) fuel
+    | .ok (none,n) => check P start want n (.next path h) count fuel
     | .ok (some v,last) =>
       have _ : Returns P m last v := h
-      unless want.isNone && last.nextId == 1 && dropped last == [0] && v.ids.isEmpty do
+      unless want.isNone && last.nextId == count && dropped last == (List.range count).reverse && v.ids.isEmpty do
         throw (IO.userError "unexpected return or wrong drop count")
     | .error (.fault f) =>
       have _ : Stuck P m f.fault := ⟨f.slot,h⟩
       unless want == some f.fault do throw (IO.userError s!"unexpected fault {repr f}")
     | _ => throw (IO.userError "unexpected abort or coverage gap")
 
+def reconstruction (env : Lean.Environment) : IO Unit := do
+  let p := program env
+  let b : Place KTm KTy := .loc "b"
+  let g : Place KTm KTy := .loc "g"
+  let openBox := Stmt.var "b" boxTy (.unpack b done)
+  let dropBox := consume (Shared.glue "Box") b
+  let built := fun k => start (.var "b" boxTy (.assign b
+    (.struct boxTy [("child",.move g)] []) k))
+  let filled := Stmt.var "b" boxTy (.unpack b (.assign child (.struct guardTy [] [])
+    (.pack b [] (dropBox done))))
+  let newGuard := Stmt.var "g" guardTy (.unpack g (.pack g [] (dropGuard done)))
+  -- A nonempty Drop record exercises construction outside the theorem's
+  -- leaf-only slice. Its destructor reopens and repacks the receiver.
+  let self : Place KTm KTy := .loc "self"
+  let d := {p with
+    structs := [{name := "Guard", fields := [("flag",.bool)], drop := some "$method.Guard"}]
+    bodies := [("$method.Guard", .unpack self (.pack self [] done))]}
+  let fillDrop := Stmt.var "g" guardTy (.unpack g
+    (.assign (.field g "flag") (.use (.const (.bool true))) (.pack g [] (dropGuard done))))
+  -- Move out of a case binder, then rebuild it at its declared payload type.
+  let t : Ty := .named "Wrap" [] [] []
+  let q := {p with enums := [{name := "Wrap",variants := [("Some",[guardTy])]}]}
+  let again := dropGuard (.unpack g (.pack g [] (dropGuard done)))
+  let payload := start (.var "w" t (.assign (.loc "w")
+    (.variant t "Some" [.move g] []) (.endE "g"
+      (.case (.move (.loc "w")) "h" [("Some",some ["g"],again)]))))
+  for (P,body,count) in [(p,openBox,0),(p,built (dropBox (.unpack b done)),1),
+      (p,built (.unpack g (dropBox done)),1),(p,filled,1),(p,newGuard,1),
+      (d,fillDrop,1),(q,payload,2)] do
+    let m : Machine := {pc := .exec body}
+    check P m none m .here count 80
+
 def run (env : Lean.Environment) : IO Unit := do
   for (body,want) in [(twice,some Fault.doubleDrop), (readAgain,some .readMoved),
                       (transfer done,none)] do
     let m : Machine := {pc := .exec body}
-    check (program env) m want m .here 60
+    check (program env) m want m .here 1 60
 
+run_cmd reconstruction (← Lean.getEnv)
 run_cmd run (← Lean.getEnv)
 
 end Reference.Straight.Tests

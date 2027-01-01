@@ -42,10 +42,10 @@ def Value (calls drops : List String) : RVal KTm KTy → Prop
   | _ => False
 
 /-- Runtime lets allocate a slot and assign it. Logical lets have
-already been erased by Input.body. Writes replace whole locals. -/
+already been erased by Input.body. Writes target locals or their fields. -/
 def Straight (calls drops : List String) : Body → Prop
   | .var _ _ k | .endE _ k | .clear (.loc _) k => Straight calls drops k
-  | .assign (.loc _) r k => Value calls drops r ∧ Straight calls drops k
+  | .assign p r k => Path p ∧ Value calls drops r ∧ Straight calls drops k
   | .unpack p k | .pack p _ k => Path p ∧ Straight calls drops k
   | .ret o _ => Source o
   | _ => False
