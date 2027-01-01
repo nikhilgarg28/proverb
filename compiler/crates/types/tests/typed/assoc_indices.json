@@ -112,11 +112,11 @@
 {
   "path": 0,
   "paths": [
-    "assoc_indices::impl#59f1fdde202170ad64a34454d3f76cbe1da4b1c0e06fdb7d09c87944c0cc56f7",
+    "assoc_indices::impl#5da734dfa572ee9e1a40b78f64c455375f8f7573bbdea0af0c0266f40cc04120",
     "assoc_indices::Assurance",
     "assoc_indices::Proved",
     "foundation::perm::Fungible",
-    "foundation::perm::impl#3829bf71f00c33dc211e081930a897f6287101f87c977e9b7d87e777c3a1dede"
+    "foundation::perm::impl#285a8ae27b77793343af1a7e9ecd58c5318def7ba5a54b8f1df506470c00b5b9"
   ],
   "file": 92,
   "module": "assoc_indices",

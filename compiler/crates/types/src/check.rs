@@ -179,6 +179,8 @@ enum Reason<'r> {
     Plain,
     Returns,
     Annotated,
+    /// the type of a constant or a static
+    Declared,
     Param(&'r str),
     Field(&'r str),
     FirstBranch,
@@ -194,6 +196,7 @@ impl Reason<'_> {
             Reason::Plain => format!("`{want}` is expected because of this"),
             Reason::Returns => format!("the function returns `{want}`"),
             Reason::Annotated => format!("annotated as `{want}`"),
+            Reason::Declared => format!("declared as `{want}`"),
             // a function pointer's parameters have no names
             Reason::Param("") => format!("the parameter is `{want}`"),
             Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
@@ -1216,6 +1219,7 @@ fn block_like(k: K) -> bool {
             | K::Block
             | K::UsingExpr
             | K::TryBlockExpr
+            | K::AsmExpr
     )
 }
 
@@ -1370,7 +1374,11 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let why = f.ret_span.map(|span| Why {
         file: f.file,
         span,
-        reason: Reason::Returns,
+        reason: if decl.kind() == K::ConstItem {
+            Reason::Declared
+        } else {
+            Reason::Returns
+        },
     });
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
@@ -1814,13 +1822,17 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
-    let scope = item_scope(item, ty);
+    let scope = FnSig {
+        self_ty: self_of_local(cx, item, decl),
+        ..item_scope(item, ty)
+    };
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty, why: None }));
+        let why = declared_type(item.file, decl);
+        fcx.check(init, Some(&Exp { ty, why }));
     }
     if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1834,6 +1846,30 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
     fcx.finish().diags
+}
+
+/// What `Self` stands for in a constant or a static that a function of an
+/// implementation declares (`const.local`), if it is written there.
+fn self_of_local(cx: &Cx<'_>, item: &proverb_resolve::Item, decl: Node<'_>) -> Option<Ty> {
+    if !item.local || !decl.subtree().any(|n| n.kind() == K::SelfUpper) {
+        return None;
+    }
+    let at = (item.file, crate::associated::around(decl)?.index());
+    let mut impls = cx.sigs.impls.unrecorded().iter();
+    let i = impls.position(|imp| !imp.gone() && (imp.file, imp.node) == at)?;
+    Some(cx.sigs.impls[i].self_ty)
+}
+
+/// Where the constant or static `decl` says its type.
+fn declared_type(file: FileId, decl: Node<'_>) -> Option<Why<'static>> {
+    let ty = decl
+        .children()
+        .find(|c| crate::items::is_type_node(c.kind()))?;
+    Some(Why {
+        file,
+        span: ty.span(),
+        reason: Reason::Declared,
+    })
 }
 
 /// The initializer of constant `k` of the implementation `id`, checked in
@@ -1854,7 +1890,8 @@ pub(crate) fn check_associated_constant(
     if imp.consts[k].function.is_none()
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty: *ty, why: None }));
+        let why = declared_type(imp.file, decl);
+        fcx.check(init, Some(&Exp { ty: *ty, why }));
     }
     fcx.literal_type(*ty, "constant", span);
     fcx.finish().diags
@@ -8828,6 +8865,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ForExpr => self.for_expr(n, exp),
             K::TryExpr => self.try_expr(n, exp),
             K::TryBlockExpr => self.try_block(n, exp),
+            // name resolution reports the block as not supported yet
+            K::AsmExpr => self.error_ty(),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -10319,10 +10358,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the type's arguments here.
     fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let sigs = self.cx.sigs;
-        let Some((imp, k)) =
-            crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
-        else {
-            return self.size_value(path, last);
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, sigs);
+        let named = cx.member(self.file, path);
+        let Some((imp, k)) = named.and_then(|c| crate::items::declared_const(sigs, &c)) else {
+            let size = self.size_value(path, last);
+            if self.kind(size) != Kind::Unknown {
+                return size;
+            }
+            let of = crate::associated::qualifier(&self.cx.reader, self.file, path);
+            let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
+                return self.unknown();
+            };
+            self.report(crate::constants::no_constant(
+                &self.cx.reader,
+                of,
+                self.file,
+                path,
+            ));
+            return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -10457,8 +10510,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The const argument written at `n` (`types.arg.const`).
     fn const_argument(&mut self, n: Node<'r>) -> Ty {
-        let target = self.cx.sigs.target;
-        match crate::count::read(&self.cx.reader, target, &self.f.generics, self.file, n) {
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, self.cx.sigs);
+        match crate::count::read(cx, &self.f.generics, self.file, n) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => {
                 self.report(*d);
@@ -10581,6 +10634,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .index_argument_with_binding(name, expected, binding)
                 };
             } else if f.generics[offset + i].counts {
+                for ty in crate::constants::measured(&self.cx.reader, self.file, given) {
+                    self.lower(ty);
+                }
                 arguments[offset + i] = self.const_argument(given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
@@ -16214,11 +16270,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let adt_id = match def {
             Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
-            Some(Def::SelfType) => self.f.owner.and_then(|o| {
-                match self.tys.kind(self.cx.sigs.impls[o.0 as usize].self_ty) {
-                    Kind::Adt(id, _) => Some(id),
-                    _ => None,
-                }
+            Some(Def::SelfType) => self.f.self_ty.and_then(|ty| match self.tys.kind(ty) {
+                Kind::Adt(id, _) => Some(id),
+                _ => None,
             }),
             _ => None,
         };

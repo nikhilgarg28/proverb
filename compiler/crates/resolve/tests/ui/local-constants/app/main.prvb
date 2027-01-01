@@ -1,0 +1,54 @@
+struct Holder<T> { t: T }
+
+const LIMIT: u32 = 1;
+
+impl<T> Holder<T> {
+    const OWN: u32 = 2;
+    fn of_block(&self) -> u32 {
+        const BAD: Holder<T> = 0;
+        static WHOLE: Self = 0;
+        const FINE: u32 = LIMIT;
+        FINE
+    }
+}
+
+impl Holder<u32> {
+    fn known(&self) -> Self {
+        const NAMED: Self = Self { t: 3 };
+        NAMED
+    }
+}
+
+trait Named {
+    fn name(&self) -> u32 {
+        const BAD: Self = 0;
+        1
+    }
+}
+
+fn values<T, const N: usize>(n: u32) -> u32 {
+    let m = LATER;
+    const LATER: u32 = OTHER;
+    const OTHER: u32 = 4;
+    const PARAMETER: u32 = n;
+    const VARIABLE: u32 = m;
+    const GENERIC: [T; N] = 0;
+    static mut CHANGES: u32 = 0;
+    // what the initializer itself binds is not the function's
+    const INNER: u32 = { let k = 1; k };
+    fn inner<U>(u: U) -> u32 {
+        const DEEP: U = u;
+        const SHOWN: u32 = LATER;
+        LATER
+    }
+    if m == LATER {
+        const LATER: u32 = 5;
+        LATER
+    } else {
+        const TWICE: u32 = 1;
+        const TWICE: u32 = 2;
+        LATER
+    }
+}
+
+fn elsewhere() -> u32 { OTHER }

@@ -580,7 +580,8 @@ logic-hole/denied-and.reject.prvb:6 P0312: reported
 logic-hole/denied-comparison.reject.prvb:6 P0312: reported
 logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
-logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-integers-inside-a-struct.reject.prvb:13 P0312: reported
+logic-hole/equal-integers-under-a-function.reject.prvb:14 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported

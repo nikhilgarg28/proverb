@@ -11,8 +11,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nstruct Node { value: u64, next: Option<Ptr<Node>> }\nfn next_address(n: &Node) -> (r: u64)\n    gives(@(r === n.next.addr()))\n{\n    asm x86_64 [rdi = n.next.ptr()] {\n        mov(&mut rax, rdi.mem(&n.next));\n        rax.get()\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

@@ -16,8 +16,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`y` is borrowed, and an instruction names only the function's own variables"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

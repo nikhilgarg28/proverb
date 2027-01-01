@@ -200,6 +200,11 @@ impl Reply {
                 bytes[1..].copy_from_slice(&whole.entry.to_le_bytes());
                 send_with(to, &bytes, &[whole.text.as_fd(), whole.slots.as_fd()])?;
                 // To the end of the stream.
+                let library = whole
+                    .library
+                    .as_deref()
+                    .map_or(&[][..], |l| l.as_os_str().as_bytes());
+                to.write_all(&[library, b"\0"].concat())?;
                 let names = whole.outside.iter();
                 let names: Vec<u8> = names
                     .flat_map(|name| [name.as_bytes(), b"\0"].concat())
@@ -242,8 +247,11 @@ impl Reply {
                 let [text, slots] = receive_with(from, &mut bytes)?;
                 let [returns, entry @ ..] = bytes;
                 let entry = u64::from_le_bytes(entry);
-                let mut names = String::new();
-                from.read_to_string(&mut names)?;
+                let mut rest = vec![];
+                from.read_to_end(&mut rest)?;
+                let end = rest.iter().position(|b| *b == 0).ok_or_else(invalid)?;
+                let library = (end > 0).then(|| OsString::from_vec(rest[..end].to_vec()).into());
+                let names = std::str::from_utf8(&rest[end + 1..]).map_err(|_| invalid())?;
                 let outside = names.split_terminator('\0').map(Arc::from).collect();
                 Some(Self::Ended(Outcome::Enter(Program {
                     whole: Whole {
@@ -251,6 +259,7 @@ impl Reply {
                         slots,
                         entry,
                         outside,
+                        library,
                     },
                     returns: returns != 0,
                 })))
@@ -352,6 +361,7 @@ mod tests {
                 true => vec!["abs".into(), "strlen".into()],
                 false => vec![],
             };
+            let library = returns.then(|| PathBuf::from("/some/lib.so"));
             let (mut text, theirs) = io::pipe().unwrap();
             let (text_fd, slots) = (theirs.into(), File::open("/dev/null").unwrap().into());
             let whole = Whole {
@@ -359,6 +369,7 @@ mod tests {
                 slots,
                 entry,
                 outside: outside.clone(),
+                library: library.clone(),
             };
             let program = Program { whole, returns };
             Reply::Ended(Outcome::Enter(program)).send(&daemon).unwrap();
@@ -369,6 +380,7 @@ mod tests {
             };
             assert_eq!((got.whole.entry, got.returns), (entry, returns));
             assert_eq!(got.whole.outside, outside);
+            assert_eq!(got.whole.library, library);
             File::from(got.whole.text).write_all(b"x").unwrap();
             let mut byte = [0];
             text.read_exact(&mut byte).unwrap();
