@@ -17,6 +17,7 @@ description: Draft or revise a numbered Proverb RFC, with rules and boundary exa
    changed rule has a Rules row with acceptance/rejection examples. Follow
    the litmus playbook, or use package cases for manifest/package behavior.
    Preserve existing expectations. Paper examples are not test executions.
+   List each added or changed rule in `lean/Reference/rule-unbuilt.tsv`.
 5. Run repository checks, commit, and run pr-check. Open a design PR using
    the template, identifying its dependencies and validation limits.
 6. Obtain an adversarial review in a fresh session. A separate review

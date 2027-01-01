@@ -105,9 +105,10 @@ pub(crate) fn lower_call(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Result
     for t in &own {
         passed.push(fx.rust_drop(&runtime_type_of(&inst.types, cx, t)?, t)?);
     }
-    for one in implemented(cx, &inst.evidence, &own)? {
+    for one in &implemented(cx, &inst.evidence, &own)? {
         for (function, _) in uses(cx, &one.name) {
-            passed.push(fx.rust_use(function, &one.types, &one.evidence)?);
+            let known = (&one.evidence, &inst.evidence[..]);
+            passed.push(fx.rust_use(function, &one.types, known)?);
         }
     }
     let key = key(&inst.name, arguments, chosen);
@@ -151,6 +152,25 @@ struct Implemented {
     /// What follows the type, for Rust.
     arguments: Vec<RustArgument>,
     evidence: c::Ev,
+}
+
+/// The evidence in `all`, at any depth, that the type `t` has a trait.
+fn evidence_of(cx: &Cx<'_>, all: &[c::Ev], name: &str, t: &Ty) -> Result<Option<c::Ev>> {
+    for e in all {
+        let c::Ev::Impl { reqs, .. } = e else {
+            continue;
+        };
+        if let Some((of, s, evs)) = cx.named_impl(e)
+            && of.r#trait.as_str() == name
+            && cx.rty(&cx.close_ev(&of.ty, &s, &evs, &of.type_params, &[]))? == cx.rty(t)?
+        {
+            return Ok(Some(e.clone()));
+        }
+        if let Some(found) = evidence_of(cx, reqs, name, t)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// What the types in `own` implement of Rust's traits, as the evidence says it
@@ -206,7 +226,7 @@ fn implemented(cx: &Cx<'_>, evidence: &[c::Ev], own: &[RTy]) -> Result<Vec<Imple
 /// The permissions that every function of Rust has (`rust.permissions`).
 const ROOTS: [&str; 5] = [
     "std::heap::Heap",
-    "std::perm::Abort",
+    "foundation::perm::Abort",
     "std::perm::Globals",
     "std::thread::Deadlock",
     "std::thread::Spawn",
@@ -309,9 +329,23 @@ impl Fx<'_, '_> {
     }
 
     /// The address of a function by which Rust uses what the evidence `e` says
-    /// of the program's type, the first of `types`, as one of bytes.
-    fn rust_use(&mut self, name: &str, types: &[Ty], e: &c::Ev) -> Result<LocalId> {
-        let evidence = [e.clone()];
+    /// of the program's type, the first of `types`, as one of bytes. What the other
+    /// types have is in `all`, the evidence of the call.
+    fn rust_use(
+        &mut self,
+        name: &str,
+        types: &[Ty],
+        (e, all): (&c::Ev, &[c::Ev]),
+    ) -> Result<LocalId> {
+        let sig = (self.cx.signature(name))
+            .ok_or_else(|| unsupported("a function of the bridge that isn't there"))?;
+        let mut evidence = vec![e.clone()];
+        // `T: Clone` of a closure that is given a `&Seen<T>`
+        let others = sig.type_params.iter().zip(types).skip(1);
+        for (bound, t) in others.flat_map(|(q, t)| q.bounds.iter().map(move |b| (b, t))) {
+            let found = evidence_of(self.cx, all, &bound.r#trait, t)?;
+            evidence.push(found.ok_or_else(|| unsupported("a bound of a type in a closure"))?);
+        }
         let (arguments, chosen) = self.cx.instance_at(types, &evidence)?;
         let key = InstanceKey::RustUses {
             name: name.into(),
