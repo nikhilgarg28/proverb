@@ -13,6 +13,7 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
+  | clash (left right : Term)
   | contradiction (evidence : Term)
   | unfoldDef (name : String)
   | project (proof : Term) (field : String)
@@ -71,6 +72,11 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
     | .ne i j => return .ne j i
     | .equal i j => return .equal j i
     | _ => none
+  | .clash p q => do
+    match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .arm (.var a) l, .arm (.var b) r =>
+      if a = b ∧ l ≠ r then some .falseProp else none
+    | _, _ => none
   | .trans p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
     | .equal a b, .equal c d => if b = c then some (.equal a d) else none
@@ -307,6 +313,10 @@ private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
     let proof ← indexChain ctx x t.index
     return (t.index,proof)
   for (name,q) in ctx do
+    if let .arm (.var a) l := q then
+      for (other,fact) in ctx do
+        if let .arm (.var b) r := fact then
+          if a = b ∧ l ≠ r then return .clash (.var name) (.var other)
     if let .lt x y := q then
       if x = y then return .contradiction (.var name)
       if let some eq := indexChain ctx y x then
@@ -376,6 +386,7 @@ def Term.rename (f : String → String) : Term → Term
   | .unfoldDef x => .unfoldDef (f x)
   | .reflexivity t => .reflexivity (t.rename f)
   | .symmetry t => .symmetry (t.rename f)
+  | .clash t u => .clash (t.rename f) (u.rename f)
   | .trans t u => .trans (t.rename f) (u.rename f)
   | .contradiction t => .contradiction (t.rename f)
   | .project t x => .project (t.rename f) x
@@ -538,7 +549,7 @@ private theorem infer_visible (w : World) (hidden : List String) (ctx : List (St
       rw [premise] at found
       rw [ih premise]
       exact found
-  | trans p q ihp ihq =>
+  | clash p q ihp ihq | trans p q ihp ihq =>
     unfold inferIn at found ⊢
     cases hp : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) p with
     | none => rw [hp] at found; cases found

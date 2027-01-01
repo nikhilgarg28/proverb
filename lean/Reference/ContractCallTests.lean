@@ -4,6 +4,18 @@ import Reference.FinishLogic
 namespace Reference.Shared.Contract.Tests
 open Proverb.CoreSpec Sample
 
+-- Opposite tags refute a path only for the same snapshot.
+private def checkArms (a b : Term) (tag : String) (expected : Bool) : Bool :=
+  let ctx := [("left",SortOf.arm a "true"),("right",SortOf.arm b tag)]
+  let candidate := Term.clash (.var "left") (.var "right")
+  (decide (infer ctx candidate = some .falseProp) == expected) &&
+    ((search.fact ctx .falseProp).isSome == expected)
+
+#guard checkArms (.var "c") (.var "c") "false" true
+#guard checkArms (.var "c") (.var "d") "false" false
+#guard checkArms (.var "c") (.var "c") "true" false
+#guard checkArms .opaque .opaque "false" false
+
 -- Exercise the same contract through source selection, lowering and checkFn.
 private def keepHeader : Header :=
   { params := [("x",.val,.int 32 false)], result := .int 32 false
