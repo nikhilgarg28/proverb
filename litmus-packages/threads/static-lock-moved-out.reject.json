@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::Mutex;\n\nstatic COUNT: Mutex<u32> = 0;\n\nfn end() -> u32 needs(&Globals) { COUNT.into_inner() }       // another thread may still use it\n"
+    "app/main.prvb": "use std::sync::Mutex;\n\nstatic COUNT: Mutex<u32> = Mutex::new(0);\n\nfn end() -> u32 needs(&Globals) { COUNT.into_inner() }       // another thread may still use it\n"
   },
   "error": {
     "path": "app/main.prvb",

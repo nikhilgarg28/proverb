@@ -9,7 +9,7 @@
 
         fn main() -> u32 {
             let x = 42u32;
-            using<k> x.lend() as r {
+            using<k> *x.lend() as r {
                 forward(); //~ error[P0321]: the call does not determine which lifetime to borrow
                 r.get()
             }

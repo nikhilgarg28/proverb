@@ -2,4 +2,4 @@
 //~ spec: gen.std.equality
 //~ rfc: 0005
 
-fn eq<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }
+fn eq<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { *a == *b }

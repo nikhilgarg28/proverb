@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::mem::swap;\n\nfn f() -> (n: u32) gives(@(n === 5)) {\n    let mut x = 1u32;\n    let mut y = 1u32;\n    let mut a = &mut x;\n    let mut b = &mut y;\n    swap(&mut a, &mut b);\n    *a = 5;\n    x\n}\n"
+    "app/main.prvb": "use std::mem::swap;\n\nfn f() -> (n: u32) gives(@(n === 5)) {\n    let mut x = 1u32;\n    let mut y = 1u32;\n    let mut a = &mut x;\n    let mut b = &mut y;\n    swap(a, b);\n    *a = 5;\n    x\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

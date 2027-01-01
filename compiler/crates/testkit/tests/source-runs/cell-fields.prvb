@@ -35,6 +35,6 @@ fn main() -> u32 {
         return 2;
     }
     let mut c = Cell::new(30u32);
-    c.get_mut() = 33;
+    *c.get_mut() = 33;
     got.wrapping_add(c.get())
 }

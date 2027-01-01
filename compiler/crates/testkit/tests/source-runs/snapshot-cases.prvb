@@ -7,7 +7,7 @@ use std::mem::{replace};
 fn take<T>(o: &mut Option<T>) -> T
     needs(@(matches!(o, Some(_))))
 {
-    match replace(&mut o, None) {
+    match replace(o, None) {
         Some(x) => x,
         None => unreachable(_),
     }

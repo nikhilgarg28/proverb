@@ -53,6 +53,8 @@ def IMode.name : IMode → String
   | .shared => "shared"
   | .mutable => "mutable"
 
+mutual
+
 /-- A closed core type with what erasure ignores taken out: the key under
 which types and instances are identified (`RTy` of the compiler). -/
 inductive RTy where
@@ -73,7 +75,9 @@ inductive RTy where
   | tuple (ts : List RTy)
   /-- The concrete payload and the ordered table names per hidden type. -/
   | package (payload : RTy) (groups : List (List String))
-  | named (name : String) (args : List RTy)
+  /-- `impls` are the implementations that its declaration's bounds were met
+  by, where its layout asks for them (`namesBoundTypes`). -/
+  | named (name : String) (args : List RTy) (impls : List RImpl)
   | fnPtr (ps : List (IMode × RTy)) (r : RTy)
   /-- The address of a function that foreign code calls. -/
   | externFn (ps : List (IMode × RTy)) (r : RTy)
@@ -96,11 +100,21 @@ inductive RTy where
   | cResult (t : RTy)
   /-- The union of the payloads that such a result has. -/
   | cPayload (t : RTy)
-  deriving BEq, Inhabited
+
+/-- An implementation at closed types, with those that meet its bounds: the
+evidence `core.check.evidence` without what has no run-time type. -/
+inductive RImpl where
+  | mk (name : String) (types : List RTy) (reqs : List RImpl)
+
+end
+
+deriving instance BEq, Inhabited for RTy, RImpl
 
 def RTy.isRuntime : RTy → Bool
   | .erased => false
   | _ => true
+
+mutual
 
 partial def RTy.show : RTy → String
   | .int b s => (if s then "i" else "u") ++ toString b
@@ -117,8 +131,10 @@ partial def RTy.show : RTy → String
     "(" ++ ", ".intercalate (ts.map RTy.show) ++ (if ts.length == 1 then "," else "") ++ ")"
   | .package payload groups =>
     "Any<|" ++ ", ".intercalate (groups.map ("+".intercalate ·)) ++ "| " ++ payload.show ++ ">"
-  | .named n [] => n
-  | .named n as => n ++ "<" ++ ", ".intercalate (as.map RTy.show) ++ ">"
+  | .named n [] [] => n
+  | .named n as is =>
+    let by' := if is.isEmpty then "" else "; " ++ ", ".intercalate (is.map RImpl.show)
+    n ++ "<" ++ ", ".intercalate (as.map RTy.show) ++ by' ++ ">"
   | .fnPtr ps r => "fn" ++ showSig ps r
   | .externFn ps r => "extern fn" ++ showSig ps r
   | .never => "!"
@@ -133,6 +149,14 @@ where
     let p := fun (m, t) => (match m with
       | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
     "(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
+
+partial def RImpl.show : RImpl → String
+  | .mk n [] [] => n
+  | .mk n ts rs =>
+    let by' := if rs.isEmpty then "" else "; " ++ ", ".intercalate (rs.map RImpl.show)
+    n ++ "<" ++ ", ".intercalate (ts.map RTy.show) ++ by' ++ ">"
+
+end
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
@@ -172,6 +196,21 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
 def mentionsParam : Kernel.Ty → Bool :=
   anyComponent fun | .param _ => true | _ => false
 
+/-- Whether the layout of the struct or enum `n` asks which implementations
+met its bounds: a field or a payload as declared has a projection, or passes
+one of the bounds on. -/
+def namesBoundTypes (P : Kernel.Program) (n : String) : Bool :=
+  let asks := anyComponent fun
+    | .assoc .. => true
+    | .named _ _ _ es => es.any (· matches .bound ..)
+    | _ => false
+  match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+  | some d, _ => d.stored.any (asks ·.2)
+  | none, some d => d.variants.any (·.2.any asks)
+  | none, none => false
+
+mutual
+
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .int w s size => pure (if size then .size w s else .int w s)
@@ -193,7 +232,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
   -- a Phantom type has no runtime representation (`erase.phantom`)
-  | t@(.named n as _ _) =>
+  | t@(.named n as _ es) =>
     if isPhantom P t then pure .erased
     else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then do
       -- A direct pointer to a sized witness always holds one address.
@@ -203,7 +242,10 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
       let args ← as.mapM fun a =>
         if indirect && (a matches .param _) then pure (.int 8 false)
         else rty P a
-      let rt := .named n args
+      let impls ← if namesBoundTypes P n then es.mapM (recordImpl P) else pure []
+      -- all of them or none: they are given to the bounds in order
+      let impls := if impls.all Option.isSome then impls.filterMap id else []
+      let rt := .named n args impls
       if let some k := P.alignNumber t then
         unless Kernel.isAlignment k do throw (misalignedError rt k)
       return rt
@@ -215,6 +257,19 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .param _ => throw (unsupported "an unsubstituted type parameter")
   | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
+
+/-- The implementation that `e` names, at its types. A hidden type has one
+placeholder there, as in `rty`. -/
+partial def recordImpl (P : Kernel.Program) : Kernel.Ev → Except String (Option RImpl)
+  | .impl name ts _ reqs => do
+    let types ← ts.mapM fun
+      | .param _ => pure (.int 8 false)
+      | t => rty P t
+    let reqs ← reqs.mapM (recordImpl P)
+    return if reqs.all Option.isSome then some (.mk name types (reqs.filterMap id)) else none
+  | .bound .. => pure none
+
+end
 
 /-- Whether another core type may have the runtime type of `t`: some part of
 `t` has no value at run time, or is a trait value, whose runtime type leaves
@@ -277,6 +332,8 @@ def closedName (P : Kernel.Program) (g : String) (ts : List Kernel.Ty) (es : Lis
     Except String String := do
   pure (instanceName g (← ts.mapM (rty P)) (← chosen P ts es))
 
+mutual
+
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
   | .int b s => .int b s false
@@ -292,7 +349,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .tuple ts .. => .tuple (ts.map RTy.toTy)
   | .package payload groups =>
     .any (groups.map fun g => (g.map (·, [], []), false)) [] payload.toTy
-  | .named n as => .named n (as.map RTy.toTy) [] []
+  | .named n as impls => .named n (as.map RTy.toTy) [] (impls.map RImpl.toEv)
   | .fnPtr ps r => .fnPtr (modes ps) (ps.map (·.2.toTy)) r.toTy
   | .externFn ps r => .externFn (modes ps) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
@@ -303,6 +360,11 @@ partial def RTy.toTy : RTy → Kernel.Ty
 where
   modes (ps : List (IMode × RTy)) : List Mode := ps.map fun p => match p.1 with
     | .value => .val | .shared => .shr | .mutable => .mut
+
+partial def RImpl.toEv : RImpl → Kernel.Ev
+  | .mk name types reqs => .impl name (types.map RTy.toTy) [] (reqs.map RImpl.toEv)
+
+end
 
 /-! ## The IR, as trees -/
 
@@ -1059,7 +1121,7 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
 (`Kernel.isTagged`) that is not itself one pointer that may be null
 (`foreign.result`). -/
 def isCStruct (t : RTy) : Except String Bool := do
-  let .named n _ := t | pure false
+  let .named n .. := t | pure false
   if !(P.enums.any fun e => e.name == n && Kernel.isTagged e) then return false
   let isPointer : Kernel.Ty → Bool
     | .ptr _ | .externFn .. => true
@@ -1759,7 +1821,7 @@ partial def itype : RTy → RM (Option IType)
         if let some ty ← itype e then fields := fields ++ [(toString i, ty)]
       setStruct name fields
     pure (some (.struct name))
-  | t@(.named n args) => do
+  | t@(.named n args _) => do
     -- all of an owner that runs is its pointer (`foreign.own.cross`)
     if P.structs.any fun s => s.name == n && ownsForeign s then
       if let [object] := args then return some (.ptr (← needed (← itype object)))

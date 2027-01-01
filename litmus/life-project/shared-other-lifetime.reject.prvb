@@ -42,7 +42,7 @@ impl<j: Lifetime> Part<Pair> for Second<j> {
         needs(@(Self::ok(self, whole)))
         gives(@(Self::shows(self, whole, r)))
     {
-        let x = &self.other.deref(); //~ error[P0224]: `j` is not known to be alive
+        let x = &*self.other.deref(); //~ error[P0224]: `j` is not known to be alive
         let holds: @(0 === 0) = _;
         let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
         let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);

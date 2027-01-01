@@ -3,12 +3,12 @@
 // `PartialEq::eq`, `<` calls `PartialOrd::lt`, and `<=`, `>`, `>=` call
 // `le`, `gt`, `ge`. The old path does not compile it.
 //~ exit 7
-fn below<T: PartialOrd>(a: &T, b: &T) -> bool { a < b }
-fn at_most<T: PartialOrd>(a: &T, b: &T) -> bool { a <= b }
-fn above<T: PartialOrd>(a: &T, b: &T) -> bool { a > b }
-fn at_least<T: PartialOrd>(a: &T, b: &T) -> bool { a >= b }
-fn same<T: PartialEq>(a: &T, b: &T) -> bool { a == b }
-fn differ<T: PartialEq>(a: &T, b: &T) -> bool { a != b }
+fn below<T: PartialOrd>(a: &T, b: &T) -> bool { *a < *b }
+fn at_most<T: PartialOrd>(a: &T, b: &T) -> bool { *a <= *b }
+fn above<T: PartialOrd>(a: &T, b: &T) -> bool { *a > *b }
+fn at_least<T: PartialOrd>(a: &T, b: &T) -> bool { *a >= *b }
+fn same<T: PartialEq>(a: &T, b: &T) -> bool { *a == *b }
+fn differ<T: PartialEq>(a: &T, b: &T) -> bool { *a != *b }
 
 fn main() -> u32 {
     let x = 3u32;

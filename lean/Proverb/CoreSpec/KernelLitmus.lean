@@ -7201,12 +7201,10 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
-/-- The accepted programs that erasure cannot lower yet: a struct whose field
-is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
+/-- The accepted programs that erasure cannot lower yet: types that lead to
+themselves at ever larger arguments. -/
 def onlyChecked : List String :=
-  ["classes, a field of an associated type with Send",
-   "classes, a struct's bound met by an implementation for types with Discard",
-   "classes, a type that names itself at ever larger types, with Send",
+  ["classes, a type that names itself at ever larger types, with Send",
    "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
 /-! ## Asm code (`asm.code`, `asm.instr`, `asm.reg`) -/

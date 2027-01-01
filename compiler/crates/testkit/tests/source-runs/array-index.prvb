@@ -16,8 +16,8 @@ fn exclusive<T: ?Discard + IndexMut<I>, I>(v: &mut T, i: I) -> &mut <T as Index<
 }
 
 fn update(s: &mut [u32], i: usize) needs(&(), @(i < s.len())) {
-    index_bound(&s, i);
-    exclusive<[u32], usize>(&mut s, i) = 42;
+    index_bound(s, i);
+    *exclusive<[u32], usize>(s, i) = 42;
 }
 
 fn main() -> u32 {
@@ -30,13 +30,13 @@ fn main() -> u32 {
         return 0;
     }
     if <[u32; 2] as CheckIndex>::check_index(&a, 0) {
-        <[u32; 2] as IndexMut<usize>>::index_mut(&mut a, 0) = 40;
+        *<[u32; 2] as IndexMut<usize>>::index_mut(&mut a, 0) = 40;
     }
     if <[u32; 2] as CheckIndex>::check_index(&a, 1) {
-        exclusive<[u32; 2], usize>(&mut a, 1) = 41;
+        *exclusive<[u32; 2], usize>(&mut a, 1) = 41;
     }
     if <[u32; 2] as CheckIndex>::check_index(&a, 1) {
-        let x = <[u32; 2] as Index<usize>>::index(&a, 1);
+        let x = *<[u32; 2] as Index<usize>>::index(&a, 1);
         if x != 41 {
             return 0;
         }
@@ -46,11 +46,11 @@ fn main() -> u32 {
     {
         let s = &mut a[..];
         if 1usize < s.len() {
-            update(&mut s, 1);
+            update(s, 1);
         }
     }
     if <[u32; 2] as CheckIndex>::check_index(&a, 0) {
-        let kept = shared<[u32; 2], usize>(&a, 0);
+        let kept = *shared<[u32; 2], usize>(&a, 0);
         if kept != 40 {
             return 0;
         }
@@ -58,7 +58,7 @@ fn main() -> u32 {
         return 0;
     }
     if <[u32; 2] as CheckIndex>::check_index(&a, 1) {
-        shared<[u32; 2], usize>(&a, 1)
+        *shared<[u32; 2], usize>(&a, 1)
     } else {
         0
     }

@@ -7,6 +7,6 @@ fn slot(v: &mut Vec<u32, Malloc>) -> (e: &mut u32)
 { &mut v[0] }
 
 fn bad(v: &mut Vec<u32, Malloc>) needs(@(v === [10])) {
-    let e = &mut slot(&mut v);
+    let e = &mut *slot(v);
     prove!(e == 10);
 }
