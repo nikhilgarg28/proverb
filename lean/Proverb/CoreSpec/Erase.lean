@@ -4335,11 +4335,6 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     let vs ← liftE (enumVariants P ty)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
-    -- a union's variant without fields has no cells to store
-    let union := match ty with
-      | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
-      | _ => false
-    if union then return none
     let one ← liftM (temp rt)
     emit (.assign ⟨one, []⟩ (.enum rt.show vi []))
     return some (.arrayRepeat (.read ⟨one, []⟩))

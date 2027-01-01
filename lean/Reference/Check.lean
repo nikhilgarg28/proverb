@@ -1409,6 +1409,25 @@ def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
   | .variant key v => return some (key, v)
   | _ => return none
 
+/-- `std::partial::Partible`, by its declaration. -/
+def isPartible (w : World) (key : String) : Bool :=
+  (w.locate key).any fun (fi, decl) =>
+    let tf := w.files[fi]!
+    let f := tf.src
+    tf.pkg == "std" && tf.src.dirs == ["partial"] && (f.child decl "Ident").map f.text == some "Partible"
+
+/-- The bound `Partible` in the derive list of `a`. -/
+def partialRequest (w : World) (a : Adt) : Option (Nat × Nat) := do
+  let (ci, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+  let tf := w.files[ci]!
+  let f := tf.src
+  let bs ← f.child decl "Bounds"
+  let b ← (f.nodes bs).find? fun b =>
+    match (f.child b "PathType").bind fun p => (segments f p).1.back?.bind (tf.names[·]?) with
+    | some (.item key) => isPartible w key
+    | _ => false
+  return (ci, b)
+
 /-- Whether an expression is written as a variant that has no fields, which
 `[e; N]` makes new for each element (`types.array.repeat`). -/
 partial def fieldlessVariant (n : Nat) : B Bool := do
@@ -1422,6 +1441,30 @@ partial def fieldlessVariant (n : Nat) : B Bool := do
     let .variant key v ← nameOf last | return false
     let some a := (← read).w.adts[key]? | return false
     return (a.variants[v]?).any (·.2.isEmpty)
+  | _ => return false
+
+/-- Whether an expression is a call of `T::uninit`, for a type that derives
+`Partible` or is a parameter bounded by it. `[e; N]` calls it for each
+element (`partial.slot.repeat`). -/
+partial def partialInitializer (n : Nat) : B Bool := do
+  let f ← file
+  let w := (← read).w
+  match f.kind n with
+  | "ParenExpr" =>
+    let some e := (f.nodes n)[0]? | return false
+    partialInitializer e
+  | "CallExpr" =>
+    let some path := (f.nodes n)[0]? | return false
+    let toks := pathToks f path
+    if f.kind path != "PathExpr" || toks.size < 2 || (toks.back?).map f.text != some "uninit" then return false
+    match ← nameOf toks[toks.size - 2]! with
+    | .item key =>
+      let some a := w.adts[key]? | return false
+      return partialRequest w a |>.isSome
+    | .loc decl "generic" =>
+      let some i := (← scope).generics.findIdx? (·.decl == decl) | return false
+      return (← bounds).any fun b => b.receiver == .param i && isPartible w b.key
+    | _ => return false
   | _ => return false
 
 def literalId (text : String) : B Nat := do
@@ -2931,7 +2974,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     for (code,pos) in countError (← read).w (← read).fi length (some (← scope)) do
       if code == "P0207" && f.kind length != "Lit" then report code pos
     let count := constArg (← read).w (← scope) length
-    if !(← fieldlessVariant parts[0]!) then
+    -- logical code names one value many times and copies nothing
+    if !(← get).logic && !(← fieldlessVariant parts[0]!) && !(← partialInitializer parts[0]!) then
       modify fun s => { s with repeats := s.repeats.push (n, elem, count) }
     let t := Ty.array elem count
     expect n t exp
@@ -8868,6 +8912,46 @@ def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
       if Queries.literalType w #[] t == some false then out := out.push (f.line v)
   return out
 
+/-- The line `#[derive(Partible)]` is refused at (`partial.derive.reject`):
+only a struct whose fields can each be empty by itself can be filled piece
+by piece. -/
+def partialErrors (w : World) (a : Adt) : Array Nat := Id.run do
+  let some (ci, request) := partialRequest w a | return #[]
+  let refused := #[w.files[ci]!.src.line request]
+  let tf := w.files[a.file]!
+  let f := tf.src
+  let (_, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+  let g := w.files[ci]!.src
+  let ownDiscard := (((g.child decl "Bounds").map g.nodes).getD #[]).any fun b =>
+    g.has b "Bang" && ((g.child b "PathType").bind fun p => (segments g p).1.back?.bind (w.files[ci]!.names[·]?)) ==
+      some (.builtin "marker" "Discard")
+  if a.kind != "StructItem" || ownDiscard || hasClass w a.file a.node "Logical" ||
+      ((w.ifaces[a.key]?).getD #[]).contains "Drop" then return refused
+  let nodes := ((f.child a.node "FieldList").map f.nodes).getD #[]
+  let written := nodes.filter (f.kind · == "Field")
+  for (n, field) in written.zip a.fields do
+    let ty := (f.nodes n).find? (isType <| f.kind ·)
+    -- only a use bound by an earlier field makes the type dependent
+    let dependent := ty.any fun t => usesField tf t
+    let permission := match field.ty with
+      | .adt key _ => w.kinds[key]? == some "PermItem" ||
+        (w.adts[key]?).any fun b => b.kind == "StructItem" && hasClass w b.file b.node "Phantom"
+      | _ => false
+    let logical := field.logical || match field.ty with
+      | .adt key _ => (w.adts[key]?).any fun b => hasClass w b.file b.node "Logical"
+      | _ => false
+    if logical || dependent || permission || field.vis < visibility f a.node then return refused
+  return #[]
+where
+  usesField (tf : TFile) (n : Nat) : Bool := Id.run do
+    let mut work := #[n]
+    while !work.isEmpty do
+      let at_ := work.back!
+      work := work.pop
+      if tf.names[at_]? matches some (.loc _ "field") then return true
+      work := work ++ tf.src.children at_
+    return false
+
 /-- The declared type of a logical generic parameter, `asset: Asset<C>`, read
 in its declaration's scope. -/
 def logicalParamTy (w : World) (sc : TyScope) (g : Generic) : Option Ty := do
@@ -10618,7 +10702,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       for (_, origin) in errors do
         if let some start := origin then rejected := rejected.insert (ci, start)
       out := out.modify ci fun r =>
-        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++ tagErrors w a ++
+        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) ++
+            (partialErrors w a).map (("P0225", ·)) ++ tagErrors w a ++
             errors.map (fun (line, _) => ("P0341", line)) }
   -- A missing method in a rejected expansion follows from that
   -- rejection. Keep other requests and the programmer's own expressions.
