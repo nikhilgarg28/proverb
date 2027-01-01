@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/Proverb.toml",
-    "contains": "std"
+    "contains": "std = true"
   }
 }
