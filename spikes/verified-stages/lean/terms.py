@@ -34,7 +34,7 @@ def constant(name):
             if tail:
                 name, suffix = name[: tail.start()], suffix + tail.group(1)
             return constant(name) + suffix
-    name = name.replace("std::option::Option.model", "OptionModel")
+    name = name.replace("std::option::Option.model", "OptionModel").replace("foundation::option::Option.model", "OptionModel")
     name = ".".join(re.sub(r"[^A-Za-z0-9_']", "_", part) for part in name.replace("::", ".").split("."))
     # a name with no dot could mean one in the namespace of the definition being read
     return name if "." in name or name in ("List", "OptionModel") else "Proverb." + name

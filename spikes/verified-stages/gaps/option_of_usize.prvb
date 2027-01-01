@@ -1,0 +1,4 @@
+use std::proof::Goal;
+logic fn good(a: Nat, r: Option<Nat>) -> Prop { match r { None => a === 0, Some(j) => j < a } }
+logic fn mk(a: Nat, q: Nat, h: @(q < a)) -> @(good(a, Some(q))) { prove!(_) by |g: Goal| g.search(names!(good)) }
+fn f(a: usize, q: usize) -> (r: Option<usize>) needs(@(q < a)) gives(@(good(a, r))) { let d = mk(a, q, _); Some(q) }

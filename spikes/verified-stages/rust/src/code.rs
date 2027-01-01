@@ -6,8 +6,8 @@
 
 use proverb_syntax::Span;
 use proverb_typed::{
-    Arm, BindMode, Block, Callee, DeclKind, Expr, ExprKind, FnDecl, IntTy, Link, Lit, LocalId,
-    Mode, Pat, PatKind, PrimOp, Role, Stmt, Ty, TyId,
+    Arm, BindMode, Block, Callee, DeclKind, Expr, ExprKind, FnDecl, IntTy, LenKey, Link, Lit,
+    LocalId, Mode, Pat, PatKind, PrimOp, Role, Stmt, Ty, TyId,
 };
 
 use crate::items::{Source, positional, source};
@@ -544,12 +544,19 @@ impl<'c, 'w> Code<'c, 'w> {
             ExprKind::Tuple(list) => Text::atom(tuple(&self.values(list)?)),
             ExprKind::Array(list) => Text::atom(format!("[{}]", self.values(list)?.join(", "))),
             ExprKind::Repeat { value, len } => {
+                let len = match len {
+                    LenKey::Lit(n) => n.to_string(),
+                    LenKey::Param(name) => ident(name),
+                };
                 Text::atom(format!("[{}; {len}]", self.value(value)?.0))
             }
             ExprKind::Struct { fields, base: None } => self.record(e, fields)?,
             ExprKind::Variant { variant, fields } => self.variant(e, variant, fields)?,
             ExprKind::Prim { op, args, .. } => self.prim(*op, args)?,
-            ExprKind::CallPtr { f, args } => {
+            ExprKind::CallPtr { needs, .. } if !needs.is_empty() => {
+                return self.unsupported(e, "a call of a function pointer with `needs`");
+            }
+            ExprKind::CallPtr { f, args, .. } => {
                 let f = self.value(f)?.at(Binds::Postfix);
                 Text::atom(format!("{f}({})", self.values(args)?.join(", ")))
             }
@@ -595,9 +602,7 @@ impl<'c, 'w> Code<'c, 'w> {
                 };
                 Text(format!("return{value}"), Binds::Loosest)
             }
-            ExprKind::Try { value, .. } => {
-                Text::atom(format!("{}?", self.value(value)?.at(Binds::Postfix)))
-            }
+            ExprKind::TryBlock { .. } => return self.unsupported(e, "a `try` block"),
             ExprKind::Abort => Text::atom("std::process::abort()"),
             ExprKind::Matches {
                 scrutinee,
@@ -617,7 +622,7 @@ impl<'c, 'w> Code<'c, 'w> {
             | ExprKind::IfLet { .. }
             | ExprKind::Match { .. }
             | ExprKind::Giving { .. } => self.control(e, Mode::Val)?,
-            ExprKind::Lend { .. } | ExprKind::Using { .. } => {
+            ExprKind::Using { .. } => {
                 return self.unsupported(e, "a `using` block");
             }
             ExprKind::Closure(_) => return self.unsupported(e, "a closure"),
@@ -1161,6 +1166,7 @@ impl<'c, 'w> Code<'c, 'w> {
             return Ok(None);
         }
         Ok(Some(match &p.kind {
+            PatKind::Proof { .. } => return Ok(None),
             PatKind::Wild => "_".into(),
             PatKind::Bind { local, mode, sub } => {
                 let mode = match mode {

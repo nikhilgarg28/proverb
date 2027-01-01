@@ -162,7 +162,7 @@ class Reader:
         proof, (head, args) = [f"rw [{f}.unfold]"], app(right)
         if name_of(head) in CASES:
             major = args[2 + len(CASES[name_of(head)])]
-            proof.append(f"cases {self(major)} <;> rfl")
+            proof.append(f"cases {self(major)} <;> first | rfl | exact Proverb.if_eq ..")
         elif name_of(head) == "Bool.rec":
             proof.append("exact Proverb.if_eq ..")
         else:
