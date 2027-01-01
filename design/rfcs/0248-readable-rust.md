@@ -89,10 +89,13 @@ panic = "abort"
 
 `generated` holds the implementation. Its root declares the modules
 and any crate attributes. `bytes` depends on `generated` by path.
-After any `#![no_std]` attribute it just says `pub use generated::bytes::*;`. An edit to one body changes only that item's text when its dependencies
+After any `#![no_std]` attribute it just says `pub use generated::bytes::*;`.
+The report lists names, omissions, requirements and the checks that
+justified each export.
+
+An edit to one body changes only that item's text when its dependencies
 and interface are stable. Adding an unrelated function leaves the rest
-alone. The report lists
-names, omissions, requirements and the checks that justified each export.
+alone.
 
 Run the same command to update the tree. Unchanged files keep their
 timestamps. If someone edited a generated file, the command names it
@@ -178,9 +181,10 @@ implementations check the panic strategy. They reject unwinding builds
 outside tests. Cargo builds tests with unwinding. A development dependency
 enables `unwinding-tests` for the library used by those tests.
 
-A mixed build of tests and programs, `--all-features` or explicitly enabling
-that feature can let a program unwind if its profile permits it.
-Generated workspaces set both profiles to abort.
+Mixed builds of tests and programs, examples, `--all-features`, an
+explicit feature request or Cargo resolver 1 can let a program unwind
+if its profile permits it. Generated workspaces use resolver 3 and
+set both profiles to abort.
 
 ```rust
 #[test]
@@ -206,6 +210,10 @@ for a fresh process per test. The test harness needs `std` even for a
 `no_std` library.
 
 ### C imports and exports
+
+Nikhil chose [a separate C entry behind `c-api`](../decisions/rust-c-entries-use-c-api.md).
+A Rust client calls the ordinary safe `pub fn` when one is available.
+Adding C exports is a later build step.
 
 Put foreign declarations and unsafe calls in private modules. Generate
 `build.rs` and Cargo `links` entries for the selected native libraries.
