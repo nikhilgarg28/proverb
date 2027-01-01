@@ -8669,7 +8669,7 @@ std/boxed.prvb:
   79:20 p: Snap<Box<T, A>>
   79:35 v: Snap<T>
 std/cell.prvb:
-  154:37 d: Lies<D>
+  157:37 d: Lies<D>
 std/clone.prvb:
   13:15 self: i8, held by `&`
   13:25 r: i8
@@ -10600,66 +10600,66 @@ std/mem_block.prvb:
 std/lifetime/api.prvb:
   41:20 s: Snap<Ref<k, T>>
   60:20 s: Snap<RefMut<k, T>>
-  136:20 p: Snap<Ref<k, T>>
-  136:35 v: Snap<T>
-  151:20 p: Snap<RefMut<k, T>>
-  151:35 v: Snap<T>
-  545:19 k: Lifetime
-  571:35 s: <Lending<T> as Model>::M
-  571:53 x: <Ref<k, T> as Model>::M
-  575:19 _s: <Lending<T> as Model>::M
-  575:38 _v: <() as Model>::M
-  606:35 s: <LendingMut<T> as Model>::M
-  606:53 x: <RefMut<k, T> as Model>::M
-  651:19 a: State
-  651:28 b: State
-  667:20 a: State
-  769:17 s: <At as Model>::M
-  769:35 w: <[T] as Model>::M
-  773:20 s: <At as Model>::M
-  773:38 w: <[T] as Model>::M
-  773:55 v: <T as Model>::M
-  774:17 a: @(..)
-  802:17 s: <Span as Model>::M
-  802:35 w: <[T] as Model>::M
-  806:20 s: <Span as Model>::M
-  806:38 w: <[T] as Model>::M
-  806:55 v: <[T] as Model>::M
-  830:17 s: <Uncons as Model>::M
-  830:35 w: <[T] as Model>::M
-  852:17 s: <Cut as Model>::M
-  852:35 w: <[T] as Model>::M
-  873:5 whole: Ref<k, T>
-  874:5 part: P
-  875:7 out: Ref<k, <P as Part<T>>::Out>
-  879:9 given: @(..)
-  880:9 s: T, held by `&`
-  881:9 link: @(..)
-  882:9 here: @(..)
-  883:27 z: <T as Model>::M
-  884:9 x: <P as Part<T>>::Out, held by `&`
-  885:9 shown: @(..)
-  886:9 known: @(..)
-  887:22 z: T
-  888:9 view: Lending<<P as Part<T>>::Out>, held by `&`
-  889:9 lent: @(..)
-  890:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
-  891:13 entered: @(..)
-  892:13 same: @(..)
-  893:13 found: @(..)
-  896:18 v: <P as Part<T>>::Out
-  921:9 whole: RefMut<k, T>
-  922:5 part: P
-  927:13 s: T, held by `&mut`
-  929:17 x: <P as Part<T>>::Out, held by `&mut`
-  930:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
-  941:9 whole: RefMut<k, T>
-  942:5 part: P
-  947:13 s: T, held by `&mut`
-  949:18 x: <P as Split<T>>::Left, held by `&mut`
-  949:21 y: <P as Split<T>>::Right, held by `&mut`
-  950:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  951:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  145:20 p: Snap<Ref<k, T>>
+  145:35 v: Snap<T>
+  160:20 p: Snap<RefMut<k, T>>
+  160:35 v: Snap<T>
+  554:19 k: Lifetime
+  580:35 s: <Lending<T> as Model>::M
+  580:53 x: <Ref<k, T> as Model>::M
+  584:19 _s: <Lending<T> as Model>::M
+  584:38 _v: <() as Model>::M
+  615:35 s: <LendingMut<T> as Model>::M
+  615:53 x: <RefMut<k, T> as Model>::M
+  660:19 a: State
+  660:28 b: State
+  676:20 a: State
+  778:17 s: <At as Model>::M
+  778:35 w: <[T] as Model>::M
+  782:20 s: <At as Model>::M
+  782:38 w: <[T] as Model>::M
+  782:55 v: <T as Model>::M
+  783:17 a: @(..)
+  811:17 s: <Span as Model>::M
+  811:35 w: <[T] as Model>::M
+  815:20 s: <Span as Model>::M
+  815:38 w: <[T] as Model>::M
+  815:55 v: <[T] as Model>::M
+  839:17 s: <Uncons as Model>::M
+  839:35 w: <[T] as Model>::M
+  861:17 s: <Cut as Model>::M
+  861:35 w: <[T] as Model>::M
+  882:5 whole: Ref<k, T>
+  883:5 part: P
+  884:7 out: Ref<k, <P as Part<T>>::Out>
+  888:9 given: @(..)
+  889:9 s: T, held by `&`
+  890:9 link: @(..)
+  891:9 here: @(..)
+  892:27 z: <T as Model>::M
+  893:9 x: <P as Part<T>>::Out, held by `&`
+  894:9 shown: @(..)
+  895:9 known: @(..)
+  896:22 z: T
+  897:9 view: Lending<<P as Part<T>>::Out>, held by `&`
+  898:9 lent: @(..)
+  899:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
+  900:13 entered: @(..)
+  901:13 same: @(..)
+  902:13 found: @(..)
+  905:18 v: <P as Part<T>>::Out
+  930:9 whole: RefMut<k, T>
+  931:5 part: P
+  936:13 s: T, held by `&mut`
+  938:17 x: <P as Part<T>>::Out, held by `&mut`
+  939:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
+  950:9 whole: RefMut<k, T>
+  951:5 part: P
+  956:13 s: T, held by `&mut`
+  958:18 x: <P as Split<T>>::Left, held by `&mut`
+  958:21 y: <P as Split<T>>::Right, held by `&mut`
+  959:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  960:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
 std/mem.prvb:
   31:20 p: Snap<T>
   31:35 v: Snap<T>
@@ -11329,40 +11329,162 @@ std/slice/api.prvb:
   1021:5 b: List<X>
   1026:73 _old: X
 std/sync/mutex.prvb:
-  81:35 _s: <Locking<T> as Model>::M
-  81:54 _x: <RefMut<k, T> as Model>::M
-  127:35 _s: <Trying<T> as Model>::M
-  127:54 _x: <Option<RefMut<k, T>> as Model>::M
+  82:35 _s: <Locking<T> as Model>::M
+  82:54 _x: <RefMut<k, T> as Model>::M
+  128:35 _s: <Trying<T> as Model>::M
+  128:54 _x: <Option<RefMut<k, T>> as Model>::M
+  183:5 c: <C as Model>::M
+  184:5 x: <Result<RefMut<k, T>, Cancelled> as Model>::M
+  187:20 v: <T as Model>::M
+  212:35 s: <When<o, T, C> as Model>::M
+  212:53 x: <Result<RefMut<k, T>, Cancelled> as Model>::M
+  216:19 _s: <When<o, T, C> as Model>::M
+  216:38 _v: <Taken<o, T> as Model>::M
 std/sync/lock.prvb:
-  18:26 word: Snap<u32>
-  18:43 d: Lies<Right<v, T>>
-  24:27 word: Snap<u32>
-  29:36 d: <Guards<v, T> as Protocol<u32>>::Deposit
-  40:5 word: PrimitiveCell<u32>, held by `&`
-  41:5 claim: AtomicRight<w, Guards<v, T>>, held by `&`
-  45:10 done: bool
-  45:16 _old: u32
-  45:22 d: Lies<Right<v, T>>
-  45:31 h: @(..)
-  47:13 yes: @(..)
-  48:13 lies: @(..)
-  49:13 free: @(..)
-  58:5 word: PrimitiveCell<u32>, held by `&`
-  59:5 claim: AtomicRight<w, Guards<v, T>>, held by `&`
-  64:14 right: Right<v, T>
-  72:5 word: PrimitiveCell<u32>, held by `&`
-  73:5 claim: AtomicRight<w, Guards<v, T>>, held by `&`
-  78:14 old: u32
-  78:19 d: Lies<Right<v, T>>
-  78:24 h: @(..)
-  80:17 lies: @(..)
-  81:17 free: @(..)
-  82:17 right: Right<v, T>
-  92:5 word: PrimitiveCell<u32>, held by `&`
-  93:5 claim: AtomicRight<w, Guards<v, T>>, held by `&`
-  94:5 right: Right<v, T>
-  98:9 p: Ptr<u32>
-  99:9 old: u32
+  29:26 word: Snap<u32>
+  29:43 d: Lies<Inside<p, v, T>>
+  35:27 word: Snap<u32>
+  40:36 d: <Guards<p, v, T> as Protocol<u32>>::Deposit
+  51:5 word: PrimitiveCell<u32>, held by `&`
+  52:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  56:10 done: bool
+  56:16 _old: u32
+  56:22 d: Lies<Inside<p, v, T>>
+  56:31 h: @(..)
+  58:13 yes: @(..)
+  59:13 lies: @(..)
+  60:13 free: @(..)
+  69:5 word: PrimitiveCell<u32>, held by `&`
+  70:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  75:14 right: Inside<p, v, T>
+  83:5 word: PrimitiveCell<u32>, held by `&`
+  84:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  89:14 old: u32
+  89:19 d: Lies<Inside<p, v, T>>
+  89:24 h: @(..)
+  91:17 lies: @(..)
+  92:17 free: @(..)
+  93:17 right: Inside<p, v, T>
+  103:5 word: PrimitiveCell<u32>, held by `&`
+  104:5 ring: PrimitiveCell<Ring<T>>, held by `&`
+  105:5 value: PrimitiveCell<T>, held by `&`
+  106:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  107:5 inside: Inside<p, v, T>
+  111:9 is_p: @(..)
+  112:9 is_v: @(..)
+  115:9 next: Option<Ptr<u32>>
+  117:17 next: Ptr<u32>
+  125:5 word: PrimitiveCell<u32>, held by `&`
+  126:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  127:5 inside: Inside<p, v, T>
+  131:9 at: Ptr<u32>
+  132:9 old: u32
+  140:5 value: PrimitiveCell<T>, held by `&`
+  141:5 right: Right<v, T>, held by `&`
+  142:5 c: C, held by `&`
+  143:7 yes: bool
+  144:11 is_v: @(..)
+  147:9 now: T, held by `&`
+  148:9 at: @(..)
+  149:9 yes: bool
+  149:15 said: @(..)
+  150:9 fits: @(..)
+  151:10 h: @(..)
+  157:5 word: PrimitiveCell<u32>, held by `&`
+  158:5 ring: PrimitiveCell<Ring<T>>, held by `&`
+  159:5 value: PrimitiveCell<T>, held by `&`
+  160:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  161:5 c: C, held by `&`
+  162:7 r: Inside<p, v, T>
+  164:9 is_w: @(..)
+  165:9 is_p: @(..)
+  166:9 is_v: @(..)
+  172:9 inside: Inside<p, v, T>
+  173:9 yes: bool
+  173:15 says: @(..)
+  177:23 lent: Ref<the key of a `using` block, C>
+  178:13 r: Inside<p, v, T>
+  178:17 fact: @(..)
+  180:13 same: @(..)
+  188:5 word: PrimitiveCell<u32>, held by `&`
+  189:5 ring: PrimitiveCell<Ring<T>>, held by `&`
+  190:5 value: PrimitiveCell<T>, held by `&`
+  191:5 claim: AtomicRight<w, Guards<p, v, T>>, held by `&`
+  192:5 c: Ref<k, C>
+  193:5 inside: Inside<p, v, T>
+  194:7 r: Inside<p, v, T>
+  196:9 is_w: @(..)
+  197:9 is_p: @(..)
+  198:9 is_v: @(..)
+  205:10 _i: CellId
+  205:14 woken: PrimitiveCell<u32>
+  205:21 right: Right<_i, u32>
+  206:9 own: AtomicRight<_i, Free>
+  207:10 _j: CellId
+  207:14 entry: PrimitiveCell<Entry<Ref<k, C>, T>>
+  207:21 _kept: Right<_j, Entry<Ref<k, C>, T>>
+  209:27 _held: Ref<the key of a `using` block, PrimitiveCell<Entry<Ref<k, C>, T>>>
+  210:31 _word: Ref<the key of a `using` block, PrimitiveCell<u32>>
+  211:17 me: Ptr<Entry<Ref<k, C>, T>>
+  212:21 inside: Inside<p, v, T>
+  220:21 yes: bool
+  220:27 says: @(..)
+  222:25 holds: @(..)
+  223:25 fact: @(..)
+  224:44 to: Right<p, Ring<T>>
+  224:55 held: Right<v, T>
+std/sync/ring.prvb:
+  13:55 c: <C as Model>::M
+  13:70 v: Snap<T>
+  19:5 c: <C as Model>::M
+  20:5 v: Snap<T>
+  21:5 w: Snap<T>
+  22:5 same: @(..)
+  23:5 said: @(..)
+  25:18 u: Snap<T>
+  53:13 self: Ref<k, C>, held by `&`
+  53:19 v: T, held by `&`
+  54:18 alive: Alive<k>
+  55:13 yes: bool
+  56:17 c: C, held by `&`
+  66:34 me: Ptr<Entry<H, T>>
+  66:56 v: T, held by `&`
+  67:9 with: H
+  73:5 word: Ptr<u32>
+  74:5 with: Ref<k, C>
+  76:9 nowhere: Ptr<Entry<Ptr<u8>, T>>
+  89:35 ring: Ring<T>, held by `&mut`
+  89:55 me: Ptr<Entry<H, T>>
+  90:9 mine: Ptr<Entry<Ptr<u8>, T>>
+  91:13 e: Entry<H, T>
+  97:14 first: Ptr<Entry<Ptr<u8>, T>>, held by `&mut`
+  98:17 last: Ptr<Entry<Ptr<u8>, T>>
+  99:21 l: Entry<Ptr<u8>, T>
+  102:21 f: Entry<Ptr<u8>, T>
+  113:38 ring: Ring<T>, held by `&mut`
+  113:58 me: Ptr<Entry<H, T>>
+  114:9 e: Entry<H, T>
+  115:9 after: Option<Ptr<Entry<Ptr<u8>, T>>>
+  116:9 before: Ptr<Entry<Ptr<u8>, T>>
+  118:17 b: Entry<Ptr<u8>, T>
+  125:14 n: Ptr<Entry<Ptr<u8>, T>>
+  126:21 a: Entry<Ptr<u8>, T>
+  132:25 first: Ptr<Entry<Ptr<u8>, T>>, held by `&mut`
+  133:25 f: Entry<Ptr<u8>, T>
+  143:35 ring: Ring<T>, held by `&`
+  143:51 v: T, held by `&`
+  144:13 at: Option<Ptr<Entry<Ptr<u8>, T>>>
+  148:18 p: Ptr<Entry<Ptr<u8>, T>>
+  149:25 e: Entry<Ptr<u8>, T>
+  150:21 ask: fn(Ptr<Entry<Ptr<u8>, T>>, &T) -> bool
+  153:25 word: Ptr<u32>
+  155:26 _i: CellId
+  155:30 by: AtomicRight<_i, Free>
+  166:37 me: Ptr<Entry<H, T>>
+  167:13 e: Entry<H, T>
+  169:9 word: Ptr<u32>
+  171:10 _i: CellId
+  171:14 by: AtomicRight<_i, Free>
 std/sync/atom.prvb:
   66:26 a: Snap<u8>
   66:39 b: Snap<u8>
@@ -18715,61 +18837,128 @@ std/sync/arc_impl.prvb:
   3480:9 h1: @(..)
   3481:20 z: Parts
 std/sync/mutex_impl.prvb:
-  35:12 value: T
-  36:14 v: CellId
-  36:17 value: PrimitiveCell<T>
-  36:24 right: Right<v, T>
-  37:14 w: CellId
-  37:17 word: PrimitiveCell<u32>
-  37:23 own: Right<w, u32>
-  38:13 claim: AtomicRight<w, Guards<v, T>>
-  42:14 self: Mutex<T>, held by `&`
-  46:18 self: Mutex<T>, held by `&`
-  50:21 self: Mutex<T>, held by `&mut`
-  54:19 self: Mutex<T>
-  55:21 inner: Locking<T>
-  56:23 way: Trying<T>
-  57:28 _word: PrimitiveCell<u32>
-  57:35 value: PrimitiveCell<T>
-  57:45 _w: CellId
-  57:52 _v: CellId
-  57:81 _claim: AtomicRight<_w, Guards<_v, T>>
-  63:13 a: Locked<A>, held by `&`
-  63:23 b: Locked<A>, held by `&`
-  69:19 s: <Locking<T> as Model>::M
-  69:37 v: <Unlock<T> as Model>::M
-  73:28 self: Locking<T>, held by `&`
-  73:38 x: RefMut<k, T>
-  73:55 kept: Unlock<T>
-  87:13 held: Locked<T>
-  88:13 _order: Deadlock
-  89:17 right: Right<self.way.v, T>
-  99:13 x: RefMut<k, T>
-  103:27 self: Locking<T>, held by `&`
-  103:33 kept: Unlock<T>
-  105:13 held: Locked<T>
-  107:13 fits: @(..)
-  114:13 there: @(..)
-  115:25 _v: CellId
-  115:29 right: Right<_v, T>
-  130:19 s: <Trying<T> as Model>::M
-  130:37 v: <Option<Unlock<T>> as Model>::M
-  132:26 u: <Unlock<T> as Model>::M
-  137:28 self: Trying<T>, held by `&`
-  137:38 x: Option<RefMut<k, T>>
-  137:63 kept: Option<Unlock<T>>
-  151:13 held: Locked<T>
-  162:26 right: Right<self.v, T>
-  163:25 right: Right<self.v, T>
-  164:21 x: RefMut<k, T>
-  171:27 self: Trying<T>, held by `&`
-  171:33 kept: Option<Unlock<T>>
-  173:13 held: Locked<T>
-  175:13 fits: @(..)
-  183:26 u: Unlock<T>
-  184:21 there: @(..)
-  185:33 _v: CellId
-  185:37 right: Right<_v, T>
+  40:12 value: T
+  41:14 v: CellId
+  41:17 value: PrimitiveCell<T>
+  41:24 right: Right<v, T>
+  42:14 p: CellId
+  42:17 ring: PrimitiveCell<Ring<T>>
+  42:23 list: Right<p, Ring<T>>
+  43:14 w: CellId
+  43:17 word: PrimitiveCell<u32>
+  43:23 own: Right<w, u32>
+  44:13 claim: AtomicRight<w, Guards<p, v, T>>
+  52:14 self: Mutex<T>, held by `&`
+  56:18 self: Mutex<T>, held by `&`
+  60:21 self: Mutex<T>, held by `&mut`
+  64:19 self: Mutex<T>
+  65:21 inner: Locking<T>
+  66:23 way: Trying<T>
+  68:19 _word: PrimitiveCell<u32>
+  69:13 value: PrimitiveCell<T>
+  70:19 _ring: PrimitiveCell<Ring<T>>
+  71:16 _w: CellId
+  72:16 _p: CellId
+  73:16 _v: CellId
+  77:20 _claim: AtomicRight<_w, Guards<_p, _v, T>>
+  84:13 a: Locked<A>, held by `&`
+  84:23 b: Locked<A>, held by `&`
+  90:19 s: <Locking<T> as Model>::M
+  90:37 v: <Unlock<T> as Model>::M
+  94:28 self: Locking<T>, held by `&`
+  94:38 x: RefMut<k, T>
+  94:55 kept: Unlock<T>
+  108:13 held: Locked<T>
+  109:13 _order: Deadlock
+  110:17 inside: Inside<self.way.p, self.way.v, T>
+  123:13 x: RefMut<k, T>
+  128:27 self: Locking<T>, held by `&`
+  128:33 kept: Unlock<T>
+  130:13 held: Locked<T>
+  132:13 fits: @(..)
+  139:13 both: @(..)
+  140:13 hv: @(..)
+  141:13 hp: @(..)
+  142:25 _v: CellId
+  142:32 _p: CellId
+  142:36 inside: Inside<_p, _v, T>
+  143:22 ring: Right<_p, Ring<T>>
+  143:28 value: Right<_v, T>
+  167:19 s: <Trying<T> as Model>::M
+  167:37 v: <Option<Unlock<T>> as Model>::M
+  169:26 u: <Unlock<T> as Model>::M
+  174:28 self: Trying<T>, held by `&`
+  174:38 x: Option<RefMut<k, T>>
+  174:63 kept: Option<Unlock<T>>
+  188:13 held: Locked<T>
+  202:26 inside: Inside<self.p, self.v, T>
+  203:25 inside: Inside<self.p, self.v, T>
+  204:21 x: RefMut<k, T>
+  213:27 self: Trying<T>, held by `&`
+  213:33 kept: Option<Unlock<T>>
+  215:13 held: Locked<T>
+  217:13 fits: @(..)
+  225:26 u: Unlock<T>
+  226:21 both: @(..)
+  227:21 hv: @(..)
+  228:21 hp: @(..)
+  229:33 _v: CellId
+  229:40 _p: CellId
+  229:44 inside: Inside<_p, _v, T>
+  230:30 ring: Right<_p, Ring<T>>
+  230:36 value: Right<_v, T>
+  262:36 self: Ref<k, Mutex<T>>, held by `&`
+  262:42 c: C
+  262:52 r: When<k, T, C>
+  268:53 way: Trying<T>, held by `&`
+  268:70 c: C, held by `&`
+  269:5 v: CellId
+  270:5 p: CellId
+  271:5 x: RefMut<k, T>
+  272:5 inside: Inside<a tuple component, a tuple component, T>
+  277:9 _order: Deadlock
+  278:13 inside: Inside<way.p, way.v, T>
+  292:9 x: RefMut<k, T>
+  296:33 m: <Mutex<T> as Model>::M
+  300:32 m: <Mutex<T> as Model>::M
+  314:28 self: When<o, T, C>, held by `&`
+  314:38 x: Result<RefMut<k, T>, Cancelled>
+  314:74 kept: Taken<o, T>
+  318:13 held: Locked<T>
+  319:13 r: Ref<o, Mutex<T>>
+  320:13 m: Mutex<T>, held by `&`
+  321:14 v: CellId
+  321:17 p: CellId
+  321:20 x: RefMut<k, T>
+  321:23 inside: Inside<p, v, T>
+  321:34 hv: @(..)
+  321:38 hp: @(..)
+  321:42 met: @(..)
+  322:13 av: @(..)
+  323:13 ap: @(..)
+  324:13 bv: @(..)
+  325:13 bp: @(..)
+  326:13 back: Taken<o, T>
+  327:13 kept: @(..)
+  331:27 self: When<o, T, C>, held by `&`
+  331:33 kept: Taken<o, T>
+  333:13 held: Locked<T>
+  342:21 m: Ref<o, Mutex<T>>
+  342:24 v: CellId
+  342:27 p: CellId
+  342:36 _hv: @(..)
+  342:47 _hp: @(..)
+  342:52 inside: Inside<p, v, T>
+  343:13 r: Ref<o, Mutex<T>>
+  344:13 m: Mutex<T>, held by `&`
+  345:13 av: @(..)
+  346:13 ap: @(..)
+  352:46 way: Trying<T>, held by `&`
+  352:63 inside: Inside<p, v, T>
+  353:11 hv: @(..)
+  353:31 hp: @(..)
+  355:18 ring: Right<p, Ring<T>>
+  355:24 value: Right<v, T>
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure
@@ -22207,113 +22396,113 @@ std/cell_impl.prvb:
   103:40 r: LocalRight<i, Free>, held by `&mut`
   103:73 place: T
   106:13 out: T, held by `&mut`
-  112:46 self: PrimitiveCell<T>, held by `&`
-  112:52 claim: AtomicRight<w, Guards<v, T>>, held by `&mut`
-  113:9 place: T
-  117:13 out: T, held by `&mut`
-  145:15 self: Lies<D>
-  147:24 d: D
-  158:35 self: AtomicRight<i, Free>
-  158:41 _c: PrimitiveCell<T>, held by `&`
-  166:52 self: PrimitiveCell<T>, held by `&`
-  166:58 r: AtomicRight<i, P>, held by `&`
-  166:81 v: T
-  166:87 order: O
-  167:9 old: T
-  168:9 d: <P as Protocol<T>>::Deposit
-  181:10 self: PrimitiveCell<T>, held by `&`
-  182:9 r: AtomicRight<i, P>, held by `&`
-  183:9 v: T
-  184:9 order: O
-  185:9 d: <P as Protocol<T>>::Deposit
-  197:10 self: PrimitiveCell<T>, held by `&`
-  198:9 r: AtomicRight<i, P>, held by `&`
-  199:9 v: T
-  200:9 order: O
-  201:9 d: <P as Protocol<T>>::Deposit
-  213:10 self: PrimitiveCell<T>, held by `&`
-  214:9 r: AtomicRight<i, Free>, held by `&`
-  215:9 order: O
-  223:10 self: PrimitiveCell<T>, held by `&`
-  224:9 r: AtomicRight<i, Free>, held by `&`
-  225:9 v: T
-  226:9 order: O
-  234:10 self: PrimitiveCell<T>, held by `&`
-  235:9 r: AtomicRight<i, Free>, held by `&`
-  236:9 v: T
-  237:9 order: O
-  247:10 self: PrimitiveCell<T>, held by `&`
-  248:9 r: AtomicRight<i, P>, held by `&`
-  249:9 expected: T
-  250:9 v: T
-  251:9 order: O
-  252:9 failed: F
-  253:11 done: bool
-  253:23 old: T
-  253:31 d: <P as Protocol<T>>::Deposit
-  273:8 self: PrimitiveCell<T>, held by `&`
-  273:14 r: AtomicRight<i, Free>, held by `&`
-  273:40 expected: T
-  273:53 v: T
-  273:59 order: O
-  273:69 failed: F
-  273:84 r2: Result<T, T>
-  278:32 x: Snap<T>
-  279:33 x: Snap<T>
-  284:14 done: bool
-  284:20 old: T
-  294:44 self: PrimitiveCell<T>, held by `&`
-  294:50 r: AtomicRight<i, Free>, held by `&`
-  294:76 n: T
-  294:82 order: O
-  300:44 self: PrimitiveCell<T>, held by `&`
-  300:50 r: AtomicRight<i, Free>, held by `&`
-  300:76 n: T
-  300:82 order: O
-  306:44 self: PrimitiveCell<T>, held by `&`
-  306:50 r: AtomicRight<i, Free>, held by `&`
-  306:76 n: T
-  306:82 order: O
-  312:43 self: PrimitiveCell<T>, held by `&`
-  312:49 r: AtomicRight<i, Free>, held by `&`
-  312:75 n: T
-  312:81 order: O
-  318:44 self: PrimitiveCell<T>, held by `&`
-  318:50 r: AtomicRight<i, Free>, held by `&`
-  318:76 n: T
-  318:82 order: O
-  324:44 self: PrimitiveCell<T>, held by `&`
-  324:50 r: AtomicRight<i, Free>, held by `&`
-  324:76 n: T
-  324:82 order: O
-  330:44 self: PrimitiveCell<T>, held by `&`
-  330:50 r: AtomicRight<i, Free>, held by `&`
-  330:76 n: T
-  330:82 order: O
-  338:17 self: PrimitiveCell<u32>, held by `&`
-  348:30 self: PrimitiveCell<T>, held by `&`
-  348:36 r: LocalRight<i, Free>, held by `&`
-  351:13 right: Right<i, T>
-  391:12 v: T
-  392:14 i: CellId
-  392:17 cell: PrimitiveCell<T>
-  392:23 right: Right<i, T>
-  396:19 self: Cell<T>
-  397:20 cell: PrimitiveCell<T>
-  397:29 _i: CellId
-  397:37 _is: @(..)
-  397:49 _right: LocalRight<_i, Free>
-  401:21 self: Cell<T>, held by `&mut`
-  402:13 out: T, held by `&mut`
-  406:17 self: Cell<T>, held by `&`
-  406:23 v: T
-  410:14 self: Cell<T>, held by `&`
-  410:20 other: Cell<T>, held by `&`
-  416:13 self: Cell<T>, held by `&`
-  416:19 v: T
-  417:13 _old: T
-  422:13 self: Cell<T>, held by `&`
-  428:14 self: Cell<Option<T>>, held by `&`
+  110:17 self: PrimitiveCell<T>, held by `&`
+  117:10 self: PrimitiveCell<T>, held by `&`
+  118:9 claim: AtomicRight<w, Guards<p, v, T>>, held by `&mut`
+  119:11 place: T
+  122:13 out: T, held by `&mut`
+  150:15 self: Lies<D>
+  152:24 d: D
+  163:35 self: AtomicRight<i, Free>
+  163:41 _c: PrimitiveCell<T>, held by `&`
+  171:52 self: PrimitiveCell<T>, held by `&`
+  171:58 r: AtomicRight<i, P>, held by `&`
+  171:81 v: T
+  171:87 order: O
+  172:9 old: T
+  173:9 d: <P as Protocol<T>>::Deposit
+  186:10 self: PrimitiveCell<T>, held by `&`
+  187:9 r: AtomicRight<i, P>, held by `&`
+  188:9 v: T
+  189:9 order: O
+  190:9 d: <P as Protocol<T>>::Deposit
+  202:10 self: PrimitiveCell<T>, held by `&`
+  203:9 r: AtomicRight<i, P>, held by `&`
+  204:9 v: T
+  205:9 order: O
+  206:9 d: <P as Protocol<T>>::Deposit
+  218:10 self: PrimitiveCell<T>, held by `&`
+  219:9 r: AtomicRight<i, Free>, held by `&`
+  220:9 order: O
+  228:10 self: PrimitiveCell<T>, held by `&`
+  229:9 r: AtomicRight<i, Free>, held by `&`
+  230:9 v: T
+  231:9 order: O
+  239:10 self: PrimitiveCell<T>, held by `&`
+  240:9 r: AtomicRight<i, Free>, held by `&`
+  241:9 v: T
+  242:9 order: O
+  252:10 self: PrimitiveCell<T>, held by `&`
+  253:9 r: AtomicRight<i, P>, held by `&`
+  254:9 expected: T
+  255:9 v: T
+  256:9 order: O
+  257:9 failed: F
+  258:11 done: bool
+  258:23 old: T
+  258:31 d: <P as Protocol<T>>::Deposit
+  278:8 self: PrimitiveCell<T>, held by `&`
+  278:14 r: AtomicRight<i, Free>, held by `&`
+  278:40 expected: T
+  278:53 v: T
+  278:59 order: O
+  278:69 failed: F
+  278:84 r2: Result<T, T>
+  283:32 x: Snap<T>
+  284:33 x: Snap<T>
+  289:14 done: bool
+  289:20 old: T
+  299:44 self: PrimitiveCell<T>, held by `&`
+  299:50 r: AtomicRight<i, Free>, held by `&`
+  299:76 n: T
+  299:82 order: O
+  305:44 self: PrimitiveCell<T>, held by `&`
+  305:50 r: AtomicRight<i, Free>, held by `&`
+  305:76 n: T
+  305:82 order: O
+  311:44 self: PrimitiveCell<T>, held by `&`
+  311:50 r: AtomicRight<i, Free>, held by `&`
+  311:76 n: T
+  311:82 order: O
+  317:43 self: PrimitiveCell<T>, held by `&`
+  317:49 r: AtomicRight<i, Free>, held by `&`
+  317:75 n: T
+  317:81 order: O
+  323:44 self: PrimitiveCell<T>, held by `&`
+  323:50 r: AtomicRight<i, Free>, held by `&`
+  323:76 n: T
+  323:82 order: O
+  329:44 self: PrimitiveCell<T>, held by `&`
+  329:50 r: AtomicRight<i, Free>, held by `&`
+  329:76 n: T
+  329:82 order: O
+  335:44 self: PrimitiveCell<T>, held by `&`
+  335:50 r: AtomicRight<i, Free>, held by `&`
+  335:76 n: T
+  335:82 order: O
+  347:30 self: PrimitiveCell<T>, held by `&`
+  347:36 r: LocalRight<i, Free>, held by `&`
+  350:13 right: Right<i, T>
+  390:12 v: T
+  391:14 i: CellId
+  391:17 cell: PrimitiveCell<T>
+  391:23 right: Right<i, T>
+  395:19 self: Cell<T>
+  396:20 cell: PrimitiveCell<T>
+  396:29 _i: CellId
+  396:37 _is: @(..)
+  396:49 _right: LocalRight<_i, Free>
+  400:21 self: Cell<T>, held by `&mut`
+  401:13 out: T, held by `&mut`
+  405:17 self: Cell<T>, held by `&`
+  405:23 v: T
+  409:14 self: Cell<T>, held by `&`
+  409:20 other: Cell<T>, held by `&`
+  415:13 self: Cell<T>, held by `&`
+  415:19 v: T
+  416:13 _old: T
+  421:13 self: Cell<T>, held by `&`
+  427:14 self: Cell<Option<T>>, held by `&`
 std/heap/heap_impl.prvb:
   3:47 e: @(..)
   16:20 self: Snap<Cell<T>>
