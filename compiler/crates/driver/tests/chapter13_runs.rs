@@ -1216,3 +1216,46 @@ fn repeated_trait_dispatch_is_independent_of_bound_order() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn conditional_fallback_drops_after_else() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+enum E { A(G), B(G) }
+fn p(n: i32) { let _ = putchar(n); }
+fn f(m: E) {
+    if let E::A(_t) = m { p(49i32); } else { p(50i32); }
+    p(51i32);
+}
+fn control(m: E) {
+    match m { E::A(_t) => { p(49i32); }, _ => { p(50i32); } }
+    p(51i32);
+}
+fn main() -> u32 {
+    f(E::B(G { tag: 66i32 }));
+    control(E::B(G { tag: 66i32 }));
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"2B32B3", "{profile}");
+    }
+}
