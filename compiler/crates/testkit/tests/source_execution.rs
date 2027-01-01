@@ -2248,3 +2248,8 @@ fn a_method_with_one_trait_bounding_it_twice_runs() {
         "source-runs/member-bounds-with-a-trait-twice.prvb"
     ));
 }
+
+#[test]
+fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
+    assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
+}
