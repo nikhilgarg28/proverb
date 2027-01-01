@@ -3596,6 +3596,63 @@ def appliedCases : List TraitCase :=
     static_ "a static enum whose argument isn't Copy" copy "May" (.variant "Yes" [onceIs]) "core.check.static",
     static_ "a static enum at an argument it takes" plain "May" (.variant "Yes" [onceIs]) "ok" ]
 
+/-- A parameter that an implementation or a type bounds `Closed` is given
+what is closed, wherever evidence names the implementation and wherever a
+value of the type is built (`core.any.witness`, `gen.any.closed`). -/
+def closedCases : List TraitCase :=
+  let A : Ty := .param "A"
+  let ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]
+  let open_ : List TyParam := [{ name := "A", bounds := ["Flag"] }]
+  let no := "core.any.witness"
+  let shut : Impl := { wrapImpl with closed := ["T"] }
+  -- `fn main<A: Flag>(p: Wrap<X>) -> bool { Flag::get<Wrap<X>>(&p) }`
+  let call (name : String) (X : Ty) (ev : Ev) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, impls := [flagImpl, shut], structs := [wrapDecl],
+      fns := [("pair_get", pairGetSig), ("wrap_get", { wrapGetSig with closed := ["T"] })],
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)],
+      sig := { typeParams := open_, params := [("p", .shr, wrapOf X)], ret := .owned .bool, closed },
+      body := getOf (wrapOf X) "p" ev, expect }
+  let atA : Ev := .impl "flag_wrap" [A] [] [.bound A 0 []]
+  let shutStruct : StructDecl :=
+    { name := "Shut", typeParams := [{ name := "T" }], closed := ["T"], fields := [("v", .param "T")], plain := true }
+  let shutOf (T : Ty) : Ty := .named "Shut" [T] [] []
+  -- `fn main<A>(x: A) -> Shut<A> { Shut { v: x } }`
+  let build (name : String) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, structs := [shutStruct],
+      sig := { typeParams := [{ name := "A" }], params := [("x", .val, A)], ret := .owned (shutOf A), closed },
+      body := .var "r" (shutOf A)
+        (.assign (loc "r") (.struct (shutOf A) [("v", .move (loc "x"))] []) (.ret (.move (loc "r")) [])),
+      expect }
+  let sub : TraitDecl := { name := "Sub", interface := .lam (.sort 1) boolTy, supers := [{ trait := "Flag" }] }
+  -- `impl<T: Flag> Sub for Wrap<T>`, over the implementation of `Flag`
+  let subImpl (closed : List String) : Impl :=
+    { name := "sub_wrap", typeParams := ps, ty := wrapOf (.param "T"), trait := "Sub", witness := star, closed,
+      supers := [.impl "flag_wrap" [.param "T"] [] [.bound (.param "T") 0 []]] }
+  let declared (name : String) (closed : List String) (expect : String) : TraitCase :=
+    { call name A atA expect ["A"] with traits := [sub], impls := [flagImpl, shut, subImpl closed] }
+  -- `struct Hold<T: Flag> { v: T }` and its destructor
+  let holdDrop (bounded : List String) : Sig :=
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [] [])], ret := .owned (.tuple []),
+      dropDef := true, closed := bounded }
+  let dropping (name : String) (onType onDrop : List String) (expect : String) : TraitCase :=
+    { name,
+      structs := [{ name := "Hold", typeParams := ps, fields := [("v", .param "T")], drop := some "hold_drop", closed := onType }],
+      fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop onDrop)],
+      bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])],
+      sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  [ call "an implementation's Closed parameter at an open type" A atA no,
+    call "an implementation's Closed parameter at a Closed parameter" A atA "ok" ["A"],
+    call "an implementation's Closed parameter at a closed type" pair
+      (.impl "flag_wrap" [pair] [] [flagEv pair]) "ok",
+    call "an implementation's Closed parameter at an open type, under another" (wrapOf A)
+      (.impl "flag_wrap" [wrapOf A] [] [atA]) no,
+    build "a type's Closed parameter at an open type" no,
+    build "a type's Closed parameter at a Closed parameter" "ok" ["A"],
+    declared "a supertrait met by an implementation that asks for Closed" [] no,
+    declared "a supertrait met by an implementation that asks for Closed, which this one does too" ["T"] "ok",
+    dropping "a drop that adds Closed" [] ["T"] "core.check.drop-def",
+    dropping "a drop at the type's Closed parameter" ["T"] ["T"] "ok" ]
+
 /-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
 sealed to the module `perm`. -/
@@ -6760,6 +6817,7 @@ def programs (base : Program) : List (String × Program) :=
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
   classCases.map (fun t => (s!"classes, {t.name}", traitProgram P t)) ++
   appliedCases.map (fun t => (s!"built types, {t.name}", traitProgram P t)) ++
+  closedCases.map (fun t => (s!"closed, {t.name}", traitProgram P t)) ++
   transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++

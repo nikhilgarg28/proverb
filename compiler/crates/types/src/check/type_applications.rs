@@ -165,6 +165,16 @@ impl Fcx<'_, '_> {
             return;
         }
         let actual = self.tys.list(list).to_vec();
+        let before = self.diags.len();
+        for (g, &a) in data.generics.iter().zip(&actual) {
+            if g.closed {
+                let requirer = format!("`{}`", self.cx.reader.item(id).name);
+                self.closed_argument(span, &requirer, (data.file, g), a);
+            }
+        }
+        if self.diags.len() != before {
+            return;
+        }
         let goals = data
             .bounds
             .iter()

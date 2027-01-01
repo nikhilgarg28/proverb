@@ -1126,9 +1126,38 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         s.open_names().all(|x| !self.k.occurs_tm(self.st, x, t))
     }
 
+    /// `MarkedClosed`.
+    fn marked_closed(&mut self, s: &State, marked: &super::send::Marked) -> bool {
+        marked.types.iter().all(|t| Self::ty_closed(self.st, s, t))
+            && marked.terms.iter().all(|t| self.tm_closed(s, t))
+    }
+
+    /// The parameters that the implementations this evidence names bound
+    /// `Closed` are given what is closed (`core.any.witness`).
+    fn evidence_closed(&mut self, s: &State, evs: &[super::Ev]) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        for e in evs {
+            self.k.marked_evidence(self.st, e, &mut marked);
+        }
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "an implementation bounds a parameter Closed, and its argument is not closed"
+        );
+        Ok(())
+    }
+
     /// A value is built only of a type that may have values
-    /// (`Decls.applied`).
-    fn applied(&mut self, t: &Ty) -> Chk<()> {
+    /// (`Decls.applied`), and of closed arguments where the type asks
+    /// (`Decls.markedArgs`).
+    fn applied(&mut self, s: &State, t: &Ty) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        self.k.marked_args(self.st, t, &mut marked);
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "a type bounds a parameter Closed, and its argument is not closed"
+        );
         need!(
             self.k.applied(self.st, t),
             Rule::CheckInstance,
@@ -1156,7 +1185,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AnyWitness,
             "the index for a Closed parameter is not closed"
         );
-        Ok(())
+        self.evidence_closed(s, &f.evidence)
     }
 
     /// `ClosedGives`: at a `return`, the term given for a result declared
@@ -3653,7 +3682,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckMerged,
                     "a type that is only lent has no values"
                 );
-                self.applied(ty)?;
+                self.applied(&s, ty)?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -3761,7 +3790,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
                 };
-                self.applied(ty)?;
+                self.applied(&s, ty)?;
                 let (types, terms, s1) = self.operands(s.clone(), fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                 let logic: Vec<&Ty> = us.iter().filter(|u| u.is_logical()).collect();
@@ -4003,6 +4032,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the value is not of the body's type at the witnesses"
                 );
                 self.evidence_ok(binders, cs, ts, evs)?;
+                self.evidence_closed(&s, evs)?;
                 self.witnesses_ok(&s, t, binders, ls, cs, ts)?;
                 let x = self.fresh(&s1)?;
                 let snap = k.snap(self.st, t);
@@ -4797,7 +4827,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckPack, "not a struct")
                 };
-                self.applied(&t)?;
+                self.applied(&s, &t)?;
                 need!(
                     cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
                     Rule::CheckPack,
@@ -6429,6 +6459,27 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             for (b, e) in reqs.iter().zip(evs) {
                 need!(under.proves_bound(st, e, value, b), Rule::CheckEvidence,
                     "the associated type {}::{n} requires {}, which its evidence does not prove", i.r#trait, b.r#trait);
+            }
+        }
+        // `core.any.witness`: the parameters that the implementations above
+        // bound `Closed` are given only what this one bounds `Closed`
+        {
+            let mut marked = super::send::Marked::default();
+            let assoc = i.assoc_evidence.iter().flat_map(|(_, es)| es);
+            for e in i.supers.iter().chain(&i.argument_evidence).chain(assoc) {
+                under.marked_evidence(st, e, &mut marked);
+            }
+            let unmarked = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()))
+                .filter(|x| !i.closed.iter().any(|c| c == x));
+            for x in unmarked {
+                need!(
+                    !marked.types.iter().any(|t| t.mentions(st, x))
+                        && !marked.terms.iter().any(|t| under.occurs_tm(st, x, t)),
+                    Rule::AnyWitness,
+                    "an implementation that {} uses bounds a parameter Closed, which it does not",
+                    i.name
+                );
             }
         }
         // The witness has the trait's interface type at the implementation's
@@ -8599,6 +8650,7 @@ type Dropped<'p> = (
     &'p Option<String>,
     bool,
     bool,
+    &'p [String],
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
@@ -8609,6 +8661,7 @@ fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -8620,6 +8673,7 @@ fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -8632,7 +8686,7 @@ fn drop_ok(
     st: &mut Store,
     p: &Program,
     functions: &Functions,
-    (name, ps, indices, drop, plain, derived): Dropped<'_>,
+    (name, ps, indices, drop, plain, derived, closed): Dropped<'_>,
 ) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
@@ -8667,6 +8721,10 @@ fn drop_ok(
     }
     if sig.generic != indices {
         return bad("its drop does not take the type's own logical parameters");
+    }
+    // a drop is run without a call that would check what it marks
+    if !sig.closed.iter().all(|x| closed.contains(x)) {
+        return bad("its drop bounds a parameter Closed, which the type does not");
     }
     if !(sig.drop_def
         && sig.intrinsic.is_none()

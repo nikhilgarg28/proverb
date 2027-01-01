@@ -7329,9 +7329,10 @@ def openRecursion (w : World) (s : FnSig) : B Unit := do
     if head.isSome && head == unfoldHead w owner then
       report "P0283" mark; return
 
-/-- What the bounds of each implementation a requirement is met by fix,
-`impl<I: Tr<N = U>> ..`, holds at the arguments it is used at. -/
-partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
+/-- What each implementation a requirement is met by asks beyond its bounds
+holds at the arguments it is used at: what its bounds fix,
+`impl<I: Tr<N = U>> ..`, and that a `Closed` parameter's is closed. -/
+partial def implConditionsHold (goal : TraitApplication) : Nat → B Bool
   | 0 => return true
   | fuel+1 => do
     let w := (← read).w
@@ -7356,13 +7357,15 @@ partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
               (parameterNames e.projection).all (fun q => (sub[q]?.join).isSome) then
             sub := sub.set! p (some (← resolvedType (e.projection.subst (sub.map (·.getD .unknown)))))
       let args := sub.map (·.getD .unknown)
+      for (g, a) in j.generics.zip args do
+        if g.closed && !(← openNames a).isEmpty then return false
       for e in bindings do
         let p ← resolvedType (e.projection.subst args)
         let v ← resolvedType (e.value.subst args)
         if !(← unify p v) then return false
       for b in declarationBounds w sc j.node do
         let b := {b with receiver := b.receiver.subst args, arguments := b.arguments.map (·.subst args)}
-        if !(← implEqualitiesHold b fuel) then return false
+        if !(← implConditionsHold b fuel) then return false
       return true
     return true
 
@@ -7849,7 +7852,7 @@ the first answer. A type that holds a refused one is refused for the same
 reason, and only the innermost one is reported, once. -/
 private partial def applicationRefused (w : World) (sc : TyScope)
     (declared : Array TraitApplication) (t : Ty) :
-    StateM (List (Ty × Bool)) (Bool × Bool) := do
+    StateT (List (Ty × Bool)) B (Bool × Bool) := do
   if let some (_, refused) := (← get).find? (·.1 == t) then return (refused, false)
   let parts := match t with
     | .tuple parts | .adt _ parts | .assoc _ _ parts => parts
@@ -7863,7 +7866,7 @@ private partial def applicationRefused (w : World) (sc : TyScope)
     let (refused, here) ← applicationRefused w sc declared p
     inner := inner || refused
     report := report || here
-  let lacking := !inner && match t with
+  let mut lacking := !inner && match t with
     | .adt key args =>
       match w.adts[key]? with
       | some a =>
@@ -7872,6 +7875,11 @@ private partial def applicationRefused (w : World) (sc : TyScope)
       | none => false
     | .static target => Queries.literalType w (Queries.literalParams w sc) target == some false
     | _ => false
+  if !inner && !lacking then
+    if let .adt key args := t then
+      if let some a := w.adts[key]? then
+        for (g, arg) in a.generics.zip args.toArray do
+          if g.closed && !(← openNames arg).isEmpty then lacking := true
   modify ((t, inner || lacking) :: ·)
   return (inner || lacking, report || lacking)
 
@@ -8043,10 +8051,10 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     match verdict with
     | .ok (some _) => report "P0225" n
     | .ok none =>
-      -- what the bounds of the implementations it uses fix holds
-      if w.implEqualities then
+      -- what the implementations it uses ask beyond their bounds holds
+      if w.implConditions then
         for b in required do
-          if !(← implEqualitiesHold b 16) then report "P0225" n
+          if !(← implConditionsHold b 16) then report "P0225" n
     | .error reason =>
       -- A logical member whose only requirement is its receiver trait
       -- can use the same implementation evidence as a header. The full
@@ -8081,7 +8089,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     let mut visited : List (Ty × Bool) := []
     for (n, t) in found do
       let t ← resolvedType t
-      let ((_, here), looked) := (applicationRefused w (← scope) (← bounds) t).run visited
+      let ((_, here), looked) ← (applicationRefused w (← scope) (← bounds) t).run visited
       visited := looked
       if here then report "P0225" n
 
@@ -9010,8 +9018,11 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
+    let closedHere (j : TraitInstance) (args : Array Ty) : Bool :=
+      (j.generics.zip args).all fun (g, a) => !g.closed ||
+        (parameterNames a).all fun p => (i.generics[p]?).any (·.closed)
     for r in required do
-      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
+      match answer closedHere w tb s assumed (substApp head r) with
       | some true => pure ()
       | some false => out := out.push (i.file, "P0225", i.node)
       | none => out := out.push (i.file, "P0288", i.node)
@@ -9782,6 +9793,8 @@ private partial def checkWrittenApplications (w : World) (sc : TyScope)
   let some a := w.adts[key]? | return false
   if args.isEmpty || (← get).contains t then return false
   modify (t :: ·)
+  if (a.generics.zip args.toArray).any (fun (g, arg) => g.closed &&
+      (parameterNames arg).any fun p => !(sc.generics[p]?).any (·.closed)) then return true
   return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
 
 /-- Each logical argument of a struct or enum type written in `n` has the
@@ -9974,8 +9987,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- what a function's bounds fix through their traits' bounds, in turn
   w := impliedEqualities w tb
-  w := {w with implEqualities := w.instances.any fun j =>
-    !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
+  w := {w with implConditions := w.instances.any fun j =>
+    j.generics.any (·.closed) || !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
   -- An alias expands when referenced. Check hidden binders at the
   -- declaration, keeping an unused malformed alias out of use diagnostics.
   let mut aliases : Std.HashSet String := {}

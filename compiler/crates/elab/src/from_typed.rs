@@ -195,6 +195,12 @@ pub struct GiveCounts {
     wraps: Option<Wraps>,
 }
 
+/// The parameters a declaration bounds `Closed` (`gen.any.closed`).
+fn closed_params(params: &[t::TyParam]) -> Vec<String> {
+    let closed = params.iter().filter(|p| p.closed);
+    closed.map(|p| p.name.clone()).collect()
+}
+
 /// Whether the logical results of `f` are its whole result
 /// (`fn.result.logical`).
 fn only_logical(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
@@ -3905,6 +3911,7 @@ fn elaborate_with_reads(
                 None => None,
             };
             let s = c::StructDecl {
+                closed: closed_params(&s.type_params),
                 c_abi: s.c_abi,
                 merged: s.merged,
                 model,
@@ -3958,6 +3965,7 @@ fn elaborate_with_reads(
                 .collect::<R<Vec<_>>>()?;
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             Ok(Elaborated::Enum(c::EnumDecl {
+                closed: closed_params(&e.type_params),
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
@@ -4414,6 +4422,7 @@ fn elaborate_with_reads(
                 }
             }
             Ok(Elaborated::Impl(c::Impl {
+                closed: closed_params(&i.type_params),
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -9730,12 +9739,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
-            closed: f
-                .type_params
-                .iter()
-                .filter(|p| p.closed)
-                .map(|p| p.name.clone())
-                .collect(),
+            closed: closed_params(&f.type_params),
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical

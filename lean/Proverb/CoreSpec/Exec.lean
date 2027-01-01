@@ -118,6 +118,10 @@ structure Oracle (Tm LT : Type) where
   classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.applied`. -/
   applied : CTy Tm LT → Bool := fun _ => true
+  /-- `Decls.markedArgs`. -/
+  markedArgs : CTy Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
+  /-- `Decls.markedEvidence`. -/
+  markedEvidence : Ev Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
   /-- `Decls.exact`. -/
   exact : List (String × LT) → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
@@ -256,6 +260,11 @@ def elemTy : CTy Tm LT → Option (CTy Tm LT)
 /-- A value is built of a type that `Decls.applied` refuses. -/
 def unapplied : CoreError :=
   err "core.check.instance" "a type argument lacks a class that the type's declaration asks for"
+
+/-- A value is built of a type whose declaration bounds a parameter
+`Closed`, with an argument that is not closed. -/
+def unclosedType : CoreError :=
+  err "core.any.witness" "a type bounds a parameter Closed, and its argument is not closed"
 
 /-- The payload of a variant of an enum or a union type. -/
 def payloadOf (T : CTy Tm LT) (v : String) : Option (List (CTy Tm LT)) :=
@@ -626,12 +635,18 @@ def tyClosed (S : State Tm LT) (T : CTy Tm LT) : Bool := (openNames S).all fun x
 /-- `TmClosed`. -/
 def tmClosed (S : State Tm LT) (t : Tm) : Bool := (openNames S).all fun x => !K.occursTm x t
 
+/-- `MarkedClosed`. -/
+def markedClosed (S : State Tm LT) (m : List (CTy Tm LT) × List Tm) : Bool :=
+  m.1.all (tyClosed K S) && m.2.all (tmClosed K S)
+
 /-- `ClosedArgs`. -/
 def closedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Chk Unit := do
   need ((fs.typeParams.zip f.types).all fun e => !fs.closed.contains e.1.name || tyClosed K S e.2)
     (err "core.any.witness" "the type argument for a Closed parameter is not closed")
   need ((fs.generic.zip f.indices).all fun e => !fs.closed.contains e.1.1 || tmClosed K S e.2)
     (err "core.any.witness" "the index for a Closed parameter is not closed")
+  need (f.evidence.all fun e => markedClosed K S (O.markedEvidence e))
+    (err "core.any.witness" "an implementation bounds a parameter Closed, and its argument is not closed")
 
 /-- `ClosedGives`. -/
 def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm LT))
@@ -867,7 +882,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
-    closedArgs K S sig ⟨.fn g, types, idx, es⟩
+    closedArgs K O S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
         .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
@@ -1091,7 +1106,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
-  closedArgs K S fs f
+  closedArgs K O S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
@@ -1369,6 +1384,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
     need (O.applied ty) unapplied
+    need (markedClosed K S (O.markedArgs ty)) unclosedType
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1390,6 +1406,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     need (ty != .bool) (err "core.syntax.statements" "a bool is a constant")
     let some Us := payloadOf D ty v | throw (err "core.syntax.statements" s!"no variant {v}")
     need (O.applied ty) unapplied
+    need (markedClosed K S (O.markedArgs ty)) unclosedType
     let (Ts, ts, S1) ← operands K D O S os
     let runtime := Us.filter fun U => !U.isLogical
     let logical := Us.filter fun U => U.isLogical
@@ -1507,6 +1524,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
     need ((bs.zip evs).all fun (cb, e) => O.proves S.logic e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
+    need (evs.all fun e => markedClosed K S (O.markedEvidence e))
+      (err "core.any.witness" "an implementation bounds a parameter Closed, and its argument is not closed")
     need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
       (err "core.any.construct" "a witness lacks a class its binder asks for")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
@@ -1854,6 +1873,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
       let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
       need (O.applied T) unapplied
+      need (markedClosed K S (O.markedArgs T)) unclosedType
       need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
       let ts ← cs.mapM fun e =>
         match e.2.2 with

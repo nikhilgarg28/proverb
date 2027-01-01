@@ -2075,6 +2075,10 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -2144,6 +2148,10 @@ impl EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     pub name: String,
@@ -2406,6 +2414,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Evidence of the bounds of the trait's arguments, in parameter order.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub argument_evidence: Vec<Ev>,

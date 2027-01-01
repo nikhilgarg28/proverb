@@ -378,12 +378,15 @@ deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson Impl where
   toJson i := match instToJsonImpl.toJson i with
-    | .obj kvs => .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
+    | .obj kvs =>
+      let kvs := if i.closed.isEmpty then kvs.erase "closed" else kvs
+      .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
     | j => j
 
 instance (priority := high) : FromJson Impl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       instFromJsonImpl.fromJson? (.obj (if kvs.contains "argumentEvidence" then kvs else
         kvs.insert "argumentEvidence" (.arr #[])))
     | _ => instFromJsonImpl.fromJson? j
@@ -436,6 +439,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.merged then kvs else kvs.erase "merged"
       let kvs := if s.derivedDrop then kvs else kvs.erase "derivedDrop"
       let kvs := if s.order.isSome then kvs else kvs.erase "order"
+      let kvs := if s.closed.isEmpty then kvs.erase "closed" else kvs
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -451,6 +455,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "merged" then kvs else kvs.insert "merged" (.bool false)
       let kvs := if kvs.contains "derivedDrop" then kvs else kvs.insert "derivedDrop" (.bool false)
       let kvs := if kvs.contains "order" then kvs else kvs.insert "order" .null
+      let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -465,7 +470,8 @@ instance : ToJson EnumDecl where
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (d.tag.elim [] fun t => [("tag", toJson t)]) ++
-    (if d.phantom then [("phantom", toJson true)] else []))
+    (if d.phantom then [("phantom", toJson true)] else []) ++
+    (if d.closed.isEmpty then [] else [("closed", toJson d.closed)]))
 
 instance : FromJson EnumDecl where
   fromJson? j := do
@@ -484,7 +490,8 @@ instance : FromJson EnumDecl where
              linear := ← opt "linear" false
              union := ← opt "union" false
              tag := ← opt "tag" none
-             phantom := ← opt "phantom" false }
+             phantom := ← opt "phantom" false
+             closed := ← opt "closed" [] }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign
 
