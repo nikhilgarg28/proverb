@@ -701,3 +701,27 @@ fn t(c: bool, run: bool, s0: P) {{ let mut s = s0; {body} }}"
         );
     }
 }
+
+#[test]
+fn a_partial_join_must_preserve_the_type_of_a_proof_field() {
+    for body in [
+        "let mut v = dd(65i32); if c { take(v.a); } v.a = g(97i32);",
+        "let mut v = V { d: dd(65i32) }; if c { take(v.d.a); } v.d.a = g(97i32);",
+        "let mut v = dd(65i32); loop { take(v.a); break; } v.a = g(97i32);",
+    ] {
+        check(
+            &format!(
+                "struct G {{ tag: i32 }}
+impl Drop for G {{ type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}
+fn g(tag: i32) -> G {{ G {{ tag: tag }} }}
+fn take(_x: G) {{}}
+struct D {{ a: G, n: u32, p: @(n < 10u32), b: G }}
+struct V {{ d: D }}
+fn dd(t: i32) -> D {{ D {{ a: g(t), n: 3u32, p: _, b: g(66i32) }} }}
+fn t(c: bool) {{ {body} }}"
+            ),
+            Some("P0300"),
+        );
+    }
+}
