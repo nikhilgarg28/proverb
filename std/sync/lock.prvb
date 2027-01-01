@@ -204,24 +204,29 @@ fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Co
 {
     let (_i, woken, right) = PrimitiveCell::new(0u32);
     let own = right.into_atomic();
-    let (_j, entry, _kept) = PrimitiveCell::new(waiting(woken.address(), c));
-    let me = entry.address();
-    let mut inside = inside;
-    add(&mut ring.get_mut(&mut inside.ring) # (is_p), me);
-    loop {
-        let () = leave(&word, &claim, inside) # (is_w);
-        while step_load(woken.address(), Acquire {}, &own) == 0 {
-            sleep_at(woken.address(), 0, &own);
+    let (_j, entry, _kept) = PrimitiveCell::new(waiting<k, C, T>(woken.address(), c));
+    // Both keep their place until the entry is out of the ring.
+    using entry.lend() as _held {
+        using woken.lend() as _word {
+            let me = entry.address();
+            let mut inside = inside;
+            add(&mut ring.get_mut(&mut inside.ring) # (is_p), me);
+            loop {
+                let () = leave(&word, &claim, inside) # (is_w);
+                while step_load(woken.address(), Acquire {}, &own) == 0 {
+                    sleep_at(woken.address(), 0, &own);
+                }
+                inside = take(&word, &claim) # (is_w, _, _);
+                let yes # says = ask<v, T, C>(&value, &inside.value, &c.deref()) # (is_v);
+                if yes {
+                    let holds = says(_);
+                    let fact: @(meets<T, C>(c, inside.value.value)) = _;
+                    let Inside { ring: mut to, value: held } = inside;
+                    remove(&mut ring.get_mut(&mut to) # (is_p), me);
+                    return Inside { ring: to, value: held } # (fact);
+                }
+                again(me);
+            }
         }
-        inside = take(&word, &claim) # (is_w, _, _);
-        let yes # says = ask<v, T, C>(&value, &inside.value, &c.deref()) # (is_v);
-        if yes {
-            let holds = says(_);
-            let fact: @(meets<T, C>(c, inside.value.value)) = _;
-            let Inside { ring: mut to, value: held } = inside;
-            remove(&mut ring.get_mut(&mut to) # (is_p), me);
-            return Inside { ring: to, value: held } # (fact);
-        }
-        again(me);
     }
 }
