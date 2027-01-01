@@ -36,7 +36,33 @@ def fails {α} (result : Outcome α) (reason : Stop) : Bool :=
   | .error actual => decide (actual = reason)
   | .ok _ => false
 
+-- Exercise the same contract through source selection, lowering and checkFn.
+private def keepHeader : Header :=
+  { params := [("x",.val,.int 32 false)], result := .int 32 false
+    needs := [.positive "x"], needNames := [some "h"], resultName := "r"
+    gives := [("eq",.same "r" "x"),("pos",.positive "r")] }
+
+private def pipeline (needs : Slots (Option String)) (slot := "pos") (useProof := "known") :=
+  let header : Header :=
+    { params := [("n",.val,.int 32 false)], result := .int 32 false
+      needs := [.positive "n"], needNames := [some "p"] }
+  let call := Atom.passing "keep" [.val] [.localVar "n"]
+    {needs, gives := .named [(slot,"known")]}
+  checkedStatus ⟨{functions := [("keep",keepHeader)]},header,
+    .bind "y" call (.statement (.prove (.positive "y") (some useProof)) (.ret (.localVar "y")))⟩
+
 def check : Except String Unit := do
+  unless (checkedStatus ⟨{},keepHeader,.ret (.localVar "x")⟩).isNone do
+    throw "failed to prove named return"
+  for args in [Slots.omitted,.positional [none],.positional [some "p"],
+      .named [("h",some "p")],.named [("h",none)]] do
+    unless (pipeline args).isNone do throw "call or postcondition failed Core checking"
+  let some (.reject "fn.contract.discharge") := pipeline (.positional [some "n"])
+    | throw "nonproof value used as evidence"
+  let some (.reject "logic.prove") := pipeline .omitted "eq"
+    | throw "wrong postcondition substituted"
+  let some (.reject "logic.prove") := pipeline .omitted "pos" "absent"
+    | throw "missing proof silently inferred"
   let body := Stmt.ret (.copy (.loc "x")) [.term (.reflexivity (.var "x")),.term (.var "h")]
   if let .error e := checkFn logic env (oracle {}) keep body then throw s!"callee: {e}"
   for input in [Slots.positional [p], .named [("h",p)], .positional [.hole], .omitted] do

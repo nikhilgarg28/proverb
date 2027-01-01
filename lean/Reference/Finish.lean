@@ -47,7 +47,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .writeIndex _ _ result => atomType w env result
   | .integer .. | .annotated .. => none
-  | .unit | .proveEq .. => some .unit
+  | .unit | .prove .. | .proveEq .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s size => some (.int n s size)
@@ -146,7 +146,7 @@ mutual
 -- Every place that evaluating an expression lends by `&mut`, however deep
 -- the call is.
 def Atom.written : Atom → WrittenPlaces
-  | .passing _ ms args => writtenArguments ms args ++ Atom.writtenArgs args
+  | .passing _ ms args _ => writtenArguments ms args ++ Atom.writtenArgs args
   | .callValue _ a | .annotated a _ => a.written
   | .writeIndex x _ a => (x,[]) :: a.written
   | .record _ fs => Atom.writtenFields fs
@@ -227,7 +227,9 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .nested x fs => .nested (name x) fs
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
-  | .passing f ms xs => .passing f ms (renameArgs name xs)
+  | .passing f ms xs proofs => .passing f ms (renameArgs name xs) proofs
+  | .prove (.positive x) h => .prove (.positive (name x)) h
+  | .prove (.same x y) h => .prove (.same (name x) (name y)) h
   | .callValue f a => .callValue f (a.rename name)
   | .proveEq x f rhs => .proveEq (name x) f (match rhs with
     | .localVar y => .localVar (name y)
@@ -353,6 +355,8 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
+        | .positive x => input.locals.lookup x == some (.int 32 false)
+        | .same x y => input.locals.lookup x == some (.int 32 false) && input.locals.lookup y == some (.int 32 false)
         | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32) ||
           (word x && decide (n < 2^64))
         | .bound x _ => word x
@@ -584,7 +588,7 @@ def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Buil
 
 def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
   if arg.isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
-  else if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then
+  else if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty || !sig.gives.isEmpty) then
     .blocked (atType p "fn.contract.final") "by-value call gives outside fragment"
   else
     typeCall w p f [(.val,arg)]
@@ -603,13 +607,16 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)
-  | .passing f ms xs =>
+  | .passing f ms xs _ =>
     let some h := w.functions.lookup f
       | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     unless ms.length == xs.length do return ← RuleSite.modelError .typing p "argument count"
     typeArgs w env p (h.params.map (·.2.2)) xs
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  | .prove q _ =>
+    typeCheck p ⟨.need q,w,env,true⟩ ["contract operand types"]
+    return .unit
   | .proveEq x f rhs =>
     let lhs := f.elim (Atom.localVar x) (Atom.field x)
     let actual := atomType w env lhs
@@ -852,7 +859,7 @@ def childUses (w : World) (env : Env) (p : String) : Atom → List Use
   | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
   | .writeIndex x _ a => ⟨localSlot env x,.known Ty.word,false⟩ :: childUses w env p a
   | .indexed _ (.localVar i) => [⟨localSlot env i,.known Ty.word,false⟩]
-  | .passing f _ xs => argUses w env p (((w.functions.lookup f).map Header.params).getD [] |>.map (·.2.2)) xs
+  | .passing f _ xs _ => argUses w env p (((w.functions.lookup f).map Header.params).getD [] |>.map (·.2.2)) xs
   | .variant t tag xs =>
     argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
   | .applied f x => match (w.functions.lookup f).map Header.params with
@@ -999,7 +1006,7 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
   | .record t fs => .record t <$> resolveFields choose edges p fs
-  | .passing f ms xs => .passing f ms <$> resolveArgs choose edges p xs
+  | .passing f ms xs proofs => return .passing f ms (← resolveArgs choose edges p xs) proofs
   | .variant t tag xs => .variant t tag <$> resolveArgs choose edges p xs
   | a => pure a
 termination_by structural a => a
@@ -1111,6 +1118,9 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.
     typeCheck x ⟨.record x,p.world,env,true⟩ ["Copy declaration"] rules
   for (x,_) in p.world.enums do
     typeCheck x ⟨.enumDecl x,p.world,env,true⟩ ["Copy declaration"] rules
+  let resultEnv := (p.header.resultName,p.header.result)::env
+  for (_,q) in p.header.gives do
+    typeCheck "gives" ⟨.need q,p.world,resultEnv,true⟩ ["contract operand types"] rules
   for q in p.header.needs do
     typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"] rules
 
@@ -1184,6 +1194,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .prove q a, .prove r b => q == r && a == b
   | .proveEq x f i, .proveEq y g j => x == y && f == g && i == j
   | .indexed x i, .indexed y j => x == y && i == j
   | .element x i, .element y j => x == y && i == j
@@ -1220,9 +1231,9 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     let .record u gs := candidate | return ← requireShape site false
     requireShape site (t == u)
     fields w edges env bindings site gs fs
-  | .passing f ms xs => do
-    let .passing g ns ys := candidate | return ← requireShape site false
-    requireShape site (f == g && ms == ns)
+  | .passing f ms xs proofs => do
+    let .passing g ns ys offered := candidate | return ← requireShape site false
+    requireShape site (f == g && ms == ns && proofs == offered)
     args w edges env bindings site ys xs
   | .variant t v xs => do
     let .variant u z ys := candidate | return ← requireShape site false

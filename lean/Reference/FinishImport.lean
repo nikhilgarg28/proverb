@@ -129,6 +129,60 @@ private partial def assignmentPlace (f : File) (n : Nat) :
     return (root, path ++ [← fieldName f n])
   return (← simplePath f n, [])
 
+def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
+  let e := n
+  let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
+  unless f.kind b == "BinExpr" do throw "noncomparison requirement"
+  let x ← simplePath f (← node f b 0)
+  let y ← node f b 1
+  if f.has b "Gt" then
+    unless f.kind y == "Lit" && f.text (← child f y "Int") == "0" do throw "expected positive constraint"
+    return .positive x
+  if f.has b "EqEqEq" && f.kind y == "PathExpr" then return .same x (← simplePath f y)
+  if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
+  if f.has b "NeEq" then return .apart x (← simplePath f y)
+  unless f.has b "Lt" do throw "non-bound requirement"
+  if f.kind y == "PathExpr" then
+    let name ← simplePath f y
+    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
+  match lengthAtom f cs y with
+  | .ok len => return .bound x len
+  | .error _ => return .lt x (← simplePath f y)
+
+private def proofName (f : File) (n : Nat) : Except String (Option String) := do
+  if f.kind n == "Hole" then return none
+  unless f.kind n == "PathExpr" do throw "unsupported proof term"
+  return some (← simplePath f n)
+
+private def inputs (f : File) (n : Nat) : Except String (Contract.Slots (Option String)) := do
+  if f.kind n == "Args" then return .positional (← (f.nodes n).toList.mapM (proofName f))
+  unless f.kind n == "NamedPerms" do throw "expected proof arguments"
+  return .named (← (f.nodes n).toList.mapM fun entry => do
+    let #[arg] := f.nodes entry | throw "expected named proof argument"
+    return (← ident f entry,← proofName f arg))
+
+private def outputs (f : File) (n : Nat) : Except String (Contract.Slots String) := do
+  if f.has n "LParen" then
+    unless (f.children n).all (fun i => ["LParen","RParen","Ident","Comma"].contains (f.kind i)) do
+      throw "unsupported positional proof binder"
+    return .positional (((f.children n).filter (fun i => f.kind i == "Ident")).map f.text).toList
+  let names ← child f n "NamedPerms"
+  return .named (← (f.nodes names).toList.mapM fun entry => do
+    let #[a,b] := (f.children entry).filter (fun t => f.kind t == "Ident")
+      | throw "expected named proof binder"
+    return (f.text a,f.text b))
+
+private def withProofs (a : Atom) (args : Contract.Arguments) : Except String Atom :=
+  match a with
+  | .passing f ms xs _ => pure (.passing f ms xs args)
+  | .applied f x => pure (.passing f [.val] [.localVar x] args)
+  | .callValue f x => pure (.passing f [.val] [x] args)
+  | _ => throw "expected call with proof arguments"
+
+private def hasContract (f : File) (name : String) : Bool :=
+  (f.nodes 0).any fun i => f.kind i == "FnItem" && (f.has i "Needs" || f.has i "Gives") &&
+    (ident f i).toOption == some name
+
 partial def atom (f : File) (n : Nat) : Except String Atom := do
   match f.kind n with
   | "PathExpr" =>
@@ -147,12 +201,15 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
   | "FieldExpr" =>
     let (x,path) ← assignmentPlace f n
     return match path with | [field] => .field x field | _ => .nested x path
+  | "WithPerms" =>
+    let #[call,proofs] := f.nodes n | throw "expected call and proof arguments"
+    withProofs (← atom f call) {needs := ← inputs f proofs}
   | "CallExpr" =>
     if let some (ty,tag) := variantPath f (← node f n 0) then
       let args := f.nodes (← child f n "Args")
       return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
-    if args.any (fun a => f.kind a == "RefExpr") then
+    if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
       let actuals ← args.toList.mapM fun a => do
         if f.kind a == "RefExpr" then
           let m := if f.has a "Mut" then Mode.mut else Mode.shr
@@ -289,6 +346,11 @@ where
         if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
         let v ← ns.back?.require "missing initializer"
         let a ← atom f v
+        let a ← match f.child st "PermBinds" with
+          | none => pure a
+          | some binds => do
+            let needs := match a with | .passing _ _ _ args => args.needs | _ => .omitted
+            withProofs a {needs,gives := ← outputs f binds}
         return .bind x (annotation.elim a (.annotated a)) (← next ()) (f.has pat "Mut")
       | "ExprStmt" =>
         let e ← node f st 0
@@ -358,7 +420,13 @@ where
           if rest.isEmpty then return transfer
           return .afterTerminal transfer (← next ())
         | "ProveExpr" =>
-          let #[paren] := f.nodes e | throw "explicit proof outside fragment"
+          unless f.has st "Semi" do throw "expected proof statement"
+          let paren ← child f e "ParenExpr"
+          if let #[_,term] := f.nodes e then
+            return .statement (.prove (← comparison f cs [] paren) (← proofName f term)) (← next ())
+          unless (f.nodes e).size == 1 do throw "unsupported proof statement"
+          if f.has (← node f paren 0) "Gt" then
+            return .statement (.prove (← comparison f cs [] paren) none) (← next ())
           let b ← node f paren 0
           unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
             throw "expected equality proof statement"
@@ -377,7 +445,7 @@ where
           if let #[a,b] := args then
             if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
               if x == y && f.has st "Semi" then return .elements name x i j (← next ())
-          if args.any (fun a => f.kind a == "RefExpr") then
+          if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
             let a ← atom f e
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
             return .statement a (← next ())
@@ -397,23 +465,6 @@ where
           return .statement v (← next ())
       | k => throw s!"unsupported statement {k}"
 
-def need (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
-  let proof ← child f n "ProofType"
-  let e ← node f proof 0
-  let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
-  unless f.kind b == "BinExpr" do throw "noncomparison requirement"
-  let x ← simplePath f (← node f b 0)
-  let y ← node f b 1
-  if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
-  if f.has b "NeEq" then return .apart x (← simplePath f y)
-  unless f.has b "Lt" do throw "non-bound requirement"
-  if f.kind y == "PathExpr" then
-    let name ← simplePath f y
-    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
-  match lengthAtom f cs y with
-  | .ok len => return .bound x len
-  | .error _ => return .lt x (← simplePath f y)
-
 def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header × Tree) := do
   let parts := f.nodes item
   if f.has item "Extern" then throw "extern function"
@@ -424,15 +475,33 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
     throw "function declaration outside fragment"
   let name ← ident f item
   let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
-  let result ← (f.child item "Ret").mapM (fun n => node f n 0 >>= ty f cs)
-  let r := result.getD .unit
-  let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs params)
-  let posts ← (f.child item "Gives").mapM fun gs => (f.nodes gs).mapM fun g => do
+  let (resultName,r) ← match f.child item "Ret" with
+    | none => pure ("$result",Ty.unit)
+    | some ret => do
+      let t ← node f ret 0
+      if f.kind t != "NamedRet" then pure ("$result",← ty f cs t)
+      else
+        let #[param] := f.nodes t | throw "expected one named result"
+        let (x,.val,t) ← parameter f cs param | throw "borrowed result"
+        pure (x,t)
+  let reqs := ((f.child item "Needs").map f.nodes).getD #[] |>.toList
+  let needNames := reqs.map fun g => (f.child g "Ident").map f.text
+  let requires ← reqs.mapM fun g => do
+    comparison f cs params (← node f (← child f g "ProofType") 0)
+  let mut finalEquals := []
+  let mut gives := []
+  for g in ((f.child item "Gives").map f.nodes).getD #[] do
     let e ← node f (← child f g "ProofType") 0
-    let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
-    unless f.kind b == "BinExpr" && f.has b "EqEqEq" do throw "expected final equality"
-    let left ← child f b "FinalExpr"
-    return (← simplePath f (← node f left 0), ← simplePath f (← node f b 1))
+    let b ← unparen f e
+    if let some left := f.child b "FinalExpr" then
+      unless f.has b "EqEqEq" && (← node f b 0) == left && gives.isEmpty do
+        throw "expected leading final equality"
+      finalEquals := finalEquals ++ [(← simplePath f (← node f left 0), ← simplePath f (← node f b 1))]
+    else
+      gives := gives ++ [(← ident f g,← comparison f cs ((resultName,.val,r)::params) e)]
+  let names := params.map Prod.fst ++ needNames.filterMap id ++ gives.map Prod.fst
+  unless names.Nodup && (gives.isEmpty || !names.contains resultName) do
+    throw "overlapping contract names"
   let root ← child f item "Block"
   let mut stars := []
   let mut bound := []
@@ -444,7 +513,7 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
         throw "gap: dereference outside parameter fragment"
       stars := x :: stars
   let body ← block f cs r true root
-  return (name,{params,result := r,writtenStars := stars,needs := (requires.getD #[]).toList,finalEquals := (posts.getD #[]).toList},body)
+  return (name,{params,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
 
 def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with

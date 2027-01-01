@@ -1,3 +1,4 @@
+import Reference.ContractSlots
 import Proverb.CoreSpec.Lemmas
 
 /-! Resolved, monomorphic fragment. Names are binding IDs. Fields, function
@@ -53,6 +54,8 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
 inductive Need where
+  | positive (x : String)
+  | same (x y : String)
   | equal (x : String) (n : Nat)
   | bound (x : String) (n : Nat)
   | apart (x y : String)
@@ -70,6 +73,7 @@ inductive ProofValue where
   deriving Repr, DecidableEq
 
 inductive Atom where
+  | prove (goal : Need) (byName : Option String)
   | proveEq (x : String) (field : Option String) (rhs : ProofValue)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
@@ -78,7 +82,7 @@ inductive Atom where
   | nested (root : String) (fields : List String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
-  | passing (fn : String) (modes : List Mode) (args : List Atom)
+  | passing (fn : String) (modes : List Mode) (args : List Atom) (proofs : Contract.Arguments := {})
   | callValue (fn : String) (arg : Atom)
   | indexed (x : String) (i : ArrayIndex)
   | writeIndex (x : String) (n : Nat) (result : Atom)
@@ -171,6 +175,9 @@ structure Header where
   params : Params
   result : Ty := .unit
   needs : List Need := []
+  needNames : List (Option String) := []
+  resultName : String := "result"
+  gives : List (String × Need) := []
   dropDef : Bool := false
   finalEquals : List (String × String) := []
   writtenStars : List String := []
@@ -273,6 +280,8 @@ structure LogicLaws (K : Logic T L) : Prop where
 def Ty.word := Ty.int 64 false true
 
 def Need.prop (K : Logic T L) (params : Params) : Need → L
+  | .positive x => K.inBounds (K.indexModel 32 (K.const (.int 0 32 false false))) (K.indexModel 32 (K.var x))
+  | .same x y => (K.eqAt (params.map fun (n,_,t) => (n,K.snap t.core)) (K.var x) (K.var y)).getD K.falseProp
   | .equal x n =>
     let size := params.any fun (y,_,t) => y == x && t == Ty.word
     let bits := if size then 64 else 32
@@ -282,15 +291,20 @@ def Need.prop (K : Logic T L) (params : Params) : Need → L
   | .apart x y => K.ne (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
   | .lt x y => K.inBounds (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
 
+def Header.needName (h : Header) (i : Nat) :=
+  (h.needNames[i]?.join).getD ("$h" ++ toString i)
+
 def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
   let params := h.params.map fun (x,m,t) => (x,m,t.core)
   let contentTypes := params.map (fun (x,_,t) => (x,K.snap t)) ++
     params.filterMap (fun (x,m,t) => if m = .mut then some (finalName x,K.snap t) else none)
   { params
     ret := .owned h.result.core
-    needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K h.params⟩
-    gives := h.finalEquals.filterMap fun (x,y) =>
-      (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
+    needs := h.needs.zipIdx.map fun (a,n) => ⟨h.needName n, a.prop K h.params⟩
+    result := h.resultName
+    gives := (h.finalEquals.filterMap fun (x,y) =>
+      (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)) ++
+      h.gives.map fun (name,q) => (name,q.prop K ((h.resultName,.val,h.result)::h.params))
     intrinsic := if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
 

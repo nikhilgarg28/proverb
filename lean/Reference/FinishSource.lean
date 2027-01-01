@@ -880,7 +880,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
       args := LArg.term (JoinOps.refl (L := L) rhs) :: args
   ls := ls.reverse
   let facts := h.needs.zipIdx.map fun (_,n) =>
-    let x := "$h" ++ toString n
+    let x := h.needName n
     (x,Origin.before x)
   let entry := shaped.foldl (fun t (x,c) =>
     let read := fun edge fields => do
@@ -915,7 +915,7 @@ inductive Construction (T L : Type) where
   | putPart (place : Place T L) (ty : CTy T L) (value : Operand T L)
       (old : Option (String × Option String))
   | borrowCall (x : String) (ty : CTy T L) (fn : String) (args : List (CallOperand T L))
-      (entry : Flow T L) (needs : List L) (posts outputs : List String)
+      (entry : Flow T L) (needs : List (L × Option String)) (posts outputs : List String)
   | invoke (x : String) (ty : CTy T L) (fn : String) (arg : Operand T L) (result : String)
   | unpack (root : String)
   | save (x : String) (ty : CTy T L) (value : Operand T L)
@@ -930,7 +930,7 @@ inductive Plan (T L : Type) where
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
   | store (steps : List (Construction T L)) (next : Plan T L)
   | bindCall (x : String) (ty : CTy T L) (c : Call T L) (o : Operand T L) (next : Plan T L)
-  | prove (flow : Flow T L) (goal : L) (next : Plan T L)
+  | prove (flow : Flow T L) (goal : L) (next : Plan T L) (byName : Option String := none)
   | call (c : Call T L) (o : Operand T L) (next : Plan T L)
   | result (c : Call T L) (o : Operand T L) (ty : CTy T L) (exits : List (Cleanup T L))
   | elements (c : Call T L) (base i j : String) (n : Nat) (next : Plan T L)
@@ -1006,7 +1006,7 @@ def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T
 private def resultOperand (K : Logic T L) (w : World) (p f : String) (arg : Selected T L) :
     Build (Selected T L) := do
   let some sig := w.functions.lookup f | return ← .blocked (src p "elab.decides") "callee"
-  unless sig.needs.isEmpty && sig.finalEquals.isEmpty do
+  unless sig.needs.isEmpty && sig.finalEquals.isEmpty && sig.gives.isEmpty do
     return ← .blocked (src p "fn.contract.explicit") "nested call with contract"
   let ty : CTy T L := sig.result.core
   let x := "$call." ++ p
@@ -1265,9 +1265,15 @@ def readBorrow (K : Logic T L) (w : World) (flow : Flow T L) (a : Atom) : Option
 
 -- spec: fn.contract.discharge fn.contract.final
 def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
-    (entry after : Flow T L) (args : List Atom) (values : List (String × T)) :
-    Build (List L × List String × Flow T L) := do
-  if h.needs.isEmpty && h.finalEquals.isEmpty then return ([],[],after)
+    (entry after : Flow T L) (args : List Atom) (values : List (String × T))
+    (proofs : Contract.Arguments) (result : String) :
+    Build (List (L × Option String) × List String × Flow T L) := do
+  let sig := h.sig K
+  let .ok inputs := Contract.align (sig.needs.map (·.name)) proofs.needs
+    | return ← .reject (src p "fn.contract.explicit")
+  let .ok outputs := Contract.align (sig.gives.map Prod.fst) proofs.gives
+    | return ← .reject (src p "fn.contract.explicit")
+  if sig.needs.isEmpty && sig.gives.isEmpty then return ([],[],after)
   let mut inst : Inst T L := {}
   let mut saved := values
   for ((name,m,_),a) in h.params.zip args do
@@ -1281,14 +1287,16 @@ def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
       if m == .mut then
         let some v := readBorrow K w after a | return ← RuleSite.modelError .source p "fresh output"
         inst := inst.bind (finalName name) v
-  unless h.needs.all (fun q => match q with | .equal .. => true | _ => false) do
-    return ← .blocked (src p "fn.contract.discharge") "borrow requirement outside equality fragment"
-  let sig := h.sig K
-  let goals := sig.needs.map (fun q => K.subst inst q.ty)
-  let facts := sig.gives.zipIdx.map fun ((_,a),i) => ("$post." ++ p ++ "." ++ toString i,K.subst inst a)
+  let goals := (sig.needs.zip inputs).map fun (q,proof) => (K.subst inst q.ty, proof.join)
+  let post := inst.bind sig.result (K.var result)
+  let facts := (sig.gives.zip outputs).zipIdx.map fun (((_,a),name),i) =>
+    (name.getD ("$post." ++ p ++ "." ++ toString i),K.subst post a)
+  let names := facts.map Prod.fst
+  unless names.Nodup && names.all (fun x => !after.names.contains x && x != result) do
+    return ← .reject (src p "fn.contract.scope")
   if !goals.isEmpty then Build.act (src p "fn.contract.discharge") ()
-  if !facts.isEmpty then Build.act (src p "fn.contract.final") ()
-  return (goals,facts.map Prod.fst,after.addLogic facts)
+  if !h.finalEquals.isEmpty then Build.act (src p "fn.contract.final") ()
+  return (goals,names,after.addLogic facts)
 
 mutual
 def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
@@ -1308,20 +1316,19 @@ def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (
     let selected ← select K rules w {s with flow} (p ++ ".tail") result
     return {selected with setup := some (.inr (steps ++ selected.steps))}
   | .localVar x => selectLocal K rules w s p x
-  | .passing f ms args =>
+  | .passing f ms args proofs =>
     let some sig := w.functions.lookup f | return ← RuleSite.modelError .source p "callee"
     let children ← evaluateArgs K rules w s p ms args
-    if !children.indices.isEmpty && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
+    if !children.indices.isEmpty && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty || !sig.gives.isEmpty) then
       return ← .blocked (src p "fn.contract.discharge") "indexed contract outside swap fragment"
     let (actuals,after) ← passArguments K rules w {s with flow := children.after} p
       (ms.zip args) (children.slots.map Prod.snd) children.indices
     let ty : CTy T L := sig.result.core
     let x := "$call." ++ p
     let outputs := (after.logic.drop children.after.logic.length).map Prod.fst
-    let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values
     let result := callResultName p x after
+    let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values proofs result
     let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts (outputs ++ [result])]
-    -- This fragment has no postconditions on a borrowed call's result.
     let valueType := JoinOps.arbitrary (T := T) (K.snap ty)
     return ⟨ty,savedChild w ty x,K.var result,after.addLogic [(result,valueType)],some (.inr steps)⟩
   | .applied f x => resultOperand K w p f (← selectLocal K rules w s (p ++ ".input") x)
@@ -1461,7 +1468,7 @@ def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy 
   let some sig := w.functions.lookup f | return ← .blocked step "callee"
   if !initializer && !scalar sig.result then
     return ← .blocked step "non-scalar result"
-  if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
+  if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty || !sig.gives.isEmpty) then
     return ← .blocked step "call initializer outside scalar fragment"
   return sig.result.core
 
@@ -1684,6 +1691,18 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     Build.stage (k {s with flow := a.after}) fun (rest,u) =>
     pure (.call c a.op rest,u)
   -- spec: logic.prove
+  | .statement (.prove q byName) k => do
+    let vars ← match q with
+      | .positive x => pure [x]
+      | .same x y => pure [x,y]
+      | _ => Build.blocked (src p "logic.prove") "proof form"
+    let mut inst : Inst T L := {}
+    for x in vars do
+      let v ← selectLocal K rules w s p x
+      inst := inst.bind x v.value
+    let goal := K.subst inst (q.prop K (vars.map fun x => (x,.val,.int 32 false)))
+    let (rest,u) ← k s
+    return (.prove s.flow goal rest byName,u)
   | .statement (.proveEq x f rhs) k => do
     let a ← select K rules w s p (f.elim (Atom.localVar x) (Atom.field x))
     let b ← match rhs with
@@ -1695,9 +1714,9 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
       | return ← .blocked (src p "logic.prove") "equality unavailable"
     let (rest,u) ← k s
     return (.prove s.flow goal rest,u)
-  | .statement (.passing f ms args) k => do
-    let a ← select K rules w s p (.passing f ms args)
-    let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args) ++ s.writes}
+  | .statement (.passing f ms args proofs) k => do
+    let a ← select K rules w s p (.passing f ms args proofs)
+    let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args proofs) ++ s.writes}
     return (.store a.steps rest,u)
   | .statement (.callValue f arg) k =>
     Build.stage (select K rules w s p arg) fun a =>

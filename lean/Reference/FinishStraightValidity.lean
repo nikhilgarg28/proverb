@@ -119,6 +119,7 @@ mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
+  · rename_i q name; cases q <;> simp only [Atom.rename,identityName h]
   · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
@@ -395,12 +396,12 @@ inductive CleanupValid (K : Logic T L) (p : String) :
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : Build.Checked (returnProofs {} K search p h flow) proofs →
+  | ret : Build.Checked (returnProofs {} K search p h flow (.const v)) proofs →
       CleanupValid K p live cs (.ret (.const v) proofs) body →
       BodyValid K h p live (.ret (.const v) cs flow) body
-  | direct : Build.Checked (returnProofs {} K search p h flow) proofs →
+  | direct : Build.Checked (returnProofs {} K search p h flow o) proofs →
       Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
-  | saved : Build.Checked (returnProofs {} K search p h flow) proofs →
+  | saved : Build.Checked (returnProofs {} K search p h flow o) proofs →
       Build.Yields (operand p o) o → name ∉ live →
       CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
       BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))

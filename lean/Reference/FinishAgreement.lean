@@ -652,7 +652,7 @@ parameter whole. The same facts justify returning from the related Core
 state. The represented function has no gives block. -/
 theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
     (h : Header) {joins : Joins T L} {source : Context T L} {core before : State T L} {op : Operand T L}
-    (related : Related names source core) (noGives : h.finalEquals = [])
+    (related : Related names source core) (noGives : h.finalEquals = [] ∧ h.gives = [])
     (evaluated : OperandOk K (declarations K w) before op h.result.core value core)
     (whole : ∀ p ∈ mutParams (h.sig K),
       ∃ ty mode value, source.flow.lookup p.place = some ⟨ty,mode,.whole value⟩)
@@ -688,7 +688,7 @@ theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) 
   · rw [locals]
     exact closed
   · simpa [DropSelf,lookup] using dropSelf
-  · simp [Header.sig,noGives]
+  · simp [Header.sig,noGives.1,noGives.2]
     exact JumpArgsOk.nil
   · intro _ member
     cases member
@@ -883,8 +883,9 @@ theorem typeValueCall_accepted (accepted : Build.Yields (typeValueCall w site f 
   · cases accepted
   · next noGives =>
     obtain ⟨h,found,needs,args,result⟩ := typeCall_accepted accepted
-    have finals : h.finalEquals = [] := by simpa [found,List.isEmpty_iff] using noGives
-    exact ⟨h,found,needs,finals,args,result⟩
+    have finals : h.finalEquals = [] ∧ h.gives = [] := by
+      simpa [found,List.isEmpty_iff] using noGives
+    exact ⟨h,found,needs,finals.1,args,result⟩
 
 theorem typedValueCallShape {env : Names}
     (accepted : Build.Yields (typeValueCall w site f (env.lookup x)) ty) :
@@ -1474,7 +1475,7 @@ private theorem quietReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
   change core.locals = source.flow.locals at locals
   have holds := congrArg State.holds same
   change core.holds = source.flow.holds at holds
-  exact related.returnStep K laws w {params := [],result := ty} rfl evaluated
+  exact related.returnStep K laws w {params := [],result := ty} ⟨rfl,rfl⟩ evaluated
     (by intro _ mem; cases mem) (by rw [← locals]; exact fun e mem _ => .plain (quiet e mem).1)
     (by rw [← locals]; exact fun e mem => (quiet e mem).2)
     (fun never => nomatch never) (holds.symm.trans noHolds)

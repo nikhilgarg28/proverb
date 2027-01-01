@@ -229,7 +229,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
     change "$tmp" ∉ start.names
     decide
   · intro s related
-    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const .unit)
+    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header ⟨rfl,rfl⟩ (.const .unit)
       (by intro _ impossible; cases impossible)
       (by
         intro e mem _

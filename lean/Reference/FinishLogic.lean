@@ -250,6 +250,7 @@ def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → O
   | _, _ => none
 
 def search : Search Term SortOf where
+  written ctx t goal := decide (infer ctx t = some goal)
   fact ctx q := lookup ctx q <|> match q with
     | .lt (.var x) n => boundFromDef ctx n (ctx.length+1) (.var x)
     | .equal x y => equalityChain ctx x y

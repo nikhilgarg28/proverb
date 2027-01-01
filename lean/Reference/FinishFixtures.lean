@@ -11,6 +11,8 @@ deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for ArrayIndex
 deriving instance Lean.ToExpr for ProofValue
+deriving instance Lean.ToExpr for Contract.Slots
+deriving instance Lean.ToExpr for Contract.Arguments
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
