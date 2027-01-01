@@ -228,7 +228,10 @@ the temporary. When the match exits, ordinary cleanup drops any parts
 left in that temporary before the enclosing computation continues.
 
 For an enum scrutinee, a by-value arm that binds a payload field may
-take the variant apart. A by-value match on a nonplain enum consumes it
+take the variant apart. If the scrutinee is a `!Discard` enum whose
+payload fields are all plain, such an arm takes the variant apart and
+consumes the enum even when the binding only copies the field.
+A by-value match on a nonplain enum consumes it
 in every arm when any arm moves out of a variant. In other matches, a
 tag-only arm retains its place. An arm that takes an enum variant apart
 drops the unbound payload when the arm ends.
