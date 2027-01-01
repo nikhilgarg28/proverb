@@ -3650,7 +3650,7 @@ impl Types<'_> {
             s: Arc::new(shape.clone()),
             t: Arc::new(at),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
-            u: 1.into(),
+            u: self.scoped_level(&model),
             arms,
         })
     }
