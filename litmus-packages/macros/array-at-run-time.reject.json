@@ -1,0 +1,15 @@
+{
+  "question": "May ordinary run-time code use a ConstArray?",
+  "spec": [
+    "macro.value.array"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::ConstArray;\nstruct State { names: ConstArray<u32> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`ConstArray` is a sequence available during macro evaluation"
+  }
+}

@@ -125,6 +125,9 @@ r[gen.impl.no-blanket]
 There are no general blanket implementations (`impl<T: A> B for T`). The one
 exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
+Write it as `universal impl<T> Trait for T` in the trait's module. The
+receiver is a single unconstrained type parameter. The trait applies to
+every receiver independently of any `#[derive(...)]` on its declaration.
 
 *(informative)* Every type has a derived trait's members, from its one
 implementation, so a call of one has nothing to select: it calls that implementation's

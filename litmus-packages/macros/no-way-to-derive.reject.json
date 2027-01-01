@@ -1,0 +1,16 @@
+{
+  "question": "Is deriving a trait with no derive macro rejected?",
+  "spec": [
+    "macro.derive",
+    "gen.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Describe { fn describe(&self) -> &str; }\n\n#[derive(Describe)]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Describe cannot be derived"
+  }
+}

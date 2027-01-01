@@ -1,0 +1,18 @@
+{
+  "question": "May a generator return the original handle as its output?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn duplicate(name: Name, f: Fn) -> Fn { f }\nfn one() -> u32 { 1u32 }\nduplicate!(\"sibling\", one);\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot return the input function"
+  }
+}

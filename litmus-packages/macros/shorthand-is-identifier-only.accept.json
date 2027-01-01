@@ -1,0 +1,14 @@
+{
+  "question": "Is $f.clone() the field f followed by a call, not $(f.clone)?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Inits, FieldOf};\nmacro fn cloner<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut inits: Inits = ``;\n    for field in s.fields { let f: Some<|T: Clone| -> FieldOf<S, T>> = field.require(); inits += `$field: $me.$f.clone(),`; }\n    `impl S { fn cloned(&$me) -> Self { S { $inits } } }`\n}\n\n#[derive(cloner)]\nstruct P { name: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

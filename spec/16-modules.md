@@ -291,7 +291,8 @@ replacements are syntax under builtin.syntax. `model` is removed; `snap` and
 | `Any` | `std::any` |
 
 The names of an accepted RFC that is still being built join the table above
-when its build lands:
+when its build lands. The two rows for draft RFC 0016 describe its proposed
+build only. They add no names to the current inventory before it lands.
 
 | Names | Declared in | RFC |
 |---|---|---|
@@ -300,6 +301,8 @@ when its build lands:
 | `Send` | `std::marker` | 0134 |
 | `Spawn`, `Suspend`, `Deadlock` | `std::thread` | 0134 |
 | `Schedule` | `std::fiber` | 0150 |
+| `Structural` | `std::cmp` | 0016 |
+| `DerivedModel` | `std::marker` | 0016 |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms

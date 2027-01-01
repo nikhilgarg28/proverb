@@ -1,0 +1,17 @@
+{
+  "question": "Can the input be an imported function under a local alias?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nuse dep::source as renamed;\nforward!(\"other\", renamed);\nfn check() -> u32 { other() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\n",
+    "dep/src/lib.prvb": "pub fn source() -> u32 { 43u32 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
+  }
+}

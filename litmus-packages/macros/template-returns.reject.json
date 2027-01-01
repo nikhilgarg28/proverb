@@ -1,0 +1,18 @@
+{
+  "question": "Is a return written in a template rejected where the macro is declared?",
+  "spec": [
+    "macro.template.leave"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn capped(a: Expr<u32>) -> Expr<u32> {\n    `{ if $a > 100u32 { return 0u32; } $a }`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`return` would leave the template"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

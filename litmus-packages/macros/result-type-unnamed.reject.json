@@ -1,0 +1,18 @@
+{
+  "question": "May a macro's result be an expression whose type it does not name?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn pick(n: u32) -> Expr { if n == 0u32 { `0u32` } else { `1u32` } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the result of a macro needs a named expression type"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
