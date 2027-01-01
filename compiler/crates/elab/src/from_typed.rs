@@ -800,6 +800,11 @@ impl Env {
             .values_mut()
             .for_each(|r| r.ty.ids(m));
         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
+        self.statics.values_mut().for_each(|s| s.ty.ids(m));
+        for (params, values) in self.assoc_values.values_mut() {
+            params.iter_mut().for_each(|p| p.ids(m));
+            values.iter_mut().for_each(|(_, t)| t.ids(m));
+        }
         self.logical_args
             .values_mut()
             .flatten()
