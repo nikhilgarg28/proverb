@@ -33,6 +33,7 @@ closure at its fresh type, including a one-method trait. A template
 itself contributes no head. Reject overlap at the generating use.
 
 **`mod.method.clash`**. Apply the existing precedence at each receiver.
+At an abstract receiver consult blankets only if its bounds give no method of that name.
 Count a blanket method only where its trait is in scope and the premises
 hold. An accessible inherent method still wins. Two applicable distinct
 traits require qualification, even if one became applicable later.

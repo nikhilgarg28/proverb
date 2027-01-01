@@ -2,26 +2,22 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** RFC 0244, the Lean and compiler changes, and moving Lend and LendMut
+- **Blocks:** Acceptance of RFC 0244
 - **Rules:** `gen.impl.no-blanket`, `gen.impl.coherence`, `mod.coherence`, `core.check.impl.founded`, `core.check.evidence`, `core.check.trait`, `core.ty.assoc`, `gen.any.no-impl`
 
 ## Question
 
 Does Nikhil accept [RFC 0244](../design/rfcs/0244-blanket-impls.md)
-with the following choices? The first option in each pair is recommended.
+as a whole?
 
-1. **Placement.** For `mod a { pub trait B {} } impl<T> a::B for T {}`,
-   reject outside `a`, extending RFC 0051 S21 so a module spec can show
-   the blanket header. This gives up Rust’s freedom to put the impl
-   in any module of the crate. Alternatively allow any module in the trait's
-   crate under the orphan rule alone, relaxing S21 for the replacement
-   of a derived trait. This blocks module checking.
-2. **Receiver swaps.** For now reject
-   `impl<T,U> Into<U> for T where U: From<T> {}`. Alternatively allow
-   swaps between ordered groups after checking every return path,
-   including decreases in ordinary implementations. The RFC shows why
-   counting swaps alone loops. This blocks the scope of the search rule.
-   RFC 0234’s concrete Rust instances stay available either way.
+## Choices Nikhil settled on 2027-01-01
+
+Keep a blanket in the declaring module for now (S21). The module spec
+can show the header, at the cost of Rust’s freedom to use any module
+of the crate. Keep refusing `impl<T,U> Into<U> for T where U: From<T>`
+for now. A receiver swap can complete a loop with an ordinary impl
+that shrinks the receiver and grows its arguments. RFC 0234’s concrete
+Rust instances remain available.
 
 ## Consequences of the proposal
 
@@ -41,3 +37,9 @@ RFC 0053 still prevents repacking an opened witness with a new bound.
 
 Nikhil requested the header-only overlap rule without a keyword.
 Acceptance of the draft and the choices above remains with Nikhil.
+
+### 2027-01-01, review of b40fb3a6a4 via Claude
+
+Nikhil answered “Okay with 2 yes” on deferring receiver swaps and,
+after hearing the rationale for S21, “Okay let's keep the restriction for now”.
+The draft as a whole remains open.

@@ -41,7 +41,7 @@ cannot both supply blankets for a shared trait. Resolve aliases and
 deduplicate a shared declaration by identity before comparing.
 
 Derives and direct closure impls compete like written heads. Keep
-`Model` structural unless a particular type replaces it. For dot calls
+`Model` structural unless a particular type replaces it. For a type parameter, a method on a declared bound takes precedence over blankets. For concrete dot calls
 `mod.method.clash` counts applicable methods. If only one blanket's
 bounds hold, it wins. If an edit makes both hold, `x.count()` becomes
 ambiguous. Write `First::count(&x)` to pin the choice.
@@ -93,6 +93,9 @@ Otherwise `impl A for u8 {}` could supply its own premise beneath the
 blanket and a law of B could prove itself. Include trait where clauses
 even on models. Check actual evidence dependencies transitively too,
 since a smaller receiver can hide a return path from the rank graph.
+Without supertraits, mutually dependent proofs still have to pass
+`logic.fn.total`. The [two laws](../../litmus-packages/blanket/law-body.reject.json)
+call one another through the selected impls with no decrease.
 
 This revises RFC 0089 G6. At `U: A + B` there can be two open terms,
 the dictionary parameter for `B` and the blanket witness built from
@@ -114,7 +117,7 @@ dictionary is proposed.
 | Rule | Examples |
 |---|---|
 | `core.check.evidence` | `litmus-packages/blanket/abstract-item.accept.json`, `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/concrete-bound.accept.json`, `litmus-packages/blanket/item-missing.reject.json`, `litmus-packages/blanket/missing.reject.json` |
-| `mod.method.clash` | `litmus-packages/blanket/ambiguous.reject.json`, `litmus-packages/blanket/method.accept.json` |
+| `mod.method.clash` | `litmus/blanket/bound-method.accept.prvb`, `litmus-packages/blanket/ambiguous.reject.json`, `litmus-packages/blanket/method.accept.json` |
 | `core.ty.assoc` | `litmus-packages/blanket/bound-output.accept.json`, `litmus-packages/blanket/opaque-output.reject.json`, `litmus-packages/blanket/projection.accept.json`, `litmus-packages/blanket/wrong-output.reject.json` |
 | `core.check.trait` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super-missing.reject.json`, `litmus-packages/blanket/super.accept.json` |
 | `gen.impl.no-blanket` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/discard.reject.json`, `litmus-packages/blanket/linear.accept.json`, `litmus-packages/blanket/model.reject.json`, `litmus-packages/blanket/module.accept.json`, `litmus-packages/blanket/sibling.reject.json` |
@@ -123,6 +126,7 @@ dictionary is proposed.
 | `gen.impl.const` | `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/const-value.reject.json` |
 | `mod.coherence` | `litmus-packages/blanket/downstream-hit.reject.json`, `litmus-packages/blanket/downstream.accept.json`, `litmus-packages/blanket/uncovered.reject.json` |
 | `core.check.impl.founded.assoc` | `litmus-packages/blanket/forward.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/nested.reject.json` |
+| `logic.fn.total` | `litmus-packages/blanket/law-body.reject.json` |
 | `core.check.trait.acyclic` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-cycle.reject.json`, `litmus-packages/blanket/model-cycle.reject.json` |
 | `gen.any.no-impl` | `litmus-packages/blanket/hidden.reject.json`, `litmus-packages/blanket/packed.accept.json` |
 
@@ -160,7 +164,7 @@ found 127 of 205 headers alone or disjoint. Its receiver filter kept
 
 ## Unresolved questions
 
-[Choices for Nikhil](../../issues/blanket-impls.md) block the build.
+Nikhil [settled placement and receiver swaps](../../issues/blanket-impls.md) for now. Acceptance of the whole draft remains open.
 The examples are design fixtures. Check Lean litmus and random mutants,
 then compare focused kernel verdicts and source results, including
 missing premises and incorrect outputs. Measure full checks and warm
