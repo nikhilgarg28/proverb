@@ -19,7 +19,7 @@ static LOG: Mutex<Log> = Mutex::new(Log { lines: 0 });
 
 RFC 0217 announced point 1 in its table. This RFC gives the rule. It needs functions in constants, `const fn`, which
 [RFC 0243](https://github.com/nikhilgarg28/proverb/tree/claude/const-calls) proposes. Accepting this RFC authorizes its part of
-the build, and changes to 19 accepted examples, listed under "Examples that change".
+the build, and changes to 20 accepted examples, listed under "Examples that change".
 
 ## Motivation
 
@@ -72,7 +72,7 @@ written as a `T`, of which each thread gets its own.
 ### In the core
 
 A static may be declared *shared*. Its content is then data that the core checks against the type, and the content of a cell in it is data too.
-No term stands for the static, and no proof can name its address. The one way to it is a function without a body that lends its place and needs
+No term stands for the static, and a proposition can't name it or its address. The one way to it is a function without a body that lends its place and needs
 `&Globals`. Otherwise a proof would learn that an atomic still has its first value.
 
 When the program is compiled, a call of this function is the static's own address. It costs nothing.
@@ -81,28 +81,30 @@ When the program is compiled, a call of this function is the static's own addres
 
 | Rule | Examples |
 |---|---|
+| `types.borrow.still` | `litmus-packages/cells/field-beside-a-cell.accept.json`, `litmus-packages/cells/content-from-the-cell-alone.reject.json` |
 | `static.shared` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-array-of-locks.accept.json`, `litmus-packages/threads/static-struct-with-plain-fields.accept.json`, `litmus-packages/threads/static-lock-moved-out.reject.json`, `litmus-packages/threads/static-atomic-copied-out.reject.json`, `litmus-packages/threads/static-of-another-handle.reject.json`, `litmus-packages/threads/static-storage-of-ones-own-form.reject.json`, `litmus-packages/threads/second-handle-to-a-storage.reject.json` |
 | `static.shared.globals` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-atomic-unmarked.reject.json` |
 | `static.shared.class` | `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-with-a-way-to-an-abort.reject.json` |
 | `static.lazy` | `litmus-packages/threads/lazy.accept.json`, `litmus-packages/threads/lazy-without-suspend.reject.json`, `litmus-packages/threads/lazy-that-reads-a-global.reject.json` |
 | `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
 
-The text of `asm.instr.atomic` stays. It is listed because the chapter's table of revised rules, which changes, stands right
+`types.borrow.still` only stops calling an `Atomic` and a `Mutex` handles. The text of `asm.instr.atomic` stays. It is listed because the chapter's table of revised rules, which changes, stands right
 after it.
 
 ### Examples that change
 
-Each keeps what it tests, and whether it is accepted.
+Each stays accepted or refused as it is.
 
-- **16 write the value with `new`** in place of the older form. In `threads`: `static-atomic`, `static-atomic-unmarked`, `static-array-of-locks`,
+- **16 write the value with `new`** in place of the older form, and test what they did. In `threads`: `static-atomic`, `static-atomic-unmarked`, `static-array-of-locks`,
   `static-lock-around-a-vec`, `static-lock-moved-out`, `static-holds-a-permission`, `static-holds-a-thread`, `static-of-a-local-handle`,
   `static-with-a-way-to-an-abort`, `lazy`, `lazy-without-suspend`, `lazy-that-reads-a-global`. In `cells`: `static-with-a-cell`,
   `static-array-of-atomics`. Also `fibers/pool` and `runtimes/machine-that-forgets-its-statics`.
 - `references-with-lifetimes/borrow-of-an-atomic-static` (RFC 0227) writes `Atomic::new(0)` already. It named the static without
   `&Globals`, against the rule of RFC 0134, and imported `Atomic` from a module that doesn't exist. Both are put right.
 - `threads/static-storage-of-ones-own-form` stays refused. The expected message named `Stored`, and now names `Global`, which no
-  longer exists.
+  longer exists. So it only shows that the older way is gone.
 - `threads/second-handle-to-a-storage` stays refused, since an `Atomic` has no `at`. It no longer imports `Global` and `Stored`.
+- `threads/static-of-another-handle` gets a new question and comment. `static ANSWER: Arc<u32> = 42;` is now refused because 42 is no `Arc`.
 
 ### What was run
 
@@ -121,7 +123,7 @@ ran with the same result in the model and on every backend.
 | Modules, compilation and caching | The initializer is data, as for other statics. An edit of it changes only that data. |
 | C interoperability | An `Atomic<u64>` in a static has the address and the layout of an `_Atomic uint64_t`. Exporting one is left to chapter 115. |
 | Diagnostics | `static NEXT: Atomic<u64> = 0;` gets the advice to write `Atomic::new(0)`. |
-| Trust model and Lean model | The three claims for each implementation of `Global` go. That the data is what the function returns is the matter of RFC 0243. The proof kernel gets nothing. The Lean model comes first. |
+| Trust model and Lean model | The three claims for each implementation of `Global` go. `trusted.statics` adds that a shared static's name leads to one place for the whole run, as for any static. That the data is what the function returns is the matter of RFC 0243. The proof kernel gets nothing. The Lean model comes first. |
 
 ## Alternatives
 

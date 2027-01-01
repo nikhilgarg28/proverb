@@ -14,7 +14,7 @@ says that a static is the value. The rule of RFC 0134 still describes a handle a
 a static, and less is trusted. It needs `const fn` ([RFC 0243](https://github.com/nikhilgarg28/proverb/tree/claude/const-calls)) before it
 can be built in full.
 
-Accepting also covers changes to 19 accepted examples, which the RFC lists. 16 of them only write `Atomic::new(0)` and the like in place of `0`.
+Accepting also covers changes to 20 accepted examples, which the RFC lists. 16 of them only write `Atomic::new(0)` and the like in place of `0`.
 
 ## Log
 
