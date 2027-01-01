@@ -72,11 +72,6 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     }
 }
 
-/// Each directory of `tests/ui` holds one or more packages, each a
-/// directory. Its errors, name resolution's and type checking's, are
-/// recorded in `errors.txt`, and if there is a `types.txt`, the type of
-/// every local. Run with `BLESS=1` to record what is produced now; read the
-/// difference before committing it.
 /// Run every case, several at a time, and then fail with the names of those
 /// that failed. Each failure has already printed its own message.
 fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -92,6 +87,11 @@ fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
     done.into_iter().flatten().collect()
 }
 
+/// Each directory of `tests/ui` holds one or more packages, each a
+/// directory. Its errors, name resolution's and type checking's, are
+/// recorded in `errors.txt`, and if there is a `types.txt`, the type of
+/// every local. Run with `BLESS=1` to record what is produced now; read the
+/// difference before committing it.
 #[test]
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
