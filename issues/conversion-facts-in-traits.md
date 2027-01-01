@@ -1,6 +1,6 @@
 # A trait's logic can't name a relation between two types' bytes
 
-- **Kind:** bug
+- **Kind:** task
 - **Status:** open
 - **Closed by:** —
 - **Blocks:** a library trait for conversions between two types
