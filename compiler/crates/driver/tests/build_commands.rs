@@ -14466,7 +14466,10 @@ fn using_period_packages_reach_their_verdicts() {
 /// RFC 0231: a lock taken once a condition on its value holds.
 #[test]
 fn lock_when_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("lock-when", &[]), 12);
+    // It is refused where it says, at a line whose text the JSON of the error
+    // doesn't repeat; testkit's `std-refusals/mutex.prvb` has the same.
+    let pending = ["lock-block-knows-nothing.reject.json"];
+    assert_eq!(packages_reach_their_verdicts("lock-when", &pending), 11);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.

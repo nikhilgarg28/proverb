@@ -1,5 +1,15 @@
-// What a `Mutex` doesn't let a caller do (`std.cell.lock`).
-use std::sync::Mutex;
+// What a `Mutex` doesn't let a caller do (`std.cell.lock`, `std.lock.when`).
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+use std::sync::{Condition, Mutex};
+
+pub struct NotZero {}
+
+impl Condition<u32> for NotZero {
+    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<u32>) -> Prop { v > 0 }
+
+    fn holds(&self, v: &u32) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) { v > 0 }
+}
 
 #[derive(!Discard)]
 struct Must {}
@@ -44,4 +54,29 @@ fn a_value_that_must_be_ended_is_not_dropped_with_its_lock() { //~ error[P0311]
 
 fn a_borrowed_mutex_is_not_opened_without_the_lock(a: &Mutex<u32>) {
     a.get_mut() = 1; //~ error[P0210]
+}
+
+fn a_plain_block_knows_nothing(a: &Mutex<u32>) needs(&mut Suspend) {
+    using a.lock() as mut x {
+        let _known: @(model!(x) > 0) = _; //~ error[P0312]
+        x.* = 1;
+    }
+}
+
+fn a_wait_may_be_cancelled<k: Lifetime>(a: Ref<k, Mutex<u32>>) needs(&Alive<k>, &mut Suspend) {
+    let w = a.lock_when(NotZero {});
+    using w as mut x {
+        x.* = 1; //~ error[P0225]
+    }
+}
+
+fn nothing_waits_inside_lock_when<k: Lifetime>(a: Ref<k, Mutex<u32>>, b: &Mutex<u32>)
+    needs(&Alive<k>, &mut Suspend)
+{
+    let w = a.lock_when(NotZero {});
+    using w as _x {
+        using b.lock() as mut y { //~ error[P0224]
+            y.* = 1;
+        }
+    }
 }
