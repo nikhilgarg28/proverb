@@ -1,6 +1,6 @@
 # RFC 0246: Look for a logic method on the runtime type first
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/logic-method-order.md
 - **Supersedes:** none
 
@@ -10,8 +10,7 @@ For `x: T`, let `x.m()` call a logic method on `T` even when it takes a
 snapshot. Capture what that method declares. Ordinary arguments stay
 explicit. Write the receiver type unless `Self` is known to be logical.
 This revises [RFC 0080 D22](0080-permissions-as-structs.md) on bare `self`
-and [RFC 0218](0218-a-name-in-logic-is-its-model.md), reversing [C2](../../issues/capture-in-logic.md). Acceptance would
-authorize the build below.
+and [RFC 0218](0218-a-name-in-logic-is-its-model.md), reversing [C2](../../issues/capture-in-logic.md). Nikhil accepted this RFC on 2027-01-01.
 
 ## Motivation
 
@@ -24,8 +23,8 @@ fn generic<T: Read>(x: &T) needs(@(x.read() === 1)) {}
 fn concrete(x: &Meter) needs(@(x.read() === 1)) {}
 ```
 
-Today the first call gets P0200 and the second calls View's method.
-The draft makes both call the method promised by `Read`.
+Under RFC 0218 the first call gets P0200 and the second calls View's method.
+RFC 0246 makes both call the method promised by `Read`.
 
 ## Design
 
@@ -40,19 +39,17 @@ apply the same order at entry and exit.
 `self: Snap<Self>`. Bare `self` stays on logical types. A trait must have
 `Logical` as a direct or inherited supertrait to allow it, as in
 `trait Read: Logical`. A generic impl needs a header that establishes
-the implementing type is logical. The proposed diagnostic is
+the implementing type is logical. The diagnostic is
 
 ```text
 error[P0269]: write the receiver type of this logic fn
 help: write `self: ModelOf<Self>` for the model or `self: Snap<Self>` for the snapshot
 ```
 
-**Inside a model method (open G).** A written model receiver cannot
-capture the original snapshot. G1 uses the explicit model row. When
-Meter has only a snapshot `read`, `self.read()` calls View's method.
-If Meter has a model receiver named `read`, G1 finds that first.
-Today an explicit receiver searches View alone and can miss Meter's
-method. `Meter::read(self)` can name a model method directly.
+**Inside a model method (G2).** With `self: ModelOf<Self>`, `self` is
+an ordinary value of the model type. If Meter's model is View,
+`self.read()` searches View alone. When only Meter has a method taking
+the model, the diagnostic suggests `Meter::read(self)`.
 
 **Cost.** A reader must again look at the declaration to know whether
 `x.read()` observes a model or a snapshot. RFC 0218 sought to avoid that
@@ -69,6 +66,18 @@ In foundation these are `Ptr::{loc, block_addr, addr}`,
 on logical types keep bare `self`. No trait in these sources needs edits.
 Update the examples in diagnostics P0258 and P0269 with the build.
 
+**Sibling calls.** When making a model receiver explicit, qualify calls
+to sibling methods that the model type does not supply, or that would
+otherwise change target. No call in std or foundation needs this edit.
+The only sibling calls in the seven bodies are on `Ptr`, its own model.
+
+```proverb-loose
+trait Read {
+    logic fn other(self: ModelOf<Self>) -> Nat;
+    logic fn summary(self: ModelOf<Self>) -> Nat { Self::other(self) }
+}
+```
+
 **Calls.** A compiler trace found no call changing
 target in std, foundation or the examples it reached. Outside the
 repository, write `model!(x).read()` to retain the old model fallback
@@ -84,8 +93,7 @@ P0224 at an `assert` missing `Abort`. These checks did not trace dispatch.
 D1 brings this to 700 by including four calls to `slot` and `slots` on
 `final!(self)` in the heap declarations and implementations.
 
-**Decided examples.** Keep these intact until acceptance. Changing them
-requires `expectation-change`.
+**Decided examples.** Nikhil approved these changes for the build PR with `expectation-change`.
 
 - `litmus/logic-capture/receiver-not-switched.reject.prvb` becomes accepted under A1.
 - `litmus/ops-union/union-known-variant.accept.prvb` needs a written receiver on `Slot::is_full`.
@@ -95,7 +103,7 @@ requires `expectation-change`.
 
 | Rule | Examples |
 |---|---|
-| `logic.method.lookup` | `litmus/logic-capture/model-self-over-snapshot.accept.prvb`, `litmus/logic-capture/model-self-over-model.accept.prvb`, `litmus/logic-capture/type-before-view.accept.prvb`, `litmus/logic-capture/inherent-snapshot-first.accept.prvb`, `litmus/logic-capture/two-forms.accept.prvb`, `litmus/logic-capture/two-forms.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb` |
+| `logic.method.lookup` | `litmus/logic-capture/model-self-over-snapshot.accept.prvb`, `litmus/logic-capture/model-self-over-model.accept.prvb`, `litmus/logic-capture/model-self-over-model.reject.prvb`, `litmus/logic-capture/type-before-view.accept.prvb`, `litmus/logic-capture/inherent-snapshot-first.accept.prvb`, `litmus/logic-capture/two-forms.accept.prvb`, `litmus/logic-capture/two-forms.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb` |
 | `logic.capture.written` | `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb`, `litmus/logic-capture/type-before-view.accept.prvb` |
 | `logic.capture` | `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb` |
 | `logic.fn.signature` | `litmus/logic-capture/runtime-receiver.accept.prvb`, `litmus/logic-capture/runtime-receiver.reject.prvb`, `litmus/logic-capture/trait-receiver.accept.prvb`, `litmus/logic-capture/trait-receiver.reject.prvb`, `litmus/logic-capture/logical-trait-receiver.accept.prvb`, `litmus/logic-capture/logical-receiver.accept.prvb`, `litmus/logic-capture/logical-receiver.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb` |
@@ -144,8 +152,7 @@ Passing the same owned value to a function expecting a reference takes
 
 ## Unresolved questions
 
-Nikhil chose A1, B1 and F. [C, D, E and G](../../issues/logic-method-order.md)
-remain open and block acceptance. The draft recommends C1, D1, E1 and G1.
-After acceptance, update the Lean reference first, then the compiler. Compare the affected programs,
-check the selected methods and diagnostics, and repeat the std audit.
-The current compiler was probed. The proposed behavior is unbuilt.
+None. [The decision issue](../../issues/logic-method-order.md) records
+A1, B1, C1, D1, E1, F and G2. Implement the Lean reference first, then
+the compiler. Compare the affected programs, check lookup and diagnostics,
+and repeat the library audit.

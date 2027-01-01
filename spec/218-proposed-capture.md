@@ -1,8 +1,7 @@
 # 218. Capture and method lookup in logic
 
-**Draft [RFC 0246](../design/rfcs/0246-logic-method-order.md) proposes
-these revisions to [RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md).
-RFC 0218 remains in force pending a decision.**
+**[RFC 0246](../design/rfcs/0246-logic-method-order.md), accepted on 2027-01-01,
+revises [RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md).**
 
 ## Capture
 
@@ -55,10 +54,9 @@ An already logical value supplies itself. A value of type `Snap<T>`,
 including a snapshot receiver, uses the snapshot row. Bare `self` on a
 logical type is a value of that type.
 
-**Open choice G, draft recommendation G1.** For `self: ModelOf<Self>`,
-`self.m()` searches model receivers on `Self` first, then methods of its
-model, as in the explicit model row. No runtime place remains to capture.
-If the only `m` on `Self` takes a snapshot and the model has an `m`,
-`self.m()` calls the model's method. If neither search succeeds, reject
-the call. An ordinary parameter of the model type has only that type's
-methods.
+With `self: ModelOf<Self>`, `self` is an ordinary value of the model
+type. As for any parameter of that type, `self.m()` looks only for the
+model type's methods. A sibling method taking the model is called as
+`Meter::m(self)`, or `Self::m(self)` in a trait. If the model has no such
+method and an accessible sibling takes the model, the diagnostic suggests
+that qualified call.

@@ -1,4 +1,4 @@
-//~ question: Does an explicit model receiver find Meter's model method before View's method?
+//~ question: Does dot syntax on a model receiver find View's read while Meter::read names the sibling?
 //~ spec: logic.method.lookup
 //~ rfc: 0246
 
@@ -19,7 +19,8 @@ impl View { logic fn read(self) -> Prop { true === true } }
 
 impl Meter {
     logic fn read(self: ModelOf<Self>) -> Nat { 1 }
-    logic fn summary(self: ModelOf<Self>) -> Nat { self.read() }
+    logic fn summary(self: ModelOf<Self>) -> Prop { self.read() }
+    logic fn sibling(self: ModelOf<Self>) -> Nat { Meter::read(self) }
 }
 
 fn main() {}

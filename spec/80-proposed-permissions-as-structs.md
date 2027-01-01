@@ -89,7 +89,7 @@ would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
 
 r[logic.fn.signature]
-**Draft RFC 0246.** A logic fn's parameters and results have logical
+A logic fn's parameters and results have logical
 types only. Write `self: ModelOf<Self>` for a model receiver or
 `self: Snap<Self>` for a snapshot receiver. Bare `self` is permitted only
 when the declaration establishes that `Self` is logical. It then has
