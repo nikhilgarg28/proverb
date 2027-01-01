@@ -101,3 +101,8 @@ such as `T::default`, and makes `Any` unsound.
 
 A count of the reasons in a list of 824 functions that were left out: 360 take a closure, 250 have a type parameter, 33 return what borrows the text they were given, and 181 have other reasons. If all of the first three groups cross, that is about 94%
 of the functions of the 15 crates, up from 80.5%. It counts reasons, and no such function was run. The first interop RFC had 95.7% for 93 crates, by a model that sorted signatures.
+
+### 2027-01-01, the cell was tried
+
+[The trial](../spikes/rust-generics/README.md) ran on the cells of PR 1180. A Rust value in a cell no longer allows the false proof, if nobody has a right to that cell. A program that kept the right still proved something false.
+So the bridge makes the cell, keeps it private, and lets its right go. What is trusted is that only Rust code then uses the content.

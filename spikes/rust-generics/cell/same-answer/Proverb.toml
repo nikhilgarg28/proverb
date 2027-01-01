@@ -1,0 +1,5 @@
+[package]
+name = "same-answer"
+
+[native.t]
+link = "t"

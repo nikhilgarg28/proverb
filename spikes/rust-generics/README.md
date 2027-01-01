@@ -12,9 +12,24 @@ Spikes of 2027-01-01 for RFC 0234. Each does by hand what the bridge would print
 | `sizes.py` | Can two compilers that know only their own layouts find all sizes? | Yes, in rounds: 4 for types that contain each other, 0.7 s with a new rustc for each. A type that holds itself never settles, and is an error in Rust as well. Proverb's half is this script, not its compiler |
 | `dyn.rs` | What does one `dyn` type for all program types cost? | 1,000,000 values: sorting 166 to 175 ms instead of 25 to 28, a map 330 to 349 ms instead of 104 to 110. And `Any` can't tell two program types apart, so a program could get a `Name` as an `Account` |
 | `lifetimes.rs` | Does rustc catch a program type with a lifetime that outlives its borrow? | It refused 3 of 3 wrong uses, and accepted the 3 right ones. It also accepts a function without a value, such as `T::default`, that is kept for later. Rust half only |
-| `false-fact.prvb` | May a program hold a Rust value as plain bytes? | No. Proverb then proves `c.b === 1` after Rust has set it to 2 through `&`. The bytes have to lie in a cell (RFC 0217), whose content no proof knows |
+| `cell` | Does a cell (RFC 0217) stop a false proof about a Rust value? | Yes, if no right to the cell is left. See below |
 
 The first four run with Cranelift, LLVM and C, and in a release build (`serde`: release builds only). Each fails if one expected value is changed.
+
+## Rust values in cells
+
+`cell` needs the compiler of PR 1180 (tried at cfbad0d540). C stands for Rust. Its library is made with `cc -c src/t.c -o t.o && ar rcs libt.a t.o`, and `LIBRARY_PATH` names the folder.
+
+| Folder | What it does | Result |
+|---|---|---|
+| `plain` | Holds the value as plain bytes | Accepted, and the proof `c.b === 1` is false |
+| `same-answer` | Wants a proof that two reads around a change agree | Refused, P0312 |
+| `kept-right` | Keeps the `Right` while the foreign code changes the cell | **Accepted and false.** It proves `now === 1`, and runs with 2 |
+| `bridge` | Hides the cell in the bridge's module and drops the right. Changes, swaps, moves and destroys values | Right results with Cranelift, LLVM and C, and in release with LLVM and C |
+| `outside` | Reaches for the hidden cell | Refused, P0204 |
+| `runs` | Reads the value after changes and a move | Right with the same five. Fails if an expected value is changed |
+
+So the bridge must never give out a `Right` to a Rust value. An import that takes `&mut` of a cell is refused (P0290). In `bridge` the imports take `&`, and the public methods keep `&mut self`.
 
 ## Compiler errors found
 

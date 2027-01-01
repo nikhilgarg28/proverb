@@ -1,8 +1,0 @@
-import c "t.h" { trusted "a Rust Cell: changes it through &" fn rc_set(c: &RCell, n: u32); }
-struct RCell { b: u32 }
-fn main() -> u32 {
-    let c = RCell { b: 1 };
-    rc_set(&c, 2);
-    let p: @(c.b === 1u32) = _;
-    0
-}

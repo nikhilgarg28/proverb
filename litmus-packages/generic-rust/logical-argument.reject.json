@@ -1,5 +1,5 @@
 {
-  "question": "Can a type that the program declares be a type argument?",
+  "question": "Can a type with a logical argument be a type argument?",
   "spec": [
     "rust.generic.types"
   ],
@@ -9,7 +9,7 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub fn keep<T>(t: T) -> T { t }\n",
-    "app/src/main.prvb": "use rust::helpers::keep;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Mine { n: u32 }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let m = keep(Mine { n: 0 });\n    m.n\n}\n"
+    "app/src/main.prvb": "use rust::helpers::keep;\nuse std::logical::Nat;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Below<top: Nat> { n: u32 }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let b: Below<10> = Below { n: 3 };\n    let _m = keep(b);\n    0\n}\n"
   },
   "error": {
     "path": "app/src/main.prvb",

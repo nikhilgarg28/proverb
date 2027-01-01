@@ -37,7 +37,7 @@ An `Option`, `Result` or tuple in a signature crosses by conversion, as `rust.ty
 `HashMap<String, u32>` in Rust returns a `HashMap<rust_std::string::String, u32>`, and a program's own `HashMap<String, u32>` is another type, whose keys are Proverb's strings. Both kinds of string have functions to convert them.
 
 r[rust.generic.values]
-A value of a Rust type lies in the program's place itself, and no longer behind a pointer. It lies there as the content of a cell. So its snapshot says which value it is, and nothing is known of its content. Its bytes can't be read or made by the program. Two such values may be swapped and moved as any.
+A value of a Rust type lies in the program's place itself, and no longer behind a pointer. It lies there as the content of a cell that the bridge keeps private. No right to that cell, and no claim, ever exists, and only Rust's functions use the content. So the value's snapshot says which value it is, and nothing is known of its content. Its bytes can't be read or made by the program. Two such values may be swapped and moved as any.
 A type that is pinned in Rust is moved only before it is pinned, since safe Rust code has only a `Pin` to it afterwards.
 
 r[rust.generic.sizes]
@@ -70,7 +70,7 @@ r[rust.generic.lifetimes]
 lifetimes. If it asks for more, as `T: 'static` or `T: 'a`, also by a supertrait such as `Any`, `T` has the bound `Closed`, and rustc is told `T: 'static`. If it still refuses, the function is left out.
 
 r[rust.generic.kept]
-Rust may keep a closure or a value that implements a trait, and may use it on other threads. So `Fn`, `FnMut` and `FnOnce` parameters are type parameters as others are, and a closure that is given to one lists at most `&Rust`. A Rust bound `Send` or `Sync` is the bound `Send`. What Rust may keep without a
+Rust may keep a closure or a value that implements a trait, and may use it on other threads. So `Fn`, `FnMut` and `FnOnce` parameters are type parameters as others are, and the argument is a `move` closure ([fn.closure.move](04-functions.md)) that needs at most `&Rust`. A closure without `move` can be given too, if the result doesn't mention its type and Rust asks for neither `Send`, `Sync` nor `'static`. It then is a borrow for the call, as `rust.callbacks` says. A Rust bound `Send` or `Sync` is the bound `Send`. What Rust may keep without a
 lifetime has the bound `Closed`, by [rust.generic.lifetimes]. A `Box<dyn Trait>` parameter takes any value with the trait and those bounds.
 
 r[rust.generic.needs]
@@ -84,7 +84,7 @@ the code that is reached through a `dyn` value or a pointer to a function, a pro
 
 ## Existing rules that this chapter revises
 
-All of them are in RFC 0228's chapter.
+`foreign.borrow`, as RFC 0217 changes it, has one exception: a function that the bridge declares may use the content of a cell that holds a Rust value without a right in its declaration. The others are in RFC 0228's chapter.
 
 | Rule | Change |
 |---|---|

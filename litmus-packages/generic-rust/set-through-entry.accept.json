@@ -1,7 +1,7 @@
 {
   "question": "Can a program change a number that Rust lends as `&mut T`?",
   "spec": [
-    "rust.generic.borrows"
+    "rust.generic.bytes"
   ],
   "rfc": "0234",
   "entry": "app",
