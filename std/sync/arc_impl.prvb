@@ -485,7 +485,7 @@ fn count_up<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>, free: Parts
             p,
             1,
             Relaxed {},
-            &h,
+            h,
             nothing,
             free,
             no_more(),
@@ -920,7 +920,7 @@ fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     gives(@(r.state === c.state))
 {
     let state = c.state;
-    let ok = valid(&c);
+    let ok = valid(c);
     let w = owner_up<T>(p.loc(), a, state, at, ok);
     let h1: @(steps_at<Counted, usize>(x, p.loc())) =
         subst(is, |z: Parts| steps_at<Counted, usize>(z, p.loc()), _);
@@ -950,7 +950,7 @@ fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
             ),
             _,
         );
-    let got = count_up<x>(p, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c), x);
+    let got = count_up<x>(p, holding_of<Parts, Counted, Loc, Owns<T>, x, a>(c), x);
     claim_of<Parts, Counted, Loc, Owns<T>, x, a>(got, state) # (ok, sym(is))
 }
 
@@ -1570,7 +1570,7 @@ fn owner_second<T: ?Discard + ?Send, a: Loc>(
             |z: Loc| within<Counted>(Owns::stake(c.state, a), z, layout_size<usize>()),
             _,
         );
-    let q = offset(p, &c, 1);
+    let q = offset(p, c, 1);
     let r: @(q.loc() === second(a)) = trans(_, e);
     q
 }
@@ -1592,7 +1592,7 @@ fn owner_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Lo
         at_front(b.loc(), a, n, front<T>(), bl, _);
     let w: @(within<Counted>(Owns::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
         subst(sym(e), |z: Loc| within<Counted>(Owns::stake(c.state, a), z, layout_size<u8>()), _);
-    let q = offset(b, &c, n);
+    let q = offset(b, c, n);
     let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
     let v: Ptr<T> = q.cast();
     let u: @(v.loc() === a.elem<u8>(front<T>())) = {
@@ -1619,7 +1619,7 @@ fn wait_second<T: ?Discard + ?Send, a: Loc>(
             |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<usize>()),
             _,
         );
-    let q = offset(p, &c, 1);
+    let q = offset(p, c, 1);
     let r: @(q.loc() === second(a)) = trans(_, e);
     q
 }
@@ -1641,7 +1641,7 @@ fn wait_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc
         at_front(b.loc(), a, n, front<T>(), bl, _);
     let w: @(within<Counted>(Waits::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
         subst(sym(e), |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<u8>()), _);
-    let q = offset(b, &c, n);
+    let q = offset(b, c, n);
     let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
     let v: Ptr<T> = q.cast();
     let u: @(v.loc() === a.elem<u8>(front<T>())) = {
@@ -1670,7 +1670,7 @@ fn wait_birth<T: ?Discard + ?Send, a: Loc>(v: Ptr<T>, c: &Claim<Counted, Loc, Wa
         congr(bl, |z: Loc| z.elem<()>(1));
     let w: @(within<Counted>(Waits::stake(c.state, a), b.loc().elem<()>(1), layout_size<()>())) =
         subst(sym(e), |z: Loc| within<Counted>(Waits::stake(c.state, a), z, layout_size<()>()), _);
-    let q = offset(b, &c, 1);
+    let q = offset(b, c, 1);
     let r: @(q.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = trans(_, e);
     let t: Ptr<Birth> = q.cast();
     let u: @(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = {
@@ -2106,7 +2106,7 @@ fn room_second<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Lo
             |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<usize>()),
             _,
         );
-    let q = offset(p, &c, 1);
+    let q = offset(p, c, 1);
     let r: @(q.loc() === second(a)) = trans(_, e);
     q
 }
@@ -2128,7 +2128,7 @@ fn room_value<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc
         at_front(b.loc(), a, n, front<T>(), bl, _);
     let w: @(within<Counted>(Room::stake(c.state, a), b.loc().elem<u8>(n), layout_size<u8>())) =
         subst(sym(e), |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<u8>()), _);
-    let q = offset(b, &c, n);
+    let q = offset(b, c, n);
     let r: @(q.loc() === a.elem<u8>(front<T>())) = trans(_, e);
     let v: Ptr<T> = q.cast();
     let u: @(v.loc() === a.elem<u8>(front<T>())) = {
@@ -2157,7 +2157,7 @@ fn room_birth<T: ?Discard + ?Send, a: Loc>(v: Ptr<T>, c: &Claim<Counted, Loc, Ro
         congr(bl, |z: Loc| z.elem<()>(1));
     let w: @(within<Counted>(Room::stake(c.state, a), b.loc().elem<()>(1), layout_size<()>())) =
         subst(sym(e), |z: Loc| within<Counted>(Room::stake(c.state, a), z, layout_size<()>()), _);
-    let q = offset(b, &c, 1);
+    let q = offset(b, c, 1);
     let r: @(q.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = trans(_, e);
     let t: Ptr<Birth> = q.cast();
     let u: @(t.loc() === a.elem<u8>(front<T>()).elem<()>(1)) = {
@@ -2663,11 +2663,11 @@ fn owner_get<T: ?Discard + ?Send, a: Loc>(p: Ptr<usize>, c: &Claim<Counted, Loc,
     needs(at: @(p.loc() === a))
     gives(@(snap!(e) === c.state.s.value))
 {
-    let ok = valid(&c);
+    let ok = valid(c);
     let inside = owner_inside<T>(a, c.state, ok);
-    let v = owner_value<T, a>(p, &c);
+    let v = owner_value<T, a>(p, c);
     let r = value_there<T>(v.loc(), a, c.state, _, ok);
-    foundation::corp::borrow(v, &c, c.state.s.value)
+    foundation::corp::borrow(v, c, c.state.s.value)
 }
 
 // ---- Handles that don't keep the value. ----
@@ -2951,12 +2951,12 @@ fn owner_to_wait<T: ?Discard + ?Send, a: Loc, x: Parts>(
     gives(@(r.state.s === c.state.s))
 {
     let s = c.state.s;
-    let ok = valid(&c);
+    let ok = valid(c);
     let inside = owner_inside<T>(a, c.state, ok);
-    let q = owner_second<T, a>(p, &c);
+    let q = owner_second<T, a>(p, c);
     let w = owner_waits<T>(q.loc(), a, s, x, _, ok, sym(is));
     let got =
-        count_up<x>(q, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c), unnamed_at(q.loc()));
+        count_up<x>(q, holding_of<Parts, Counted, Loc, Owns<T>, x, a>(c), unnamed_at(q.loc()));
     let named =
         exchange_beside<
             Parts,
@@ -2966,7 +2966,7 @@ fn owner_to_wait<T: ?Discard + ?Send, a: Loc, x: Parts>(
                 unnamed_at(q.loc())
             },
         >(
-            &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c),
+            holding_of<Parts, Counted, Loc, Owns<T>, x, a>(c),
             got,
             own(plan<T>(a, s), weak(left(plan<T>(a, s)))),
             _,
@@ -2994,12 +2994,12 @@ fn wait_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     gives(@(r.state.s === c.state.s))
 {
     let s = c.state.s;
-    let ok = valid(&c);
+    let ok = valid(c);
     let inside = wait_inside<T>(a, c.state, ok);
-    let q = wait_second<T, a>(p, &c);
+    let q = wait_second<T, a>(p, c);
     let w = wait_again<T>(q.loc(), a, s, x, _, ok, sym(is));
     let got =
-        count_up<x>(q, &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c), unnamed_at(q.loc()));
+        count_up<x>(q, holding_of<Parts, Counted, Loc, Waits<T>, x, a>(c), unnamed_at(q.loc()));
     let named =
         exchange_beside<
             Parts,
@@ -3009,7 +3009,7 @@ fn wait_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
                 unnamed_at(q.loc())
             },
         >(
-            &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c),
+            holding_of<Parts, Counted, Loc, Waits<T>, x, a>(c),
             got,
             own(plan<T>(a, s), weak(left(plan<T>(a, s)))),
             _,
@@ -3232,7 +3232,7 @@ fn read_count<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>) -> usize
             loads<Counted>(p.loc(), x, nothing_there(), <usize as Bits>::word(v))
     ) =
         |v: Snap<usize>| loads_none(p.loc(), x, <usize as Bits>::word(v));
-    let (c, d, n, more) # (came, seen) = load(p, Relaxed {}, &h, nothing_there());
+    let (c, d, n, more) # (came, seen) = load(p, Relaxed {}, h, nothing_there());
     let e: @(c === none()) = trans<Parts>(came, none_there(<usize as Bits>::word(snap!(n)), d));
     end_claim(acquired(more));
     n
@@ -3320,7 +3320,7 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             new,
             Acquire {},
             Relaxed {},
-            &h,
+            h,
             nothing,
             none(),
             owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
@@ -3377,11 +3377,11 @@ fn wait_to_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
     )
 {
     let s = c.state.s;
-    let ok = valid(&c);
+    let ok = valid(c);
     let good: @(fine<T>(a, s)) = ok;
     let is2: @(x === own(plan<T>(a, s), weak(left(plan<T>(a, s))))) = sym<Parts>(is);
     let here = wait_sees<T>(p.loc(), a, s, x, at, good, is2);
-    let mut old = read_count<x>(p, &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c));
+    let mut old = read_count<x>(p, holding_of<Parts, Counted, Loc, Waits<T>, x, a>(c));
     loop {
         if old == 0 {
             return Option::None
@@ -3393,7 +3393,7 @@ fn wait_to_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             p,
             old,
             s,
-            &holding_of<Parts, Counted, Loc, Waits<T>, x, a>(&c),
+            holding_of<Parts, Counted, Loc, Waits<T>, x, a>(c),
         )
             # (at, good, is2, _, _);
         if done {
@@ -3475,9 +3475,9 @@ fn owners_seen<T: ?Discard + ?Send, a: Loc, x: Parts>(
 ) -> usize
     needs(at: @(p.loc() === a), is: @(Owns::stake(c.state, a) === x))
 {
-    let ok = valid(&c);
+    let ok = valid(c);
     let w = owner_up<T>(p.loc(), a, c.state, at, ok);
     let h1: @(steps_at<Counted, usize>(x, p.loc())) =
         subst(is, |z: Parts| steps_at<Counted, usize>(z, p.loc()), _);
-    read_count<x>(p, &holding_of<Parts, Counted, Loc, Owns<T>, x, a>(&c))
+    read_count<x>(p, holding_of<Parts, Counted, Loc, Owns<T>, x, a>(c))
 }

@@ -101,6 +101,19 @@ pub fn elaborated(source: &str, target: Target) -> Result<(Store, Program), Stri
     Ok((store, program))
 }
 
+/// The Core of a single-file program without std's, as text: elaborated, but
+/// not checked. Two programs with the same text get the same verdict.
+pub fn core_text(source: &str, target: Target) -> Result<String, String> {
+    let (mut store, program) = elaborated(source, target)?;
+    let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}"))?;
+    let own = (program.declarations_after(&lib.program))
+        .ok_or("the program does not start with the library")?;
+    let last = lib.program.definitions.iter().next_back();
+    let own = own.without_snapshots(last.map(|d| d.name.as_str()));
+    proverb_core::chapter13::terms::with_store(&mut store, || serde_json::to_string(&own))
+        .map_err(|e| e.to_string())
+}
+
 /// A checked single-file program with every proof in place, std before it,
 /// in its store. `library` is the std it is checked after.
 pub fn finished(

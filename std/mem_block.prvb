@@ -58,12 +58,12 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
             @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
         )
     {
-        let (a, p, block, at) = enter_inline(&mut self);
+        let (a, p, block, at) = enter_inline(self);
         (a, p) # (block, at)
     }
 
     fn exit<a: Loc>(&mut self) needs(block: Fresh<a, N, ALIGN, INLINE>, &(), &mut (), &mut ()) {
-        leave_inline(&mut self, block)
+        leave_inline(self, block)
     }
 }
 

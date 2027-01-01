@@ -203,6 +203,12 @@ def closeAt (K : Logic T L) (p : String) (k : Body T L) (live : List String) :
     Build.stage (dropFieldPlace K p x (f::fs) chosen.before) fun (name,field) =>
     Build.stage (operand p (.move (projected name field))) fun op =>
     call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
+  | .unpack q :: cs =>
+    Build.stage (closeAt K p k live cs) fun body =>
+    Build.act (coreAt p "core.check.unpack") (.unpack q body)
+  | .clear q :: cs =>
+    Build.stage (closeAt K p k live cs) fun body =>
+    Build.act (coreAt p "core.check.clear") (.clear q body)
   | .endLocal x :: cs =>
     Build.stage (closeAt K p k (live.filter (· != x)) cs) fun body =>
     Build.act (coreAt p "core.check.end") (.endE x body)

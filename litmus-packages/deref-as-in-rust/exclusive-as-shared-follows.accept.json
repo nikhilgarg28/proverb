@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::boxed::Box;\n\npub struct Point { pub x: u32, pub y: u32 }\n\nfn width(p: &Point) -> u32 { p.x }\n\nfn f(b: &mut Box<Point, Malloc>) -> u32 {\n    let w = width(b);\n    **b = Point { x: w, y: 0 };\n    w\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "a prefix `*` awaits a parser build"
   }
 }

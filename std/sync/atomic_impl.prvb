@@ -48,7 +48,7 @@ impl<T: Atom + Copy> Atomic<T> {
     }
 
     fn get_mut(&mut self) -> (place: &mut T) {
-        let out = &mut hold_atomic(&self.held, &mut self.right);
+        let out = &mut *hold_atomic(&self.held, &mut self.right);
         out
     }
 

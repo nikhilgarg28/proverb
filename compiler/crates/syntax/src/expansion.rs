@@ -702,7 +702,7 @@ pub fn closure_parameter(
     };
     let shared = Tokens::invented(format!("$Shared{pos}"), ty, text);
     let excl = Tokens::invented(format!("$Excl{pos}"), ty, text);
-    let places = crate::quote!("&" [shared] ", &mut" [excl]);
+    let places = crate::quote!([shared] "," [excl]);
     let generic = format!("$Closure{pos}");
     let generic = Tokens::invented(generic, ty, text);
     // The parameter takes any closure, one that has to stay on its thread

@@ -291,7 +291,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
             let step: @(self.ptr.loc() === self.a) = self.at;
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &corp::borrow<
+        let out = &*corp::borrow<
             T,
             HeapStake,
             Heap,
@@ -335,7 +335,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
             prove!(_) by |g: Goal| g.substitute().check()
         };
         let after: @(forall |x: Snap<T>| full<T>(x).value === x) = full_values<T>();
-        let out = &mut corp::borrow_mut<
+        let out = &mut *corp::borrow_mut<
             T,
             HeapStake,
             Heap,

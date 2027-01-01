@@ -7628,9 +7628,11 @@ def Program.check (P : Program) : Chk Unit := do
   let P ← P.prepareTypes
   P.argumentsOk (levels := false)
   P.foreignOk
-  -- Every logical declaration is admitted before anything uses it.
-  if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
-    throw { decl, rule := "core.syntax.decls", detail }
+  -- Every logical declaration is admitted before anything uses it, once: the
+  -- checks below run in that environment.
+  let P ← match ProofKernel.admitted P.env P.inductives P.definitions P.reserved with
+    | .ok A => pure { P with proofContext := some A }
+    | .error (decl, detail) => throw { decl, rule := "core.syntax.decls", detail }
   -- Checking the levels of type arguments infers their images in this
   -- environment. Report a failed admission before using it for inference.
   P.argumentsOk (levels := true)
