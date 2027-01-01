@@ -1072,6 +1072,7 @@ const SHAPES: &str = "pub trait Sink { fn put(&mut self, text: &str) -> usize; f
     }
     pub fn feed<W: Sink>(to: &mut W, text: &str) -> usize { to.put(text) }
     pub fn hold<W: Sink>(to: &mut W, other: Option<W>) -> usize { other.map_or(0, |_| 1) + to.put(\"\") }
+    pub fn beside<W: Sink, X>(_to: &mut W, _x: Option<X>) -> usize { 0 }
     pub fn size<W: Sink>() -> usize { size_of::<W>() }
     pub trait Watch { fn seen(&self, n: u32) -> u32; }
     pub fn watch(w: &dyn Watch) -> u32 { w.seen(20) }
@@ -1122,6 +1123,9 @@ impl Watch for Plus {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.
     f.fails(&["build"], "`size` is used with a type that Rust chose");
     f.main(&square("hold", "hold(&mut to, None)"), main);
     f.fails(&["build"], "`hold` is used with a type that Rust chose");
+    let show = "let x: Option<W> = None; beside(&mut to, x)";
+    f.main(&square("beside", show), main);
+    f.fails(&["build"], "`beside` is used with a type that Rust chose");
     // an implementation may do what any Rust function may, and no more
     f.main(
         "use rust::helpers::{watch_it, Watch};
@@ -1205,13 +1209,16 @@ pub fn show<T: ?Sized + Write>(x: &T, most: u32) -> Result<String, String> {
 }
 pub fn count<T: ?Sized + Write>(x: &T) -> u64 { x.write(Count::fresh()).unwrap() }
 pub fn is(a: &String, b: &str) -> bool { if a != b { println!(\"{a}\"); } a == b }
-pub trait Pot { fn put(&mut self, n: u32); fn n(&self) -> u32; }
+pub trait Pot { fn put(&mut self, n: u32); fn n(&self) -> u32; fn twin(&self) -> Self; fn gone(self) -> u32; }
 struct Small(Live);
 struct Large([u32; 9], Live);
-impl Pot for Small { fn put(&mut self, n: u32) { *self.0.0 += n as u64; } fn n(&self) -> u32 { *self.0.0 as u32 } }
-impl Pot for Large { fn put(&mut self, n: u32) { self.0[8] += n; } fn n(&self) -> u32 { self.0[8] } }
+impl Pot for Small { fn put(&mut self, n: u32) { *self.0.0 += n as u64; } fn n(&self) -> u32 { *self.0.0 as u32 } fn twin(&self) -> Self { Small(Live::new(*self.0.0 + 10)) } fn gone(self) -> u32 { self.n() } }
+impl Pot for Large { fn put(&mut self, n: u32) { self.0[8] += n; } fn n(&self) -> u32 { self.0[8] } fn twin(&self) -> Self { Large([self.0[8] + 10; 9], Live::new(0)) } fn gone(self) -> u32 { self.n() } }
 pub trait Mix { fn mix<P: Pot>(&self, a: P, b: &mut P) -> P; }
 fn mixed<P: Pot>(x: &impl Mix, a: P, mut b: P) -> u32 { let c = x.mix(a, &mut b); b.n() * 100 + c.n() }
+pub trait Alone { fn alone<P: Pot>(&self, a: &mut P) -> u32; }
+fn one<P: Pot>(x: &impl Alone, mut a: P) -> u32 { let n = x.alone(&mut a); a.n() * 100 + n }
+pub fn alone(x: &impl Alone) -> u32 { one(x, Small(Live::new(1))) * 10000 + one(x, Large([2; 9], Live::new(0))) }
 pub fn small(x: &impl Mix) -> u32 { mixed(x, Small(Live::new(1)), Small(Live::new(2))) }
 pub fn large(x: &impl Mix) -> u32 { mixed(x, Large([1; 9], Live::new(0)), Large([2; 9], Live::new(0))) }";
 
@@ -1276,8 +1283,8 @@ fn go() -> u32 needs(&Rust) {{
 fn values_that_rust_picked_change_places() {
     let any = "?Discard + ?Send + Drop<Needs = Rust, NeedsMut = (), Gives = ()>";
     let uses = format!(
-        "use rust::helpers::{{large, left, small}};
-use rust::{{rust_Mix, rust_Pot, Rust}};
+        "use rust::helpers::{{alone, large, left, small}};
+use rust::{{rust_Alone, rust_Mix, rust_Pot, Rust}};
 use std::mem::swap;
 struct Swap {{ by: u32 }}
 impl rust_Mix for Swap {{
@@ -1296,6 +1303,13 @@ impl rust_Mix for Over {{
         a
     }}
 }}
+impl rust_Alone for Over {{
+    fn alone<P: ?Discard + ?Send + rust_Pot>(&self, a: &mut P) -> u32 needs(&Rust) {{
+        let mut b = a.twin();
+        swap(&mut a, &mut b);
+        b.gone()
+    }}
+}}
 fn go() -> u32 needs(&Rust) {{
     let s = Swap {{ by: 5 }};
     if small(&s) != 702 {{ return 1; }}
@@ -1303,7 +1317,8 @@ fn go() -> u32 needs(&Rust) {{
     let o = Over {{}};
     if small(&o) != 2201 {{ return 3; }}
     if large(&o) != 2201 {{ return 4; }}
-    if left() != 0 {{ return 5; }}
+    if alone(&o) != 11011202 {{ return 5; }}
+    if left() != 0 {{ return 6; }}
     0
 }}"
     );
