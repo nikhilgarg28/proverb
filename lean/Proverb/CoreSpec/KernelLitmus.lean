@@ -2600,7 +2600,7 @@ def partialBreakCases : List TraitCase :=
        (.call {callee := .fn "sink"} [.val (.move first)] [] [] []) sibling)) "core.check.move" []]
 
 /-- Each merge loses a different component of o. The survivor o.2
-gets a new snapshot even if the previous label has gone out of scope. -/
+is overwritten and gets a new snapshot even if the previous label has gone out of scope. -/
 def repeatedShapeCases : List TraitCase :=
   let o := loc "o"
   let last := Place.field o "2"
@@ -2608,7 +2608,7 @@ def repeatedShapeCases : List TraitCase :=
   let spend (field label : String) : S :=
     .var "r" .bool (.assign (loc "r")
       (.call {callee := .fn "sink"} [.val (.move (.field o field))] [] [] [])
-      (.endE "r" (.jump label [])))
+      (.endE "r" (.clear last (.assign last (.use (.const (.bool true))) (.jump label [])))))
   let second (k : S) : S := .join "again" [] [] k (spend "1" "again")
   let first (k : S) : S := .join "first" [] [] k (spend "0" "first")
   let claim (name : String) : S :=
@@ -2679,7 +2679,7 @@ def refillPermission : TraitCase :=
   let record : Ty := .named "Record" [] [] []
   let p := Place.field (loc "r") "p"
   let arm : S := .clear p (.jump "j" [])
-  let body : S := .assign p (.struct (key (v "r.n")) [("_seal", .const .unit)] [])
+  let body : S := .assign p (.struct (key (.field (v "r") "n")) [("_seal", .const .unit)] [])
     (.pack (loc "r") [] (.ret (.move (loc "r")) []))
   { name := "partial type refill permission", expect := "ok"
     structs := [{name := "Permit", indices := [("k", .ty boolTy)], plain := true,
@@ -2729,24 +2729,77 @@ def partialTypeCases (rev : Bool) : List TraitCase :=
   let loopClaim (body : S) : S := .loop "l" [] [] [] [] [] body (useAt (v "m"))
   let two := loopClaim (branch rev (init "n" false true stop) (init "n" false false stop))
   let single := loopClaim (branch false (init "n" false true stop) done)
-  if rev then [test "break claim reversed" "n" false two "core.check.join",
+  -- The listed variable d.n computes to the fixed Boolean. Reuse
+  -- exactly d.p on both paths, once at d.n and once at the literal.
+  -- The type at the fresh r.n forces a fresh proof binder r.p.
+  let proof := refl boolTy fixed
+  let setP (k : S) : S := .assign (field "p") (.term (v "d.p")) k
+  let leave : S := .clear (field "a") jump
+  let rewriteN : S := .clear (field "p") (.clear (field "n")
+    (.assign (field "n") (.use (.const (.bool (!rev)))) (setP leave)))
+  let dependent : S := .var "base" .bool
+    (.join "baseJoin" [{place := "base", var := "d.n", value := some fixed}] []
+      (.letE "d.p" (.ty (prop (v "d.n"))) proof
+        (.assign (field "a") (.use (.const (.bool true)))
+          (.assign (field "n") (.use (.copy (loc "base")))
+            (setP (.join "j" [] [] (useAt (v "r.n")) (branch rev leave rewriteN))))))
+      (.assign (loc "base") (.use (.const (.bool (!rev)))) (.jump "baseJoin" [])))
+  if rev then [test "retained proof reversed" "n" false dependent "ok",
+               test "break claim reversed" "n" false two "core.check.join",
                test "claim branch fact reversed" "n" false (split "n" false true (useAt (v "m"))) "core.check.join"] else
-  [test "break claim" "n" false two "core.check.join",
+  [test "retained proof" "n" false dependent "ok",
+   test "break claim" "n" false two "core.check.join",
    test "break single" "n" false single "core.check.join",
    test "claim branch fact" "n" false (split "n" false false (useAt (v "m"))) "core.check.join",
    test "fresh sibling" "n" false (split "n" false false (useAt (v "r.n"))) "ok",
    test "stale proof w" "n" false (init "n" false false
-     (.join "j" [] [] (useAt fixed) (branch false stale jump))) "ok",
+     (.join "j" [] [] (.bind "r.p" (field "p") (useAt fixed)) (branch false stale jump))) "ok",
    test "same moved sibling x" "a" false (init "a" false false
      (.join "j" [] [] readP (branch false stale jump))) "ok",
    test "different moved siblings y" "a" false (split "a" false false done) "ok",
    test "ignore logical data" "a" true (split "a" true false done) "ok",
    test "read logical data" "a" true (split "a" true false readP) "core.check.bind"]
 
+/-- RFC 0240. Compare against the original, including a second join
+whose base is already open. A branch-local name cannot become a fact. -/
+def retainedCases : List TraitCase :=
+  let p := loc "p"
+  let a := Place.field p "0"
+  let b := Place.field p "1"
+  let n := Place.field p "2"
+  let init (k : S) : S := .var "p" (.tuple [.bool,.bool,.bool]) (.unpack p
+    (.assign a (.use (.const (.bool true))) (.assign b (.use (.const (.bool true)))
+      (.assign n (.use (.copy (loc "b"))) k))))
+  let claim : S := .ret (.copy n) [.term (refl boolTy (v "b"))]
+  let branch (x y : S) : S := .case (.copy (loc "c")) "h" [("true",none,x),("false",none,y)]
+  let jump : S := .clear a (.jump "j" [])
+  let change (k : S) : S := .clear n (.assign n (.use (.const (.bool false))) k)
+  let test (name : String) (body : S) (expect := "ok") : TraitCase :=
+    { name := "retained " ++ name, sig := keepSig, body := init body, expect }
+  let split (x y : S) := Stmt.join "j" [] [] claim (branch x y)
+  let stop : S := .clear a (.break "l" [])
+  let loopAt (k : S) : S := .loop "l" [] [] [] [] [] k claim
+  let shadow : S := .letE "p.2" (.ty boolTy) star
+    (.join "j" [] [] (.ret (.copy n) [.term (refl boolTy (v "p.2"))]) (change jump))
+  [test "both arms" (split jump jump),
+   test "write first" (split (change jump) jump) "core.check.join",
+   test "write last" (split jump (change jump)) "core.check.join",
+   test "same new term" (split (change jump) (change jump)) "core.check.join",
+   test "single break" (loopAt stop),
+   test "two breaks" (loopAt (branch stop stop)),
+   test "written break" (loopAt (branch stop (change stop))) "core.check.join",
+   test "second join" (.join "j" [] [] (.join "j" [] [] claim (.clear b (.jump "j" []))) jump),
+   -- The inner continuation jumps to the outer j. Only the last jump
+   -- below is in scope of the inner j.
+   test "outer jump" (.join "j" [] [] claim
+     (.clear a (.join "j" [] [] (.clear b (.jump "j" [])) (.jump "j" [])))),
+   test "shadow untouched" (.letE "p.2" (.ty boolTy) star (split jump jump)),
+   test "shadow" shadow "core.check.join"]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++
+def joinCases : List TraitCase := retainedCases ++ openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++
   [refillPermission] ++ partialTypeCases false ++ partialTypeCases true ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
