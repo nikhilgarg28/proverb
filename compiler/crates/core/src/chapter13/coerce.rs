@@ -61,6 +61,7 @@ impl At<'_, '_> {
             || decl.phantom
             || decl.align.is_some()
             || !self.kernel.destructible(ty, self.module)
+            || !self.kernel.applied(self.store, ty)
         {
             return None;
         }

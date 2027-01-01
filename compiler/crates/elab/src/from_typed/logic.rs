@@ -3660,7 +3660,7 @@ impl Types<'_> {
     /// implements it; through a bound `a: I`, that member of the bound's
     /// witness, the variable Core gives it, at `a`, the trait's arguments
     /// and the bound's associated types.
-    fn member_at(
+    pub(super) fn member_at(
         &self,
         node: t::NodeId,
         m: &super::Member,
@@ -3777,10 +3777,13 @@ impl Types<'_> {
                 self.model_made(node, ty)?;
                 self.model_type(node, ty).or_else(|_| {
                     self.snapshot_type(node, ty).or_else(|_| {
-                        // a type that has no value in proofs has a stand-in
+                        // nothing stands in for a type that has no value in
+                        // proofs: a law about it is refused
                         // (`Kernel.modelImage`)
                         match super::no_snapshot::has_no_value(self.env, self.d, ty) {
-                            true => Ok(t_::c("Nat", &[])),
+                            true => Ok(c::TmTree::Unrepresented {
+                                what: "the model type of a type without values in proofs".into(),
+                            }),
                             false => {
                                 unsupported(node, "a logical member at a type without a model")
                             }
@@ -12912,7 +12915,7 @@ pub(super) fn compared(op: t::PrimOp, sort: Sort, a: c::TmTree, b: c::TmTree) ->
     }
 }
 
-fn sort_type(s: Sort) -> c::TmTree {
+pub(super) fn sort_type(s: Sort) -> c::TmTree {
     match s {
         Sort::Nat => t_::c("Nat", &[]),
         Sort::Int => t_::c("Int", &[]),

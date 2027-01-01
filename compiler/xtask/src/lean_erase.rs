@@ -139,6 +139,7 @@ impl Canon<'_> {
             .map(|a| {
                 Ok(match a {
                     Arg::Value(o) => tagged("value", self.operand(o)?),
+                    Arg::Moved(p) => tagged("moved", self.place(p)?),
                     Arg::Shared(p) => tagged("shared", self.place(p)?),
                     Arg::Mutable(p) => tagged("mutable", self.place(p)?),
                 })
@@ -264,6 +265,7 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Unreachable => json!("unreachable"),
             Stmt::Abort => json!("abort"),
+            Stmt::Start(l) => tagged("start", json!(l.0)),
             Stmt::End(l) => tagged("end", json!(l.0)),
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
             Stmt::CopyBytes(a, b, n) => tagged(

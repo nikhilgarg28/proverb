@@ -1,0 +1,19 @@
+{
+  "question": "Is a proof about a stored reference still believed after a write through it?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Five<'a> {\n    r: &'a mut u32,\n    five: @(r === 5),\n}\n\nfn f() {\n    let mut n = 5u32;\n    let s = Five { r: &mut n, five: _ };\n    *s.r = 6;\n    let still: @(s.r === 5) = s.five;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "five"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

@@ -78,6 +78,35 @@ impl Kernel<'_> {
         }
     }
 
+    /// The arguments in a type that a declaration or a body writes have the
+    /// levels and the classes that their parameters ask for.
+    pub(super) fn written_type(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        l: &[(String, LogicalTy)],
+    ) -> Chk<()> {
+        if !self.type_levels_in(st, t, l) {
+            return Err(CoreError::new(
+                Rule::LevelCheck,
+                "an argument of a type has the wrong level",
+            ));
+        }
+        self.written_classes(st, t)
+    }
+
+    /// The arguments in `t` have the classes that their parameters ask for
+    /// (`core.check.instance`).
+    pub(super) fn written_classes(&self, st: &mut Store, t: &Ty) -> Chk<()> {
+        match self.argument_classes(st, t) {
+            true => Ok(()),
+            false => Err(CoreError::new(
+                Rule::CheckInstance,
+                "an argument of a type lacks a class its parameter asks for",
+            )),
+        }
+    }
+
     /// The bounds of a declaration's type parameters `ps`, and the types
     /// `ts`, read under its logical parameters `l`.
     pub(super) fn declaration_levels<'a>(
@@ -94,8 +123,8 @@ impl Kernel<'_> {
             .iter()
             .flat_map(|p| &p.bounds)
             .flat_map(|b| b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)));
-        if !bounds.chain(ts).all(|t| under.type_levels_in(st, t, l)) {
-            return Err(bad("an argument of a type has the wrong level"));
+        for t in bounds.chain(ts) {
+            under.written_type(st, t, l).map_err(|e| e.in_decl(name))?;
         }
         for q in ps {
             for b in &q.bounds {

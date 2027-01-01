@@ -14520,10 +14520,8 @@ fn closure_needs_packages_reach_their_verdicts() {
         "key-leaves.reject.json",
         // one local closure as a closure type and as a trait's implementation
         "one-closure-two-ways.accept.json",
-        // what a stored closure uses is still inferred where it has no list
-        "stored-unlisted.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 18);
+    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 19);
 }
 
 /// RFC 0145.
@@ -15481,8 +15479,8 @@ use std::heap::{Grant, Slot, init, take};
 
 fn roundtrip<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T)
     -> (out: T, empty: Grant<T, a, FULL>)
-    needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
-    gives(@(snap!(out) === snap!(x)), @(empty.slot() === Slot::Uninit))
+    needs(@(p.loc() === a), @(snap!(g).slot() === Slot::Uninit))
+    gives(@(snap!(out) === snap!(x)), @(snap!(empty).slot() === Slot::Uninit))
 {
     let g = init(p, g, x);
     take(p, g)
@@ -15512,7 +15510,7 @@ use std::heap::{Bytes, Grants, Spent, Slot};
 
 fn carve<T: ?Discard, a: Loc, n: Nat, count: Nat>(b: Bytes<a, n>)
     -> (g: Grants<T, a, count, FULL>, s: Spent<a, n>)
-    needs(@(count * layout_size<T>() === n && layout_align<T>() <= b.align()))
+    needs(@(count * layout_size<T>() === n && layout_align<T>() <= snap!(b).align()))
 {
     b.into_grants<T>(count)
 }
@@ -15520,8 +15518,8 @@ fn carve<T: ?Discard, a: Loc, n: Nat, count: Nat>(b: Bytes<a, n>)
 fn restore<T: ?Discard, a: Loc, other: Loc, n: Nat, count: Nat>(
     g: Grants<T, a, count, FULL>, s: Spent<a, n>,
 ) -> Bytes<a, n>
-    needs(@(s.size() === layout_size<T>() && s.count() === count),
-        @(every_is(g.slots(), snap!(Slot::Uninit))))
+    needs(@(snap!(s).size() === layout_size<T>() && snap!(s).count() === count),
+        @(every_is(snap!(g).slots(), snap!(Slot::Uninit))))
 {
     Bytes::from_grants(g, s)
 }
@@ -15619,10 +15617,10 @@ fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
     empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>, block: Spent<a, n>,
 ) -> (out: Grant<Box<Vec<U, Malloc>, Malloc>, a, FULL>, next: Spent<a, n>)
     needs(
-        @(empty.slot() === Slot::Uninit),
-        @(block.size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && block.count() === 1),
+        @(snap!(empty).slot() === Slot::Uninit),
+        @(snap!(block).size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && snap!(block).count() === 1),
         @(layout_size<Box<Vec<T, Malloc>, Malloc>>() === n && layout_size<Box<Vec<U, Malloc>, Malloc>>() === n),
-        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= block.align()),
+        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= snap!(block).align()),
     )
 {
     recarve<Box<Vec<T, Malloc>, Malloc>, Box<Vec<U, Malloc>, Malloc>, a, n>(empty, block)
@@ -15667,8 +15665,8 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>,
 ) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
-        @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
+        @(all_init(snap!(src).slots())), @(every_is(snap!(dst).slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(snap!(empty).slots(), snap!(Slot::Uninit)) && snap!(live).slots() === snap!(src).slots()))
 {
     move_cells(p, q, len, src, dst)
 }
@@ -15678,11 +15676,11 @@ fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
     src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>,
 ) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
-        @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
-        @(every_is(dst.slots(), snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots(), snap!(Slot::Uninit))),
-        @(take(live.slots(), k) === take(src.slots(), k)),
-        @(every_is(skip(live.slots(), k), snap!(Slot::Uninit))))
+        @(all_init(take(snap!(src).slots(), k))), @(every_is(skip(snap!(src).slots(), k), snap!(Slot::Uninit))),
+        @(every_is(snap!(dst).slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(snap!(empty).slots(), snap!(Slot::Uninit))),
+        @(take(snap!(live).slots(), k) === take(snap!(src).slots(), k)),
+        @(every_is(skip(snap!(live).slots(), k), snap!(Slot::Uninit))))
 {
     relocate(p, q, len, k, src, dst)
 }
@@ -16791,7 +16789,7 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 "#;
     for (body, code) in [
         (
-            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "run([k] |x| needs(&std::perm::Abort) { assert(x > 0u32); x.wrapping_add(k) })",
             "P0224",
         ),
         ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
@@ -16918,6 +16916,7 @@ fn callback_loans_nested_groups_across_backends() {
     w.write(
         "src/main.prvb",
         r#"
+use std::lifetime::Alive;
 fn read(x: &((u32, bool), u32)) -> u32 {
     if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
 }
@@ -16926,9 +16925,9 @@ fn main() -> u32 needs(Abort) {
     let inputs = ((10u32, true), 9u32);
     let a = forward(read, &inputs);
     let b = 20u32;
-    using a.lend() as r {
-        using b.lend() as s {
-            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+    using<k> a.lend() as r {
+        using<j> b.lend() as s {
+            (3u32..4u32).map([r,s] |x| -> u32 needs(&Alive<k>, &Alive<j>) { x.wrapping_add(r.get()).wrapping_add(s.get()) })
                 .map(|x| x).rev().sum()
         }
     }
@@ -17040,6 +17039,40 @@ fn closures_list_facts() {
         "closure_facts",
         include_str!("../../elab/tests/closure-facts.prvb"),
     );
+}
+
+/// A closure uses nothing that it doesn't list (`fn.capture.all`), however
+/// it is used. The message says what to write.
+#[test]
+fn what_a_closure_does_not_list_is_named() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"unlisted\"\n");
+    let abort = "Write `needs(&Abort)` after its parameters";
+    let fact = "a closure knows only the facts that it lists";
+    for (body, said) in [
+        ("apply(|x| { assert!(x < 9); x })", abort),
+        ("let f = |x: u32| { assert!(x < 9); x }; f(1)", abort),
+        ("(0u32..3).map(|x| { assert!(x < 9); x }).sum()", abort),
+        (
+            "let n = 1u32; using n.lend() as r { (0u32..3).filter([r] |x| x < r.get()).sum() }",
+            "Write `needs(&Alive<..>)` after its parameters",
+        ),
+        ("let i = 1usize; apply([&xs, i] |x| xs[i])", fact),
+        ("let i = 1usize; apply([&xs, &i] |x| xs[i])", fact),
+    ] {
+        let program = |body: &str| {
+            format!(
+                "fn apply(f: |u32| -> u32) -> u32 {{ f(1) }}\n\
+                 fn run(xs: &[u32; 4]) -> u32 needs(&Abort) {{ {body} }}\n\
+                 fn main() -> u32 {{ 0 }}\n"
+            )
+        };
+        w.write("src/main.prvb", program(body));
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
 }
 
 /// What is wrong with a listed fact is said at the entry or at the proof.
@@ -17189,9 +17222,9 @@ fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
     for (source, code) in [
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
-    (1u32..4u32).filter([r] |x| x < r.get()).rev().sum()
+    (1u32..4u32).filter([r] |x| needs(&Alive<k>) { x < r.get() }).rev().sum()
 }
 fn main() -> u32 { 0u32 }
 "#,
@@ -17199,9 +17232,9 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
-    std::iter::from_fn([r] || Some(r.get())).take(1).sum()
+    std::iter::from_fn([r] || needs(&Alive<k>) { Some(r.get()) }).take(1).sum()
 }
 fn main() -> u32 { 0u32 }
 "#,
@@ -17209,10 +17242,11 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
+use std::lifetime::Alive;
 fn main() -> u32 needs(Abort) {
     let n = 20u32;
-    let mapped = using n.lend() as r {
-        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    let mapped = using<k> n.lend() as r {
+        (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) })
     };
     mapped.sum()
 }
@@ -17221,11 +17255,11 @@ fn main() -> u32 needs(Abort) {
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let other = 1u32;
     using other.lend() as _ {
-        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+        (0u32..2u32).map([r] |x| needs(&Alive<k>) { x.wrapping_add(r.get()) }).sum()
     }
 }
 fn main() -> u32 { 0u32 }
@@ -17234,11 +17268,11 @@ fn main() -> u32 { 0u32 }
         ),
         (
             r#"
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let n = 1u32;
-    using n.lend() as s {
-        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+    using<j> n.lend() as s {
+        (1u32..3u32).map([r,s] |x| needs(&Alive<k>, &Alive<j>) { x.wrapping_add(r.get()).wrapping_add(s.get()) })
             .map(|x| x).rev().sum()
     }
 }
@@ -17309,54 +17343,36 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "enum-with-tag.accept.json",
         "plain-values.accept.json",
     ];
-    // permissions in the types of callbacks
-    let callbacks = ["callback-needs-more.reject.json"];
-    // `Current`, `Send` and `Suspend`
+    // an object whose type names its thread, as `window<t>` does
     let threads = [
         "callback-on-a-pool.reject.json",
-        "closure-with-a-current.accept.json",
-        "current-as-a-context.reject.json",
-        "current-behind-a-ref.reject.json",
-        "current-behind-an-associated-type.reject.json",
-        "current-given-back.reject.json",
-        "current-lent-to-be-changed.reject.json",
-        "current-taken.reject.json",
-        "current-to-generic-code.reject.json",
-        "current-to-marked-code.accept.json",
-        "exported-index.reject.json",
-        "exported-thread-that-nothing-names.reject.json",
+        "callback-runs-its-loop.reject.json",
+        "callback-with-a-permission.accept.json",
+        "callbacks-in-a-struct.accept.json",
         "function-with-its-own-rules.accept.json",
         "kept-context.accept.json",
-        "mark-beside-an-unmarked-trait.reject.json",
-        "context-on-other-threads.accept.json",
-        "loan-used-by-workers.accept.json",
-        "object-for-any-thread.accept.json",
-        "one-thread-object-anywhere.reject.json",
-        "one-thread-object-on-its-thread.accept.json",
-        "marked-parameter-to-a-pool.reject.json",
-        "permission-of-a-job.accept.json",
+        "posted-to-its-thread.accept.json",
         "state-as-an-object.accept.json",
         "struct-that-names-a-tied-object.accept.json",
         "tied-object-without-its-thread.reject.json",
-        "two-threads-at-once.reject.json",
         "window-carried-by-workers.accept.json",
         "window-on-another-thread.reject.json",
         "window-on-its-thread.accept.json",
         "window-used-by-workers.reject.json",
         "window-without-its-thread.reject.json",
     ];
-    // `kind`, `search` and two providers in `[native.<name>]`
-    let declarations = [
-        "native-absolute-path.reject.json",
-        "native-library.accept.json",
-        "native-outside-the-package.reject.json",
-        "native-two-providers.reject.json",
-        "native-without-link.reject.json",
+    // a lifetime in the address of a function, and `std::rc`
+    let library = [
+        "loan-used-by-workers.accept.json",
+        "one-thread-object-anywhere.reject.json",
+        "one-thread-object-on-its-thread.accept.json",
     ];
-    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
+    // `headers` in `[native.<name>]`
+    let declarations = ["native-library.accept.json"];
+    let pending = [&results[..], &threads, &library, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        96
+        122
     );
 }
 
@@ -17533,9 +17549,9 @@ use foundation::mem::{Loc, Frac, FULL, layout_size, layout_align};
 
 fn retype<T: ?Discard, U: ?Discard, a: Loc>(empty: Grant<T, a, FULL>)
     -> (out: Grant<U, a, FULL>)
-    needs(@(empty.slot() === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+    needs(@(snap!(empty).slot() === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()))
-    gives(@(out.slot() === Slot::Uninit))
+    gives(@(snap!(out).slot() === Slot::Uninit))
 {
     empty.retype_empty<U>()
 }
@@ -17712,6 +17728,53 @@ fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
 }
 
 #[test]
+fn a_static_library_is_found_in_the_directories_its_package_names() {
+    let w = native_workspace(
+        "",
+        "[native.level]\nlink = \"level\"\nkind = \"static\"\nsearch = [\"vendor\"]\n",
+    );
+    native_library(&w, "level", 42);
+    fs::create_dir_all(w.0.join("level/vendor")).unwrap();
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    // No `LIBRARY_PATH`: the manifest says where the archive is.
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+    success(w.run(&["test", "--manifest-path", "level/Proverb.toml"]));
+    // Another archive at the same path is linked in the next build.
+    native_library(&w, "level", 43);
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(43), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_static_library_without_search_is_taken_from_the_linkers_directories() {
+    let w = native_workspace("", "[native.level]\nlink = \"level\"\nkind = \"static\"\n");
+    native_library(&w, "level", 42);
+    for backend in backends() {
+        let out = w
+            .command(&["run", "app", "--backend", backend])
+            .env("LIBRARY_PATH", w.0.join("native"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
 fn a_test_runner_is_linked_again_when_its_native_library_changes() {
     let w = native_workspace("", NATIVE_LEVEL);
     native_library(&w, "level", 42);
@@ -17748,7 +17811,7 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     };
     let table = |fields: &str| format!("[native.level]\n{fields}\n");
     for (fields, expected) in [
-        ("", "`native.level` needs `link`"),
+        ("", "`native.level` has no `link`"),
         ("link = 3", "`link` must be a string"),
         (
             "link = \"\"",
@@ -17761,12 +17824,16 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
             "`native.level.kind` must be \"dynamic\" or \"static\"",
         ),
         (
-            "link = \"level\"\nkind = \"static\"",
-            "does not support `kind = \"static\"` in `native.level` yet",
+            "link = \"level\"\nsearch = \"native\"",
+            "`native.level.search` must be a list of directories",
         ),
         (
-            "link = \"level\"\nsearch = [\"native\"]",
-            "does not support `search` in `native.level` yet",
+            "link = \"level\"\nsearch = [\"/usr/lib\"]",
+            "`/usr/lib` is outside the package",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native/../..\"]",
+            "`native/../..` is outside the package",
         ),
         (
             "link = \"level\"\nheaders = [\"include\"]",
@@ -17789,8 +17856,8 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     let out = w.run(&["build", "app"]);
     assert!(!out.status.success());
     for expected in [
-        "two packages of this build name different libraries for `native.level`",
-        "\"level\" here, and \"loud\" in",
+        "two providers of the native library `level`",
+        "level/Proverb.toml",
     ] {
         assert!(text(&out).contains(expected), "{}", text(&out));
     }
@@ -18156,4 +18223,128 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+/// `type Part: Source<Item = Self::Item>` holds of every implementation, so a
+/// bound by the trait brings it (`gen.assoc`): also at a trait's required
+/// member, as in `Serialize::serialize<S: Serializer>`.
+#[test]
+fn what_an_associated_types_bound_fixes_holds_in_generic_code() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    let serializer = r#"
+trait SStruct: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; fn field(&mut self, n: u32) -> Result<(), Self::Error>; fn end(self) -> Result<Self::Ok, Self::Error>; }
+trait Serializer: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; type Struct: SStruct<Ok = Self::Ok, Error = Self::Error> + ?Send;
+  fn strukt(self, len: usize) -> Result<Self::Struct, Self::Error>; }
+trait Serialize { fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error>; }
+struct P { x: u32, y: u32 }
+impl Serialize for P {
+  fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error> {
+    match s.strukt(2) {
+      Ok(t) => { let mut t = t;
+        match t.field(self.x) { Ok(_) => {} Err(e) => { return Err(e); } }
+        match t.field(self.y) { Ok(_) => {} Err(e) => { return Err(e); } }
+        t.end() }
+      Err(e) => Err(e),
+    }
+  }
+}
+fn twice<S: Serializer + ?Send>(p: &P, s: S) -> Result<S::Ok, S::Error> { p.serialize(s) }
+struct Sum { n: u32 }
+struct Part { n: u32 }
+impl SStruct for Part { type Ok = u32; type Error = u8; fn field(&mut self, n: u32) -> Result<(), u8> { self.n = self.n.wrapping_add(n); Ok(()) } fn end(self) -> Result<u32, u8> { Ok(self.n) } }
+impl Serializer for Sum { type Ok = u32; type Error = u8; type Struct = Part;
+  fn strukt(self, len: usize) -> Result<Part, u8> { Ok(Part { n: self.n }) } }
+fn main() -> u32 { let p = P { x: 4, y: 5 }; match twice(&p, Sum { n: 1 }) { Ok(10) => 0, Ok(n) => n, Err(_) => 99 } }
+"#;
+    let others = r#"
+trait Source { type Item; fn next(&mut self) -> Self::Item; }
+trait Whole { type Item; type Part: Source<Item = Self::Item>; fn start(&self) -> Self::Part; }
+trait Node { type Item; type Child: Node<Item = Self::Item>; fn item(&self) -> Self::Item; fn child(&self) -> Self::Child; }
+struct Count { n: u32 }
+struct From { n: u32 }
+impl Source for Count { type Item = u32; fn next(&mut self) -> u32 { self.n = self.n.wrapping_add(1); self.n } }
+impl Whole for From { type Item = u32; type Part = Count; fn start(&self) -> Count { Count { n: self.n } } }
+impl Node for From { type Item = u32; type Child = From; fn item(&self) -> u32 { self.n } fn child(&self) -> From { From { n: self.n.wrapping_add(1) } } }
+fn second<W: Whole>(w: &W) -> W::Item { let mut p = w.start(); let _ = p.next(); p.next() }
+struct Both<W: Whole> { w: W }
+impl<W: Whole> Both<W> { fn first(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+fn below<N: Node>(n: &N) -> N::Item { n.child().item() }
+fn main() -> u32 {
+    let f = From { n: 3 };
+    if second(&f) != 5 { return 1; }
+    let b = Both { w: From { n: 7 } };
+    if b.first() != 8 { return 2; }
+    if below(&f) != 4 { return 5; }
+    0
+}
+"#;
+    // `Ok` has a bound that fixes something in both traits, and is one type
+    let drops = r#"
+pub type Rust = std::perm::Abort;
+trait SStruct: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), Self::Error> needs(&Rust);
+    fn end(self) -> Result<Self::Ok, Self::Error> needs(&Rust);
+}
+trait Serializer: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    type Struct: ?Discard + ?Send + Lose + SStruct<Ok = Self::Ok, Error = Self::Error>;
+    fn int(self, x: u32) -> Result<Self::Ok, Self::Error> needs(&Rust);
+    fn structure(self, name: Static<str>, n: usize) -> Result<Self::Struct, Self::Error> needs(&Rust);
+}
+trait Ser: ?Send {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust);
+}
+impl Ser for u32 { fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) { s.int(self) } }
+struct Point { x: u32, y: u32 }
+impl Ser for Point {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {
+        let mut st = s.structure("Point", 2)?;
+        st.field("x", &self.x)?;
+        st.field("y", &self.y)?;
+        st.end()
+    }
+}
+pub struct POk { at: u32 } pub struct PErr { at: u32 } pub struct PSt { at: u32 } pub struct PS { at: u32 }
+impl Drop for POk { type Needs = Rust; DROP }
+impl Drop for PErr { type Needs = Rust; DROP }
+impl Drop for PSt { type Needs = Rust; DROP }
+impl Drop for PS { type Needs = Rust; DROP }
+impl SStruct for PSt { type Ok = POk; type Error = PErr;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), PErr> needs(&Rust) { self.at = self.at.wrapping_add(1); Ok(()) }
+    fn end(self) -> Result<POk, PErr> needs(&Rust) { let n = self.at; Ok(POk { at: n }) } }
+impl Serializer for PS { type Ok = POk; type Error = PErr; type Struct = PSt;
+    fn int(self, x: u32) -> Result<POk, PErr> needs(&Rust) { Ok(POk { at: x }) }
+    fn structure(self, name: Static<str>, n: usize) -> Result<PSt, PErr> needs(&Rust) { Ok(PSt { at: 40 }) } }
+fn go() -> u32 needs(&Rust) {
+    match (Point { x: 1, y: 2 }).ser(PS { at: 0 }) { Ok(a) => a.at, Err(_) => 1 }
+}
+fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
+"#;
+    let drops = drops
+        .replace("Lose", "Drop<Needs = Rust, NeedsMut = (), Gives = ()>")
+        .replace("DROP", "type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}");
+    for source in [serializer, others, &drops] {
+        w.write("src/main.prvb", source);
+        for backend in backends() {
+            let output = w.run(&["run", "--backend", backend]);
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+        }
+    }
+    w.write(
+        "src/main.prvb",
+        serializer.replace(
+            "type Error = u8; type Struct = Part;",
+            "type Error = u16; type Struct = Part;",
+        ),
+    );
+    let log = text(&w.run(&["check"]));
+    assert!(
+        log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
+        "{log}"
+    );
 }

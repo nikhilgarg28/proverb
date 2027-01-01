@@ -43,7 +43,7 @@ fn corpus() -> Vec<Value> {
         .collect();
     files.sort();
     let programs = files.iter().filter_map(|path| {
-        let mut file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut file: Value = c::terms::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         file.get_mut("program").map(Value::take)
     });
     // What a session never follows is no part of an edit.
@@ -249,7 +249,7 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
 
 /// The rows of `part` as elaboration gives them: with the snapshot types of
 /// its structs and enums, which a change of one of those changes too.
-fn completed(st: &mut Store, part: &c::Program) -> c::Program {
+pub fn completed(st: &mut Store, part: &c::Program) -> c::Program {
     let library = c::prelude();
     let done = part.clone().complete_after(st, library);
     let mut own = c::Program::default();

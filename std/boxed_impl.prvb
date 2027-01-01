@@ -87,10 +87,11 @@ logic fn full_writes<T: ?Discard + ?Send>(c: Snap<Full<T>>, a: Loc) -> @(
 fn seal<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>, v: Snap<T>) -> (
     c: Claim<Heap, Loc, Full<T>, a>,
 )
-    needs(at: @(g.slot() === Slot::Init(v)))
+    needs(at: @(snap!(g).slot() === Slot::Init(v)))
     gives(@(c.state.value === v))
 {
-    let same: @(g.slot() === filled<T>(v)) = logical::trans(at, logical::sym(filled_is<T>(v)));
+    let same: @(snap!(g).slot() === filled<T>(v)) =
+        logical::trans(at, logical::sym(filled_is<T>(v)));
     let h = g.into_holding(filled<T>(v));
     let state = full<T>(v);
     let is = full_is<T>(v);
@@ -123,7 +124,7 @@ fn unseal<T: ?Discard + ?Send, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<
     g: Grant<T, a, FULL>,
 )
     needs(@(c.state.value === v))
-    gives(@(g.slot() === Slot::Init(v)))
+    gives(@(snap!(g).slot() === Slot::Init(v)))
 {
     let stake: @(Full::stake(c.state, a) === cell_of<T>(a, filled<T>(v))) =
         stake_of<T>(c.state, a, v, _);
@@ -139,8 +140,8 @@ fn unseal<T: ?Discard + ?Send, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<
     >(c)
         # (stake);
     let g = Grant::from_holding(filled<T>(v), h);
-    let at: @(g.slot() === filled<T>(v)) = _;
-    let shown: @(g.slot() === Slot::Init(v)) = logical::trans(at, filled_is<T>(v));
+    let at: @(snap!(g).slot() === filled<T>(v)) = _;
+    let shown: @(snap!(g).slot() === Slot::Init(v)) = logical::trans(at, filled_is<T>(v));
     g
 }
 
@@ -174,10 +175,10 @@ struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
-    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    aligned: @(layout_align<T>() <= rest.align()),
+    carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
+    aligned: @(layout_align<T>() <= snap!(rest).align()),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
+    from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
 }
 
 // The fields of a `Box` without its `drop`, for code where `T` can be dropped:
@@ -191,10 +192,13 @@ struct Opened<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
-    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    aligned: @(layout_align<T>() <= rest.align()),
+    carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
+    aligned: @(layout_align<T>() <= snap!(rest).align()),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
@@ -236,7 +240,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
         let layout = coerces_layout<T, U>(ok);
         let width: @(layout_size<T>() === layout_size<U>()) = _;
         let size: @(n === layout_size<U>()) = _;
-        let keep: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
+        let keep: @(snap!(rest).size() === layout_size<U>() && snap!(rest).count() === 1) = _;
         let b: Box<U, A> = Box {
             ptr: q,
             a,
@@ -290,8 +294,8 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     fn initialize(x: T, a: Loc, n: Nat, block: Raw<a, n>) -> (b: Self)
         needs(
             @(n === layout_size<T>()),
-            @(layout_align<T>() <= block.bytes.align()),
-            @(n > 0 ==> block.ticket.issuer() === A::id()),
+            @(layout_align<T>() <= snap!(block.bytes).align()),
+            @(n > 0 ==> snap!(block.ticket).issuer() === A::id()),
         )
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
@@ -450,14 +454,17 @@ struct VacantBox<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     a: Loc,
     at: @(ptr.loc() === a),
     grant: Grant<T, a, FULL>,
-    empty: @(grant.slot() === Slot::Uninit),
+    empty: @(snap!(grant).slot() === Slot::Uninit),
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
-    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    aligned: @(layout_align<T>() <= rest.align()),
+    carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
+    aligned: @(layout_align<T>() <= snap!(rest).align()),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {
@@ -486,9 +493,9 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {
         let grant = init(ptr, g, x);
         let width: @(layout_size<T>() === layout_size<U>()) = _;
         let size: @(n === layout_size<U>()) = logical::trans(sized, width);
-        let prior: @(rest.size() === layout_size<T>()) = _;
-        let after: @(rest.size() === layout_size<U>()) = logical::trans(prior, width);
-        let cut: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
+        let prior: @(snap!(rest).size() === layout_size<T>()) = _;
+        let after: @(snap!(rest).size() === layout_size<U>()) = logical::trans(prior, width);
+        let cut: @(snap!(rest).size() === layout_size<U>() && snap!(rest).count() === 1) = _;
         let b: Box<U, A> = Box {
             ptr,
             a,
@@ -594,12 +601,12 @@ impl<T: ?Send + IntoBytes, A: ?Discard + ?Send + Allocator> Box<T, A> {
         let Opened { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } =
             self.opened();
         let grant = unseal(cell, x);
-        let cut: @(layout_align<U>() <= rest.align()) = _;
+        let cut: @(layout_align<U>() <= snap!(rest).align()) = _;
         let (q, d, next, y) = std::heap::recast_cell<T, U, a, n>(ptr, grant, rest, x)
             # (at, _, carved, nonzero, size, cut, valid);
         let width: @(n === layout_size<U>()) = _;
-        let enough: @(layout_align<U>() <= next.align()) = _;
-        let kept: @(ticket.align() === next.block_align()) = _;
+        let enough: @(layout_align<U>() <= snap!(next).align()) = _;
+        let kept: @(snap!(ticket).align() === snap!(next).block_align()) = _;
         let b: Box<U, A> = Box {
             ptr: q,
             a,

@@ -448,6 +448,9 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M
   for ((x, _), (a, caller)) in f.params.zip args do
     match a with
     | .value o => writeImage locals[x]! (← operand P caller o).1
+    | .moved p => do
+      let (l, t) ← placeOf P caller p
+      writeImage locals[x]! (← readImage l (← size P t))
     | .shared p | .mutable p => do
       let (l, _) ← placeOf P caller p
       locals := locals.set! x l
@@ -649,6 +652,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .unreachable => stuck "a statement with a proof of False ran"
   | .abort => throw .abort
+  | .startE _ => pure .normal
   | .endE _ => pure .normal
   | .free ptr => do
     systemFree (← asLoc (← cell P fr ptr))

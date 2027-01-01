@@ -228,7 +228,9 @@ impl Program {
             |i| clean.statics[i].name.clone(),
         )?;
         for (i, f) in self.functions.iter().enumerate() {
-            if !f.linkage.is_internal() && !functions.contains_key(&i) {
+            // A call through a pointer to foreign code is no symbol.
+            let publishes = !f.linkage.is_internal() && f.linkage != Linkage::Through;
+            if publishes && !functions.contains_key(&i) {
                 return Err(format!("{} is published", f.name));
             }
         }

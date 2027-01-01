@@ -3,6 +3,21 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### More Rust functions cross (RFC 0232, accepted)
+
+- 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).
+- A struct with an array or a 128-bit integer is a handle, as before.
+
+### Partial moves at branches and exits (RFC 0237, accepted)
+
+- At a branch, loop exit or `try` exit, a path that still owns a field
+  consumed on another path drops it before the merge. Remaining siblings
+  stay available. Linear fields still require explicit use (`values.open.join`).
+- Core checks the common shape at each exit. Entry and back edges retain
+  the loop head rule (`core.check.join`, `core.check.loop`).
+
 ## 2026-12-31
 
 ### A value changes type with a proof (RFC 0187, accepted)
@@ -11,6 +26,44 @@ only the current rules; the history lives here.
   inside stays the same (`reprchange.image`, `reprchange.authority`). `view_as` and `view_mut_with` do it behind a borrow (`reprchange.shared`,
   `reprchange.write`).
 - `coerce` and `transmute` keep their names and contracts. The library builds their proofs, and the core only checks them (`reprchange.derived`).
+
+### Implementations' heads are compared as types are
+
+- `impl Named for Tag<Snap<usize>>` and `impl Named for Tag<Snap<u64>>` are for one type where an address has 64 bits, since both snapshots are 64-bit
+  numbers. The compiler compared the heads as they are written and accepted both, and with them a program that proved `1 === 2`. They overlap now (P0235),
+  and so do `Snap<T>` and `Nat` (`gen.impl.coherence`).
+
+### A type whose model isn't known no longer passes for `Nat`
+
+- The core took `Nat` for a model type it didn't have: of an associated type of an associated type, of a tuple that holds a
+  function, of a type nested more than 64 deep, and in the bounds of an opened trait value's types, which it read without the
+  function's type parameters in scope. A core program written by hand could so use a law about one type for all numbers and
+  prove `0 === 1`. No such program is known in Proverb source.
+- `core.any.open` says where those bounds are read, and that a body's opened types have different names. `core.check.trait`
+  says that nothing stands in for a model type that the core doesn't have.
+
+### No associated type in an implementation's head, wherever it stands
+
+- The type checker already refused `impl Named for Any<|S: Flag| -> (Ptr<S>, <u8 as Tr>::Out)>`. The core missed an associated type inside a trait value type
+  or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
+  program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
+
+### Equal integers have equal snapshots (RFC 0225, accepted)
+
+- `_` proves `snap!(a) === snap!(b)` where two integers, or two `char`s, are known to be equal as numbers (`types.logical.snapshot.int`,
+  `logic.hole.fact`). For a type that declares its own model it still doesn't.
+
+### Rust crates in a Proverb program (RFC 0228, accepted)
+
+- A package lists Rust crates in a table `rust` of its dependencies, and names their items with `use rust::regex::Regex;` (`rust.package`,
+  `rust.names`). Cargo chooses the versions once for the program, and `Proverb.lock` keeps them (`rust.resolve`).
+- The compiler makes the bridge, and rustc checks the lifetimes that Proverb is told (`rust.references.checked`). Each release of Proverb uses one
+  version of Rust (`rust.toolchain`).
+- Each call into Rust needs `&Rust`, all roots but `Suspend`, unless the Rust function states what it needs (`rust.rights`, `rust.rights.stated`).
+- A call into Rust may stop its thread without `&mut Suspend`, as an exception to `suspend.foreign` (`rust.waits`). Async functions need it (`rust.async`).
+- Building a program may run build scripts and macros of its Rust crates.
+- A Rust function is left out if its types imply something about lifetimes that no argument shows (`rust.references.checked`), or if Rust could keep a
+  borrow of a value that is copied at the call (`rust.references.copied`). A value that isn't `Send` in Rust stays on its thread (`rust.threads.stay`).
 
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
 
@@ -26,6 +79,13 @@ only the current rules; the history lives here.
 - The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
 - A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
 - The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
+### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
+
+- `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
+  static. The core has a form of array value for a repeated variant without fields (`core.check.array.variant`).
+- Proof search knows that each element of `[v; N]` is `v`, at an index and a length that are not known
+  (`logic.index.list.repeated`).
 
 ## 2026-12-30
 

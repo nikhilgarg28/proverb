@@ -1,0 +1,26 @@
+// what the compiler would make: the cell is private, and its right is gone
+use std::cell::PrimitiveCell;
+import c "t.h" {
+    trusted "Rust's own" fn rc_set(c: &RCell, n: u32);
+    trusted "Rust's own" fn rc_get(c: &RCell) -> u32;
+    trusted "Rust's own" fn rc_add(c: &RCell, n: u32);
+    trusted "Rust's own" fn rc_drop(c: &RCell);
+    trusted "Rust's own" fn rc_drops() -> u32;
+}
+pub struct RCell { b: PrimitiveCell<u32> }
+impl RCell {
+    pub fn new(n: u32) -> RCell {
+        let (_, b, _right) = PrimitiveCell::new(n);
+        RCell { b }
+    }
+    pub fn set(&self, n: u32) { rc_set(&self, n); }
+    pub fn get(&self) -> u32 { rc_get(&self) }
+    pub fn add(&mut self, n: u32) { rc_add(&self, n); }
+}
+impl Drop for RCell {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&(), &mut ()) gives(()) { rc_drop(&self); }
+}
+pub fn drops() -> u32 { rc_drops() }

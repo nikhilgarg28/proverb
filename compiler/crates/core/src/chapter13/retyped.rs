@@ -4,7 +4,7 @@
 use super::check::BodyFills;
 use super::lookup::{Named, declared};
 use super::naming::{Naming, Numbers, Part, Row, Table, found_by};
-use super::{FnSig, Impl, Program, exactly};
+use super::{FnSig, Impl, Program, TraitDecl, exactly};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definitions;
@@ -27,8 +27,8 @@ pub(super) struct Retyped<'a> {
     pub places: Vec<Row>,
     /// The rows that are new or say something else, where they stand now.
     pub fresh: Vec<Row>,
-    /// The names of those rows, of the ones that are gone, and of the types
-    /// whose `drop` differs.
+    /// The names of those rows, of the ones that are gone, of the types whose
+    /// `drop` differs, and of traits that traded places.
     names: Vec<&'a str>,
     /// Those of them that are implementations, as they were and as they are.
     impls: Vec<&'a Impl>,
@@ -78,6 +78,7 @@ impl<'a> Retyped<'a> {
         edits.declarations(Table::Enum, &before.enums, &now.enums)?;
         edits.declarations(Table::Snap, &before.snaps, &now.snaps)?;
         edits.declarations(Table::Trait, &before.traits, &now.traits)?;
+        edits.trades(&before.traits, &now.traits);
         edits.implementations(&before.impls, &now.impls)?;
         Some(edits)
     }
@@ -136,6 +137,29 @@ impl<'a> Retyped<'a> {
         }
         self.names.extend(before.into_keys());
         Some(())
+    }
+
+    /// Counts traits that traded places as ones that differ: an `Any` names
+    /// its traits in the order of their declarations (`core.any.type`). Of
+    /// two that did, at least one stands elsewhere. Traits that only make
+    /// room for others keep their order.
+    fn trades(&mut self, old: &'a LayeredVec<TraitDecl>, new: &'a LayeredVec<TraitDecl>) {
+        let changed = new.changed_positions(old);
+        let (Some(&first), Some(&last)) = (changed.first(), changed.last()) else {
+            return;
+        };
+        // One that moved can have passed others that stayed.
+        let before: FxMap<_, _> = (first..=last)
+            .filter_map(|i| Some((old.get(i)?.name.as_str(), i)))
+            .collect();
+        let stood = (first..=last).filter_map(|i| {
+            let name = new.get(i)?.name.as_str();
+            Some((name, *before.get(name)?, i))
+        });
+        if !stood.clone().map(|(_, was, _)| was).is_sorted() {
+            let moved = stood.filter(|(_, was, is)| was != is);
+            self.names.extend(moved.map(|(name, ..)| name));
+        }
     }
 
     /// Counts a type whose `drop` has another signature as one that differs:

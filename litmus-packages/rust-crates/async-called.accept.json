@@ -1,0 +1,14 @@
+{
+  "question": "May a program call an async Rust function as any other, and lend it a value?",
+  "spec": [
+    "rust.async"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub async fn doubled(of: &u32) -> u32 { std::future::ready(*of * 2).await }\npub fn later(n: u32) -> impl Future<Output = u32> { async move { n } }\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{doubled, later};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn, Suspend};\n\nfn both() -> bool needs(&mut Suspend, &Rust) { doubled(21) == 42 && later(7) == 7 }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend) {\n    if both() { 0 } else { 1 }\n}\n"
+  }
+}

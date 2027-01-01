@@ -164,6 +164,146 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     out.ir.unwrap()
 }
 
+/// The two recursive calls of `step` move a 520-byte value without a
+/// whole-value copy at either call boundary: each argument is lent at the
+/// place the caller already holds it, the first result goes straight to
+/// `d`, and the second straight to the result address. The only whole-value
+/// copies left in that branch are the two the core inserts between two
+/// locals of one function (`let $t7 = move(b)`, `let $t10 = move(d)`),
+/// which are out of scope. Before lending and direct results, the branch
+/// also copied each argument into a call temporary and each result out
+/// of one.
+#[test]
+fn llvm_step_moves_its_large_values_without_call_boundary_copies() {
+    let source = "
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+fn step(b: Big, k: u64) -> Big {
+    if k < 2 { let mut c = b; c.n = c.n.wrapping_add(k); return c; }
+    let d = step(b, k - 1);
+    step(d, k - 2)
+}
+pub fn main() -> u32 {
+    let b = Big { a: [0; 64], n: 0 };
+    let r = step(b, 2);
+    if r.n == 1 { 42 } else { 0 }
+}
+";
+    let target = Target::host();
+    let ir = checked::with_program(source, target, |checked, main| {
+        let module = main.strip_suffix("main").unwrap();
+        let root = format!("{module}step");
+        let roots = checked.roots([root.as_str()]).unwrap();
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&roots, 1)
+            .unwrap()
+    })
+    .unwrap();
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize: false,
+        retain_ir: true,
+        ..Default::default()
+    };
+    let text = proverb_backend_llvm::emit(&ir, &test_options(), &native)
+        .unwrap()
+        .ir
+        .unwrap();
+    let define = text
+        .lines()
+        .find(|l| {
+            l.starts_with("define internal swiftcc void @")
+                && l.contains("(ptr %a0, ptr %a1, i64 %a2)")
+        })
+        .unwrap_or_else(|| panic!("{text}"));
+    let name = define
+        .split_whitespace()
+        .find(|w| w.starts_with("@pv_f"))
+        .unwrap()
+        .split('(')
+        .next()
+        .unwrap()
+        .to_string();
+    let body: Vec<&str> = text[text.find(define).unwrap() + define.len()..]
+        .lines()
+        .take_while(|l| !l.starts_with('}'))
+        .collect();
+    // The whole function keeps exactly four whole-value copies: two in
+    // the base case (making `c` out of `b`, then returning it; `step` has
+    // two different returns, so no local lives at the result address) and
+    // the two in the two-call branch.
+    assert_eq!(
+        body.iter().filter(|l| whole_value_copy(l)).count(),
+        4,
+        "{text}"
+    );
+    // The block with both recursive calls.
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for line in &body {
+        // Labels are unindented and end in a colon before any comment.
+        if !line.starts_with(' ')
+            && line
+                .split([' ', ';'])
+                .next()
+                .is_some_and(|w| w.ends_with(':'))
+        {
+            blocks.push(vec![]);
+        }
+        if let Some(last) = blocks.last_mut() {
+            last.push(line);
+        }
+    }
+    let block = blocks
+        .into_iter()
+        .find(|b| b.iter().filter(|l| l.contains(&name)).count() == 2)
+        .unwrap_or_else(|| panic!("{text}"));
+    let copies: Vec<(&str, &str)> = block
+        .iter()
+        .filter(|l| whole_value_copy(l))
+        .map(|l| pointer_pair(l))
+        .collect();
+    assert_eq!(
+        copies.len(),
+        2,
+        "the two-call branch keeps only the core's two local-to-local copies: {block:?}"
+    );
+    let calls: Vec<(&str, &str)> = block
+        .iter()
+        .filter(|l| l.contains(&name))
+        .map(|l| pointer_pair(l))
+        .collect();
+    assert_eq!(calls.len(), 2, "{block:?}");
+    // Each argument is the destination of a copy already in the block: it
+    // is lent at the caller's place, not copied into a call temporary.
+    for (_, arg) in &calls {
+        assert!(
+            copies.iter().any(|(dest, _)| dest == arg),
+            "argument {arg} was not lent from a place in the block: {block:?}"
+        );
+    }
+    // The first result goes straight to `d`, the source of the second
+    // copy, and the second straight to the result address.
+    assert_eq!(copies[1].1, calls[0].0, "{block:?}");
+    assert_eq!(calls[1].0, "%a0", "{block:?}");
+}
+
+/// A 520-byte `memcpy`/`memmove`: the whole `Big` value.
+fn whole_value_copy(line: &str) -> bool {
+    (line.contains("@llvm.memcpy") || line.contains("@llvm.memmove")) && line.contains("i64 520")
+}
+
+/// The two pointer arguments of a call or a copy, in order: the result
+/// and the argument for a call, the destination and the source for a copy.
+fn pointer_pair(line: &str) -> (&str, &str) {
+    let args: Vec<&str> = line
+        .split(['(', ')', ',', ' '])
+        .filter(|word| word.starts_with('%'))
+        .collect();
+    let [first, second, ..] = args[..] else {
+        panic!("{line}")
+    };
+    (first, second)
+}
+
 /// The backend tells LLVM that a borrowed place is exclusive for the call.
 /// Core is what makes it so: no other argument may overlap the place. A copy of
 /// that place is no overlap, because the callee gets a pointer to the copy.
@@ -228,7 +368,7 @@ fn llvm_may_not_assume_that_a_cell_stays_the_same() {
     let source = "use std::cell::{CellId, PrimitiveCell, Right};
 struct Counted { hits: PrimitiveCell<u32>, rest: [u32; 9] }
 fn step<i: CellId>(c: &Counted, plain: &[u32; 9], right: &mut Right<i, u32>) -> u32
-    needs(@(c.hits.id() === i))
+    needs(@(snap!(c).hits.id() === i))
 {
     let was = c.hits.get(&right).wrapping_add(plain[0]);
     c.hits.get_mut(&mut right) = was;

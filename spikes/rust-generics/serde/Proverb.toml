@@ -1,0 +1,5 @@
+[package]
+name = "app"
+
+[dependencies.rust]
+helpers = { path = "helpers" }

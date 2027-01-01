@@ -2323,6 +2323,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.diags.extend(recursive::check(sigs));
+    implied_bindings(sigs);
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
@@ -2416,7 +2417,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 18] = [
+    const PASSES: [Pass; 19] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2430,6 +2431,7 @@ fn declaration_reports(
         foreign::trusted_roots,
         foreign::exclusive_results,
         foreign::imported_parameters,
+        foreign::thread_bound,
         objects::check,
         births::check,
         births::current,
@@ -2448,6 +2450,147 @@ fn declaration_reports(
         },
     });
     found.concat()
+}
+
+/// What a bound says of the associated types of its trait: with
+/// `trait Whole { type Item; type Part: Source<Item = Self::Item>; }` a bound
+/// `W: Whole` also brings `W::Part: Source<Item = W::Item>`, as if it were
+/// written in a `where` clause. A member of a trait or of its implementation
+/// has this for its own type parameters alone, since an implementation's bound
+/// can't fix something to an associated type (`core.check.impl.founded`). No
+/// trait is followed inside itself, since
+/// `type Child: Node<Item = Self::Item>` in `Node` has no end. A bound on an
+/// associated type that is fixed to another type isn't brought, since it would
+/// fix something of one type under two names.
+fn implied_bindings(sigs: &mut items::Sigs) {
+    use ty::Store;
+    if (sigs.traits.values()).all(|tr| tr.associated_equalities.is_empty()) {
+        return;
+    }
+    type Implied = (Vec<items::TraitApplication>, Vec<items::Equality>);
+    let implied = |sigs: &mut items::Sigs,
+                   bounds: &[items::TraitApplication],
+                   known: &[items::Equality]|
+     -> Implied {
+        let (mut found, mut fixed): Implied = Default::default();
+        let mut todo: Vec<_> = bounds.iter().map(|b| (b.clone(), vec![])).collect();
+        while let Some((b, mut path)) = todo.pop() {
+            let Some(tr) = sigs.traits.get(&b.interface) else {
+                continue;
+            };
+            if path.contains(&b.interface) || tr.generics.len() != b.arguments.len() {
+                continue;
+            }
+            path.push(b.interface);
+            let head: Vec<Ty> = std::iter::once(b.receiver)
+                .chain(b.arguments.iter().copied())
+                .collect();
+            let at =
+                |sigs: &mut ty::Interner, b: &items::TraitApplication| items::TraitApplication {
+                    interface: b.interface,
+                    receiver: sigs.subst(b.receiver, &head),
+                    arguments: (b.arguments.iter())
+                        .map(|t| sigs.subst(*t, &head))
+                        .collect(),
+                };
+            todo.extend(
+                tr.bounds
+                    .iter()
+                    .map(|b| (at(&mut sigs.interner, b), path.clone())),
+            );
+            for b in tr.associated.iter().flat_map(|a| &a.bounds) {
+                let whole = at(&mut sigs.interner, b);
+                let same = |e: &items::Equality| e.projection == whole.receiver;
+                if fixed.iter().chain(known).any(same) {
+                    continue;
+                }
+                let fixes = |e: &&items::Equality| match sigs.interner.kind(e.projection) {
+                    Kind::Associated(of, _, l, _) => {
+                        let parts = (0..sigs.interner.len(l)).map(|i| sigs.interner.at(l, i));
+                        of == b.interface
+                            && parts.eq(std::iter::once(b.receiver).chain(b.arguments.clone()))
+                    }
+                    _ => false,
+                };
+                let of: Vec<_> = tr.associated_equalities.iter().filter(fixes).collect();
+                if !of.is_empty() && !bounds.contains(&whole) && !found.contains(&whole) {
+                    found.push(whole.clone());
+                }
+                for e in of {
+                    let projection = sigs.interner.subst(e.projection, &head);
+                    if !fixed
+                        .iter()
+                        .any(|e: &items::Equality| e.projection == projection)
+                    {
+                        let value = sigs.interner.subst(e.value, &head);
+                        fixed.push(items::Equality {
+                            projection,
+                            value,
+                            ..*e
+                        });
+                    }
+                }
+                todo.push((whole, path.clone()));
+            }
+        }
+        (found, fixed)
+    };
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls.unrecorded()[i];
+        if imp.interface.is_some() {
+            continue;
+        }
+        let (written, methods) = (imp.bounds.clone(), imp.methods.clone());
+        let known = imp.equalities.clone();
+        let (found, fixed) = implied(sigs, &written, &known);
+        if fixed.is_empty() {
+            continue;
+        }
+        let imp = &mut sigs.impls[i];
+        imp.bounds.extend(found.iter().cloned());
+        add_equalities(&mut imp.equalities, &fixed);
+        // a member has those of its implementation first in its own
+        for m in methods {
+            if let Some(f) = sigs.fns.original_mut(m.0 as usize) {
+                let at = written.len();
+                f.bounds.splice(at..at, found.iter().cloned());
+                add_equalities(&mut f.equalities, &fixed);
+            }
+        }
+    }
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if f.logic {
+            continue;
+        }
+        let implements = |i: items::ImplId| sigs.impls[i.0 as usize].interface.is_some();
+        let of_trait = match f.trait_owner.is_some() || f.owner.is_some_and(implements) {
+            true => f.inherited_generics,
+            false => 0,
+        };
+        let own = |t: Ty| match sigs.interner.kind(t) {
+            Kind::Param(p) => p as usize >= of_trait,
+            _ => true,
+        };
+        let bounds: Vec<_> = (f.bounds.iter().filter(|b| own(b.receiver)))
+            .cloned()
+            .collect();
+        let known = f.equalities.clone();
+        let (found, fixed) = implied(sigs, &bounds, &known);
+        if let Some(f) = sigs.fns.original_mut(i) {
+            f.bounds.extend(found);
+            add_equalities(&mut f.equalities, &fixed);
+        }
+    }
+}
+
+/// Add those whose associated type nothing in `to` fixes yet.
+fn add_equalities(to: &mut Vec<items::Equality>, found: &[items::Equality]) {
+    for e in found {
+        if !to.iter().any(|o| o.projection == e.projection) {
+            to.push(*e);
+        }
+    }
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`
@@ -2530,11 +2673,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
             .original_mut(f)
             .expect("a client's function")
             .equalities;
-        for e in found {
-            if !own.iter().any(|o| o.projection == e.projection) {
-                own.push(e);
-            }
-        }
+        add_equalities(own, &found);
     }
 }
 

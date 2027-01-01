@@ -17,15 +17,15 @@ fn prefix<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
         @(k <= n),
         ok: @(
             forall |i: Nat|
-                i < len(take(g.slots(), k)) ==> slot_takes<T, U>(get(take(g.slots(), k), i))
+                i < len(take(snap!(g).slots(), k)) ==> slot_takes<T, U>(get(take(snap!(g).slots(), k), i))
         ),
     )
     gives(@(q.loc() === a), @(m + k === n))
 {
     let old = Grants::slots(snap!(g));
     let (b, m, l, r) = split_at(g, k);
-    let eq: @(l.slots() === take(old, k)) = _;
-    let rel: @(forall |i: Nat| i < len(l.slots()) ==> slot_takes<T, U>(get(l.slots(), i))) = prove!(
+    let eq: @(snap!(l).slots() === take(old, k)) = _;
+    let rel: @(forall |i: Nat| i < len(snap!(l).slots()) ==> slot_takes<T, U>(get(snap!(l).slots(), i))) = prove!(
         _
     )
         by |g: Goal| g.substitute().check();

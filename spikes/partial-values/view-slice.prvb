@@ -1,0 +1,28 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::{Slot, slot_image};
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+fn whole<T: ?Discard + ?Send>(s: &[Slot<T>], v: Snap<[T]>) -> (r: &[T])
+    needs(same: @(layout_size<Slot<T>>() === layout_size<T>()), al: @(layout_align<Slot<T>>() === layout_align<T>()), fits: @(layout_fits<Slot<T>>() ==> layout_fits<T>()), n: @(length(snapshots(v)) === length(snapshots(snap!(s)))),
+      each: @(forall |i: Nat| forall |a: @(i < length(snapshots(snap!(s))))| forall |b: @(i < length(snapshots(v)))| read_at(snapshots(snap!(s)), i, a) === Slot::Init(read_at(snapshots(v), i, b))))
+    gives(@(snap!(r) === v)) {
+    let _u # (filled, _back) = slot_image<T>();
+    let every: @(forall |i: Nat| forall |a: @(i < length(snapshots(snap!(s))))| forall |b: @(i < length(snapshots(v)))| reinterprets<Slot<T>, T>(read_at(snapshots(snap!(s)), i, a), read_at(snapshots(v), i, b)))
+      = |i: Nat| |a: @(i < length(snapshots(snap!(s))))| |b: @(i < length(snapshots(v)))| full_image<T>(read_at(snapshots(snap!(s)), i, a), read_at(snapshots(v), i, b), each(i)(a)(b), filled);
+    view_as(&s, v) }
+fn go(a: &[Slot<[u8; 3]>], b: &[[u8; 3]]) -> u32
+    needs(two: @(length(snapshots(snap!(a))) === 2), n: @(length(snapshots(snap!(b))) === length(snapshots(snap!(a)))),
+      zero: @(forall |c: @(0 < length(snapshots(snap!(a))))| forall |d: @(0 < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), 0, c) === Slot::Init(read_at(snapshots(snap!(b)), 0, d))),
+      one: @(forall |c: @(1 < length(snapshots(snap!(a))))| forall |d: @(1 < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), 1, c) === Slot::Init(read_at(snapshots(snap!(b)), 1, d)))) {
+    let each: @(forall |i: Nat| forall |c: @(i < length(snapshots(snap!(a))))| forall |d: @(i < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), i, c) === Slot::Init(read_at(snapshots(snap!(b)), i, d))) = |i: Nat| |c: @(i < length(snapshots(snap!(a))))| |d: @(i < length(snapshots(snap!(b))))| if decide!(i === 0) { let e: @(0 === i) = _; let z: @(forall |c: @(i < length(snapshots(snap!(a))))| forall |d: @(i < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), i, c) === Slot::Init(read_at(snapshots(snap!(b)), i, d))) = subst(e, |n: Nat| forall |c: @(n < length(snapshots(snap!(a))))| forall |d: @(n < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), n, c) === Slot::Init(read_at(snapshots(snap!(b)), n, d)), zero); z(c)(d) } else { let e: @(1 === i) = _; let z: @(forall |c: @(i < length(snapshots(snap!(a))))| forall |d: @(i < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), i, c) === Slot::Init(read_at(snapshots(snap!(b)), i, d))) = subst(e, |n: Nat| forall |c: @(n < length(snapshots(snap!(a))))| forall |d: @(n < length(snapshots(snap!(b))))| read_at(snapshots(snap!(a)), n, c) === Slot::Init(read_at(snapshots(snap!(b)), n, d)), one); z(c)(d) };
+    let r = &whole<[u8; 3]>(&a, snap!(b));
+    if r.len() != 2 { return 100; }
+    if r[1][0] != 4 { return 101; } if r[1][2] != 6 { return 102; } if r[0][1] != 2 { return 103; }
+    42
+}
+fn main() -> u32 { let a: [Slot<[u8; 3]>; 2] = [Slot::Init([1u8, 2u8, 3u8]), Slot::Init([4u8, 5u8, 6u8])]; let b: [[u8; 3]; 2] = [[1u8, 2u8, 3u8], [4u8, 5u8, 6u8]]; go(&a[..], &b[..]) }

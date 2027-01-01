@@ -90,6 +90,8 @@ jobs:
         run: python3 .github/scripts/test_validation_scope.py
       - name: Check how stacked branches move onto main
         run: python3 .github/scripts/test_restack.py
+      - name: Check when the full Lean run is due
+        run: python3 .github/scripts/test_lean_full.py
       - name: Select regression corpus
         id: validation
         env:
@@ -242,9 +244,10 @@ jobs:
           base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
           rust: 'false'
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
+      # The kernel's test is built here and run by `lean-full`, on main.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: python3 run-tests.py
+        run: python3 run-tests.py --skip test-core-spec-kernel
       - name: Compare layouts on four targets with Lean and Clang
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
@@ -363,12 +366,17 @@ jobs:
         id: validation
         with:
           base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      # Only the programs that the range adds or changes. `lean-full` compares
+      # all of them, on main.
       - name: The compiler's type checking against its Lean reference
         working-directory: ${{ steps.validation.outputs.root }}
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: |
+          git -C "$GITHUB_WORKSPACE" diff --name-only --diff-filter=d "$BASE_REVISION...HEAD" > "$RUNNER_TEMP/changed"
           (cd lean && lake build reference)
           cd compiler
-          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }}
+          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }} --changed "$RUNNER_TEMP/changed"
       - name: The compiler's lexer, parser and name resolution against their Lean references
         if: matrix.pointer-bits == 32
         working-directory: ${{ steps.validation.outputs.root }}/compiler

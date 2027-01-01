@@ -872,6 +872,7 @@ fn eligible_body(
                         for a in args {
                             match a {
                                 Arg::Value(o) => operand(o)?,
+                                Arg::Moved(p) => operand(&Operand::Read(p.clone()))?,
                                 Arg::Shared(_) => {}
                                 Arg::Mutable(place) => local(place)?,
                             }
@@ -965,6 +966,7 @@ fn eligible_body(
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Abort
             | Stmt::Fence(_)

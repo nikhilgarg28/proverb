@@ -175,11 +175,11 @@ impl P<'_> {
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
-        let mut derives = 0;
+        // where the declaration's derive list is written
+        let mut derives: Option<Span> = None;
         while self.at(Hash) && self.nth(1) == LBracket {
             if self.at_word(2, "derive") && self.nth(3) == LParen {
-                derives += 1;
-                if derives == 2 {
+                if derives.is_some() {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -190,6 +190,8 @@ impl P<'_> {
                         .help("write its classes and traits in the first list")
                     });
                 }
+                let start = self.tok(0).span().start;
+                derives.get_or_insert(Span::new(start, self.tok(2).span().end));
                 self.derive();
             } else {
                 self.attr();
@@ -350,6 +352,19 @@ impl P<'_> {
                 Error
             }
         };
+        if let Some(list) = derives
+            && !matches!(kind, StructItem | EnumItem | UnionItem | Error)
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "only a struct, an enum or a union takes `#[derive(..)]`",
+                    list,
+                    "what follows is none of these",
+                )
+                .help("remove it, or move it to the type")
+            });
+        }
         self.close(m, kind);
     }
 

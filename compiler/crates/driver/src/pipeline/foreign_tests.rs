@@ -276,7 +276,7 @@ pub extern fn at_least(t: &[u8], n: usize) needs(&Heap, &Abort) { assert(t.len()
 extern fn unnamed(_t: &[u8], int: u8) { }
 pub extern fn odd_names(_t: &[u8], int: u8, x_len: u8, x: &[u8]) { }
 pub extern fn again(data: &[u8]) -> u32 { sum(&data) }
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Span { start: usize, shift: isize, wide: u64, next: Ptr<usize> }
 pub extern type Count = usize;
 pub extern fn start_of(s: Span) -> Count { s.start }

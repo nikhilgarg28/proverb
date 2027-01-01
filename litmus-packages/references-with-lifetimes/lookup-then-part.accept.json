@@ -1,0 +1,16 @@
+{
+  "question": "May a method use one field up to a call and then return a part of another?",
+  "spec": [
+    "refs.shorter",
+    "refs.part"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Table { at: Option<u32>, value: u32 }\n\nimpl Table {\n    fn place(&mut self) -> Option<&mut u32> {\n        let at = match first(&mut self.at) { Some(n) => *n, None => { return None; } };\n        if at == 0 { Some(&mut self.value) } else { None }\n    }\n}\n\nfn first(x: &mut Option<u32>) -> Option<&mut u32> {\n    match x { Some(n) => Some(n), None => None }\n}\n\nfn f() -> u32 {\n    let mut t = Table { at: Some(0), value: 1 };\n    match t.place() { Some(r) => { *r = 42; } None => {} }\n    t.value\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

@@ -41,7 +41,7 @@ impl Allocator for Checked {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -52,7 +52,7 @@ impl Allocator for Checked {
             match heap::system_alloc(size, align) {
                 None => None,
                 Some((a, n, raw, h)) => {
-                    let ours: @(raw.ticket.issuer() === <Malloc as Allocator>::id()) = _;
+                    let ours: @(snap!(raw.ticket).issuer() === <Malloc as Allocator>::id()) = _;
                     let actual = logical::trans(ours, logical::sym(Checked::account()));
                     Some((a, n, raw, _))
                 },
@@ -62,14 +62,14 @@ impl Allocator for Checked {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
     {
         // The receipt and the bytes must still agree about both block
         // indices and the original alignment. All three are erased.
         let bytes: Snap<Bytes<a, n>> = snap!(raw.bytes);
         let receipt: Snap<Receipt<a, n>> = snap!(raw.ticket);
         let _paired: @(receipt.align() === bytes.block_align()) = raw.paired;
-        let mine: @(raw.ticket.issuer() === <Checked as Allocator>::id()) = _;
+        let mine: @(snap!(raw.ticket).issuer() === <Checked as Allocator>::id()) = _;
         let from = logical::trans(mine, Checked::account());
         heap::system_free(raw)
     }

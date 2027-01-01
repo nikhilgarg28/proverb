@@ -1,0 +1,39 @@
+error[P0225]: this implementation of `Whole` needs `<<Wrong as Whole>::Part as Source>::Item` to be `bool`, and it is `u32`
+  --> app/main.prvb:11:1
+   |
+11 | impl Whole for Wrong { type Item = bool; type Part = Count; fn start(&self) -> Count { Count { n: 1 } } }
+   | ^^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `Whole` requires `Item = Self::Item` of every type that implements it
+help: define the associated type as the trait requires
+
+error[P0225]: this implementation of `Whole` needs `<<Around<S> as Whole>::Part as Source>::Item` to be `u32`, which is not known here
+  --> app/main.prvb:13:1
+   |
+13 | impl<S: Source> Whole for Around<S> { type Item = u32; type Part = S; fn start(&self) -> S { loop {} } }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `Whole` requires `Item = Self::Item` of every type that implements it
+help: define the associated type as the trait requires
+
+error[P0200]: expected `u32`, found `<W as Whole>::Item`
+  --> app/main.prvb:18:59
+   |
+18 | fn other<W: Whole>(w: &W) -> u32 { let mut p = w.start(); p.next() }
+   |                              --- the function returns `u32`
+   |                                                           ^^^^^^^^ this is `<W as Whole>::Item`
+
+error[P0200]: expected `<W as Whole>::Item`, found `<<W as Whole>::Part as Source>::Item`
+  --> app/main.prvb:29:110
+   |
+29 | impl<W: Whole> First for Both<W> { type Out = W::Item; fn of(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+   |                                                                        ------- the function returns `<W as Whole>::Item`
+   |                                                                                                              ^^^^^^^^ this is `<<W as Whole>::Part as Source>::Item`
+
+error[P0200]: expected `<N as Node>::Item`, found `<<<N as Node>::Child as Node>::Child as Node>::Item`
+  --> app/main.prvb:34:40
+   |
+34 | fn deeper<N: Node>(n: &N) -> N::Item { n.child().child().item() }
+   |                              ------- the function returns `<N as Node>::Item`
+   |                                        ^^^^^^^^^^^^^^^^^^^^^^^^ this is `<<<N as Node>::Child as Node>::Child as Node>::Item`
+

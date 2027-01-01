@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.BoolLemmas
+import Proverb.CoreSpec.VariantLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
 import Proverb.CoreSpec.LayoutLemmas
@@ -1274,7 +1275,7 @@ def definitions : List ProofKernel.Definition :=
    eqNe true, eqNe false, ofBits] ++
   classicalLemmas ++
   Exported.merge (Exported.merge BoolLemmas.definitions
-    (Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
+    (Exported.merge VariantLemmas.definitions <| Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
   [octet, sameSnapshot, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
    layoutMadeSize false true, layoutNonemptyArray, layoutSameArray,
    layoutUniform false, layoutUniform true, layoutUniformOffset, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]

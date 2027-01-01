@@ -672,6 +672,10 @@ pub enum Operand {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
     Value(Operand),
+    /// A by-value argument whose operand was a `move` of a whole place: the
+    /// operand is `Read(p)`. A backend may lend the place itself to the
+    /// callee; every other by-value argument is a `Value`.
+    Moved(Place),
     Shared(Place),
     Mutable(Place),
 }
@@ -822,6 +826,11 @@ pub enum Stmt {
     /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
+    /// Where a local's lifetime starts: only for a local that also has an
+    /// [`End`](Stmt::End) in the function. The LLVM backend tells it so that
+    /// slots of locals never live together may share one place; other
+    /// backends ignore it.
+    Start(LocalId),
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
@@ -930,7 +939,7 @@ macro_rules! globals {
                 for arg in args {
                     match arg {
                         Arg::Value(o) => operand(o, visit)?,
-                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                        Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
                     }
                 }
                 Ok(())
@@ -1000,7 +1009,7 @@ macro_rules! globals {
                     for o in [expected, new] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Start(_) | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -1017,6 +1026,8 @@ impl Stmt {
     /// statements it contains, nor indices and places).
     pub fn for_each_operand<'a>(&'a self, mut visit: impl FnMut(&'a Operand)) {
         fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
+            // A `Moved` place is a `Read` of its place, which carries no
+            // implicit type of its own.
             args.iter().filter_map(|a| match a {
                 Arg::Value(o) => Some(o),
                 _ => None,
@@ -1092,6 +1103,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Fence(_) => {}
         }

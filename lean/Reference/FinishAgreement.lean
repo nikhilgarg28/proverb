@@ -173,9 +173,9 @@ theorem Related.selectLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w :
   have coreLocal := (congrArg (fun s : State T L => s.lookup x) same).trans localHere
   have coreHolds := (congrArg State.holds same).trans noHolds
   rcases CoreStage.selectedLocal K w source p x ty localHere accepted with
-    ⟨copyable,rfl⟩ | ⟨noncopy,rfl,rfl⟩
+    ⟨copyable,rfl⟩ | ⟨noncopy,writable,rfl⟩
   · exact ⟨core,CoreStage.copyLocal K w core x ty coreLocal copyable coreHolds,related⟩
-  · exact ⟨take core x,CoreStage.moveLocal K w core x ty coreLocal noncopy coreHolds,related.moveRoot x⟩
+  · exact ⟨take core x,CoreStage.moveLocal K w core x ty coreLocal noncopy coreHolds writable,related.moveRoot x⟩
 
 private theorem lookupExtended {s : State T L} (entry : Local T L)
     (found : s.lookup x = some old) : (s.addLocal y entry).lookup x = some old := by
@@ -208,14 +208,14 @@ theorem Related.framedLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w :
     lookupExtended (y := tmp) slot coreLocal
   have coreHolds : core.holds = [] := (congrArg State.holds same).trans noHolds
   rcases CoreStage.selectedLocal K w source p x ty localHere accepted with
-    ⟨copyable,rfl⟩ | ⟨noncopy,rfl,rfl⟩
+    ⟨copyable,rfl⟩ | ⟨noncopy,writable,rfl⟩
   · exact ⟨core,rfl,CoreStage.copyLocal K w _ x ty here copyable coreHolds,related,fresh,.inl rfl⟩
   · have distinct : tmp ≠ x := by
       intro eq
       subst tmp
       obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp coreLocal
       exact fresh (by simp [State.names,eq])
-    have step := CoreStage.moveLocal K w _ x ty here noncopy coreHolds
+    have step := CoreStage.moveLocal K w _ x ty here noncopy coreHolds writable
     rw [takeExtended _ _ distinct] at step
     refine ⟨take core x,rfl,step,related.moveRoot x,?_,.inr rfl⟩
     unfold State.fresh State.names
@@ -836,11 +836,11 @@ theorem typedBindStep (accepted :
   exact Build.stage_accept accepted
 
 theorem header_accepted (accepted : TypingStage.Valid (⟨w,h,body⟩ : Input) typed) :
-    h.finalEquals = [] := by
+    h.validFinals = true := by
   obtain ⟨_,header,_⟩ := Build.stage_accept accepted.1
-  by_cases empty : h.finalEquals = []
-  · exact empty
-  · simp [functionHeader,List.isEmpty_iff,empty,Build.Yields,Build.blocked,Work.result,Work.replay] at header
+  cases valid : h.validFinals with
+  | true => rfl
+  | false => simp [functionHeader,valid,Build.Yields,Build.blocked,Work.result,Work.replay] at header
 
 /-- A successful typing call exposes the signature, the checked argument
 types and modes, and the rule's chosen type for its result. -/
@@ -1091,7 +1091,7 @@ theorem Related.dropStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
     exact fresh (by simp [State.names,locals])
   let slot : Local T L := {ty := .tuple [],content := .moved}
   have picked := CoreStage.moveLocal K w (core.addLocal tmp slot) x (.record record)
-    (lookupExtended slot here) noncopy noHolds
+    (lookupExtended slot here) noncopy noHolds (by decide)
   rw [takeExtended _ _ different] at picked
   have afterFresh : (take core x).fresh tmp := by
     unfold State.fresh State.names
@@ -1175,7 +1175,8 @@ theorem exits_run [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     (glueOk : DropGlueOk K w) (closed : ClosedExitRoots w flow)
     (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) :
     ∃ out, ExitRun K w flow cs out := by
-  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨_,_,restored⟩ := Build.stage_accept accepted
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept restored
   obtain ⟨edge,ran,chosen⟩ := Build.stage_accept rest
   change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
   cases chosen
@@ -1451,7 +1452,8 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
 
 private theorem plainExit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     (quiet : PlainClosed w flow) (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) : cs = [] := by
-  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨_,_,restored⟩ := Build.stage_accept accepted
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept restored
   obtain ⟨edge,cleaned,chosen⟩ := Build.stage_accept rest
   change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
   exact (Work.Outcome.accept.inj chosen).symm.trans (plainClean K w quiet xs cleaned)
@@ -1525,12 +1527,21 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
       cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) clean
       cases shape
       cases lowered with
-      | direct =>
+      | direct cert _ =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
-      | ret cleanup =>
+      | ret cert cleanup =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         cases cleanup
         exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
-      | saved operand fresh cleanup =>
+      | saved cert operand fresh cleanup =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         cases cleanup
         have tmpFresh := state.available _ (by simp [straightDeclarations]) fresh
         exact quietSavedReturn K laws w state.related result _ tmpFresh quiet
@@ -1559,10 +1570,16 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
         cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) cleanup
         cases shape
         cases lowered with
-        | direct =>
+        | direct cert _ =>
+          have eq := cert.1
+          change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+          cases eq
           exact quietReturn K laws w state.related quiet state.noHolds
             (CoreStage.copyLocal K w core name result coreHere copies state.noHolds)
-        | saved _ unused cleanup =>
+        | saved cert _ unused cleanup =>
+          have eq := cert.1
+          change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+          cases eq
           cases cleanup
           have fresh := state.available _ (by simp [straightDeclarations]) unused
           exact quietSavedReturn K laws w state.related result _ fresh quiet copies plain
@@ -1576,7 +1593,8 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
     cases planned with
     | bindCall => cases literal
     | bind selected _ continues =>
-      rw [literal.rename] at selected
+      rw [literal.rename] at selected continues
+      rw [show Atom.written _ = [] by cases literal <;> rfl, List.nil_append] at continues
       cases literal.selected K selected
       cases lowered with
       | bind _ fresh rest =>
@@ -1720,7 +1738,7 @@ theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : Jo
   simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
     valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse, valuesOpenClose,
     typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
-    valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal]
+    valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
 -- For every supported input, the join site's complete set of claims either
 -- rejects under the join rule or supplies a single unavailable-local answer.
 theorem ownedJoinOutcome [DecidableEq L] (K : Logic T L) (s : Context T L) (w : World)
@@ -1766,7 +1784,7 @@ theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
     simp [sourceRules, RuleSite.claims, allRules, opsPatLetPlace, owns,
       valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse,
       valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin, elabDecides,
-      logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal]
+      logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
 
 theorem ownedLetPreservesIgnored (K : Logic T L) (s : Context T L) (w : World)
     (pat : LetPlacePattern) (root : String)
@@ -1820,7 +1838,7 @@ theorem ownedPlaceMatchOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
     simp [RuleSite.claims, sourceRules, allRules, valuesMatchMove, owned,
       valuesOpenJoin, valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove,
       valuesOpenUse, valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin,
-      elabDecides, logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal]
+      elabDecides, logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
   rw [claims]
   rfl
 

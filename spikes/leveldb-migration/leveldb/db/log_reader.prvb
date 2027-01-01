@@ -1,0 +1,27 @@
+//! `db/log_reader.cc`: one piece of a record. The bytes come from a file, so
+//! nothing in them can be trusted.
+use crate::util::coding::fixed32;
+
+/// `end` is where the piece ends. Its bytes are after a header of 7.
+#[derive(Copy, Discard)]
+pub extern struct LogPiece {
+    /// Is the whole piece there?
+    pub whole: bool,
+    pub kind: u8,
+    pub checksum: u32,
+    pub end: usize,
+}
+
+/// The piece at the front of `s`.
+pub extern fn log_piece(s: &[u8]) -> (r: LogPiece)
+    gives(@(r.whole ==> 7 <= r.end), @(r.end <= s.len()))
+{
+    if s.len() < 7 {
+        return LogPiece { whole: false, kind: 0, checksum: 0, end: 0 };
+    }
+    let end = 7 + (s[4] as usize) + (s[5] as usize) * 256;
+    if end > s.len() {
+        return LogPiece { whole: false, kind: 0, checksum: 0, end: 0 };
+    }
+    LogPiece { whole: true, kind: s[6], checksum: fixed32(&s, 0), end: end }
+}

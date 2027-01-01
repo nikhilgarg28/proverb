@@ -327,6 +327,69 @@ impl<'p> Kernel<'p> {
                 && (q.maybe_local || self.send(st, t))
     }
 
+    /// The type may have values: each argument of a struct, an enum or a
+    /// union has the classes that the declaration's parameter asks for, as at
+    /// a call (`core.check.instance`, `Kernel.isApplied`).
+    pub fn applied(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = &self.norm_ty(st, t) else {
+            return true;
+        };
+        let program = self.program;
+        let params = match declared(&program.structs, name) {
+            Some(d) => &d.type_params,
+            None => match declared(&program.enums, name) {
+                Some(d) => &d.type_params,
+                None => return true,
+            },
+        };
+        (params.iter().zip(args.iter()))
+            .all(|(q, t)| self.has_classes(st, q, t) && (!q.phantom || self.phantom(st, t)))
+    }
+
+    /// Each type argument in `t` has the classes its parameter asks for
+    /// (`Kernel.argumentClasses`, `core.check.instance`), and so has each
+    /// that its evidence names. It is asked of every type that a
+    /// declaration or a body writes: a value has a type that is written
+    /// where it is made, and substitution keeps the classes of an argument.
+    pub fn argument_classes(&self, st: &mut Store, t: &Ty) -> bool {
+        let p = self.program;
+        match t {
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let params = declared(&p.structs, name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| declared(&p.enums, name).map(|d| &d.type_params));
+                params
+                    .is_none_or(|ps| (ps.iter().zip(args)).all(|(q, t)| self.has_classes(st, q, t)))
+                    && evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Assoc { args, evidence, .. } => {
+                evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.argument_classes(st, t),
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.argument_classes(st, t)),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                (params.iter().chain([&**ret])).all(|t| self.argument_classes(st, t))
+            }
+            Ty::Any { binders, body, .. } => {
+                let under = self.under_any(binders);
+                let mut bounds = binders.iter().flat_map(|b| &b.0);
+                bounds.all(|b| b.types().all(|t| under.argument_classes(st, t)))
+                    && under.argument_classes(st, body)
+            }
+            _ => true,
+        }
+    }
+
     /// The types an evidence gives to the parameters of the implementations
     /// it names have the classes those ask for (`core.check.evidence`).
     fn evidence_classes(&self, st: &mut Store, e: &Ev) -> bool {

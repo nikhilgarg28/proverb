@@ -119,7 +119,14 @@ impl {T} {
         gives(@(r === (self + b) % pow(2, {W}) && (o <==> self + b >= pow(2, {W}))));
     pub fn saturating_add(self, b: {T}) -> (r: {T})
         gives(@((self + b < pow(2, {W}) ==> r === self + b) && (self + b >= pow(2, {W}) ==> r === {MAX})))
-    { .. }
+    {
+        let (wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            {HIGHEST}
+        } else {
+            wrapped
+        }
+    }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.{T}" })]
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})
@@ -234,7 +241,18 @@ impl {T} {
         gives(@((self + b < 0 - pow(2, {W1}) ==> r === {MIN})
             && (self + b >= pow(2, {W1}) ==> r === {MAX})
             && (0 - pow(2, {W1}) <= self + b && self + b < pow(2, {W1}) ==> r === self + b)))
-    { .. }
+    {
+        let (wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            if self < 0{T} {
+                {LOWEST}
+            } else {
+                {HIGHEST}
+            }
+        } else {
+            wrapped
+        }
+    }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.{T}" })]
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})

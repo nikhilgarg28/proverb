@@ -1,0 +1,15 @@
+{
+  "question": "May `&mut b` be passed where `&mut` to the value is wanted?",
+  "spec": [
+    "ops.deref.coerce"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nfn set(n: &mut u32) { *n = 42; }\n\nfn f() -> u32 needs(Heap, Abort) {\n    let mut b: Box<u32, Malloc> = Box::new(1u32).or_abort();\n    set(&mut b);\n    b.into_inner()\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

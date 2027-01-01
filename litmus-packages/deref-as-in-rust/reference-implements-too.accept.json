@@ -1,0 +1,15 @@
+{
+  "question": "Is the method of the value preferred where its reference implements the trait as well?",
+  "spec": [
+    "ops.deref.auto"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "pub struct Point { pub x: u32, pub y: u32 }\n\ntrait Kind { fn kind(&self) -> u32; }\nimpl Kind for Point { fn kind(&self) -> u32 { 42 } }\nimpl<'a, T: Kind> Kind for &'a T { fn kind(&self) -> u32 { (**self).kind().wrapping_add(1) } }\n\nfn f(p: &Point) -> u32 { p.kind() }\n\nfn g() -> u32 { f(&Point { x: 1, y: 2 }) }\n\n// g() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

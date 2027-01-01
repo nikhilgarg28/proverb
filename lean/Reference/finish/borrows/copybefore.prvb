@@ -1,0 +1,11 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn lav(v: u32, x: &mut u32) {}
+
+fn f(n: N) {
+    let mut n = n;
+    lav(n.x, &mut n.x);
+}

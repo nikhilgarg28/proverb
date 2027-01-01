@@ -76,7 +76,7 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: impl Into<Policy>,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy.into(), None).map(|(plan, _)| plan)
     }
 
     /// Take from a library that was translated when it was made only what
@@ -118,27 +118,22 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Policy,
         prior: Option<(body::Constraints, &c::check::Changes)>,
-        projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         let Self { mut cx, policy } = Self::with(checked, target, policy)?;
         let mut changed = HashSet::new();
-        if policy.specialization != Specialization::AlwaysSpecialize {
-            cx.constraints = if let Some((mut graph, edits)) = prior {
-                let bodies = edits.bodies.iter().map(String::as_str);
-                let declared = edits.previous_signatures.iter().flat_map(|(i, old)| {
-                    let old = old.as_ref().map(|(name, _)| name.as_str());
-                    let new = checked.program.fns.get(*i).map(|(name, _)| name.as_str());
-                    old.into_iter().chain(new)
-                });
-                let reached = edits.retyped.iter().flat_map(|reached| &reached.signatures);
-                let restated = reached.filter_map(|&i| Some(&*checked.program.fns.get(i)?.0));
-                changed = graph.update(&cx, bodies, declared.chain(restated));
-                super::Sharing::Complete(graph)
-            } else if projected {
-                super::Sharing::Projected(Default::default())
-            } else {
-                super::Sharing::Complete(body::Constraints::new(&cx))
-            };
+        if policy.specialization != Specialization::AlwaysSpecialize
+            && let Some((mut graph, edits)) = prior
+        {
+            let bodies = edits.bodies.iter().map(String::as_str);
+            let declared = edits.previous_signatures.iter().flat_map(|(i, old)| {
+                let old = old.as_ref().map(|(name, _)| name.as_str());
+                let new = checked.program.fns.get(*i).map(|(name, _)| name.as_str());
+                old.into_iter().chain(new)
+            });
+            let reached = edits.retyped.iter().flat_map(|reached| &reached.signatures);
+            let restated = reached.filter_map(|&i| Some(&*checked.program.fns.get(i)?.0));
+            changed = graph.update(&cx, bodies, declared.chain(restated));
+            cx.constraints = std::sync::Mutex::new(graph);
         }
         Ok((Self { cx, policy }, changed))
     }

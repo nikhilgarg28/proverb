@@ -449,6 +449,10 @@ struct Kernel {
     at_levels: Memo<(Id, List), Id>,
     // The type being checked can name itself before it is admitted.
     pending_params: u32,
+    /// Set while a stored library is loaded: its inductive types were
+    /// checked when the library was built, so their universes are not
+    /// checked again ([`CheckedLogicEnv::with_stored_inductives_in`]).
+    stored_types: bool,
     primitive_types: Memo<(String, Vec<u32>), Id>,
     /// The identity of each telescope: of the one before its last variable,
     /// and that variable.
@@ -3370,6 +3374,28 @@ impl CheckedLogicEnv {
         inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
+        Self::admitted_in(st, inductives, definitions, false)
+    }
+    /// The environment of the inductive types of a stored library, which
+    /// were checked when it was built: they are declared without checking
+    /// their universes again, and so are those [`Self::admit_following`]
+    /// admits, until [`Self::end_stored`]. Only for a library image.
+    pub(crate) fn with_stored_inductives_in<'a>(
+        st: &mut Store,
+        inductives: impl IntoIterator<Item = &'a Inductive>,
+    ) -> Result<Self> {
+        Self::admitted_in(st, inductives, vec![], true)
+    }
+    /// The stored library is loaded: what is admitted next is checked.
+    pub(crate) fn end_stored(&mut self) {
+        self.kernel.stored_types = false;
+    }
+    fn admitted_in<'a>(
+        st: &mut Store,
+        inductives: impl IntoIterator<Item = &'a Inductive>,
+        definitions: Vec<Definition>,
+        stored: bool,
+    ) -> Result<Self> {
         let inductives: LayeredVec<Inductive> = inductives.into_iter().cloned().collect();
         let mut env = Self {
             following: following(&inductives),
@@ -3383,6 +3409,7 @@ impl CheckedLogicEnv {
             before_trial: None,
         };
         env.kernel.lineage = st.lineage();
+        env.kernel.stored_types = stored;
         env.with_store(st, |env| {
             let first = env.inductives.iter().filter(|i| i.after.is_none());
             env.kernel.admit_inductives(first)?;
@@ -4532,17 +4559,32 @@ impl CheckedLogicEnv {
 
     /// As in check_ids_here, the term has already passed input or take.
     pub(crate) fn whnf_unfolding_id_here(&mut self, term: Id, name: &str) -> Result<Id> {
+        self.whnf_unfolding_with_id_here(term, name, &[])
+    }
+
+    /// The same, where each argument numbered in `with` that is a definition
+    /// is unfolded once too.
+    pub(crate) fn whnf_unfolding_with_id_here(
+        &mut self,
+        term: Id,
+        name: &str,
+        with: &[usize],
+    ) -> Result<Id> {
         self.here([term])?;
         let k = &mut self.kernel;
-        k.read_in(name)?;
-        let value = match k.definitions.get(name) {
-            Some(a) if !a.opaque => a.value,
-            _ => return Err(format!("`{name}` is not a definition to unfold")),
-        };
-        let (head, args) = k.spine(term);
-        let value = match k.node(head) {
-            Node::Constant(n, us) if n == name => k.at_levels(value, us)?,
-            _ => return Err(format!("not an application of `{name}`")),
+        let (head, mut args) = k.spine(term);
+        if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
+            return Err(format!("not an application of `{name}`"));
+        }
+        for &i in with {
+            let Some(&arg) = args.get(i) else { break };
+            let (head, of) = k.spine(arg);
+            if let Some(value) = opened(k, head)? {
+                args[i] = k.apps(value, &of);
+            }
+        }
+        let Some(value) = opened(k, head)? else {
+            return Err(format!("`{name}` is not a definition to unfold"));
         };
         let body = k.apps(value, &args);
         whnf_opaque_id(k, body)
@@ -4740,6 +4782,22 @@ fn whnf_opaque(k: &mut Kernel, context: &Context, term: &Term) -> Result<Term> {
     let term = k.input_under(context, term)?;
     let head = whnf_opaque_id(k, term)?;
     k.output_under(context, head)
+}
+
+/// The value of the constant `head`, a definition that is not opaque.
+fn opened(k: &mut Kernel, head: Id) -> Result<Option<Id>> {
+    let Node::Constant(name, levels) = k.node(head) else {
+        return Ok(None);
+    };
+    let name = name.to_string();
+    k.read_in(&name)?;
+    match k.definitions.get(name.as_str()) {
+        Some(d) if !d.opaque => {
+            let value = d.value;
+            k.at_levels(value, levels).map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 fn whnf_opaque_id(k: &mut Kernel, term: Id) -> Result<Id> {

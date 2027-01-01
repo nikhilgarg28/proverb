@@ -72,6 +72,21 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     }
 }
 
+/// Run every case, several at a time, and then fail with the names of those
+/// that failed. Each failure has already printed its own message.
+fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let done = proverb_resolve::in_parallel(names.len(), 0, |i| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i))).ok()
+    });
+    let failed: Vec<&String> = names
+        .iter()
+        .zip(&done)
+        .filter_map(|(name, result)| result.is_none().then_some(name))
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+    done.into_iter().flatten().collect()
+}
+
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
@@ -82,8 +97,12 @@ fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
     let mut library = None;
-    for case in sorted(&here().join("tests/ui")) {
-        let sources: Vec<PackageSource> = sorted(&case)
+    let cases = sorted(&here().join("tests/ui"));
+    let names: Vec<String> = cases.iter().map(|c| c.display().to_string()).collect();
+    // Check several packages at a time, and compare them in order.
+    let checks = every(&names, |i| {
+        let case = &cases[i];
+        let sources: Vec<PackageSource> = sorted(case)
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
@@ -94,17 +113,26 @@ fn packages_check_as_recorded() {
             .collect();
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
-        let checked = check_with_locals(&resolved, 0);
-        for f in checked.files.iter() {
-            seen.extend(f.diags.iter().map(|d| d.code));
-        }
+        let checked = check_with_locals(&resolved, 1);
+        let codes: Vec<_> = checked
+            .files
+            .iter()
+            .flat_map(|f| f.diags.iter().map(|d| d.code))
+            .collect();
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
+        let dump = case
+            .join("types.txt")
+            .exists()
+            .then(|| checked.dump(&resolved));
+        (codes, errors, dump)
+    });
+    for (case, (codes, errors, dump)) in cases.iter().zip(checks) {
+        seen.extend(codes);
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
-        if types.exists() {
+        if let Some(dump) = dump {
             // Every UI package includes the same library locals. Compare
             // them for every case but keep only one copy on disk.
-            let dump = checked.dump(&resolved);
             let start = dump
                 .split_inclusive('\n')
                 .take_while(|line| {
@@ -382,12 +410,22 @@ fn damaged_programs_are_checked() {
         }
     }
     // a package for each, many at a time beside one standard library
-    for batch in damaged.chunks(200) {
-        let resolved = resolve(packages_of(batch));
+    let batches: Vec<&[String]> = damaged.chunks(200).collect();
+    let names: Vec<String> = (0..batches.len())
+        .map(|i| {
+            format!(
+                "damaged programs {} to {}",
+                i * 200,
+                i * 200 + batches[i].len()
+            )
+        })
+        .collect();
+    every(&names, |i| {
+        let resolved = resolve(packages_of(batches[i]));
         let checked = beside_std(&resolved, 1, false);
         let _ = checked.render(&resolved);
         let _ = checked.dump(&resolved);
-    }
+    });
 }
 
 /// A package of one file for each text.
@@ -2106,16 +2144,18 @@ fn a_stored_body_follows_an_edit_above_it() {
         assert_eq!(checked.errors(), 0, "{}", checked.render(resolved));
         (checked, reuse.bodies.reused)
     };
-    for (name, text) in cases {
+    let names: Vec<String> = cases.iter().map(|(name, _)| name.clone()).collect();
+    every(&names, |i| {
+        let (name, text) = &cases[i];
         let cache = Memory::default();
-        check(&program(&text), &cache);
+        check(&program(text), &cache);
         let moved = program(&format!("fn added_above() {{}}\n{text}"));
         let (stored, reused) = check(&moved, &cache);
         assert!(reused > 0, "{name}");
         let (fresh, _) = check(&moved, &Memory::default());
         let trees = |checked| proverb_types::typed_out::emit_all(&moved, checked);
         assert!(trees(&stored) == trees(&fresh), "{name}");
-    }
+    });
 }
 
 #[test]
@@ -2578,7 +2618,7 @@ fn mutable_access_requires_the_whole_grant() {
 use foundation::mem::{Loc, FULL, HALF};
 use std::heap::{Grant, Slot};
 fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
-    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+    needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
     let mut e = g.get_mut(p);
     e = 42u32;
@@ -2696,7 +2736,7 @@ impl<T> Produce for Token<T> {
 use std::logical::ModelOf;
 logic fn logical_snapshot<T: Logical + Copy>(v: T) -> Snap<T> { v }
 logic fn full<T>(v: Snap<T>) -> Snap<T> { v }
-logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
+logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { snap!(v) }
 "#;
     let (resolved, checked) = after_prefix(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());

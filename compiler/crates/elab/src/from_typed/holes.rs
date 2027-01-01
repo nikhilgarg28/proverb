@@ -14,7 +14,7 @@ use proverb_core::chapter13::tree::Part;
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_core::shared::SharedTm;
 use proverb_store::terms::{PAYLOADS, Store};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 // The IDs belong to elaboration. The checker treats them solely as keys
@@ -706,7 +706,20 @@ struct Walk<'a, 'p> {
     /// Where the proof of each hole is recorded, for a caller that keeps
     /// them.
     answers: Option<&'a mut Vec<(u32, c::Tm)>>,
+    /// Where the walk stands: 0 outside every binder, and one number for
+    /// all the places under binders that give a hole the same context.
+    place: u32,
+    places: HashMap<Under, u32>,
+    /// What each term with a hole was filled to at a place. A proposition
+    /// repeats in the propositions built on it, so a long `&&` written out
+    /// is exponentially larger than its parts.
+    filled: HashMap<(c::Tm, u32), c::Tm>,
 }
+
+/// A place under one more binder: the place around it, the entry the
+/// binder gives the context (its type and a `let`'s value), and the
+/// quotients of its body.
+type Under = (u32, c::Tm, Option<c::Tm>, Vec<(c::Tm, c::Tm)>);
 
 impl<'a, 'p> Walk<'a, 'p> {
     fn new(
@@ -729,6 +742,9 @@ impl<'a, 'p> Walk<'a, 'p> {
             written: vec![],
             marked: false,
             answers: None,
+            place: 0,
+            places: Default::default(),
+            filled: Default::default(),
         };
         walk.read_quotients(st, t);
         walk
@@ -755,6 +771,21 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(t.0).has_hole() {
             return Ok(t);
         }
+        // a parameter's binder is also told its name, which a term filled
+        // before would not do
+        let keep = self.parameters.is_empty();
+        if keep && let Some(&filled) = self.filled.get(&(t, self.place)) {
+            return Ok(filled);
+        }
+        let filled = self.fill_term(st, t)?;
+        if keep {
+            self.filled.insert((t, self.place), filled);
+        }
+        Ok(filled)
+    }
+
+    /// [`Self::term`], for a term with a hole that was not filled here.
+    fn fill_term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
         if let Some((id, goal, hole)) = hole_at(st, t) {
             let goal = self.term(st, goal)?;
             let (hole, goal) = (self.opened(st, hole), self.opened(st, goal));
@@ -923,7 +954,12 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.l.push((x.clone(), domain));
         self.names.push(x);
         self.read_quotients(st, body);
+        let quotients = self.open.last().cloned().unwrap_or_default();
+        let next = self.places.len() as u32 + 1;
+        let under = (self.place, ty, value, quotients);
+        let around = std::mem::replace(&mut self.place, *self.places.entry(under).or_insert(next));
         let filled = self.term(st, body);
+        self.place = around;
         self.open.pop();
         self.names.pop();
         self.l.pop();
