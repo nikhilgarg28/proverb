@@ -11,8 +11,8 @@ code can use one: C functions written in Rust, and a Proverb module that calls t
 ## Crates and names
 
 r[rust.package]
-Each table of Proverb dependencies may hold a table `rust` that lists Rust crates: `dependencies.rust`,
-`dev-dependencies.rust`, and the same in the tables of a library, a binary, a test and a target. An entry is written
+Each table of Proverb dependencies may hold a table `rust` that lists Rust crates, and may turn on Rust's `std` ([rust.std](249-proposed-rust-std.md)): `dependencies.rust`,
+`dev-dependencies.rust`, and the same in the tables of a library, a binary, a test and a target. An entry for a crate is written
 as in Cargo's own `[dependencies]`, and a `path` is relative to the manifest. It has the scope that a Proverb dependency has
 in the same place. A package that lists one has trusted code, so the packages that depend on it need to approve it as such. `rust` is the key of no Proverb dependency. A package's own Rust code
 is a crate that it lists by its path. A crate without a library can't be listed.
@@ -24,10 +24,10 @@ packages list. What its lock file says is the table `cargo` of `Proverb.lock`, a
 scripts and procedural macros of the crates when it builds them.
 
 r[rust.toolchain]
-Each release of Proverb names the one version of Rust that it uses. A build that needs a Rust crate downloads
+Each release of Proverb names the one version of Rust that it uses. A build that needs a Rust crate or Rust's `std` downloads
 that version if Proverb doesn't have it yet, into a folder of Proverb's own. It uses no other installed Rust and
 changes none, except that the environment variable `PROVERB_RUST` may name an installed Rust of the same version. The Rust side is built for the
-program's target. A crate that asks for a newer Rust in its `rust-version` is an error. A build without Rust crates needs no Rust.
+program's target. A crate that asks for a newer Rust in its `rust-version` is an error. A build without Rust crates needs no Rust, unless Rust's `std` is turned on in a scope that is built.
 
 r[rust.bridge]
 The bridge is made in the build directory and is made again when the crates or the names that the program uses
@@ -40,8 +40,8 @@ program lists, with its version, and how many of its functions cross and how man
 bridge without building the program, and prints the folder that has it.
 
 r[rust.names]
-In a package that lists Rust crates, `rust` is a module. It has one module for each crate in scope, by the key of its entry
-with `-` as `_`, with the public items of that crate, and `rust_std` for Rust's `std`. Only what is public in Rust can be named. A name
+In a package that lists Rust crates or turns on Rust's `std`, `rust` is a module. It has one module for each crate in scope, by the key of its entry
+with `-` as `_`, with the public items of that crate, and `std` for Rust's `std`, which was named `rust_std`. Only what is public in Rust can be named. A name
 that is a reserved word of Proverb gets an underscore at its end. A name in it that the bridge leaves out is an
 error that says why (`rust.unsupported`).
 

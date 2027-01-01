@@ -1,6 +1,6 @@
 # 249. Proposed: Rust's `std` without a crate (RFC 0249)
 
-**This chapter is proposed by [RFC 0249](../design/rfcs/0249-rust-std.md) and doesn't bind yet.** It adds to
+**This chapter is from [RFC 0249](../design/rfcs/0249-rust-std.md), which Nikhil accepted on 2027-01-01. It isn't built yet.** It adds to
 [chapter 228](228-proposed-rust-crates.md).
 
 r[rust.std]
@@ -13,11 +13,11 @@ It adds nothing to `Proverb.lock`. For a target whose Rust has no `std`, the ent
 
 ## Existing rules that this chapter revises
 
-These are the sentences as they would read. The first three are in RFC 0228's chapter, the last in RFC 0234's.
+These are the sentences as they read now. The first three are in RFC 0228's chapter, the last in RFC 0234's.
 
 | Rule | New text |
 |---|---|
 | `rust.package` | "may hold a table `rust` that lists Rust crates, and may turn on Rust's `std` (`rust.std`)", and "An entry for a crate is written as in Cargo's own `[dependencies]`" |
 | `rust.names` | "In a package that lists Rust crates or turns on Rust's `std`, `rust` is a module." and "and `std` for Rust's `std`, which was named `rust_std`" |
 | `rust.toolchain` | "A build that needs a Rust crate or Rust's `std` downloads", and "A build without Rust crates needs no Rust, unless Rust's `std` is turned on in a scope that is built" |
-| `rust.generic.bytes` | `std::option::Option<T>` and `std::string::String` in place of the same paths in `rust_std` |
+| `rust.generic.bytes` | `rust::std::option::Option<T>` and `rust::std::string::String` in place of the same paths in `rust_std` |

@@ -1,6 +1,6 @@
 # RFC 0249: Rust's `std` without a crate
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/rust-std-without-a-crate.md
 - **Supersedes:** none
 
@@ -103,7 +103,7 @@ In Cargo, `std` is there unless a crate writes `#![no_std]`. Proverb starts from
 
 ## Unresolved questions
 
-Whether to accept, in [the issue](../../issues/rust-std-without-a-crate.md). Nikhil has agreed to how the line is written and to the name `rust::std`.
+None.
 
-After acceptance one build PR adds the manifest entry, the errors and the new name. The bridge's tests then build a program
+One build PR adds the manifest entry, the errors and the new name. The bridge's tests then build a program
 with `std` alone, and check that one without the line doesn't ask for Rust.

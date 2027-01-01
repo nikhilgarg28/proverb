@@ -465,6 +465,7 @@ when it is out of date.
 | [RFC 0232 is accepted: 128-bit integers, arrays and `!` cross from Rust](rfc-0232-accepted.md) | 2027-01-01 00:03Z | `rust.types.wide`, `rust.types.arrays`, `rust.never` | — |
 | [RFC 0234 is accepted: generic Rust functions and types, and program types that implement Rust traits](rfc-0234-accepted.md) | 2027-01-01 01:40Z | all rules of chapter 234, and the rules of RFC 0228 that it changes | — |
 | [RFC 0241 is accepted: a shared static is the value itself](rfc-0241-accepted.md) | 2027-01-01 17:37Z | `static.shared`, `static.shared.globals`, `static.shared.class`, `static.lazy` | — |
+| [RFC 0249 is accepted: Rust's `std` without a crate](rfc-0249-accepted.md) | 2027-01-01 20:04Z | `rust.std`, `rust.names`, `rust.package`, `rust.toolchain`, `rust.generic.bytes` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |

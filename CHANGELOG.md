@@ -12,6 +12,11 @@ only the current rules; the history lives here.
   (`values.match.move`). Match on `&x` to keep x available.
 - An irrefutable `let` naming the only variant consumes it too.
 
+### Rust's `std` without a crate (RFC 0249, accepted, not built)
+
+`std = true` in `[dependencies.rust]` lets a package use Rust's own library as `rust::std`, which was `rust::rust_std`, without listing
+a Rust crate. A package that lists a crate has it as before.
+
 ### More Rust functions cross (RFC 0232, accepted)
 
 - 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).
