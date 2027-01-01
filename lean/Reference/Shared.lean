@@ -173,6 +173,8 @@ structure Header where
   needs : List Need := []
   dropDef : Bool := false
   finalEquals : List (String × String) := []
+  writtenStars : List String := []
+  xorPrimitive : Bool := false
 
 structure World where
   records : List (String × Record) := []
@@ -289,6 +291,7 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
     needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K h.params⟩
     gives := h.finalEquals.filterMap fun (x,y) =>
       (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
+    intrinsic := if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=

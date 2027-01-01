@@ -772,11 +772,11 @@ ops.deref.index	outside the fragment
 ops.deref.limit	outside the fragment
 ops.deref.logic	outside the fragment
 ops.deref.operand	outside the fragment
-ops.deref.star	outside the fragment
+ops.deref.star	partly	Reference.Shared.writtenDeref	Written steps through shared and mutable parameters. Trait selection and aliases remain outside.
 ops.deref.std	outside the fragment
 ops.deref.trait	outside the fragment
 ops.deref.trait.shows	outside the fragment
-ops.deref.written	outside the fragment
+ops.deref.written	partly	Reference.Shared.JsonInput.starRoot	The prefix step on a named parameter and projections of the resulting place. Multiple steps remain outside.
 ops.float.bits	outside the fragment
 ops.float.convert	outside the fragment
 ops.float.env	outside the fragment
