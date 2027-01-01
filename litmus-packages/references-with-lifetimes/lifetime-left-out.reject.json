@@ -1,0 +1,19 @@
+{
+  "question": "May a type be written without its lifetime?",
+  "spec": [
+    "refs.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Parser<'a> {\n    text: &'a [u8],\n    at: usize,\n}\n\nfn at(p: &Parser) -> usize { p.at }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Parser<'_>"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

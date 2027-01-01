@@ -2234,3 +2234,8 @@ fn a_large_local_read_after_a_question_mark_returns_42() {
 fn large_locals_dropped_at_exits_return_42() {
     assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
 }
+
+#[test]
+fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
+    assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
+}

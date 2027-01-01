@@ -1,0 +1,15 @@
+{
+  "question": "May a method promise `alias!` where the compiler would find it by itself?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Writer<'a> { buf: &'a mut u32 }\n\nimpl<'a> Writer<'a> {\n    fn write(&mut self) gives(@(alias!(final!(self), self)), @(final!(self).buf === 42)) { *self.buf = 42; }\n}\n\nfn f() -> (n: u32) gives(@(n === 42)) {\n    let mut n = 1u32;\n    let mut w = Writer { buf: &mut n };\n    w.write();\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
