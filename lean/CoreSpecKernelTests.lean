@@ -27,6 +27,7 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.CellLitmus
 import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.AtomicLitmus
 import Proverb.CoreSpec.StaticLitmus
@@ -452,6 +453,20 @@ def main (args : List String) : IO UInt32 := do
     if let .error e := R.check then
       IO.println s!"FAIL {name}: {e}"
       bad := bad + 1
+  for ((_, _, _, want), (name, R)) in CellLitmus.runs.zip ((CellLitmus.programs base).drop CellLitmus.cases.length) do
+    let gives (r : Run.Outcome) : Bool := match r with
+      | .returned [.int v] => v == want
+      | _ => false
+    unless R.check.isOk && gives (Run.run R "main") &&
+        ([Erase.link R, Erase.link R .alwaysShare].all fun
+          | .ok ir => gives (IRRun.run ir)
+          | .error _ => false) do
+      IO.println s!"FAIL {name}"
+      bad := bad + 1
+  for (name, R) in (CellLitmus.programs base).drop (CellLitmus.cases.length + CellLitmus.runs.length) do
+    unless R.check matches .error { rule := "core.check.prim", .. } do
+      IO.println s!"FAIL {name}"
+      bad := bad + 1
   unless semanticRecordChecks env do
     IO.println "FAIL semantic record universe boundary"
     bad := bad + 1
@@ -703,7 +718,7 @@ def main (args : List String) : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} admission order, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ foreignObjectCases ++ foreignEnumCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ pointerNameCases ++ exclusiveScopeCases ++ keyedScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ classCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ dropContractCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ foreignObjectCases ++ foreignEnumCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ pointerNameCases ++ exclusiveScopeCases ++ keyedScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ classCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ dropContractCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases ++ CellLitmus.cases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -1003,7 +1018,7 @@ def main (args : List String) : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + pointerNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + pointerNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.shapes.length + StaticMutLitmus.cases.length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

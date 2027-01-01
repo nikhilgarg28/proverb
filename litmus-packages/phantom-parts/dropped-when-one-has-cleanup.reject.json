@@ -1,0 +1,16 @@
+{
+ "question": "Is a union of unknown variant refused where it would be dropped, when one variant has a `drop`?",
+ "spec": [
+  "ops.union",
+  "values.drop.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "struct Loud { n: u32 }\n\nimpl Drop for Loud {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}\n}\n\nunion Slot {\n    Full(Loud),\n    Empty,\n}\n\nfn lose(_s: Slot) {}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "variant"
+ }
+}

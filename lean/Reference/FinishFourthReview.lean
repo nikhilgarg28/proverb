@@ -51,7 +51,7 @@ witness fourth_ret_loop_swap from fixture% "finish/fourth/ret_loop_swap.prvb"
 witness fourth_ret_local_drop from fixture% "finish/fourth/ret_local_drop.prvb"
     expect none
 witness fourth_move_borrowed from fixture% "finish/fourth/move_borrowed.prvb"
-    expect (some (.gap "move from borrowed place"))
+    expect (some (.reject "values.open.borrowed"))
 witness fourth_ret_loop_value from fixture% "finish/fourth/ret_loop_value.prvb"
     expect none
 witness fourth_loop_break_no_value from fixture% "finish/fourth/loop_break_no_value.prvb"

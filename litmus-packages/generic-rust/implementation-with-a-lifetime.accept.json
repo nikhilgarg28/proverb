@@ -1,0 +1,17 @@
+{
+  "question": "Can a type that borrows implement a Rust trait whose methods take a value?",
+  "spec": [
+    "rust.generic.implement.lifetimes"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&mut self) -> u32; }\npub fn pick<S: Source>(s: &mut S) -> u32 { s.next() }\n",
+    "app/src/main.prvb": "use rust::helpers::{Source, pick};\nuse rust::prelude::Rust;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Look<'a> { at: &'a u32 }\n\nimpl<'a> Source for Look<'a> {\n    fn next(&mut self) -> u32 needs(&Rust) { *self.at }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let zero = 0u32;\n    let mut l = Look { at: &zero };\n    pick(&mut l)\n}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "RFC 0227 writes a lifetime as `'a`"
+  }
+}

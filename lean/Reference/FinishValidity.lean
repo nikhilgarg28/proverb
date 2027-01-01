@@ -18,6 +18,7 @@ namespace Reference.Shared.TypingStage
 use. Only the default is allowed when the uses place no constraint. -/
 def LiteralValid (fixed : List Ty) (chosen : Ty) : Prop :=
   match chosen with
+  | .int _ _ true => chosen = Ty.word ∧ fixed ≠ [] ∧ ∀ t ∈ fixed, t = chosen
   | .int _ _ false =>
     (fixed = [] ∧ chosen = IntegerTyping.defaultInt) ∨
     (fixed ≠ [] ∧ ∀ t ∈ fixed, t = chosen)
@@ -27,7 +28,7 @@ theorem literalCheckAgrees (fixed : List Ty) (chosen : Ty) :
     IntegerTyping.validType chosen fixed = true ↔ LiteralValid fixed chosen := by
   cases chosen
   case int bits signed pointer =>
-    cases pointer <;> simp [IntegerTyping.validType, LiteralValid, List.all_eq_true]
+    cases pointer <;> simp [IntegerTyping.validType, LiteralValid, List.all_eq_true, and_assoc]
   all_goals simp [IntegerTyping.validType, LiteralValid]
 
 end Reference.Shared.TypingStage

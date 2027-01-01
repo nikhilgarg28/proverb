@@ -1,0 +1,17 @@
+{
+  "question": "Does a block without a condition know anything of the value?",
+  "spec": [
+    "std.lock.when"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nfn take(count: &Mutex<u32>) -> u32 needs(&mut Suspend) {\n    using count.lock() as mut n {\n        let _known: @(model!(n) > 0) = _;\n        n.*\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "_known"
+  }
+}
