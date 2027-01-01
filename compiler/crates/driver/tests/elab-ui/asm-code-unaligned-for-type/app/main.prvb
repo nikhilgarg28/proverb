@@ -1,4 +1,4 @@
 // What proofs do not know of an address (`asm.mem.address`).
 
-fn too_much(x: u32) { prove!(x.ptr().addr() % 8 === 0); }
+fn too_much(x: u32) { prove!(x.ptr().register_address() % 8 === 0); }
 fn main() {}
