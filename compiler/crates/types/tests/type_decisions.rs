@@ -594,6 +594,28 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
 }
 
 #[test]
+fn declaration_lengths_and_tags_use_the_target_pointer_width() {
+    let r = resolve(PackageSource::from_example(
+        "#[repr(C)] struct Big { a: [u8; 9223372036854775807], b: u32 }
+         #[repr(usize)] enum Large { A = 4294967296 }
+         #[repr(isize)] enum Small { A = -2147483649 }",
+    ));
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    for width in [PointerWidth::W32, PointerWidth::W64] {
+        let t = Target::new(width, Target::host().endian);
+        let c = check_for_target(&r, 2, true, t);
+        let out = c.render(&r);
+        if width == PointerWidth::W32 {
+            assert_eq!(out.matches("P0207").count(), 1, "{out}");
+            assert_eq!(out.matches("P0342").count(), 2, "{out}");
+            assert_eq!(c.errors(), 3, "{out}");
+        } else {
+            assert_eq!(c.errors(), 0, "{out}");
+        }
+    }
+}
+
+#[test]
 fn trait_const_slots_share_the_receivers_parameter_history() {
     let declarations = "struct Buf<const N:usize> { items:[u8;N] } trait Tag<T,const N:usize> {}";
     for head in [

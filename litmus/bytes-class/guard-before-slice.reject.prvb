@@ -1,0 +1,27 @@
+//~ question: Does a field without bytes count in a struct that ends in a slice?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{fits, TryFromBytes};
+use std::logical::len;
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Guard {
+    #[check(false)]
+    h: @(1 === 2),
+}
+
+#[repr(transparent)]
+#[derive(TryFromBytes)]
+struct Run {
+    guard: Guard,
+    bytes: [u8],
+}
+
+logic fn run(b: List<Snap<u8>>, n: @(fits<Run>(len(b))), x: @(<[u8] as TryFromBytes>::valid(b))) -> @(Run::valid(b)) {
+    Run::valid_parts(b, n, _, x) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

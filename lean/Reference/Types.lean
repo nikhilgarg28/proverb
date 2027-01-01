@@ -866,7 +866,7 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq", "bytes.into", "bytes.try", "bytes.from"] ++ modelRelations)
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)

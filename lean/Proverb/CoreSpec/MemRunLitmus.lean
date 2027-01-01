@@ -37,6 +37,11 @@ def memSig (op : MemOp) : Sg :=
   let ptr : Ty := .ptr T
   let one (params : List (String × Mode × Ty)) (ret : Result KTm KTy) : Sg :=
     { typeParams := [{ name := "T", maybeLinear := true }], params, ret, intrinsic := some (.mem op) }
+  let tagged : Ty := .named "foundation::mem::Tagged" [T, .const (.param "M")] [] []
+  let opt : Ty := .named "foundation::option::Option" [ptr] [] []
+  let tag (src dst : Ty) : Sg :=
+    { typeParams := [{ name := "T", maybeLinear := true }, { name := "M", const := true }]
+      params := [("p", .val, src), ("n", .val, usize)], ret := .owned dst, intrinsic := some (.mem op) }
   match op with
   | .load | .take => one [("p", .val, ptr)] (.owned T)
   | .store => one [("p", .val, ptr), ("v", .val, T)] (.owned unit)
@@ -45,6 +50,36 @@ def memSig (op : MemOp) : Sg :=
   | .reserveSystem | .returnSystem | .enterInline | .leaveInline | .inlineBytes | .inlineBlock
   | .staticMark | .staticStorage | .staticUnmark
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
+  | .zeroed =>
+    { typeParams := [{ name := "T" }], params := [], ret := .owned T, intrinsic := some (.mem op) }
+  | .coerceRef | .coerceMut | .view | .viewMut =>
+    { typeParams := [{ name := "T" }, { name := "U" }]
+      params := [("x", if op == .view || op == .coerceRef then .shr else .mut, T)]
+      ret := .places [(op == .viewMut || op == .coerceMut, .param "U")]
+      intrinsic := some (.mem op) }
+  | .grantsAligned =>
+    { typeParams := [{ name := "T" }], erased := true, params := [("g", .shr, permission)]
+      ret := .owned unit, intrinsic := some (.mem op) }
+  | .coerceCells | .recast =>
+    let carve := op == .recast
+    { typeParams := [{ name := "T" }, { name := "U" }], erased := true
+      params := ("g", .val, permission) :: (if carve then [("rest", .val, permission)] else [])
+      ret := .owned (if carve then .tuple [permission, permission] else permission)
+      intrinsic := some (.mem op) }
+  | .common =>
+    { typeParams := [{name := "T"}, {name := "U"}], params := [("x", .shr, T), ("o", .val, usize)]
+      ret := .owned (.param "U"), intrinsic := some (.mem .common) }
+  | .coerce | .transmute =>
+    { typeParams := [{ name := "T" }, { name := "U" }]
+      params := [("x", if op == .coerce then .val else .shr, T)], ret := .owned (.param "U")
+      intrinsic := some (.mem op) }
+  | .sameType =>
+    { typeParams := [{name := "T"}, {name := "U"}], params := [], ret := .owned .bool
+      intrinsic := some (.mem .sameType) }
+  | .tagSet => tag opt tagged
+  | .tagClear => tag tagged opt
+  | .tagBits => tag tagged usize
+  | .ptrAddress => one [("p", .val, ptr)] (.owned usize)
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("p", .val, ptr)], ret := .owned (.ptr (.param "U"))
@@ -60,7 +95,27 @@ def memSig (op : MemOp) : Sg :=
       intrinsic := some (.mem .viaMut) }
   | .staticGet => { one [("h", .val, .static T)] (.places [(false, T)]) with typeParams := [{ name := "T" }] }
   | .sharedStatic _ | .cellNew | .cellInto | .cellAt | .cellGet | .cellGetMut => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
-  | .sizeOf | .alignOf => one [] (.owned usize)
+  | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
+  | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
+
+example : memOpOk .common (memSig .common) (fun _ => false) = true := by decide
+example : memOpOk .common (memSig .transmute) (fun _ => false) = false := by decide
+example : memOpOk .tagSet (memSig .tagSet) (fun _ => false) = true := by decide
+example : memOpOk .tagClear (memSig .tagClear) (fun _ => false) = true := by decide
+example : memOpOk .tagBits (memSig .tagBits) (fun _ => false) = true := by decide
+example : memOpOk .tagSet (memSig .tagClear) (fun _ => false) = false := by decide
+
+example : memOpOk .grantsAligned (memSig .grantsAligned)
+    (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .grantsAligned (memSig .grantsAligned) (fun _ => false) = false := by decide
+
+-- The casts move only permissions. Neither an ordinary call nor a
+-- recast without the carve has the signature of this operation.
+example : memOpOk .coerceCells (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .recast (memSig .recast) (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .recast (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = false := by decide
+example : memOpOk .coerceCells { memSig .coerceCells with erased := false }
+    (fun t => t matches .named "Permission" ..) = false := by decide
 
 def memFns : List (String × Sg) :=
   [("load", memSig .load), ("take", memSig .take), ("store", memSig .store), ("copy", memSig .copy),
@@ -304,7 +359,158 @@ def cases : List (String × Ty × Ty × S) := [
     op "c" "copy" u32 [p_ "p", p_ "p", .val (un 1)] <|
     freeP "p" <| .ret (int 0 32 false) [])]
 
+/-- The second field starts at 1 for a byte and 8 for a word.
+The same operand travels through specialization and a shared body. -/
+def offsets (base : Program) : Program :=
+  let row : StructDecl :=
+    { name := "Row", typeParams := [{ name := "T" }],
+      fields := [("first", u8), ("second", T)], plain := true }
+  let sig : Sg := { typeParams := [{ name := "T" }], params := [], ret := .owned usize }
+  let body : S := .ret (.offsetOf (.named "Row" [T] [] []) "second") []
+  let main := let_ "b" usize (call "second" [u8] []) <|
+    let_ "w" usize (call "second" [u64] []) <|
+    let_ "r" usize (call "addSize" [] [.val (.copy (loc "b")), .val (.copy (loc "w"))]) <|
+    .ret (.copy (loc "r")) []
+  { base with
+    structs := row :: base.structs
+    fns := base.fns ++ [("addSize", sizeOp .add), ("second", sig), ("main", { params := [], ret := .owned usize })]
+    bodies := base.bodies ++ [("second", body), ("main", main)] }
+
+/-- The first copy is unaligned for the result, the second goes
+through a shared function. Both preserve the float payload. -/
+def bits (base : Program) : Program :=
+  let bytes : Ty := .array u8 (.lit 4)
+  let f : Ty := .float 32
+  let sig : Sg :=
+    { typeParams := [{ name := "T" }, { name := "U" }],
+      params := [("x", .val, T)], ret := .owned (.param "U") }
+  let read (x : String) (a b : Ty) := call "read" [a, b] [.shr (loc x)]
+  let body := let_ "y" (.param "U") (call "take" [T, .param "U"] [.val (.move (loc "x"))]) <| .ret (.move (loc "y")) []
+  let main := let_ "b" bytes (.array u8 ([52, 18, 192, 127].map fun v => int v 8 false)) <|
+    let_ "f" f (read "b" bytes f) <|
+    let_ "n" u32 (call "convert" [f, u32] [.val (.copy (loc "f"))]) <|
+    .ret (.copy (loc "n")) []
+  { base with
+    fns := base.fns ++ [("read", memSig .transmute), ("take", {sig with intrinsic := some (.mem .transmute)}),
+      ("convert", sig), ("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("convert", body), ("main", main)] }
+
+/-- A loan of a loan still points to the original bytes. Check both
+directions, including an individual byte of a slice. -/
+def views (base : Program) : Program :=
+  let f : Ty := .float 32
+  let bytes : Ty := .slice u8
+  let four : Ty := .named "Octets" [] [] []
+  let octets : StructDecl := {
+    name := "Octets", plain := true, copy := true,
+    fields := [("a", u8), ("b", u8), ("c", u8), ("d", u8)]}
+  let loan (x y : String) (a b : Ty) (s : S) :=
+    Stmt.holdCall x { callee := .fn "view_mut", types := [a, b] } [.mut (loc y)] [] [] [] s
+  let main := let_ "word" u32 (call "zeroed" [u32] []) <|
+    loan "float" "word" u32 f <|
+    loan "octets" "float" f four <|
+    let_ "old" u8 (.replace (.field (loc "octets") "b") (int 42 8 false)) <|
+    .release "octets" [] <|
+    .release "float" [] <|
+    .holdCall "b" { callee := .fn "view", types := [u32, bytes] } [.shr (loc "word")] [] [] [] <|
+    .holdCall "c" { callee := .fn "view", types := [bytes, four] } [.shr (loc "b")] [] [] [] <|
+    let_ "out" u8 (.use (.copy (.field (loc "c") "b"))) <|
+    .release "c" [] <|
+    .release "b" [] <|
+    .ret (.copy (loc "out")) []
+  { base with
+    structs := octets :: base.structs
+    fns := base.fns ++ [("zeroed", memSig .zeroed), ("view", memSig .view), ("view_mut", memSig .viewMut),
+      ("main", { params := [], ret := .owned u8 })]
+    bodies := base.bodies ++ [("main", main)] }
+
+/-- Replace a whole array obtained from a proper subrange, then borrow
+an empty trailing range. The return must read the replacement in the
+original storage. Neither projection allocates a new array. -/
+def arrayLoans (base : Program) : Program :=
+  let four : Ty := .array u32 (.lit 4)
+  let two : Ty := .array u32 (.lit 2)
+  let part (lo hi : Nat) : Place KTm KTy :=
+    let inside := apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat 4),
+      embed (numeralLe lo hi), embed (numeralLe hi 4)]
+    .fixed (.range (loc "xs") (ixc lo) (ixc hi) inside) (.lit (hi - lo))
+      (refl (c "Nat") (.nat (hi - lo)))
+  let main : S := let_ "xs" four (.array u32 [u32c 7, u32c 8, u32c 9, u32c 10]) <|
+    .hold "a" true (part 1 3) [] <|
+    let_ "new" two (.array u32 [u32c 41, u32c 42]) <|
+    let_ "old" two (.replace (loc "a") (.copy (loc "new"))) <|
+    .release "a" [] <|
+    .hold "empty" false (part 4 4) [] <|
+    .release "empty" [] <|
+    let_ "out" u32 (.use (.copy (.elem (loc "xs") (ixc 2) (embed (numeralLe 3 4))))) <|
+    .ret (.copy (loc "out")) []
+  { base with
+    fns := base.fns ++ [("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("main", main)] }
+
+/-- The observable difference between pointers is in bytes. Allocation
+addresses themselves need not agree between runs. -/
+def addresses (base : Program) : Program :=
+  let body := alloc "p" u32 16 64 <|
+    let_ "c" permission (.struct permission [] []) <|
+    let_ "q" (.ptr u32) (call "advance" [u32] [p_ "p", .shr (loc "c"), .val (un 3)]) <|
+    endPermission <|
+    let_ "a" usize (call "address" [u32] [p_ "p"]) <|
+    let_ "b" usize (call "address" [u32] [p_ "q"]) <|
+    let_ "delta" usize (call "subSize" [] [p_ "b", p_ "a"]) <|
+    freeP "p" <| .ret (.copy (loc "delta")) []
+  let P := program base u32 usize body
+  { P with fns := P.fns ++ [("advance", memSig .offset), ("address", memSig .ptrAddress),
+                            ("subSize", sizeOp .sub)] }
+
+/-- Compare through a generic caller. Neither size nor alignment
+distinguishes a signed from an unsigned word. -/
+def sameTypes (base : Program) : Program :=
+  let isWord : Sg := { typeParams := [{name := "T"}], params := [], ret := .owned .bool }
+  let test := let_ "b" .bool (call "same" [T, u32] []) <| .ret (.copy (loc "b")) []
+  let no : S := .ret (int 1 32 false) []
+  let yes : S := .ret (int 42 32 false) []
+  let body := let_ "x" .bool (call "isWord" [u32] []) <|
+    let_ "y" .bool (call "isWord" [.int 32 true false] []) <|
+    .case (.copy (loc "x")) "hx" [("true", none,
+      .case (.copy (loc "y")) "hy" [("true", none, no), ("false", none, yes)]), ("false", none, no)]
+  { base with
+    fns := base.fns ++ [("same", memSig .sameType), ("isWord", isWord),
+                        ("main", { params := [], ret := .owned u32 })]
+    bodies := base.bodies ++ [("isWord", test), ("main", body)] }
+
+/-- A loan of two triples of units becomes six units and then three
+pairs. Byte counts cannot distinguish the three slice lengths. -/
+def groups (base : Program) : Program :=
+  let triple : Ty := .array unit (.lit 3)
+  let pair : Ty := .array unit (.lit 2)
+  let grid : Ty := .array triple (.lit 2)
+  let inside := apps (c "And.intro") [natLe (.nat 0) (.nat 2), natLe (.nat 2) (.nat 2),
+    embed (numeralLe 0 2), embed (numeralLe 2 2)]
+  let range : Place KTm KTy := .range (loc "xs") (ixc 0) (ixc 2) inside
+  let main := let_ "u" unit (.tuple []) <|
+    let_ "t" triple (.repeated (.copy (loc "u")) (.lit 3)) <|
+    let_ "xs" grid (.repeated (.copy (loc "t")) (.lit 2)) <|
+    .holdCall "a" { callee := .fn "join", types := [.slice triple, .slice unit] }
+      [.mut range] [] [] [] <|
+    .holdCall "b" { callee := .fn "cut", types := [.slice unit, .slice pair] }
+      [.shr (loc "a")] [] [] [] <|
+    let_ "n" usize (.len (loc "b")) <|
+    .release "b" [] <|
+    .release "a" [] <| .ret (.copy (loc "n")) []
+  { base with
+    fns := base.fns ++ [("join", memSig .coerceMut), ("cut", memSig .coerceRef),
+                        ("main", { params := [], ret := .owned usize })]
+    bodies := base.bodies ++ [("main", main)] }
+
 def programs (base : Program) : List (String × Program) :=
+  ("memory runs, zero-sized slice groups", groups base) ::
+  ("memory runs, type keys distinguish signed words", sameTypes base) ::
+  ("memory runs, addresses count bytes", addresses base) ::
+  ("memory runs, array loan in a subrange", arrayLoans base) ::
+  ("memory runs, nested views of a zero value", views base) ::
+  ("memory runs, transmute through a float", bits base) ::
+  ("memory runs, field offset at two layouts", offsets base) ::
   cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)
 
 end Proverb.CoreSpec.Kernel.MemRunLitmus

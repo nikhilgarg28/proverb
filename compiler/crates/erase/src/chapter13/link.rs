@@ -64,6 +64,26 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// Both counts come from the same validated prefix. A declaration
+/// without a body in that prefix cannot be used to inline a client body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Prebuilt {
+    pub(super) fns: usize,
+    pub(super) bodies: usize,
+}
+
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> Prebuilt {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or_else(Prebuilt::default, |library| Prebuilt {
+        fns: library.fns.len(),
+        bodies: library.bodies.len(),
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     /// Every function that can start a program, but for those of a library
@@ -449,7 +469,7 @@ pub(super) fn link_with<M: Send>(
         }
     } else {
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in cx.prebuilt..cx.p.fns.len() {
+        for i in cx.prebuilt.fns..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;
@@ -1066,7 +1086,11 @@ impl<'a, 'p> Linker<'a, 'p> {
             let item = &mut self.image().statics[slot];
             item.ty = types[item.ty.0];
             for word in &mut item.init {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
+                if let Operand::SizeOf(t)
+                | Operand::AlignOf(t)
+                | Operand::OffsetOf(t, _)
+                | Operand::IsPointer(t) = word
+                {
                     *t = types[t.0];
                 }
             }
@@ -1442,6 +1466,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: true,
                     tag: None,
+                    tag_values: vec![],
                 });
                 let mut variants = vec![];
                 for (name, held) in super::body::result::payloads(self.cx, of)? {
@@ -1617,6 +1642,7 @@ impl Linker<'_, '_> {
                 let id = self.reserve(t, Type::Enum(e));
                 let decl = declared(&self.cx.p.enums, name);
                 let tag = decl.and_then(|d| d.tag.as_ref());
+                let tag_values = decl.map(|d| d.tag_values.clone()).unwrap_or_default();
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: match tag {
@@ -1626,6 +1652,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: decl.is_some_and(|d| d.union),
                     tag: None,
+                    tag_values,
                 });
                 if let Some(tag) = tag {
                     let tag = self.runtime(&self.cx.rty(tag)?)?;

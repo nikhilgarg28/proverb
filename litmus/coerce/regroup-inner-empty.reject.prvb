@@ -1,0 +1,11 @@
+//~ question: Is an array of empty arrays an empty array?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn none(a: [[u8; 0]; 2]) -> [u8; 0] {
+    a.coerce() //~ error[P0312]: cannot prove
+}
+
+fn main() {}
