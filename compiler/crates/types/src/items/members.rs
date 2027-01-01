@@ -771,9 +771,6 @@ fn concrete(
         })
         .collect::<Option<Vec<_>>>()?;
     f.map_types(&mut |t| sigs.interner.subst(t, &types));
-    f.generics.clear();
-    f.logical_tys.clear();
-    f.inherited_generics = 0;
     f.name = selected.name.to_string();
     f.visibility_file = request.file;
     f.self_ty = Some(ty);
@@ -1275,7 +1272,27 @@ impl Sigs {
             let adt = &self.adts[&subject];
             let mut generics = adt.generics.clone();
             let mut inherited = vec![];
-            if !generics.is_empty() || result.parameters.is_some() {
+            if !is_trait && !written && result.parameters.is_none() {
+                // An inherent member list projects fields of Self. Reuse
+                // the receiver's binders, including array lengths.
+                if !adt.equalities.is_empty()
+                    || generics.iter().any(|g| {
+                        !matches!(g.kind, GenericKind::Type | GenericKind::Const) || g.logical
+                    })
+                {
+                    self.diags
+                        .push(error("expected runtime type or const parameters".into()));
+                    return;
+                }
+                inherited.clone_from(&adt.bounds);
+                // The declaration nodes belong to the subject file. The
+                // producer has one implicit binder site for the whole list.
+                for g in &mut generics {
+                    g.decl = implementation;
+                    g.bound_nodes.clear();
+                    g.default = None;
+                }
+            } else if !generics.is_empty() || result.parameters.is_some() {
                 let Some(params) = &result.parameters else {
                     self.diags.push(error(
                         "a generic subject needs an implementation parameter list".into(),
@@ -1421,6 +1438,13 @@ impl Sigs {
             for Concrete { binding, signature } in methods {
                 fields.insert(binding.selected.name.to_string(), binding);
                 if let Some(mut signature) = signature {
+                    // After substitution the only free parameters are those
+                    // of the receiver, in the implementation's order.
+                    let imp = &self.impls[owner.0 as usize];
+                    signature.generics.clone_from(&imp.generics);
+                    signature.logical_tys.clone_from(&imp.logical_tys);
+                    signature.inherited_generics = signature.generics.len();
+                    signature.bounds.splice(..0, inherited.iter().cloned());
                     signature.owner = Some(owner);
                     let fid = self.fns.push(signature);
                     self.impls[owner.0 as usize].methods.push(fid);

@@ -3099,3 +3099,27 @@ fn main() -> u32 { ColorTag(42u32) }
         .replace("}`", "}`; Ok(out)");
     run(&fallible, 43, None);
 }
+
+#[test]
+fn generated_getters_inherit_the_subject_parameters() {
+    let (producer, _) = include_str!("../../testkit/tests/source-runs/macro-getters.prvb")
+        .split_once("#[derive(getters)]")
+        .unwrap();
+    let run = program_runner();
+    run(
+        &format!(
+            "{producer}{}",
+            r#"
+#[derive(getters)]
+struct Pair<T, const N: usize> { first: T, rest: [u32; N] }
+fn read<T, const N: usize>(p: &Pair<T, N>) -> &T { &p.get_first() }
+fn main() -> u32 {
+    let p: Pair<u32, 2> = Pair { first: 40u32, rest: [3u32, 7u32] };
+    let r = &p.get_rest();
+    read(&p).wrapping_add(r[0usize])
+}"#
+        ),
+        43,
+        None,
+    );
+}

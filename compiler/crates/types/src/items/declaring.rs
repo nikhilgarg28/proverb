@@ -1504,9 +1504,7 @@ pub(super) fn prepare(
             let of = if let Some(of) = shared {
                 of
             } else {
-                if !adt.generics.is_empty()
-                    && !matches!(dynamic.get(&id), Some(members::Output::Trait { .. }))
-                {
+                if !adt.generics.is_empty() && !dynamic.contains_key(&id) {
                     reject(
                         sigs,
                         file,
