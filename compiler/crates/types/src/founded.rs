@@ -309,6 +309,38 @@ fn params(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Vec<usize> {
     (0..m.occurs.len()).filter(|&i| m.occurs(i) > 0).collect()
 }
 
+/// A parameter that `imp` does not bound `Closed` and gives to one that an
+/// implementation meeting its requirement does: its name, the other's, and
+/// that implementation's trait.
+fn unclosed_parameter(
+    sigs: &Sigs,
+    store: &impl Store,
+    imp: &crate::items::ImplSig,
+    met: &crate::check::CallImpl,
+) -> Option<(String, String, ItemId)> {
+    use crate::check::CallImpl;
+    let (id, args, nested) = match met {
+        CallImpl::Bound(_) => return None,
+        CallImpl::Builtin { nested, .. } => (None, &[][..], nested),
+        CallImpl::Impl { id, args, nested } => (Some(id), &args[..], nested),
+    };
+    if let Some(id) = id {
+        let other = &sigs.impls[id.0 as usize];
+        for (g, &a) in other.generics.iter().zip(args) {
+            let open = g.closed.then(|| params(store, &imp.generics, &[a]));
+            let open = open
+                .into_iter()
+                .flatten()
+                .find(|&i| !imp.generics[i].closed);
+            if let (Some(i), Some(app)) = (open, other.application()) {
+                let param = imp.generics[i].name.clone();
+                return Some((param, g.name.clone(), app.interface));
+            }
+        }
+    }
+    (nested.iter()).find_map(|n| unclosed_parameter(sigs, store, imp, n))
+}
+
 /// What the form checks of RFC 0044 found, once per package.
 pub(crate) struct Founded {
     pub(crate) diags: Vec<(FileId, Diagnostic)>,
@@ -764,6 +796,27 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             let own = store.mk_list(&own);
             let goal = bound_at(&mut store, r, &head, own);
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
+                // the implementations that meet it ask nothing of this one's
+                // parameters that it does not ask itself (`gen.any.closed`)
+                if let Some(met) = solver.evidence(&mut store, &goal)
+                    && let Some(unclosed) = unclosed_parameter(sigs, &store, imp, &met)
+                {
+                    let (param, by, other) = unclosed;
+                    let trait_name = &reader.item(app.interface).name;
+                    let goal = solver.normal(&mut store, &goal);
+                    let shown = show_goal_in(reader, &store, &imp.generics, &goal);
+                    out.push((
+                        imp.file,
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!("this implementation of `{trait_name}` needs `{shown}`, which only an implementation with `Closed` parameters gives"),
+                            header(reader, imp.file, imp.node),
+                            format!("`{param}` is not bounded `Closed` here"),
+                        )
+                        .note(format!("the implementation of `{}` that meets it bounds `{by}` `Closed`", reader.item(other).name))
+                        .help(format!("bound `{param}` by `Closed` on this implementation too")),
+                    ));
+                }
                 continue;
             }
             let trait_name = &reader.item(app.interface).name;

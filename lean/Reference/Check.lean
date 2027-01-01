@@ -7331,9 +7331,10 @@ def openRecursion (w : World) (s : FnSig) : B Unit := do
     if head.isSome && head == unfoldHead w owner then
       report "P0283" mark; return
 
-/-- What the bounds of each implementation a requirement is met by fix,
-`impl<I: Tr<N = U>> ..`, holds at the arguments it is used at. -/
-partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
+/-- What each implementation a requirement is met by asks beyond its bounds
+holds at the arguments it is used at: what its bounds fix,
+`impl<I: Tr<N = U>> ..`, and that a `Closed` parameter's is closed. -/
+partial def implConditionsHold (goal : TraitApplication) : Nat → B Bool
   | 0 => return true
   | fuel+1 => do
     let w := (← read).w
@@ -7358,13 +7359,15 @@ partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
               (parameterNames e.projection).all (fun q => (sub[q]?.join).isSome) then
             sub := sub.set! p (some (← resolvedType (e.projection.subst (sub.map (·.getD .unknown)))))
       let args := sub.map (·.getD .unknown)
+      for (g, a) in j.generics.zip args do
+        if g.closed && !(← openNames a).isEmpty then return false
       for e in bindings do
         let p ← resolvedType (e.projection.subst args)
         let v ← resolvedType (e.value.subst args)
         if !(← unify p v) then return false
       for b in declarationBounds w sc j.node do
         let b := {b with receiver := b.receiver.subst args, arguments := b.arguments.map (·.subst args)}
-        if !(← implEqualitiesHold b fuel) then return false
+        if !(← implConditionsHold b fuel) then return false
       return true
     return true
 
@@ -7481,6 +7484,30 @@ partial def failedApplication (w : World) (sc : TyScope) (declared : Array Trait
   let some a := w.adts[key]? | return false
   return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
 
+/-- Whether a struct, enum or union in the type is given, for a parameter
+that it or an implementation meeting its bounds bounds `Closed`, a type that
+mentions an open name (`gen.any.closed`). -/
+private partial def unclosedApplication (w : World) (t : Ty) : B Bool := do
+  if let .adt key args := t then
+    if let some a := w.adts[key]? then
+      for (g, arg) in a.generics.zip args.toArray do
+        if g.closed && !(← openNames arg).isEmpty then return true
+      -- the implementations that meet its bounds ask theirs: its methods
+      -- and its destructor run them
+      if w.implConditions then
+        let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+        for b in boundsOf w sc do
+          let b := {b with receiver := b.receiver.subst args.toArray,
+                           arguments := b.arguments.map (·.subst args.toArray)}
+          if !(← implConditionsHold b 16) then return true
+  let parts := match t with
+    | .tuple parts | .adt _ parts | .assoc _ _ parts => parts
+    | .array a _ | .slice a | .ptr a | .static a | .snap a | .lent a _ | .entry a _ => [a]
+    | .arrow a b => [a, b]
+    | .fnPtr params result _ => result :: params
+    | _ => []
+  parts.anyM (unclosedApplication w)
+
 /-- The types that the body writes and makes values of, now that their
 arguments are known: each argument meets the bounds of the parameter that
 it is given for (`core.check.instance`). An implementation's own type needs
@@ -7493,7 +7520,7 @@ def bodyApplications (w : World) : B Unit := do
     if unclearTy t then continue
     let (failed, seen) := (failedApplication w (← scope) (← bounds) t).run visited
     visited := seen
-    if failed then report "P0225" n
+    if failed || (← unclosedApplication w t) then report "P0225" n
 
 /-- Each argument for a parameter bounded `Closed` mentions no open name
 (`gen.any.closed`). So does each for an `extern fn` whose address is taken,
@@ -8057,10 +8084,10 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     match verdict with
     | .ok (some _) => report "P0225" n
     | .ok none =>
-      -- what the bounds of the implementations it uses fix holds
-      if w.implEqualities then
+      -- what the implementations it uses ask beyond their bounds holds
+      if w.implConditions then
         for b in required do
-          if !(← implEqualitiesHold b 16) then report "P0225" n
+          if !(← implConditionsHold b 16) then report "P0225" n
     | .error reason =>
       -- A logical member whose only requirement is its receiver trait
       -- can use the same implementation evidence as a header. The full
@@ -9012,8 +9039,11 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
+    let closedHere (j : TraitInstance) (args : Array Ty) : Bool :=
+      (j.generics.zip args).all fun (g, a) => !g.closed ||
+        (parameterNames a).all fun p => (i.generics[p]?).any (·.closed)
     for r in required do
-      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
+      match answer closedHere w tb s assumed (substApp head r) with
       | some true => pure ()
       | some false => out := out.push (i.file, "P0225", i.node)
       | none => out := out.push (i.file, "P0288", i.node)
@@ -9573,8 +9603,80 @@ def contractDifference (w : World) (own declared : FnSig) : Option Nat := Id.run
         if propositionDifference w own declared m n then return some m
   return none
 
+/-- The classes that the bounds of a type parameter ask for, and `Discard`
+and `Send` unless the last bound that says so takes them back with `?`. -/
+def askedClasses (tf : TFile) (g : Generic) : List String :=
+  let written := g.boundNodes.toList.filterMap fun b => do
+    let tok ← (segments tf.src (← tf.src.child b "PathType")).1.back?
+    match tf.names[tok]? with
+    | some (.builtin _ name) | some (.planned _ name) => some (name, tf.src.has b "Question")
+    | _ => none
+  ["Copy", "Logical", "Literal", "Closed", "Discard", "Send"].filter fun c =>
+    match (written.filter (·.1 == c)).getLast? with
+    | some (_, taken) => !taken
+    | none => c == "Discard" || c == "Send"
+
+/-- The types that the `where` clause of a declaration asks to be `Copy`,
+without those that are parameters themselves (`askedClasses`). -/
+def copyConditions (w : World) (sc : TyScope) (decl : Nat) : Array Ty := Id.run do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let mut out := #[]
+  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+    let asks := (((f.child p "Bounds").map f.nodes).getD #[]).any fun b =>
+      ((f.child b "PathType").bind fun t => (segments f t).1.back?).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
+        | _ => false
+    let t := readTy w sc r
+    if asks && !(t matches .param _) then out := out.push t
+  return out
+
+/-- Where the bounds of an implementation's method differ from those that
+its trait declares (`gen.trait.contract`): a class or a bound of a parameter
+on one side only, or one that the method adds on another type. The method may
+leave out a condition of the trait on a type that the implementation fixes
+(`where Self::Item: Ord`). The answer is a parameter, or the whole method. -/
+def boundDifference (w : World) (i : TraitInstance) (own declared : FnSig)
+    (same : Ty → Ty → Bool) (traitCount : Nat) (args : Array Ty) : Option (Option Generic) := Id.run do
+  let tf := w.files[own.file]!
+  let count := i.generics.size
+  for (a, b) in (own.generics.extract count own.generics.size).zip
+      (declared.generics.extract traitCount declared.generics.size) do
+    if a.kind == .type && askedClasses tf a != askedClasses w.files[declared.file]! b then
+      return some (some a)
+  for (a, b) in own.generics.zip i.generics do
+    if a.kind == .type && askedClasses tf a != askedClasses tf b then return some none
+  let sc : TyScope := {file := own.file, generics := own.generics, selfTy := own.owner,
+                       traitContext := own.traitContext}
+  let outer := {sc with generics := i.generics}
+  let theirs : TyScope := {file := declared.file, generics := declared.generics,
+                           selfTy := some (.param 0), traitContext := declared.traitContext}
+  let onOwn (t : Ty) := (parameterNames (t.subst args)).any (count ≤ ·)
+  -- each condition as the type it is on, what it asks, and its types
+  let conditions (sc : TyScope) (decl : Nat) : Array (Ty × String × List Ty) :=
+    (declarationBounds w sc decl).map (fun b => (b.receiver, b.key, b.arguments.toList)) ++
+    (declarationEqualities w sc decl).map (fun e => (e.projection, "=", [e.value])) ++
+    (copyConditions w sc decl).map (fun t => (t, "Copy", []))
+  let implied := conditions outer i.node
+  let ours := (conditions sc own.node).filter (!implied.contains ·)
+  let asked := conditions theirs declared.node
+  let agree (a b : Ty × String × List Ty) :=
+    a.2.1 == b.2.1 && same a.1 b.1 && a.2.2.length == b.2.2.length &&
+      (a.2.2.zip b.2.2).all fun (t, u) => same t u
+  let at_ (t : Ty) : Option Generic := match t with
+    | .param k => if count ≤ k then own.generics[k]? else none
+    | _ => none
+  for a in ours do
+    unless asked.any (agree a) do return some (at_ a.1)
+  for b in asked do
+    if onOwn b.1 && !ours.any (agree · b) then return some (at_ (b.1.subst args))
+  return none
+
 /-- An implementation's members against their trait's declarations
-(`gen.trait.contract`): own parameters of the same kinds, the same
+(`gen.trait.contract`): own parameters of the same kinds and bounds, the same
 receiver, parameters and result, modes and types, with `Self` and the
 trait's parameters in place, the member's own renamed in order, and the
 projections of exactly known implementations taken. The first difference
@@ -9624,6 +9726,8 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
         let b := directProjection w own 65 (b.subst args)
         let b := if a != b then equalitiesApplied own.equalities (project b) else b
         a == b || unclearTy a || unclearTy b
+      if let some g := boundDifference w i own declared same (1 + traitGenerics.size) args then
+        out := out.push (i.file, "P0200", (g.map (·.decl)).getD nameAt); continue
       match own.receiver, declared.receiver with
       | some (a, _), some (b, _) =>
         if a != b then out := out.push (i.file, "P0202", nameAt); continue
@@ -9754,6 +9858,8 @@ private partial def checkWrittenApplications (w : World) (sc : TyScope)
   let some a := w.adts[key]? | return false
   if args.isEmpty || (← get).contains t then return false
   modify (t :: ·)
+  if (a.generics.zip args.toArray).any (fun (g, arg) => g.closed &&
+      (parameterNames arg).any fun p => !(sc.generics[p]?).any (·.closed)) then return true
   return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
 
 /-- Each logical argument of a struct or enum type written in `n` has the
@@ -9954,8 +10060,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- what a function's bounds fix through their traits' bounds, in turn
   w := impliedEqualities (impliedBindings w tb) tb
-  w := {w with implEqualities := w.instances.any fun j =>
-    !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
+  w := {w with implConditions := w.instances.any fun j =>
+    j.generics.any (·.closed) || !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
   -- An alias expands when referenced. Check hidden binders at the
   -- declaration, keeping an unused malformed alias out of use diagnostics.
   let mut aliases : Std.HashSet String := {}

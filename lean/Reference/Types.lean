@@ -564,7 +564,7 @@ structure World where
   implSites : Std.HashMap String (Array (Nat × Nat)) := {}
   /-- some implementation's bound fixes an associated type,
   `impl<I: Tr<N = U>> ..`, which each use of it must meet -/
-  implEqualities : Bool := false
+  implConditions : Bool := false
   associatedBounds : Std.HashMap (String × String) (Array TraitApplication) := {}
   /-- Components rejected by the implementation form checks. None until
   those checks run. A raw declaration index cannot authorize normalization. -/

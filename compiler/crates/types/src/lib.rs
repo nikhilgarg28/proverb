@@ -136,7 +136,7 @@ pub struct Incremental {
     locations: Arc<keys::LocationIndex>,
     revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
-    impl_equalities: bool,
+    impl_conditions: bool,
     body_keys: Pages<Option<BodyKeys>>,
     /// each function's content hash, where its body was checked
     contents: Pages<Option<replay::Revision>>,
@@ -291,7 +291,7 @@ impl Checked {
             &incremental.revisions,
             &self.sigs,
             incremental.layouts,
-            incremental.impl_equalities,
+            incremental.impl_conditions,
             incremental.locations.clone(),
         ))
     }
@@ -712,7 +712,10 @@ fn body_context<'r>(
         reader,
         sigs,
         locals,
-        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
+        impl_conditions: sigs
+            .impls
+            .iter()
+            .any(|i| !i.equalities.is_empty() || i.generics.iter().any(|g| g.closed)),
     }
 }
 
@@ -937,7 +940,7 @@ fn run(
             revisions,
             &sigs,
             layouts,
-            cx.impl_equalities,
+            cx.impl_conditions,
             locations.clone(),
         )
     });
@@ -2011,7 +2014,7 @@ fn run(
         Some(_) if export => jobs.iter().map(|job| site(*job)).collect(),
         _ => Vec::new(),
     };
-    let impl_equalities = cx.impl_equalities;
+    let impl_conditions = cx.impl_conditions;
     let read = read.into_inner().unwrap();
     drop(current);
     drop(foreign);
@@ -2051,7 +2054,7 @@ fn run(
             locations,
             revisions,
             layouts,
-            impl_equalities,
+            impl_conditions,
             body_keys: body_keys.into(),
             contents: contents.into(),
         }),
