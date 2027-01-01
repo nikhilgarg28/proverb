@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub(crate) fn first_read(
     world: &World,
     sigs: &Sigs,
-    file: FileId,
+    caller: &crate::FnSig,
     tys: &Types<'_>,
     calls: impl Iterator<Item = (u32, FnId, Option<Ty>)>,
 ) -> Option<u32> {
@@ -43,9 +43,25 @@ pub(crate) fn first_read(
                 };
                 id
             };
-            (package(world.item(target).file) == package(file)).then_some(node)
+            let owner = sigs.fns[f.0 as usize].owner;
+            (package(world.item(target).file) == package(caller.file)
+                && !owner.is_some_and(|id| earlier(sigs, caller, id)))
+            .then_some(node)
         })
         .min()
+}
+
+fn earlier(sigs: &Sigs, caller: &crate::FnSig, id: ImplId) -> bool {
+    let Some(g) = &sigs.generated else {
+        return false;
+    };
+    let Some(stage) = g.stages.get(&id) else {
+        return false;
+    };
+    caller
+        .owner
+        .and_then(|owner| g.stages.get(&owner))
+        .is_some_and(|current| stage < current)
 }
 
 fn unavailable(world: &World, sigs: &Sigs, caller: &crate::FnSig, id: ImplId) -> bool {
@@ -59,6 +75,7 @@ fn unavailable(world: &World, sigs: &Sigs, caller: &crate::FnSig, id: ImplId) ->
     // Field and subject requirements are supplied at placement. A helper's own
     // use of the same implementation still needs an independent check.
     package(world.item(receiver.subject).file) == package(caller.file)
+        && !earlier(sigs, caller, id)
         && !sigs.required_evidence(caller, id)
 }
 

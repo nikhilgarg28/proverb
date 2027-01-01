@@ -1228,9 +1228,24 @@ pub(super) fn prepare(
         cx.module_template = true;
         let mut checked = closed_functions::Functions::default();
         let mut errors = Vec::new();
+        let mut waiting = Vec::new();
         for f in &functions {
             let mut result = crate::check::check_body(&cx, f);
             let valid = result.diags.iter().all(|(_, d)| d.is_warning());
+            // A quoted method inside a computed derive may be waiting
+            // for an implementation. Keep the diagnostic until the owning
+            // producer has had its prerequisites checked.
+            if !valid
+                && let Some(&i) = sigs.macro_fns.iter().find(|&&i| {
+                    let owner = &sigs.fns[i];
+                    owner.file == f.file
+                        && owner.node < f.node
+                        && f.node < reader.node(owner.file, owner.node).end_index()
+                })
+            {
+                waiting.push((i, f.clone(), result.diags));
+                continue;
+            }
             errors.append(&mut result.diags);
             if valid {
                 let roots = helper_roots(
@@ -1256,6 +1271,12 @@ pub(super) fn prepare(
         }
         crate::declaring_calls::Target::canonicalize(&mut checked.helpers);
         sigs.closed_functions = checked.shared();
+        for (i, f, diags) in waiting {
+            let generated =
+                std::sync::Arc::make_mut(sigs.generated.get_or_insert_with(Default::default));
+            generated.waiting.entry(i).or_default().push(f);
+            generated.postponed.extend(diags);
+        }
         sigs.diags.extend(errors);
     }
     if !registrations.is_empty() && sigs.diags.iter().all(|(_, d)| d.is_warning()) {

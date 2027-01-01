@@ -688,6 +688,21 @@ pub(crate) struct Request {
     pub count_method: Option<FnId>,
 }
 
+// These are obligations of the assembled package, not inputs to the
+// producer. In particular two derived methods may require one another.
+#[derive(Default)]
+pub(crate) struct Obligations {
+    subjects: Vec<(FnId, ItemId, FileId, Span, Option<ImplId>)>,
+    requirements: Vec<(
+        ImplId,
+        ItemId,
+        ItemId,
+        FileId,
+        Span,
+        Arc<crate::typed_out::macro_code::Implementation>,
+    )>,
+}
+
 struct Concrete {
     binding: generated::Binding,
     signature: Option<FnSig>,
@@ -1100,6 +1115,7 @@ impl Sigs {
         templates: &crate::templates::Templates,
         counts: &crate::templates::Counts,
         requests: Vec<Request>,
+        obligations: &mut Obligations,
         complete: bool,
     ) {
         use crate::typed_out::macro_code::EvaluatedBody;
@@ -1108,9 +1124,11 @@ impl Sigs {
             .member_sites()
             .map(|m| (m.constructor.clone(), m.clone()))
             .collect();
-        let mut subjects = Vec::new();
         let mut batches = Vec::new();
-        let mut requirements = Vec::new();
+        let Obligations {
+            subjects,
+            requirements,
+        } = obligations;
         let mut names = proverb_syntax::hash::FastSet::default();
         for req in requests {
             let subject = req.subject;
@@ -1448,9 +1466,20 @@ impl Sigs {
             if !pending.is_empty() {
                 self.solver = Default::default();
             }
+            let stage = self.generated.as_ref().map_or(0, |g| g.stages.len());
             for id in pending {
+                Arc::make_mut(self.generated.as_mut().unwrap())
+                    .stages
+                    .insert(id, stage);
                 self.index_impl(id.0 as usize);
             }
+            if !complete {
+                return;
+            }
+            let Obligations {
+                subjects,
+                requirements,
+            } = std::mem::take(obligations);
             // Other implementations from this batch may supply evidence.
             // Never memoize an answer by field count or name alone.
             for (entry, subject, file, span, owner) in subjects {

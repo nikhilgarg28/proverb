@@ -5720,6 +5720,9 @@ fn finish(
         let first = sigs.fns.len() as u32;
         declaring::prepare(&Reader::new(resolved), &mut sigs, macros, producers);
         sigs.declaring_methods = first..sigs.fns.len() as u32;
+        if let Some(g) = &sigs.generated {
+            sigs.diags.extend(g.postponed.iter().cloned());
+        }
     }
     // The trait and implementation can come from independent shards.
     // Instantiate after folding module specs, before any body projection,

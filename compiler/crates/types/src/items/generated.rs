@@ -110,6 +110,9 @@ pub(crate) struct Generated {
     sources: FastMap<Identity, Origin>,
     method_bodies: FastMap<(FileId, u32), (MethodBody, FnId)>,
     requests: Vec<members::Request>,
+    pub(crate) waiting: std::collections::BTreeMap<usize, Vec<FnSig>>,
+    pub(crate) postponed: Vec<(FileId, Diagnostic)>,
+    pub(crate) stages: FastMap<ImplId, usize>,
     composed: FastMap<ItemId, FastMap<String, proverb_resolve::records::Attached>>,
     pending_members: bool,
     /// A producer error prevented the batch from supplying any headers.

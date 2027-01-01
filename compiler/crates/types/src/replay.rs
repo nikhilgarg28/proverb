@@ -2308,7 +2308,7 @@ pub(crate) fn decode_body(
     let generated_read = crate::declaring_calls::first_read(
         world,
         sigs,
-        file,
+        signature,
         &into,
         calls
             .iter()

@@ -6253,7 +6253,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let generated_read = crate::declaring_calls::first_read(
             &self.cx.reader.unrecorded().world,
             self.cx.sigs,
-            self.file,
+            &self.f,
             &self.tys,
             calls
                 .iter()

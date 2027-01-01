@@ -2876,3 +2876,30 @@ fn universal_methods_keep_their_trait_identity() {
     }
     run(&format!("{second}{main}"), 7, None);
 }
+
+#[test]
+fn an_earlier_user_derive_supplies_evidence_to_a_template() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-pending-options.prvb");
+    let src = src
+        .replace("fn offset() -> u32", "fn offset(x: &Options) -> u32")
+        .replace("$(opts.offset)", "x.weight()")
+        .replace("Client::offset()", "Client::offset(&opts)");
+    let run = program_runner();
+    run(&src, 80, None);
+    // Reading the same implementation while computing it would create
+    // a cycle. A repaired edit must restore the dependent method.
+    let (weight, _) = src.split_once("macro fn attach").unwrap();
+    let cycle = weight
+        .replace("let v =", "let _v =")
+        .replace("weight(&self)", "weight(&self, x: &Options)")
+        .replace("            $v", "            x.weight(&x)");
+    run(
+        &format!("{cycle}fn main() {{}}"),
+        1,
+        Some((
+            "error[P0271]: a declaring macro depends on a generated method",
+            "main.prvb:18:13",
+        )),
+    );
+    run(&src, 80, None);
+}

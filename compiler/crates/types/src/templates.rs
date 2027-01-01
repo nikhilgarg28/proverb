@@ -1683,11 +1683,12 @@ impl Templates {
         &mut self,
         resolved: &Resolved,
         sigs: &Sigs,
+        requests: &[crate::items::members::Request],
     ) -> Vec<(proverb_resolve::FileId, proverb_syntax::Diagnostic)> {
         let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
         let cx = crate::body_context(crate::items::Reader::new(resolved), sigs, &foreign, false);
         let mut errors = Vec::new();
-        for request in sigs.member_requests() {
+        for request in requests {
             let id = sigs.fn_of_item[&request.entry];
             let f = &sigs.fns[id.0 as usize];
             let decl = cx.reader.node(f.file, f.node);
@@ -1785,6 +1786,18 @@ pub(crate) fn before_lookup(
     evaluation: Evaluation<'_>,
     producers: crate::items::Producers,
 ) -> Option<Early> {
+    if sigs.has_local_producer()
+        && evaluation.check.is_some()
+        && let Some(g) = &sigs.generated
+        && !g.waiting.is_empty()
+        && g.waiting.keys().all(|i| sigs.macro_fns.contains(i))
+        && sigs
+            .diags
+            .iter()
+            .all(|d| d.1.is_warning() || g.postponed.contains(d))
+    {
+        sigs.diags.retain(|d| !g.postponed.contains(d));
+    }
     if sigs.member_requests().is_empty() || sigs.diags.iter().any(|(_, d)| !d.is_warning()) {
         return None;
     }
@@ -1828,7 +1841,13 @@ pub(crate) fn before_lookup(
             .then_some(i)
         });
         if let Some(early) = Templates::closure(resolved, sigs, producers, |_| true) {
-            code.retain(|&(_, i)| early.contains(&i));
+            code.retain(|&(_, i)| {
+                early.contains(&i)
+                    || sigs
+                        .generated
+                        .as_ref()
+                        .is_some_and(|g| g.waiting.contains_key(&i))
+            });
             for (k, slot) in code.iter_mut().enumerate() {
                 slot.0 = k;
             }
@@ -1837,42 +1856,100 @@ pub(crate) fn before_lookup(
     } else {
         Vec::new()
     };
-    // Library derives with no options have no dependency on a local
-    // reader. Index their checked headers together before asking for the
-    // Structural law of an options record. The final batch still checks
-    // coherence and every generated body. Never infer evidence from a
-    // derive name or from a local reader's own pending output.
-    let (prerequisites, remaining): (Vec<_>, Vec<_>) =
-        sigs.member_requests().iter().cloned().partition(|req| {
-            !code.is_empty()
-                && req.origin.0 < sigs.done_files
-                && sigs.adts[&req.subject].literal
-                && matches!(
-                    req.output,
-                    Some(crate::items::members::Output::Trait { .. })
-                )
-                && sigs.fns[sigs.fn_of_item[&req.entry].0 as usize]
-                    .params
-                    .len()
-                    == 1
-        });
-    if !prerequisites.is_empty() {
-        sigs.publish_members(
-            resolved,
-            &templates,
-            evaluation.counts,
-            prerequisites,
-            false,
-        );
-        if sigs.diags.iter().any(|(_, d)| !d.is_warning()) {
-            return None;
-        }
-    }
+    let mut remaining = sigs.member_requests().to_vec();
+    let mut obligations = crate::items::members::Obligations::default();
     let mut found = vec![];
     let mut valid = true;
     if !code.is_empty() {
-        let shared;
-        (found, shared) = declaration_bodies(resolved, sigs, &code, &mut templates, producers);
+        let mut shared;
+        let mut checked = producers;
+        loop {
+            (found, shared) = declaration_bodies(resolved, sigs, &code, &mut templates, checked);
+            let failed = |k: usize| found[k].result.diags.iter().any(|(_, d)| !d.is_warning());
+            if !code.iter().any(|&(k, _)| failed(k)) {
+                break;
+            }
+            // A failed lookup may need an earlier derive. Publish only
+            // implementations with a closed, independently checked producer.
+            // Each pass consumes requests. A cycle cannot make progress and
+            // retains its original diagnostic at the unsatisfied input.
+            let mut group = std::collections::BTreeSet::new();
+            let (batch, rest): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|req| {
+                if !matches!(
+                    req.output,
+                    Some(crate::items::members::Output::Trait { .. })
+                ) {
+                    return false;
+                }
+                if req.origin.0 < sigs.done_files {
+                    return true;
+                }
+                let entry = sigs.fn_of_item[&req.entry].0 as usize;
+                let Some(deps) =
+                    Templates::closure(resolved, sigs, std::iter::once(entry), |_| true)
+                else {
+                    return false;
+                };
+                if deps.iter().any(|i| {
+                    code.binary_search_by_key(i, |&(_, j)| j)
+                        .map_or(true, |k| failed(k))
+                }) {
+                    return false;
+                }
+                group.extend(deps);
+                true
+            });
+            remaining = rest;
+            if batch.is_empty() {
+                break;
+            }
+            let mut stage = templates.clone();
+            if !group.is_empty() {
+                let subset: Vec<_> = code
+                    .iter()
+                    .copied()
+                    .filter(|&(_, i)| group.contains(&i))
+                    .collect();
+                let inputs = shared_bodies(resolved, sigs, &subset, &mut stage, &found);
+                let Some(entry) = prepare(
+                    resolved, sigs, inputs, &subset, &mut found, evaluation, true,
+                ) else {
+                    remaining.extend(batch);
+                    break;
+                };
+                for &(k, i) in &subset {
+                    stage.insert(resolved, sigs, i, found[k].tree.as_ref(), Some(&entry));
+                }
+            }
+            sigs.diags
+                .extend(stage.check_options(resolved, sigs, &batch));
+            if sigs.diags.iter().any(|(_, d)| !d.is_warning()) {
+                return None;
+            }
+            sigs.publish_members(
+                resolved,
+                &stage,
+                evaluation.counts,
+                batch,
+                &mut obligations,
+                false,
+            );
+            if sigs.diags.iter().any(|(_, d)| !d.is_warning()) {
+                return None;
+            }
+            checked = code
+                .iter()
+                .zip(found)
+                .filter_map(|(&(_, i), f)| {
+                    f.result
+                        .diags
+                        .iter()
+                        .all(|(_, d)| d.is_warning())
+                        .then_some((i, f.result))
+                })
+                .collect();
+            templates.options = stage.options;
+        }
         let ready = prepare(resolved, sigs, shared, &code, &mut found, evaluation, true);
         for &(k, i) in &code {
             templates.insert(resolved, sigs, i, found[k].tree.as_ref(), ready.as_ref());
@@ -1911,11 +1988,18 @@ pub(crate) fn before_lookup(
         }
     }
     if valid {
-        let diagnostics = templates.check_options(resolved, sigs);
+        let diagnostics = templates.check_options(resolved, sigs, &remaining);
         let failed = diagnostics.iter().any(|(_, d)| !d.is_warning());
         sigs.diags.extend(diagnostics);
         if !failed {
-            sigs.publish_members(resolved, &templates, evaluation.counts, remaining, true);
+            sigs.publish_members(
+                resolved,
+                &templates,
+                evaluation.counts,
+                remaining,
+                &mut obligations,
+                true,
+            );
         }
     }
     Some(Early {
@@ -1951,14 +2035,36 @@ fn declaration_bodies(
     let found: Vec<_> = code
         .iter()
         .map(|&(_, i)| {
-            crate::Found::of(
-                producers
-                    .remove(&i)
-                    .unwrap_or_else(|| crate::check::check_body(&cx, &sigs.fns[i])),
-            )
+            let mut result = producers
+                .remove(&i)
+                .unwrap_or_else(|| crate::check::check_body(&cx, &sigs.fns[i]));
+            if let Some(methods) = sigs.generated.as_ref().and_then(|g| g.waiting.get(&i)) {
+                let mut quoted =
+                    crate::body_context(crate::items::Reader::new(resolved), sigs, &foreign, true);
+                quoted.module_template = true;
+                for method in methods {
+                    result
+                        .diags
+                        .extend(crate::check::check_body(&quoted, method).diags);
+                }
+            }
+            crate::Found::of(result)
         })
         .collect();
-    let shared = ordinary::Ordinary::collect(
+    let shared = shared_bodies(resolved, sigs, code, templates, &found);
+    (found, shared)
+}
+
+fn shared_bodies(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    code: &[(usize, usize)],
+    templates: &mut Templates,
+    found: &[crate::Found],
+) -> Result<Vec<Shared>, Rejection> {
+    let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
+    let cx = crate::body_context(crate::items::Reader::new(resolved), sigs, &foreign, true);
+    ordinary::Ordinary::collect(
         resolved,
         sigs,
         code.iter()
@@ -1996,8 +2102,7 @@ fn declaration_bodies(
                 })
             })
             .collect()
-    });
-    (found, shared)
+    })
 }
 
 /// Freeze the checked, portable instructions before attaching a process-local
