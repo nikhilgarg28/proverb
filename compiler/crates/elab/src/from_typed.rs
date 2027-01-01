@@ -15107,7 +15107,7 @@ impl<'a> Body<'a> {
             if !open.is_empty() || depth == 0 && self.tuples.contains_key(&x) {
                 break;
             }
-            self.pack(&q)?;
+            self.pack(q)?;
             if depth == 0 {
                 self.seg.flow.open.remove(&x);
                 self.seg.flow.whole.insert(x.clone());
