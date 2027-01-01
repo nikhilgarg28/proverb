@@ -8,14 +8,20 @@ open Proverb.CoreSpec
 
 inductive Term where
   | var (x : String)
+  | reflexivity (t : Term)
   | symmetry (proof : Term)
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
+  | setField (base : Term) (f : String) (value : Term)
   | elem (base i : Term)
   | write (base i newValue : Term)
   | opaque
   deriving DecidableEq
+
+def Term.readField (f : String) : Term → Term
+  | .setField base name v => if f == name then v else base.readField f
+  | t => .field t f
 
 inductive SortOf where
   | equal (x y : Term)
@@ -24,6 +30,7 @@ inductive SortOf where
 
 def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .var x => ctx.lookup x
+  | .reflexivity t => some (.equal t t)
   | .symmetry p => do
     let .ne i j ← infer ctx p | none
     return .ne j i
@@ -36,9 +43,18 @@ def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
-  -- Resolved goals in this suite contain variables. No closed computation.
-  compute _ := none
+  compute
+    | .equal x y => if x = y then some (.reflexivity x) else none
+    | _ => none
   linear _ _ := none
+  -- A join can lose facts, and lookup does not chain equalities. Distinct
+  -- integer literals still give a definite negative answer.
+  incomplete joined ctx goal := match goal with
+    | .equal (.value (.int x ..)) (.value (.int y ..)) => x == y
+    | .equal x y => joined || ctx.any fun (_,fact) => match fact with
+      | .equal a b => decide (x = a ∨ x = b ∨ y = a ∨ y = b)
+      | _ => false
+    | _ => false
 
 def logic : Logic Term SortOf where
   var := .var
@@ -47,6 +63,7 @@ def logic : Logic Term SortOf where
   eqAt _ x y := some (.equal x y)
   subst σ A := match A with
     | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
+    | .equal (.var x) y => .equal ((σ.terms.lookup x).getD (.var x)) y
     | other => other
   substTm _ t := t
   mentionsFinal _ := false
@@ -58,10 +75,11 @@ def logic : Logic Term SortOf where
   const := .value
   fnAddr _ := .opaque
   part
-    | t, .field f => .field t f
+    | t, .field f => t.readField f
     | t, .elem i => .elem t i
     | _, _ => .opaque
   withPart
+    | _, t, .field f, g => .setField t f (g (t.readField f))
     | _, t, .elem i, g => .write t i (g (.elem t i))
     | _, _, _, _ => .opaque
   len _ _ := .opaque
@@ -72,7 +90,7 @@ def logic : Logic Term SortOf where
   elem _ t i _ := .elem t i
   range _ _ _ _ _ := .opaque
   indexFits _ _ := .opaque
-  struct _ _ := .opaque
+  struct _ fields := fields.foldl (fun base (name,v) => .setField base name v) .opaque
   variant _ _ _ := .opaque
   tuple _ _ := .opaque
   array _ _ := .opaque
@@ -116,6 +134,7 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
     infer ctx proof = some ty := by
   induction proof generalizing ty with
   | var x => exact lookup_visible hidden ctx x found
+  | reflexivity t => exact found
   | symmetry prior ih =>
     unfold infer at found ⊢
     cases premise : infer (ctx.filter fun (name,_) => name ∉ hidden) prior with

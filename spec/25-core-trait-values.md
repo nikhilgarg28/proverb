@@ -107,7 +107,10 @@ The open place `p` has one component, the payload place `p@any`, of type `T`
 with the binders replaced by the names `S.., a..`. Its content `e` is a new
 variable about which nothing is known. In `s` each `Si` is a type with the
 bounds of its binder, as a type parameter is, and each `aj` is a logical
-variable of which nothing is known beyond its type.
+variable of which nothing is known beyond its type. A bound's arguments are
+read in the scope of `s`: they may name the function's type parameters and
+the other `S..`. The types that a body's `open`s bind are in scope in all of the
+body, so they have names that differ from each other and from the function's type parameters.
 
 As for `unpack` ([core.check.unpack](13-core.md)), `p` has an entry of
 its own in `G`: it is a root, a name bound by a hold, or a component of a

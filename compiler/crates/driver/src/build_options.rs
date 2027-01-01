@@ -32,7 +32,8 @@ Over it, the least recently used ones are removed.
                               check takes it
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
-  -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
+  -o, --output <path>          output path (default: target/<profile>/<name>[suffix])
+                              --emit c writes a directory; a .c path writes one file
   --core                      read core JSON instead of source (explicit file required)
   --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
@@ -106,7 +107,7 @@ impl Emit {
         match self {
             Self::Exe => "",
             Self::Object => ".o",
-            Self::C => ".c",
+            Self::C => "-c",
             Self::Header => ".h",
             Self::Clif => ".clif",
             Self::LlvmIr => ".ll",

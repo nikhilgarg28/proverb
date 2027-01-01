@@ -1,0 +1,15 @@
+{
+ "question": "May an implementation give a type with bytes for a trait's parameter with the bound `Phantom`?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "trait Keeps<D: Phantom> {\n    fn keep(&self, d: D) -> D { d }\n}\n\nstruct Shelf { n: u32 }\n\nimpl Keeps<u32> for Shelf {}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "declared `Phantom`"
+ }
+}

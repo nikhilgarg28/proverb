@@ -1,0 +1,12 @@
+{
+  "question": "May an implementation leave out `shows` and the contract?",
+  "spec": [
+    "ops.deref.trait.shows"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Point { pub x: u32, pub y: u32 }\n\npub struct Named { pub id: u32, pub at: Point }\n\nimpl Deref for Named {\n    type Target = Point;\n    type Needs = ();\n    fn deref(&self) -> &Point { &self.at }\n}\n\nfn f(n: &Named) -> u32 { n.x }\n"
+  }
+}
