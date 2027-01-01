@@ -1374,6 +1374,9 @@ def tupleElement (elems : List Ty) (i : Nat) (name : Nat → String := fun k => 
 type parameters by name. -/
 structure EnumDecl where
   fixedLayout : Bool := false
+  /-- The parameters, type and logical, that it bounds `Closed`
+  (`gen.any.closed`). -/
+  closed : List String := []
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
@@ -1433,6 +1436,9 @@ structure OwnModel where
 indices by name. -/
 structure StructDecl where
   fixedLayout : Bool := false
+  /-- The parameters, type and logical, that it bounds `Closed`
+  (`gen.any.closed`). -/
+  closed : List String := []
   cAbi : Bool := false
   name : String
   typeParams : List TyParam := []
@@ -1603,6 +1609,9 @@ def TraitDecl.lead (t : TraitDecl) : List TyParam :=
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
 structure Impl where
+  /-- The parameters, type and logical, that it bounds `Closed`
+  (`gen.any.closed`). -/
+  closed : List String := []
   argumentEvidence : List Ev := []
   /-- Its name, by which evidence names it (`core.check.evidence`): unique
   in the program. -/
@@ -5877,6 +5886,39 @@ partial def evidenceClasses (P : Program) : Ev → Bool
       reqs.all (evidenceClasses P)
   | .bound .. => true
 
+/-- The entries of `xs` that stand for a name in `closed`. -/
+def markedOf {α} (closed names : List String) (xs : List α) : List α :=
+  (names.zip xs).filterMap fun (n, x) => if closed.contains n then some x else none
+
+/-- `Decls.markedEvidence`. -/
+partial def markedEvidence (P : Program) : Ev → List Ty × List KTm
+  | .impl m types indices reqs =>
+    let here : List Ty × List KTm := match P.implNamed m with
+      | some i => (markedOf i.closed (i.typeParams.map TyParam.name) types,
+          markedOf i.closed (i.indices.map Prod.fst) indices)
+      | none => ([], [])
+    reqs.foldl (fun found r =>
+      let more := markedEvidence P r
+      (found.1 ++ more.1, found.2 ++ more.2)) here
+  | .bound .. => ([], [])
+
+/-- `Decls.markedArgs`. -/
+def markedArgs (P : Program) (T : Ty) : List Ty × List KTm :=
+  match normTy P T with
+  | .named nm args indices evidence =>
+    let own : List Ty × List KTm :=
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ => (markedOf d.closed (d.typeParams.map TyParam.name) args,
+          markedOf d.closed (d.indices.map Prod.fst) indices)
+      | none, some d => (markedOf d.closed (d.typeParams.map TyParam.name) args, [])
+      | none, none => ([], [])
+    -- its bounds are met by implementations too, which its methods and its
+    -- destructor run
+    evidence.foldl (fun found e =>
+      let more := markedEvidence P e
+      (found.1 ++ more.1, found.2 ++ more.2)) own
+  | _ => ([], [])
+
 /-- `checkEvidence`, with the classes of the types in the evidence. -/
 def provesBound (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
   checkEvidence P e T b && evidenceClasses P e
@@ -7386,6 +7428,8 @@ def decls (P : Program) : Decls KTm KTy where
   sides := sidesOf P
   lentOnly T := isLentOnly P T = true
   classes q T := hasClasses P q T = true
+  markedArgs := markedArgs P
+  markedEvidence := markedEvidence P
   exact L T := hasExact P L T = true
   norm := normTy P
 
@@ -7503,6 +7547,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   unsized := isUnsized P
   lentOnly := isLentOnly P
   classes := hasClasses P
+  markedArgs := markedArgs P
+  markedEvidence := markedEvidence P
   exact := hasExact P
   norm := normTy P
   holes := KTm.holes
@@ -8065,6 +8111,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
+        -- a call checks the member's marks of `Self`, the trait's parameters
+        -- and its indices, not those of its default
+        unless (lead.map TyParam.name ++ t.indices.map Prod.fst).all
+            (fun x => !fs.closed.contains x || msig.closed.contains x) do
+          throw (err "core.any.witness" s!"{f} bounds a parameter Closed, which {t.name}::{m} does not")
         let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom, q.maybeForeign)
         let base (q : TyParam) (r : TyParam) :=
           key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy } == key q &&
@@ -8200,6 +8251,17 @@ def Program.implsOk (P : Program) : Chk Unit := do
         for (b, e) in reqs.zip evs do
           unless provesBound under e value b do
             throw (err "core.check.evidence" s!"the associated type {i.trait}::{N} requires {b.trait}, which its evidence does not prove")
+      -- `core.any.witness`: the parameters that the implementations above
+      -- bound `Closed` are given only what this one bounds `Closed`
+      let unmarked := (i.typeParams.map TyParam.name ++ i.indices.map Prod.fst).filter
+        (!i.closed.contains ·)
+      for e in i.supers ++ i.argumentEvidence ++ i.assocEvidence.flatMap Prod.snd do
+        let (types, terms) := markedEvidence under e
+        unless unmarked.all fun x =>
+            types.all (fun T => !T.mentions x (·.anyVar (· == x)) (·.anyVar (· == x))) &&
+              terms.all fun t => !t.anyVar (· == x) do
+          throw (err "core.any.witness"
+            s!"an implementation that {i.name} uses bounds a parameter Closed, which it does not")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters and
       -- indices.
@@ -8239,6 +8301,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
+          -- a call through the trait checks the implementation's marks, not
+          -- those of the function that it runs
+          unless (vars ++ i.indices.map Prod.fst).all
+              (fun x => !fs.closed.contains x || i.closed.contains x) do
+            throw (err "core.any.witness"
+              s!"{f} bounds a parameter Closed, which its implementation does not")
           let fs := { fs with typeParams := fs.typeParams.drop vars.length
                               generic := fs.generic.drop i.indices.length }
           if fs.typeParams.any (·.anyLevel) then
@@ -8872,9 +8940,9 @@ def Program.check (P : Program) : Chk Unit := do
   -- implementation is derived. It borrows what it
   -- needs, and may ask `Drop` of a parameter marked `?Discard`
   -- (`values.drop.param`).
-  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.indices, d.drop, d.plain, d.derivedDrop))
-    ++ P.enums.map (fun d => (d.name, d.typeParams, [], d.drop, d.plain, d.derivedDrop))
-  for (name, ps, indices, drop, plain, derived) in drops do
+  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.indices, d.drop, d.plain, d.derivedDrop, d.closed))
+    ++ P.enums.map (fun d => (d.name, d.typeParams, [], d.drop, d.plain, d.derivedDrop, d.closed))
+  for (name, ps, indices, drop, plain, derived, closed) in drops do
     let some f := drop | continue
     let bad := fun (detail : String) =>
       (throw { decl := name, rule := "core.check.drop-def", detail } : Chk Unit)
@@ -8891,6 +8959,9 @@ def Program.check (P : Program) : Chk Unit := do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.generic == indices do
       bad "its drop does not take the type's own logical parameters"
+    -- a drop is run without a call that would check what it marks
+    unless sig.closed.all closed.contains do
+      bad "its drop bounds a parameter Closed, which the type does not"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
         && (sig.params.head?.map (·.2)) == some (.mut, self)
         && (sig.params.drop 1).all (·.2.1 != .val)

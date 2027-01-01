@@ -347,6 +347,7 @@ pub fn tuple_scope_impl(
         None => t.interface,
     };
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         type_params: (0..n)
             .map(|j| TyParam {
@@ -432,6 +433,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
     let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
     let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         ty: param.arg(),
         type_params: vec![param],

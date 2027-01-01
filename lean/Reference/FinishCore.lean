@@ -309,7 +309,7 @@ macro "callProof " n:num : tactic => `(tactic| (
   · apply Passes.intro
     · rfl
     · exact monomorphicCall _ trivial trivial
-    · exact ⟨by emptyMem, by emptyMem⟩
+    · exact ⟨by emptyMem, by emptyMem, by emptyMem⟩
     · exact fun _ _ h => nomatch h
     · intro h; cases h
     · first
@@ -538,6 +538,7 @@ elab "rhsProof " n:num : tactic => withMainContext do
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · rfl
         · rfl
         · operandsProof
@@ -549,6 +550,7 @@ elab "rhsProof " n:num : tactic => withMainContext do
         · exact Or.inl rfl
         · exact fun h => nomatch h
         · rfl
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · operandsProof
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · exact Forall₂.nil))
@@ -744,6 +746,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         apply Checks.pack
         · ownedPlace
         · rfl
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
