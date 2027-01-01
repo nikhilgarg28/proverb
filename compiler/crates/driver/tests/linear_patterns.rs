@@ -704,10 +704,36 @@ fn t(c: bool, run: bool, s0: P) {{ let mut s = s0; {body} }}"
 
 #[test]
 fn a_partial_join_must_preserve_the_type_of_a_proof_field() {
-    for body in [
-        "let mut v = dd(65i32); if c { take(v.a); } v.a = g(97i32);",
-        "let mut v = V { d: dd(65i32) }; if c { take(v.d.a); } v.d.a = g(97i32);",
-        "let mut v = dd(65i32); loop { take(v.a); break; } v.a = g(97i32);",
+    for (body, expected) in [
+        ("if c { take(v.a); } else { take(v.a); } take(v.b);", None),
+        (
+            "match c { true => take(v.a), false => take(v.a) } take(v.b);",
+            None,
+        ),
+        ("if c { take(v.a); } take(v.b);", None),
+        ("loop { take(v.a); break; } take(v.b);", None),
+        (
+            "if c { take(v.a); } else { take(v.a); } v.a = g(97i32);",
+            Some("P0300"),
+        ),
+        ("if c { take(v.a); } v.a = g(97i32);", Some("P0300")),
+        (
+            "let mut w = V { d: dd(65i32) }; if c { take(w.d.a); } w.d.a = g(97i32);",
+            Some("P0300"),
+        ),
+        ("loop { take(v.a); break; } v.a = g(97i32);", Some("P0300")),
+        (
+            "if c { take(v.a); } if c { } v.a = g(97i32);",
+            Some("P0300"),
+        ),
+        (
+            "if c { take(v.a); } while c { } v.a = g(97i32);",
+            Some("P0300"),
+        ),
+        (
+            "if c { take(v.a); } v = dd(66i32); take(v.a); v.a = g(97i32);",
+            None,
+        ),
     ] {
         check(
             &format!(
@@ -719,9 +745,9 @@ fn take(_x: G) {{}}
 struct D {{ a: G, n: u32, p: @(n < 10u32), b: G }}
 struct V {{ d: D }}
 fn dd(t: i32) -> D {{ D {{ a: g(t), n: 3u32, p: _, b: g(66i32) }} }}
-fn t(c: bool) {{ {body} }}"
+fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
             ),
-            Some("P0300"),
+            expected,
         );
     }
 }
