@@ -608,7 +608,13 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
         fields: vec![],
     };
     let p = Program {
-        types: vec![Type::U32, Type::Pointer(u32_), Type::Enum(0), Type::Unit],
+        types: vec![
+            Type::U32,
+            Type::Pointer(u32_),
+            Type::Enum(0),
+            Type::Unit,
+            Type::Bool,
+        ],
         enums: vec![Enum {
             name: "Side".into(),
             linkage: Linkage::Internal,
@@ -632,7 +638,7 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
                 ty,
             })
             .into(),
-            body: Some(StmtId(9)),
+            body: Some(StmtId(10)),
             statements: vec![
                 Stmt::Assign(value.clone(), Value::Use(Operand::U32(3))),
                 Stmt::Assign(Place::local(LocalId(1)), Value::Address(value.clone())),
@@ -642,8 +648,9 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
                 Stmt::Return(Operand::U32(1)),
                 Stmt::Return(Operand::Read(value)),
                 case(3, 5, 6),
-                case(2, 7, 5),
-                Stmt::Block([0, 1, 2, 3, 4, 8].map(StmtId).into()),
+                Stmt::Return(Operand::U32(2)),
+                case(2, 7, 8),
+                Stmt::Block([0, 1, 2, 3, 4, 9].map(StmtId).into()),
             ],
         }]
         .into(),
