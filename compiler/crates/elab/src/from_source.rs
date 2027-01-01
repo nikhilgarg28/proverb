@@ -1007,7 +1007,7 @@ mod tests {
 
     #[test]
     fn named_procedures_and_implicit_proof_goals() {
-        for (text, valid) in [
+        let cases = [
             (
                 "#[derive(Logical, Copy)] enum Piece { Empty }
               logic fn unique(a: Piece, b: Piece) -> @(a === b) {
@@ -1136,34 +1136,43 @@ mod tests {
                 "logic fn hidden(n: Nat) -> Prop { n === n } logic fn use_it(n: Nat) -> @(hidden(n)) { prove!(hidden(n)) by compute }",
                 false,
             ),
-        ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
-            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect(text);
-            let st = &mut c::new_store();
-            // Brackets resolve through the actual std Index and IndexMut bodies.
-            let std = std_trees(&resolved, &checked, 1).expect(text);
-            let env = Env::of(st, 64, &std).source(&own).with(st, &own);
-            let result = elaborate_program_with_origins(st, &env, &own);
-            match result {
-                Ok((p, _)) => {
-                    let mut program = p.after(c::prelude());
-                    let verified = crate::from_typed::fill_holes(st, &mut program);
-                    assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+        ];
+        // Every case runs, several at a time, and each failure is reported.
+        let failed = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            let (text, valid) = cases[i];
+            std::panic::catch_unwind(|| {
+                let resolved =
+                    proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+                let checked = proverb_types::check_with_locals(&resolved, 1);
+                assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+                assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+                let own = own_trees(&resolved, &checked).expect(text);
+                let st = &mut c::new_store();
+                // Brackets resolve through the actual std Index and IndexMut bodies.
+                let std = std_trees(&resolved, &checked, 1).expect(text);
+                let env = Env::of(st, 64, &std).source(&own).with(st, &own);
+                let result = elaborate_program_with_origins(st, &env, &own);
+                match result {
+                    Ok((p, _)) => {
+                        let mut program = p.after(c::prelude());
+                        let verified = crate::from_typed::fill_holes(st, &mut program);
+                        assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+                    }
+                    Err(e) => {
+                        assert!(!valid, "{text}: {e:?}");
+                        assert_eq!(
+                            e.diagnostic.as_ref().map(|d| d.code),
+                            Some(312),
+                            "{text}: {e:?}"
+                        );
+                    }
                 }
-                Err(e) => {
-                    assert!(!valid, "{text}: {e:?}");
-                    assert_eq!(
-                        e.diagnostic.as_ref().map(|d| d.code),
-                        Some(312),
-                        "{text}: {e:?}"
-                    );
-                }
-            }
-        }
+            })
+            .is_err()
+            .then_some(text)
+        });
+        let failed: Vec<_> = failed.into_iter().flatten().collect();
+        assert!(failed.is_empty(), "failed: {failed:#?}");
     }
 
     #[test]

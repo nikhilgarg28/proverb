@@ -323,6 +323,10 @@ pub struct TraitSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// what the bounds of its associated types fix, as
+    /// `type Part: Source<Item = Self::Item>` (`gen.assoc`)
+    #[serde(default)]
+    pub associated_equalities: Vec<Equality>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -5739,6 +5743,7 @@ fn interface(
     bounds.extend(lower.requirements(self_ty, &inherited));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
+    let associated_equalities = std::mem::take(&mut lower.equalities);
     // what the trait's bounds fix holds in its members too
     for &m in &methods {
         sigs.fns[m.0 as usize]
@@ -5754,6 +5759,7 @@ fn interface(
         equalities,
         methods,
         associated,
+        associated_equalities,
     };
     // Reject an unrepresented prerequisite even on an unused trait.
     // Otherwise a class such as Copy disappears from the interface
@@ -6127,6 +6133,7 @@ impl AssociatedSig {
 
 impl TraitSig {
     pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        map_bounds(&mut [], &mut self.associated_equalities, mv);
         map_bounds(&mut self.bounds, &mut self.equalities, mv);
         self.associated.iter_mut().for_each(|a| a.map_types(mv));
     }
