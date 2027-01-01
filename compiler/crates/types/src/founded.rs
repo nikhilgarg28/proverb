@@ -737,6 +737,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
+        // a bound of an associated type that fixes something is in
+        // `requirements` itself
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
@@ -789,7 +791,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
         let own = Some(crate::items::ImplId(i as u32));
-        for e in &tr.equalities {
+        for e in tr.equalities.iter().chain(&tr.associated_equalities) {
             let projection = store.subst(e.projection, &head);
             let value = store.subst(e.value, &head);
             let fixed = |store: &mut crate::ty::Types<'_>, t: Ty| {
