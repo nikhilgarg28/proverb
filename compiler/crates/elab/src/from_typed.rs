@@ -15378,10 +15378,17 @@ impl<'a> Body<'a> {
         let h = self.fresh("h");
         let mut arms = vec![];
         let mut payload = vec![];
+        // Shared arms move ignored payloads across the jump. Mark
+        // their case binders just like those in an unguarded tree.
         for (w, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
-                .map(|t| (self.fresh("x"), t.subst_types(&sigma)))
+                .map(|t| {
+                    (
+                        self.fresh(if declare { "x" } else { "p" }),
+                        t.subst_types(&sigma),
+                    )
+                })
                 .collect();
             let names = xs.iter().map(|(x, _)| x.clone()).collect();
             if *w == v {
@@ -22705,7 +22712,7 @@ enum ArmExit {
     Inline,
     /// The body is a join point the path jumps to, its bindings declared
     /// before the match.
-    Join(String),
+    Join(String, Vec<String>),
 }
 
 impl<'a> Body<'a> {
@@ -23210,6 +23217,17 @@ impl<'a> Body<'a> {
             // body must live inside those holds even for an or-pattern.
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
             if leaves[i] > 1 && !copied && !borrowed {
+                // An arm with unlike payload lists retains the existing
+                // per-path cleanup. Equal lists can cross the shared jump.
+                let slots = if let Some(pat) = a.pat {
+                    self.ignored_slots(pat, false)?
+                } else {
+                    vec![]
+                };
+                for x in slots.iter().rev() {
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x.clone(), self.owned[x].clone()));
+                }
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.binder_ty(a.node, x)?;
                     let x = self.local(x);
@@ -23217,7 +23235,7 @@ impl<'a> Body<'a> {
                     self.seg.flow.scope.push(x.clone());
                     shared.push((x, ty));
                 }
-                exits.push(ArmExit::Join(self.fresh("j")));
+                exits.push(ArmExit::Join(self.fresh("j"), slots));
             } else {
                 exits.push(ArmExit::Inline);
             }
@@ -23236,7 +23254,7 @@ impl<'a> Body<'a> {
             // Each arm's join point: its body, then the end.
             let mut rest = tree;
             for (i, exit) in exits.iter().enumerate().rev() {
-                let ArmExit::Join(j) = exit else { continue };
+                let ArmExit::Join(j, _) = exit else { continue };
                 let entries: Vec<Flow> = arrivals
                     .iter()
                     .filter(|(a, _)| a == j)
@@ -23542,7 +23560,7 @@ impl<'a> Body<'a> {
                 let scope = self.seg.flow.scope.clone();
                 let depth = scope.len();
                 let jc = self.fresh("j");
-                let exits = [ArmExit::Join(jc.clone()), ArmExit::Inline];
+                let exits = [ArmExit::Join(jc.clone(), vec![]), ArmExit::Inline];
                 let mut here = vec![];
                 let tree = self.path(|fx| {
                     fx.tree(rows, &arms, &exits, "", depth, &Dest::Discard, &mut here)
@@ -23677,14 +23695,110 @@ impl<'a> Body<'a> {
         Ok(None)
     }
 
-    // Case binders end at the jump out of a let-else decision tree.
-    // Move non-plain leftovers to storage in the enclosing binding scope.
+    /// The by-value enum payloads left to end after the bindings. A
+    /// product inside a payload contributes its untouched fields in
+    /// declaration order, including the fields omitted with `..`.
+    fn ignored_types(&mut self, pat: &t::Pat, payload: bool) -> R<Option<Vec<c::Ty>>> {
+        use t::PatKind as P;
+        let mut types = vec![];
+        match &pat.kind {
+            P::Or(ps) => {
+                for (i, p) in ps.iter().enumerate() {
+                    let Some(next) = self.ignored_types(p, payload)? else {
+                        return Ok(None);
+                    };
+                    if i != 0 && next != types {
+                        return Ok(None);
+                    }
+                    types = next;
+                }
+            }
+            P::Variant { fields, .. } if !pat_locals(pat).is_empty() => {
+                for p in fields {
+                    let Some(part) = self.ignored_types(p, true)? else {
+                        return Ok(None);
+                    };
+                    types.extend(part);
+                }
+            }
+            P::Struct { fields, .. } if payload => {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                for (f, u) in self.fields_of(&ty)? {
+                    if let Some((_, p)) = fields.iter().find(|(name, _)| *name == f) {
+                        let Some(part) = self.ignored_types(p, true)? else {
+                            return Ok(None);
+                        };
+                        types.extend(part);
+                    } else if !self.plain(&u) {
+                        types.push(u);
+                    }
+                }
+            }
+            P::Tuple(parts) => {
+                for p in parts {
+                    let Some(part) = self.ignored_types(p, payload)? else {
+                        return Ok(None);
+                    };
+                    types.extend(part);
+                }
+            }
+            // An unbound nested variant is tested in place. Its
+            // enclosing case still owns the whole value, even for N.
+            P::Wild | P::Variant { .. } if payload => {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                if !self.plain(&ty) {
+                    types.push(ty);
+                }
+            }
+            _ => {}
+        }
+        Ok(Some(types))
+    }
+
+    fn ignored_slots(&mut self, pat: &t::Pat, bound: bool) -> R<Vec<String>> {
+        if binds_alias(pat) {
+            return Ok(vec![]);
+        }
+        let Some(types) = self.ignored_types(pat, false)? else {
+            if bound {
+                return self.unlike_payloads(pat.node);
+            }
+            return Ok(vec![]);
+        };
+        let mut slots = vec![];
+        for ty in types {
+            let x = self.fresh("ignored");
+            self.owned.insert(x.clone(), ty);
+            slots.push(x);
+        }
+        Ok(slots)
+    }
+
+    fn unlike_payloads<T>(&self, node: t::NodeId) -> R<T> {
+        Err(Unsupported {
+            node,
+            file: None,
+            internal: false,
+            construct: "different ignored payloads in let alternatives".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::NOT_YET.0,
+                message: SourceMessage::Plain(
+                    "the compiler cannot yet handle `let` alternatives that leave different fields to drop",
+                ),
+                help: "Write a `match` with one pattern per arm.".into(),
+            }),
+        })
+    }
+
+    // Case binders end at the jump. Move their non-plain leftovers to
+    // the slots declared outside the tree, before any path could exit.
     fn keep_ignored(
         &mut self,
         p: c::Place,
         ty: c::Ty,
         open: Option<&Opened>,
-        out: &mut Vec<String>,
+        slots: &mut std::slice::Iter<'_, String>,
     ) -> R<()> {
         if self.plain(&ty) {
             return Ok(());
@@ -23703,12 +23817,16 @@ impl<'a> Body<'a> {
                     },
                     u,
                     nested,
-                    out,
+                    slots,
                 )?;
             }
         } else {
-            let x = self.fresh("ignored");
-            self.owned.insert(x.clone(), ty);
+            let Some(x) = slots.next().filter(|x| self.owned[*x] == ty) else {
+                return bug(
+                    self.at,
+                    "ignored payload storage disagrees with the matched fields",
+                );
+            };
             self.moved(self.at, &p)?;
             self.write(
                 c::Place::Loc { x: x.clone() },
@@ -23716,7 +23834,6 @@ impl<'a> Body<'a> {
                     o: c::Operand::Move { p },
                 },
             );
-            out.push(x);
         }
         Ok(())
     }
@@ -23840,11 +23957,20 @@ impl<'a> Body<'a> {
             self.end_temps(depth)?;
             return self.hold_bindings(pat);
         }
-        let before_bindings = self.seg.flow.scope.len();
+        // The else block may break or continue. Its exit must end the
+        // still uninitialized storage just like the pattern bindings.
+        let slots = if by_value {
+            self.ignored_slots(pat, true)?
+        } else {
+            vec![]
+        };
+        for x in slots.iter().rev() {
+            self.declare(x.clone(), self.owned[x].clone());
+        }
         self.declare_joined(pat)?;
         let scope = self.seg.flow.scope.clone();
         let depth = scope.len();
-        let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
+        let exits = [ArmExit::Join(jk.clone(), slots), ArmExit::Inline];
         let mut arrivals = vec![];
         let tree = self.path(|fx| {
             fx.tree(
@@ -23865,18 +23991,6 @@ impl<'a> Body<'a> {
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
-        let mut scope = scope;
-        let ignored = &entries[0].scope[depth..];
-        if entries.iter().any(|e| &e.scope[depth..] != ignored) {
-            return unsupported(pat.node, "different ignored payloads in let alternatives");
-        }
-        for x in ignored {
-            self.push(Frame::Var {
-                x: x.clone(),
-                ty: self.owned[x].clone(),
-            });
-        }
-        scope.splice(before_bindings..before_bindings, ignored.iter().cloned());
         self.join_with(jk, &scope, &entries, params, tree)?;
         self.hold_bindings(pat)
     }
@@ -24337,6 +24451,16 @@ impl<'a> Body<'a> {
                 } else {
                     operand
                 };
+                // A nested case can take a field of a product bound by
+                // the outer case. Record that move before walking the arms
+                // so cleanup keeps only the siblings of the consumed enum.
+                if every
+                    && !copied
+                    && matches!(col.place, c::Place::Field { .. })
+                    && root(&col.place).is_some_and(|x| x.starts_with("$p"))
+                {
+                    self.moved(col.pat.node, &col.place)?;
+                }
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
@@ -24878,7 +25002,7 @@ impl<'a> Body<'a> {
         if arm_scope {
             self.level += 1;
         }
-        let shared = matches!(exits[row.arm], ArmExit::Join(_));
+        let shared = matches!(exits[row.arm], ArmExit::Join(..));
         // A failed guard must leave the opened package available to
         // the next arm. Move the payload only once the guard succeeds.
         let mut before = row.clone();
@@ -24921,7 +25045,7 @@ impl<'a> Body<'a> {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                     }
                 }
-                ArmExit::Join(j) => {
+                ArmExit::Join(j, slots) => {
                     if !fx.ended() {
                         let proof = fact.map(|x| c::LArg::Term {
                             t: c::terms::mk::var(fx.st, &x),
@@ -24929,8 +25053,8 @@ impl<'a> Body<'a> {
                         if arm_scope {
                             fx.leave_scope(fx.level)?;
                         }
-                        let mut ignored = vec![];
-                        if matches!(arm.code, ArmCode::Bound) {
+                        if !slots.is_empty() {
+                            let mut slots = slots.iter();
                             for x in fx.ends_from(depth) {
                                 let open = fx.seg.flow.open.get(&x).cloned();
                                 if x.starts_with("$p")
@@ -24940,13 +25064,12 @@ impl<'a> Body<'a> {
                                         c::Place::Loc { x: x.clone() },
                                         fx.owned[&x].clone(),
                                         open.as_ref(),
-                                        &mut ignored,
+                                        &mut slots,
                                     )?;
                                 }
                             }
                         }
                         fx.end_to(depth)?;
-                        fx.seg.flow.scope.extend(ignored.into_iter().rev());
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
                         let jump = fx.jump_with(j.clone(), proof.into_iter().collect());
                         fx.end_with(jump, vec![]);

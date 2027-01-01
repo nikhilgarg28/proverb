@@ -1422,3 +1422,106 @@ fn main() -> u32 {
         assert_eq!(out.stdout, b"BAC|ABZ|CAB|ABC|BAC|ZBAC|BAC|ABC", "{profile}");
     }
 }
+
+#[test]
+fn ignored_payloads_survive_alternatives_and_end_on_loop_exits() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = ();
+ fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); } }
+fn g(t: i32) -> G { G { tag: t } }
+enum F { X(G, G, G), N }
+fn f() -> F { F::X(g(65i32), g(66i32), g(67i32)) }
+fn marker() { let _ = putchar(49i32); }
+fn stop(x: F) { loop { let F::X(_, _b, _) = x else { break; }; marker(); break; } }
+fn repeat() {
+    let mut i = 0u32;
+    while i < 2u32 { i = i + 1u32; let F::X(_, _b, _) = f() else { continue; }; marker(); }
+}
+struct P { a: G, b: G }
+fn record() {
+    let mut i = 0u32;
+    while i < 2u32 { i = i + 1u32;
+        let Some(P { a, .. }) = Some(P { a: g(65i32), b: g(66i32) }) else { continue; };
+        marker();
+    }
+}
+enum E { X(G, G), Y(G, G), N }
+fn bound(e: E) { let (E::X(_, b) | E::Y(b, _)) = e else { return; }; marker(); }
+fn arm(e: E) { match e { E::X(_, b) | E::Y(b, _) => { marker(); }, E::N => {} } }
+enum I { A(G, G), N }
+enum K { A(I, G, G), B(G), N }
+fn nested(e: K) { let K::A(I::A(_, _), b, _) = e else { return; }; marker(); }
+fn rest(e: K) { let K::A(I::A(..), b, _) = e else { return; }; marker(); }
+fn empty(e: K) { let K::A(I::N, b, _) = e else { return; }; marker(); }
+struct U { e: I, h: G, n: u32 }
+enum Z2 { A(U, G), N }
+fn z() -> Z2 {
+    Z2::A(U { e: I::A(g(65i32), g(66i32)), h: g(67i32), n: 0u32 }, g(68i32))
+}
+fn conditional(e: Z2) { if let Z2::A(U { e: I::A(a, _), .. }, _) = e { marker(); } }
+fn inside(e: Z2) { let Z2::A(U { e: I::A(a, _), .. }, _) = e else { return; }; marker(); }
+fn explicit(e: Z2) { let Z2::A(U { e: I::A(a, _), h: _, n: _ }, _) = e else { return; }; marker(); }
+fn sibling(e: Z2) { let Z2::A(U { e: I::A(a, _), h, .. }, _) = e else { return; }; marker(); }
+fn both(e: Z2) { let Z2::A(U { e: I::A(a, b), .. }, _) = e else { return; }; marker(); }
+fn last(e: Z2) { let Z2::A(U { e: I::A(a, _), .. }, d) = e else { return; }; marker(); }
+fn guarded(e: E, c: bool) {
+    match e {
+        E::X(_, b) | E::Y(_, b) if c => { marker(); },
+        E::X(a, _) | E::Y(a, _) => { let _ = putchar(50i32); },
+        E::N => {}
+    }
+}
+fn main() -> u32 {
+    stop(f()); stop(F::N); repeat(); record();
+    bound(E::X(g(65i32), g(66i32))); bound(E::Y(g(65i32), g(66i32))); bound(E::N);
+    arm(E::X(g(65i32), g(66i32))); arm(E::Y(g(65i32), g(66i32))); arm(E::N);
+    nested(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
+    rest(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
+    empty(K::A(I::N, g(67i32), g(68i32)));
+    conditional(z()); conditional(Z2::A(U { e: I::N, h: g(67i32), n: 0u32 }, g(68i32)));
+    inside(z()); explicit(z()); sibling(z()); both(z()); last(z());
+    inside(Z2::A(U { e: I::N, h: g(67i32), n: 0u32 }, g(68i32)));
+    guarded(E::X(g(65i32), g(66i32)), true);
+    guarded(E::Y(g(65i32), g(66i32)), false);
+    0
+}"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout,
+            b"1BAC1BAC1BAC1AB1AB1BA1AB1BA1AB1CABD1CABD1CD1ABCDCD1ABCD1ABCD1CABD1BACD1DABCCD1BA2AB",
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn ignored_payloads_of_different_lengths_suggest_separate_arms() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"struct G { tag: i32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = ();
+ fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+enum E2 { X(G, G, G), Y(G, G), N }
+fn t(e: E2) { let (E2::X(_, b, _) | E2::Y(b, _)) = e else { return; }; }
+fn main() -> u32 { 0 }"#,
+    );
+    let out = workspace.run(&["check", "main.prvb"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("P0300") && err.contains("one pattern per arm"),
+        "{err}"
+    );
+}
