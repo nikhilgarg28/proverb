@@ -567,11 +567,12 @@ partial def moduleVisibility : P Unit := do
 
 partial def item : P Unit := do
   let m ← openN
-  let mut derives := 0
+  -- where the declaration's derive list starts
+  let mut derives : Option Nat := none
   while ← atAttribute do
     if (← atWord 2 "derive") && (← nth 3) == "LParen" then
-      derives := derives + 1
-      if derives == 2 then expected
+      if derives.isSome then expected
+      derives := some (← tok 0).start
       derive
     else attr
   let vis ← at_ "Pub"
@@ -621,6 +622,9 @@ partial def item : P Unit := do
       else if (← wordFromRust).isSome then fail RUST_WORD (← tok 0).start
       else expected
     | _ => expected
+  -- only a type has a derive list (`gen.derive`)
+  if let some start := derives then
+    if !["StructItem", "EnumItem", "UnionItem"].contains kind then fail EXPECTED start
   discard <| close m kind
 
 /-- The name and the inline body or `;` of a module declaration. -/
