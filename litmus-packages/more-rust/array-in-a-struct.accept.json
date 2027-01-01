@@ -1,0 +1,14 @@
+{
+  "question": "Is a struct with an array still a handle, which Rust can change?",
+  "spec": [
+    "rust.types.arrays"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Block { pub bytes: [u8; 4] }\n\nimpl Block {\n    pub fn new() -> Self { Block { bytes: [0; 4] } }\n    pub fn fill(&mut self, b: u8) { self.bytes = [b; 4]; }\n    pub fn get(&self, i: usize) -> u8 { self.bytes[i] }\n}\n",
+    "app/src/main.prvb": "use rust::helpers::Block;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut b = Block::new();\n    b.fill(7u8);\n    if b.get(3) == 7u8 { 0 } else { 1 }\n}\n"
+  }
+}

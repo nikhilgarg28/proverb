@@ -1,0 +1,13 @@
+fn f(c: bool, d: bool) {
+    let mut x = 1u32;
+    if c {
+        x = 3;
+    } else {
+        x = 3;
+    }
+    let y = x;
+    if d {
+        x = 3;
+    }
+    prove!(x === 3);
+}

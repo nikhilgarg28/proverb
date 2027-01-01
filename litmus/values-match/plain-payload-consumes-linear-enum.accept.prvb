@@ -1,0 +1,15 @@
+//~ question: Does copying a payload consume a !Discard enum when all its payloads are plain?
+//~ spec: values.match.move
+
+#[derive(!Discard)]
+enum Seat { Row(u32), Stand }
+
+fn number(s: Seat) -> u32 {
+    match s { Seat::Row(n) => n, Seat::Stand => 0 }
+}
+
+fn main() -> u32 {
+    if number(Seat::Stand) == 0 { number(Seat::Row(42)) } else { 1 }
+}
+
+//~ run: main() => 42

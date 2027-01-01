@@ -1,0 +1,14 @@
+//~ question: Does search put equal snapshots of a struct together from its equal integers?
+//~ spec: logic.hole.fact, types.logical.snapshot.int
+//~ rfc: 0225
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn back(p: &Point, q: &Point)
+    needs(@(p === q))
+{
+    prove!(snap!(p) === snap!(q)); //~ error[P0312]: cannot prove
+}
