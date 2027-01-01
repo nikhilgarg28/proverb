@@ -1,0 +1,18 @@
+{
+  "question": "May a Proverb type implement a Rust trait that is `unsafe` to implement?",
+  "spec": [
+    "rust.callbacks"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "/// # Safety\n/// `len` is at most 4.\npub unsafe trait Short { fn len(&self) -> usize; }\n\npub fn get(s: &dyn Short) -> u32 { unsafe { *[1, 2, 3, 4, 5].get_unchecked(s.len()) } }\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{Short, get};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Long { n: usize }\n\nimpl Short for Long { fn len(&self) -> usize needs(&Rust) { self.n } }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let l = Long { n: 99 };\n    get(&l)\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Short"
+  }
+}

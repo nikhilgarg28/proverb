@@ -1,0 +1,18 @@
+{
+  "question": "May Rust keep a borrow of a value that is copied at the call?",
+  "spec": [
+    "rust.references.copied"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Span { pub start: u32, pub end: u32 }\npub struct Marks<'a>(Vec<&'a Span>);\n\nimpl<'a> Marks<'a> {\n    pub fn new() -> Self { Marks(vec![]) }\n    pub fn add(&mut self, s: &'a Span) { self.0.push(s) }\n}\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{Marks, Span};\nuse std::lifetime::{Alive, Lifetime, Ref};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn fill<a: Lifetime>(m: &mut Marks<a>, s: Ref<a, Span>) needs(&Alive<a>, &Rust) { m.add(s); }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) { 0 }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "add"
+  }
+}
