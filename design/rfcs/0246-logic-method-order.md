@@ -44,9 +44,15 @@ argument does not select a method on its own type, so `take(x)` still passes the
 ### Migration
 
 **Required.** No edits in std. A compiler trace found no call changing
-target in std, foundation or the examples it reached. Some examples
-failed resolution or typing. Outside the repository a call can silently
-change meaning. Write `model!(x).read()` to retain the old model fallback.
+target in std, foundation or the examples it reached. Outside the
+repository, write `model!(x).read()` to retain the old model fallback
+where a plain call would silently change meaning.
+
+**Coverage.** In the one-file trace, 20 of 23 example files failed
+resolution or typing. Separate manifest checks passed for both libraries.
+Test discovery covered all ten iterator test files (150 tests).
+In code-organization, the unit and integration targets both failed with
+P0224 at an `assert` missing `Abort`. These checks did not trace dispatch.
 
 **Optional.** In std, 696 calls on current places could drop `snap!`.
 D1 brings this to 700 by including four calls to `slot` and `slots` on
@@ -70,6 +76,7 @@ Changing it requires `expectation-change`.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Bounds supply methods in generic code. Signatures stay the same. |
+| Blanket implementations ([draft RFC 0244](https://github.com/nikhilgarg28/proverb/pull/1322)) | On every covered type, an in-scope trait's blanket snapshot method participates in the first search and blocks a same-named model method. |
 | Contracts, logic and proofs | The selected call can change the proposition. Already logical `self` supplies only the value it holds. |
 | Ownership and permissions | Captures yield no permissions. |
 | Erasure and runtime behavior | Unchanged. |
@@ -77,6 +84,11 @@ Changing it requires `expectation-change`.
 | C interoperability | Unchanged. |
 | Diagnostics | Suggest explicit forms for ambiguity. Keep the snapshot fix for arguments. |
 | Trust model and Lean model | Change surface type checking. No new core terms or trust. |
+
+No prelude trait or universally derived trait (`Coerce`, `Common`,
+`Lend`, `LendMut`) declares such a receiver today. `Model::model` takes
+a snapshot argument. `State::holds` and `State::stake` take snapshot
+receivers, but `State` is in neither group.
 
 ## Alternatives
 
@@ -93,8 +105,9 @@ Passing the same owned value to a function expecting a reference takes
 
 ## Unresolved questions
 
-[A through E](../../issues/logic-method-order.md) all block acceptance.
-The draft recommends A1, B1, C1, D1 and E1. After acceptance, update the
+Nikhil chose A1 and B1. [C through E](../../issues/logic-method-order.md)
+remain open and block acceptance. The draft recommends C1, D1 and E1.
+After acceptance, update the
 Lean reference first, then the compiler. Compare the affected programs,
 check the selected methods and diagnostics, and repeat the std audit.
 The current compiler was probed. The proposed behavior is unbuilt.
