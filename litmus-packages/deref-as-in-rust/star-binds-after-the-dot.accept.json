@@ -1,0 +1,15 @@
+{
+  "question": "Is `*n.next` the value that the field leads to?",
+  "spec": [
+    "ops.deref.written"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\n\n#[derive(!Discard)]\npub struct Node { pub next: Box<u32, Malloc> }\n\nfn f(n: &Node) -> u32 { *n.next }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

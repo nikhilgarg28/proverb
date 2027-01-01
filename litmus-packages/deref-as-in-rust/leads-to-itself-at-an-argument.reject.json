@@ -1,0 +1,17 @@
+{
+  "question": "Does it stop where a reference is followed at an argument?",
+  "spec": [
+    "ops.deref.coerce",
+    "ops.deref.limit"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Loop { pub n: u32 }\n\nimpl Deref for Loop {\n    type Target = Loop;\n    type Needs = ();\n    fn deref(&self) -> &Loop { self }\n}\n\npub struct Point { pub x: u32, pub y: u32 }\n\nfn width(p: &Point) -> u32 { p.x }\n\nfn f(l: &Loop) -> u32 { width(l) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "leads to itself"
+  }
+}
