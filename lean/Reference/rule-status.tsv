@@ -138,6 +138,7 @@ core.check.enter.tuple	outside the fragment
 core.check.evidence	outside the fragment
 core.check.float	outside the fragment
 core.check.fn-address	outside the fragment
+core.check.fn-address.lifetime	outside the fragment
 core.check.foreign	outside the fragment
 core.check.generic	outside the fragment
 core.check.generic-logic	outside the fragment
@@ -150,6 +151,7 @@ core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
 core.check.join	partly	Proverb.CoreSpec.Checks.join	Certified for supported lowered joins. Includes the constructor's premises, not just shape agreement.
+core.check.join.release	outside the fragment
 core.check.len	outside the fragment
 core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emitted Core fragment.
 core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.
@@ -965,6 +967,23 @@ pkg.workspace.root	outside the fragment
 pkg.workspace.selection	outside the fragment
 ptr.borrow	outside the fragment
 ptr.offset	outside the fragment
+refs.alive	outside the fragment
+refs.alive.trait	outside the fragment
+refs.closure	outside the fragment
+refs.early	outside the fragment
+refs.end	outside the fragment
+refs.final	outside the fragment
+refs.final.rules	outside the fragment
+refs.fn-pointer	outside the fragment
+refs.fn-pointer.extern	outside the fragment
+refs.lifetime	outside the fragment
+refs.lower	outside the fragment
+refs.part	outside the fragment
+refs.share	outside the fragment
+refs.shorter	outside the fragment
+refs.type	outside the fragment
+refs.use	outside the fragment
+refs.value	outside the fragment
 rt.driver	outside the fragment
 rt.io	outside the fragment
 rt.nested	outside the fragment

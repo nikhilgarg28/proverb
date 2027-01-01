@@ -1,0 +1,17 @@
+{
+  "question": "May a struct keep a reference?",
+  "spec": [
+    "refs.type",
+    "refs.lifetime",
+    "refs.alive"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Parser<'a> {\n    text: &'a [u8],\n    at: usize,\n}\n\nimpl<'a> Parser<'a> {\n    fn rest(&self) -> &'a [u8] { self.text }\n}\n\nfn size(text: &[u8]) -> usize {\n    let p = Parser { text, at: 0 };\n    p.rest().len()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

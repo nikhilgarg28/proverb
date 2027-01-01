@@ -1,0 +1,12 @@
+{
+  "question": "Can a nested rest pattern leave a linear field for a later move?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\n#[derive(!Discard)]\nstruct Pair { a: Ticket, b: Ticket }\n\n#[derive(!Discard)]\nstruct Boxed { p: Pair }\n\nfn f(x: Boxed) -> (Ticket, Ticket) {\n    let Boxed { p: Pair { a, .. } } = x;\n    (a, x.p.b)\n}\n"
+  }
+}

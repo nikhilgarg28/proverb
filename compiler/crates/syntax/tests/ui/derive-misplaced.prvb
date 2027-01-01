@@ -1,0 +1,23 @@
+// Only a struct, an enum or a union takes a derive list (`gen.derive`).
+#[derive(Copy)]
+fn double(x: u32) -> u32 { x + x }
+
+#[derive(!Discard)]
+trait Shape { }
+
+struct Point { x: u32 }
+
+#[derive(Copy)]
+impl Point {
+    #[derive(Copy)]
+    fn x(&self) -> u32 { self.x }
+}
+
+#[derive(Copy)]
+const ORIGIN: u32 = 0;
+
+#[derive(Copy)]
+type Pair = (u32, u32);
+
+#[derive(Copy)]
+enum Side { Left, Right }
