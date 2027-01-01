@@ -5,17 +5,17 @@
 #[derive(Copy)]
 struct Pair { a: u32, b: u32 }
 trait Raise { fn raise(&mut self, by: u32); }
-impl Raise for u32 { fn raise(&mut self, by: u32) { self = by.wrapping_add(1); } }
+impl Raise for u32 { fn raise(&mut self, by: u32) { *self = by.wrapping_add(1); } }
 
 fn add(to: &mut u32, by: u32) needs(@(to < 1000), @(by < 1000)) gives(@(final!(to) === to + by)) {
-    to = to + by;
+    *to = *to + by;
 }
-fn add_after(by: u32, to: &mut u32, times: u32) { to = by.wrapping_mul(times); }
-fn first_of(to: &mut u32, pair: Pair) gives(@(final!(to) === pair.b)) { to = pair.b; }
+fn add_after(by: u32, to: &mut u32, times: u32) { *to = by.wrapping_mul(times); }
+fn first_of(to: &mut u32, pair: Pair) gives(@(final!(to) === pair.b)) { *to = pair.b; }
 fn second(pair: &mut Pair, b: u32) gives(@(final!(pair).b === b)) { pair.b = b; }
 fn fill(to: &mut [u32], with: u32) { if 0 < to.len() { to[0] = with; } }
 fn through(f: fn(&mut u32, u32, u32)) -> u32 { let mut n = 3u32; f(&mut n, n, n); n }
-fn product(to: &mut u32, a: u32, b: u32) { to = a.wrapping_mul(b); }
+fn product(to: &mut u32, a: u32, b: u32) { *to = a.wrapping_mul(b); }
 
 // Values of this size are passed by a pointer, which must not lead to the place
 // that the call changes.
@@ -50,7 +50,7 @@ fn element(v: &mut [u32], i: usize, j: usize) needs(@(i < v.len()), @(j < v.len(
     add_after(v[j], &mut v[i], v[i]);
 }
 fn payload(o: &mut Option<u32>) {
-    match &mut o { Some(n) => { add_after(n, &mut n, n); } None => {} }
+    match &mut *o { Some(n) => { add_after(*n, n, *n); } None => {} }
 }
 
 fn main() -> u32 {

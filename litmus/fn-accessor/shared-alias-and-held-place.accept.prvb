@@ -10,7 +10,7 @@ fn two(p: &Pair) -> (a: &u32, b: &u32) {
 fn main() -> u32 {
     let p = Pair { a: 42, b: 0 };
     let (x, y) = &two(&p);
-    if x == y { x } else { 0 }
+    if *x == *y { *x } else { 0 }
 }
 
 //~ run: main() => 42

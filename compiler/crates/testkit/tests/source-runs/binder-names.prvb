@@ -19,7 +19,7 @@ fn convert<n: Nat>(s: Foo<n>, t: Tag<5>) -> u32 { <Foo<n> as Conv>::conv<5>(s, t
 struct Wrap<T> { x: T }
 trait Pair { fn pair<T>(&self, t: T) -> T; }
 impl<T> Pair for Wrap<T> { fn pair<T>(&self, t: T) -> T { t } }
-fn paired<T>(w: &Wrap<T>, t: u32) -> u32 { <Wrap<T> as Pair>::pair<u32>(&w, t) }
+fn paired<T>(w: &Wrap<T>, t: u32) -> u32 { <Wrap<T> as Pair>::pair<u32>(w, t) }
 
 // A parameter may have the name of a type parameter.
 fn same<T>(T: u32, _x: T) -> (r: u32) gives(@(r === T)) { T }
@@ -47,8 +47,8 @@ impl<n: Nat> Scope for Shown<n> {
     }
     fn exit<j: Nat>(&self) needs(_h: ()) {}
 }
-fn named(s: &Named<3>) -> (r: u32) gives(@(r === s.v)) { using s as x { x } }
-fn shown(s: &Shown<3>) -> u32 { using s as x { let y: View<3> = x; y.v } }
+fn named(s: &Named<3>) -> (r: u32) gives(@(r === s.v)) { using *s as x { x } }
+fn shown(s: &Shown<3>) -> u32 { using *s as x { let y: View<3> = x; y.v } }
 
 // A member that never names its implementation's index still takes it.
 trait Fixed { fn give(x: u32) -> u32; }

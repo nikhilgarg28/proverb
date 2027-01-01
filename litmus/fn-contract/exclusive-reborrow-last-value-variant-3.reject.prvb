@@ -6,8 +6,8 @@ logic fn key(n: Nat) -> Nat { n }
 fn change(mut n: u32) -> (r: u32) gives(@(key(r) === key(n))) {
     {
         let outer = &mut n;
-        let inner = &mut outer;
-        inner = 42u32;
+        let inner = &mut *outer;
+        *inner = 42u32;
     }
     n //~ error[P0312]: no fact in scope proves what this needs
 }

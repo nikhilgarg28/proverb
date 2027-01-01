@@ -15,22 +15,22 @@
         }
 
         fn scoped(n: u32, early: bool) -> u32 {
-            using n.lend() as r {
+            using *n.lend() as r {
                 let copy = r;
                 if early { return peek(copy); }
-                let next = using n.lend() as nested { peek(nested) };
+                let next = using *n.lend() as nested { peek(nested) };
                 if next == peek(r) { next } else { 0 }
             }
         }
 
         fn generic_lend<T: Copy>(place: &T) -> T {
-            using<key> place.lend() as reference {
+            using<key> *place.lend() as reference {
                 identity<Ref<key, T>>(reference).get()
             }
         }
 
         fn repeat_scope<T>(_marker: &T, n: &u32) -> u32 {
-            using n.lend() as reference {
+            using *n.lend() as reference {
                 reference.get()
             }
         }
@@ -39,7 +39,7 @@
             let mut another = true;
             let mut answer = 0u32;
             loop {
-                using n.lend() as reference {
+                using *n.lend() as reference {
                     if another {
                         another = false;
                         continue;

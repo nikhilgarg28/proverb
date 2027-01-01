@@ -1,27 +1,27 @@
 // `final!` in a proof the function returns, with and without names for
 // the parts, from a call, a relay and a trait's method (`fn.contract.final`).
 fn set(n: &mut u32) -> (old: u32, h: @(final!(n) === 3)) {
-    let old = n;
-    n = 3;
+    let old = *n;
+    *n = 3;
     (old, _)
 }
 
 fn step(n: &mut u32) -> (u32, @(final!(n) === n + 1)) needs(@(n < 100)) {
-    let old = n;
-    n += 1;
+    let old = *n;
+    *n += 1;
     (old, _)
 }
 
 fn clear(n: &mut u32) -> @(final!(n) === 0) {
-    n = 0;
+    *n = 0;
     _
 }
 
 fn relay(m: &mut u32, c: bool) -> (old: u32, h: @(final!(m) === 3)) {
     if c {
-        return set(&mut m);
+        return set(m);
     }
-    set(&mut m)
+    set(m)
 }
 
 trait Reset {
@@ -32,14 +32,14 @@ struct Zero { }
 
 impl Reset for Zero {
     fn reset(&self, n: &mut u32) -> (old: u32, h: @(final!(n) === 0)) {
-        let old = n;
-        let h = clear(&mut n);
+        let old = *n;
+        let h = clear(n);
         (old, h)
     }
 }
 
 fn by_trait<R: Reset>(r: &R, n: &mut u32) -> (old: u32, h: @(final!(n) === 0)) {
-    r.reset(&mut n)
+    r.reset(n)
 }
 
 fn main() -> u32 {

@@ -8,9 +8,9 @@ static HANDLE: Static<u32> = LARGE;
 static BOTH: [Static<u32>; 2] = [SMALL, LARGE];
 
 fn main() -> u32 {
-    let large = HANDLE.get();
+    let large = *HANDLE.get();
     prove!(large === 40);
-    let small = BOTH[0].get();
+    let small = *BOTH[0].get();
     prove!(small === 2);
     large + small
 }

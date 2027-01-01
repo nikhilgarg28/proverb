@@ -8,7 +8,7 @@ fn joined<C: Charter, k: Asset<C>, x: C, y: C>(
     a: &Share<C, k, x>,
     b: &Share<C, k, y>,
 ) -> @(C::valid(C::join(x, y))) {
-    let either = Share::one_or_two(&a, &b);
+    let either = Share::one_or_two(a, b);
     _ //~ error[P0312]: cannot prove
 }
 

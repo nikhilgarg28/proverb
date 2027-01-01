@@ -7,9 +7,9 @@ struct Pair { a: u32, b: u32 }
 
 fn swap_into(old: Pair, new: &mut Pair, count: &mut u32) -> u32 {
     new.a = old.b;
-    count = count.wrapping_add(1);
+    *count = count.wrapping_add(1);
     new.b = old.a;
-    count = count.wrapping_add(1);
+    *count = count.wrapping_add(1);
     new.a ^ new.b
 }
 
@@ -25,9 +25,9 @@ fn add_first(from: &[u32; 3], to: &mut [u32; 3]) -> u32 {
 fn same(x: &Pair, y: &Pair) -> u32 { x.a.wrapping_add(y.b) }
 
 fn put<T: Copy>(old: T, place: &mut T, count: &mut u32) -> T {
-    let before = place;
-    place = old;
-    count = count.wrapping_add(1);
+    let before = *place;
+    *place = old;
+    *count = count.wrapping_add(1);
     before
 }
 

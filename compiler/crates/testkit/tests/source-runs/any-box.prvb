@@ -48,7 +48,7 @@ fn read(m: Message) -> u32 {
 }
 
 fn look(m: &Message) -> u32 {
-    let Any(b) = &m;
+    let Any(b) = &*m;
     b.get().show()
 }
 

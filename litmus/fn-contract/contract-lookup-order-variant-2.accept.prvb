@@ -53,7 +53,7 @@ fn forward<k: Asset<Piece>, e: Piece>(data: u32) -> u32
 fn keep_shared<k: Asset<Piece>, e: Piece>(data: u32, inspect: &Share<Piece, k, e>) -> u32
     needs(@(e === Piece::empty()), held: Share<Piece, k, e>)
 {
-    let proof = Share::validate(&inspect);
+    let proof = Share::validate(inspect);
     data
 }
 

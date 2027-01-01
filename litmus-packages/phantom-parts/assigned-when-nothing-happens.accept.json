@@ -6,6 +6,6 @@
  "rfc": "0230",
  "entry": "app",
  "files": {
-  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n#[derive(Phantom)]\nunion Place {\n    Here(Token),\n    Away,\n}\n\nfn clear(p: &mut Place) {\n    p = Place::Away;\n}\n"
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n#[derive(Phantom)]\nunion Place {\n    Here(Token),\n    Away,\n}\n\nfn clear(p: &mut Place) {\n    *p = Place::Away;\n}\n"
  }
 }
