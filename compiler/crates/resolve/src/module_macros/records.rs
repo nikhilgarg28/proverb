@@ -620,27 +620,28 @@ fn mark_inputs(world: &mut World, done: usize) {
             if matches!(
                 entry.result,
                 ResultKind::Items | ResultKind::One(K::StructItem)
-            ) && !entry.fallible
-                && matches!(
-                    parameter(world, &plan.names, decl),
-                    Some(Input::Subject {
-                        kind: Some(K::StructItem),
-                        ..
-                    })
-                )
-            {
-                // Existing closed generators include non-record declarations.
-                // Leave complete closed batches on their current path until
-                // the guest can also return implementations and functions.
-                if definition(
-                    world,
-                    &plan.names,
-                    &world.file(file).text,
-                    decl,
-                    entry.result,
-                    entry.fallible,
-                )
-                .is_none()
+            ) && matches!(
+                parameter(world, &plan.names, decl),
+                Some(Input::Subject { .. })
+            ) {
+                // Only a direct quotation can be published without running
+                // the computation. Never select a different interpreter
+                // because a helper, binding or loop has a familiar shape.
+                let direct = decl.child(K::Block).and_then(one).is_some_and(|stmt| {
+                    stmt.kind() == K::ExprStmt
+                        && stmt.child(K::Semi).is_none()
+                        && stmt.child(K::TemplateExpr).is_some()
+                });
+                if !direct
+                    || definition(
+                        world,
+                        &plan.names,
+                        &world.file(file).text,
+                        decl,
+                        entry.result,
+                        entry.fallible,
+                    )
+                    .is_none()
                 {
                     world.record_inputs.insert((file, node));
                 }

@@ -14421,6 +14421,6 @@ impl str {
     pub fn bytes(&self) -> (b: &[u8])
         gives(@(<[u8] as Model>::model(snap!(b)) === <str as Model>::model(snap!(self))))
     {
-        &foundation::mem::text_bytes(&self)
+        &foundation::mem::shared_text_bytes(&self)
     }
 }

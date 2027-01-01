@@ -332,11 +332,16 @@ impl<'a> Scope<'a, '_> {
                         after = t.end_index();
                         continue;
                     }
-                    // The loop pattern belongs to the macro, not the
-                    // generated block. Other binders could hide the copied
-                    // arguments, which must stay the nearest bindings.
+                    // A forwarded signature has its own binders. Rename
+                    // quoted let bindings and their resolved uses together
+                    // so they cannot capture a forwarded argument.
                     if t.kind() == K::IdentPat {
-                        return None;
+                        let name = t.child(K::Ident)?;
+                        changes.push(Change {
+                            root: name,
+                            how: Replacement::Local(name.index()),
+                        });
+                        continue;
                     }
                     if t.index() == params.index() {
                         changes.push(Change {
@@ -371,23 +376,6 @@ impl<'a> Scope<'a, '_> {
                     }
                 }
                 match t.kind() {
-                    K::Params
-                    | K::SelfParam
-                    | K::Param
-                    | K::Ret
-                    | K::PathSeg
-                    | K::TupleType
-                    | K::TupleExpr
-                    | K::Block
-                    | K::LetStmt
-                    | K::IdentPat
-                    | K::CallExpr
-                    | K::RefExpr
-                    | K::Args
-                    | K::ExprStmt
-                    | K::AssignExpr
-                    | K::Lit
-                    | K::IfExpr => {}
                     K::PathType if primitive(self.uses, t) => {}
                     K::PathType
                         if receiver.is_some()
@@ -422,14 +410,29 @@ impl<'a> Scope<'a, '_> {
                         functions::local_proofs(self.uses, decl, t)?;
                         after = t.end_index();
                     }
-                    K::PathExpr if local(t) => {}
-                    K::PathExpr if t.parent()?.kind() == K::CallExpr => {
+                    K::PathExpr if local(t) => {
+                        let name = t.only_child()?.only_child()?;
+                        if forwarded.is_some()
+                            && let Some(Def::Local(l)) = self.uses.def(name.index())
+                            && l.kind == LocalKind::Let
+                        {
+                            changes.push(Change {
+                                root: name,
+                                how: Replacement::Local(l.decl),
+                            });
+                        }
+                    }
+                    K::PathExpr => {
                         let name = t.only_child()?.only_child()?;
                         let def = self.uses.def(name.index())?;
                         match def {
                             // The original use has already passed
                             // visibility checks at its definition.
-                            Def::Item(id) if self.world.item(id).kind == crate::ItemKind::Fn => {}
+                            Def::Item(id)
+                                if matches!(
+                                    self.world.item(id).kind,
+                                    crate::ItemKind::Fn | crate::ItemKind::Const
+                                ) => {}
                             Def::Variant(id, _)
                                 if self.world.item(id).vis == crate::Vis::Public => {}
                             _ => return None,
@@ -440,7 +443,23 @@ impl<'a> Scope<'a, '_> {
                         });
                         after = t.end_index();
                     }
-                    _ => return None,
+                    // The ordinary checker owns runtime syntax. Only
+                    // boundaries that introduce names or require staging
+                    // must be understood by this traversal.
+                    K::PathType
+                    | K::Splice
+                    | K::TemplateExpr
+                    | K::BangExpr
+                    | K::Needs
+                    | K::Gives
+                    | K::Attr
+                    | K::FnItem
+                    | K::MacroItem
+                    | K::TrustedNote
+                    | K::Trusted
+                    | K::Extern
+                    | K::MacroType => return None,
+                    _ => {}
                 }
             }
         }
@@ -633,6 +652,7 @@ pub(super) struct Change<'a> {
 }
 
 pub(super) enum Replacement<'a> {
+    Local(u32),
     Subject,
     Signature,
     NameLiteral,

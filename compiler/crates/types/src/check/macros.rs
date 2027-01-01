@@ -416,8 +416,8 @@ pub(super) fn stages(
     let payload = crate::templates::result_payload(&resolved.world, sigs, f.ret);
     let producer = matches!(sigs.interner.global_kind(payload.unwrap_or(f.ret)),
         Kind::Adt(item, _) if resolved.world.is_lang(item, "macros.impl"));
-    let is_helper =
-        decl.kind() != K::MacroItem || producer || resolved.world.record_input(f.file, f.node);
+    let module_entry = resolved.world.record_input(f.file, f.node);
+    let is_helper = decl.kind() != K::MacroItem || producer || module_entry;
     let array = resolved.world.lang_item("macros.const_array");
     let name = resolved.world.lang_item("macros.name");
     let stmts = resolved.world.lang_item("macros.fragments");
@@ -426,7 +426,7 @@ pub(super) fn stages(
     let concat = resolved.world.lang_item("macros.concat");
     let error = resolved.world.lang_item("macros.error");
     let result = resolved.world.lang_item("result");
-    let fallible = payload.is_some_and(|ok| handle(ok) || producer);
+    let fallible = payload.is_some_and(|ok| handle(ok) || producer || module_entry);
     let options = sigs
         .macro_code
         .get(&(f.file.0, f.node))

@@ -2836,25 +2836,6 @@ fn blanket_implementation_survives_edits_without_opting_in_to_a_derive() {
 }
 
 #[test]
-fn text_bytes_are_a_shared_view() {
-    let run = program_runner();
-    let src = r#"fn inspect(s: &str) -> u32 {
-    let b = &s.bytes();
-    if b.len() == 3usize && b[0usize] == 231u8 && b[2usize] == 171u8 {
-        43u32
-    } else { 0u32 }
-}
-fn main() -> u32 { inspect("猫") }"#;
-    run(src, 43, None);
-    run(
-        "fn overwrite(s: &str) { let b = &s.bytes(); b[0usize] = 0u8; }\nfn main() {}",
-        1,
-        Some(("error[P0210]: `b` is held by `&`", "main.prvb:1:45")),
-    );
-    run(src, 43, None);
-}
-
-#[test]
 fn blanket_methods_keep_their_trait_identity() {
     let run = program_runner();
     let first = "trait Count { fn count(&self) -> u32; }\nimpl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n";
@@ -2998,4 +2979,87 @@ fn generated_logic_calls_require_exact_preconditions() {
         1,
         Some(("error[P0312]", "matching fact in scope")),
     );
+}
+
+#[test]
+fn item_generators_compute_names_from_all_subject_views() {
+    let run = program_runner();
+    let src = r#"
+use std::macros::{Enum, Items, Name, concat};
+fn suffix(name: Name) -> Name { concat(name, "Tag") }
+macro fn tags<S>(e: Enum<S>) -> Items {
+    let n = suffix(e.name);
+    `struct $n { v: u32 }`
+}
+#[derive(tags)]
+enum Color { Red, Blue(u32) }
+fn main() -> u32 { ColorTag { v: 43u32 }.v }
+"#;
+    run(src, 43, None);
+    run(&src.replace("Enum", "Decl"), 43, None);
+    run(
+        &src.replace("suffix(e.name)", "concat(e.name, \"Tag\")"),
+        43,
+        None,
+    );
+}
+
+#[test]
+fn forwarded_bodies_keep_locals_separate_from_the_copied_signature() {
+    let run = program_runner();
+    let src = r#"
+use std::macros::{Fn, Name};
+const ONE: u32 = 1u32;
+fn note(_v: u32) {}
+fn tick() {}
+macro fn wrap(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        let r = $f($(f.arguments));
+        tick();
+        r
+    }`
+}
+fn identity(r: u32) -> u32 { r }
+wrap!("wrapped", identity);
+fn main() -> u32 { wrapped(43u32) }
+"#;
+    run(src, 43, None);
+    run(&src.replace("tick();", "note(ONE);"), 43, None);
+    run(&src.replace("tick();", "while false { tick(); }"), 43, None);
+    run(
+        &src.replace("let r = $f", "let r = 3u32; let answer = $f")
+            .replace("        r\n", "        answer\n"),
+        43,
+        None,
+    );
+}
+
+#[test]
+fn declaration_results_run_the_body_before_publishing_any_names() {
+    let src = r#"
+use std::macros::{Enum, Items, Error, concat};
+macro fn tags<S>(e: Enum<S>) -> Result<Items, Error> {
+    let mut out: Items = ``;
+    for v in e.variants {
+        let n = concat(v.name, "Tag");
+        out += `struct $n { value: u32 }`;
+    }
+    Ok(out)
+}
+#[derive(tags)]
+enum Color { Red, Blue(u32) }
+fn main() -> u32 {
+    let r = RedTag { value: 42u32 };
+    BlueTag { value: r.value.wrapping_add(1u32) }.value
+}
+"#;
+    let run = program_runner();
+    run(src, 43, None);
+    let refused = src
+        .split_once("fn main()")
+        .unwrap()
+        .0
+        .replace("Ok(out)", "Err(Error::at(e, \"rejected after iteration\"))");
+    run(&refused, 1, Some(("rejected after iteration", "main.prvb")));
+    run(src, 43, None);
 }

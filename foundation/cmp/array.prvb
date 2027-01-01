@@ -149,8 +149,8 @@ use foundation::logical::{ExactEquiv, snapshots};
 // Compare the shared byte views without allocating or comparing addresses.
 impl PartialEq for str {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        let a = &foundation::mem::text_bytes(&self);
-        let b = &foundation::mem::text_bytes(&other);
+        let a = &foundation::mem::shared_text_bytes(&self);
+        let b = &foundation::mem::shared_text_bytes(&other);
         let sa: List<Snap<u8>> = snapshots<u8>(snap!(a));
         let sb: List<Snap<u8>> = snapshots<u8>(snap!(b));
         let mut i = 0usize;

@@ -690,6 +690,17 @@ impl<'w> Target<'w> {
         })
     }
 
+    pub(super) fn local_name(&self, decl: u32) -> String {
+        let mut name = format!("__macro_local_{decl}");
+        while self.signature.iter().any(|part| {
+            part.subtree()
+                .any(|t| t.kind() == K::Ident && t.text(self.text) == name)
+        }) {
+            name.push('_');
+        }
+        name
+    }
+
     pub(super) fn signature(&self, out: &mut Assembly, bindings: &mut Bindings) {
         let base = out.end().1;
         bindings

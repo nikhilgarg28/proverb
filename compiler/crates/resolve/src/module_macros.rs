@@ -421,6 +421,10 @@ impl<'a> Project<'a, '_, '_> {
         let out = &mut *self.out;
         let bindings = &mut *self.bindings;
         let spine = match &t.how {
+            Replacement::Local(decl) => {
+                let name = self.site.target?.local_name(*decl);
+                return out.identifier(&name).then_some(());
+            }
             Replacement::Receiver => {
                 return {
                     out.self_type();
@@ -983,13 +987,7 @@ fn prepare(
             if w.record_input(file, n.index())
                 && evaluator.is_some()
                 && matches!(result, ResultKind::Items | ResultKind::One(K::StructItem))
-                && !fallible
-                && let Some(
-                    input @ Input::Subject {
-                        kind: Some(K::StructItem),
-                        ..
-                    },
-                ) = parameter(w, names, n)
+                && let Some(input @ Input::Subject { .. }) = parameter(w, names, n)
             {
                 evaluated.insert(id, result);
                 defs.insert(
@@ -1109,8 +1107,8 @@ fn prepare(
             }
             let results;
             let outputs = if let Some(kind) = evaluated.get(&id) {
-                let subject =
-                    subject_id.ok_or_else(|| invalid(site.span(), "expected a struct subject"))?;
+                let subject = subject_id
+                    .ok_or_else(|| invalid(site.span(), "expected a declaration subject"))?;
                 results = records::selected(
                     w,
                     evaluator.as_deref_mut().expect("evaluated entry"),

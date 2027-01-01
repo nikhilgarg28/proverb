@@ -843,6 +843,60 @@ fn cached<K: Eq + std::hash::Hash + Clone, V: ?Sized>(
     cell.get_or_init(run).clone()
 }
 
+/// Module generators and implementation producers observe the same
+/// declaration, including the distinction between empty enums and records.
+fn subject_view(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    declaration: &crate::items::AdtSig,
+    attributes: bool,
+    subject_name: bool,
+    field_names: bool,
+) -> Result<StructInput, ExpansionFailure> {
+    // The checked parameter chooses a single axis. The evaluator
+    // transports either pack in source order using opaque ordinals.
+    let variants = declaration.kind == crate::items::AdtKind::Enum;
+    let count = if variants {
+        declaration.variants.len()
+    } else {
+        declaration.fields.len()
+    };
+    Ok(StructInput {
+        parameters: declaration
+            .generics
+            .iter()
+            .map(|g| g.name.clone())
+            .collect(),
+        arities: if variants {
+            Some(
+                declaration
+                    .variants
+                    .iter()
+                    .map(|v| u32::try_from(v.payload.len()).map_err(|_| "too many variant fields"))
+                    .collect::<Result<_, _>>()?,
+            )
+        } else {
+            None
+        },
+        attributes: attributes
+            .then(|| attribute_rows(resolved, sigs, declaration))
+            .transpose()?,
+        fields: u32::try_from(count).map_err(|_| "too many entries")?,
+        name: subject_name.then(|| Arc::from(declaration.name.as_str())),
+        field_names: field_names.then(|| {
+            if variants {
+                declaration
+                    .variants
+                    .iter()
+                    .map(|v| v.name.clone())
+                    .collect()
+            } else {
+                declaration.fields.iter().map(|f| f.name.clone()).collect()
+            }
+        }),
+    })
+}
+
 /// Rebuild observed rows from this revision, also for a permutation
 /// checked against an older signature. A field's ordinal follows its
 /// source declaration, never the traversal order of a guest program.
@@ -859,8 +913,13 @@ fn attribute_rows(
     let file = item.file;
     let option = reader.std().lang_item("option");
     let mut rows = Vec::new();
-    if let Some(list) = reader.node(file, item.node).child(K::FieldList) {
-        for field in list.children().filter(|n| n.kind() == K::Field) {
+    let (list_kind, entry_kind, count) = if declaration.kind == crate::items::AdtKind::Enum {
+        (K::VariantList, K::Variant, declaration.variants.len())
+    } else {
+        (K::FieldList, K::Field, declaration.fields.len())
+    };
+    if let Some(list) = reader.node(file, item.node).child(list_kind) {
+        for field in list.children().filter(|n| n.kind() == entry_kind) {
             let mut row = Vec::new();
             for value in field
                 .children()
@@ -942,8 +1001,8 @@ fn attribute_rows(
             rows.push(row);
         }
     }
-    if rows.len() != declaration.fields.len() {
-        return Err("expected one attribute row per visible field".into());
+    if rows.len() != count {
+        return Err("expected one attribute row per declaration entry".into());
     }
     Ok(rows.into())
 }
@@ -1402,53 +1461,14 @@ impl Templates {
         else {
             return Err(format!("no checked declaring macro for `{path}`").into());
         };
-        // The checked parameter chooses a single axis. The evaluator
-        // transports either pack in source order using opaque ordinals.
-        let variants = declaration.kind == crate::items::AdtKind::Enum;
-        let count = if variants {
-            declaration.variants.len()
-        } else {
-            declaration.fields.len()
-        };
-        let subject = StructInput {
-            parameters: declaration
-                .generics
-                .iter()
-                .map(|g| g.name.clone())
-                .collect(),
-            arities: if variants {
-                Some(
-                    declaration
-                        .variants
-                        .iter()
-                        .map(|v| {
-                            u32::try_from(v.payload.len()).map_err(|_| "too many variant fields")
-                        })
-                        .collect::<Result<_, _>>()?,
-                )
-            } else {
-                None
-            },
-            attributes: producer
-                .attributes
-                .then(|| attribute_rows(resolved, sigs, declaration))
-                .transpose()?,
-            fields: u32::try_from(count).map_err(|_| "too many entries")?,
-            name: producer
-                .subject_name
-                .then(|| Arc::from(declaration.name.as_str())),
-            field_names: producer.field_names.then(|| {
-                if variants {
-                    declaration
-                        .variants
-                        .iter()
-                        .map(|v| v.name.clone())
-                        .collect()
-                } else {
-                    declaration.fields.iter().map(|f| f.name.clone()).collect()
-                }
-            }),
-        };
+        let subject = subject_view(
+            resolved,
+            sigs,
+            declaration,
+            producer.attributes,
+            producer.subject_name,
+            producer.field_names,
+        )?;
         // Evaluate exactly the inputs used for lookup, including any
         // record of named arguments supplied alongside the subject.
         let mut input = Inputs {
@@ -2266,18 +2286,7 @@ impl Sigs {
             .get(&request.entry)
             .ok_or("unknown declaration producer")?;
         let declaration = self.adts.get(&request.subject).ok_or("unknown subject")?;
-        let view = StructInput {
-            parameters: declaration
-                .generics
-                .iter()
-                .map(|g| g.name.clone())
-                .collect(),
-            arities: None,
-            attributes: Some(attribute_rows(resolved, self, declaration)?),
-            fields: u32::try_from(declaration.fields.len()).map_err(|_| "too many fields")?,
-            name: Some(Arc::from(declaration.name.as_str())),
-            field_names: Some(declaration.fields.iter().map(|f| f.name.clone()).collect()),
-        };
+        let view = subject_view(resolved, self, declaration, true, true, true)?;
         Ok((
             fn_path(resolved, self, id),
             Inputs {

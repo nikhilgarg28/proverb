@@ -146,7 +146,7 @@ impl Compiled {
         one(primitive, args).map(Piece::One)
     }
 
-    /// Evaluate an ordinary Items helper on a checked Struct view. The
+    /// Evaluate an ordinary Items helper on a checked declaration view. The
     /// signature is checked before erasure, including for an empty list.
     pub fn members(
         &self,
@@ -171,7 +171,7 @@ impl Compiled {
     ) -> Result<(Vec<SelectedMember>, Vec<Effect>), ExpansionFailure> {
         let (subject, view) = inputs.fields.as_ref().ok_or("expected a struct view")?;
         if self.member_views.get(name) != Some(subject) {
-            return Err("expected an item sequence for this struct view".into());
+            return Err("expected an item sequence for this declaration view".into());
         }
         let out = self.guest.evaluate(name, inputs, budget)?;
         let mut selected = Outputs::default();

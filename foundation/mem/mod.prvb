@@ -168,7 +168,7 @@ impl<T: Literal + Eq> Eq for Static<T> {}
 
 // A shared view keeps the text's descriptor and model. There is no inverse
 // conversion without a proof of UTF-8 validity.
-pub fn text_bytes(s: &str) -> (b: &[u8])
+pub fn shared_text_bytes(s: &str) -> (b: &[u8])
     gives(@(<[u8] as Model>::model(snap!(b)) === <str as Model>::model(snap!(s))))
 {
     &s

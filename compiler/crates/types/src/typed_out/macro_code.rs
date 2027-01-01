@@ -2940,10 +2940,12 @@ impl Program {
         };
         // Singleton declarations and sequences share the same
         // constructor identities. The caller checks cardinality.
-        let category = match sigs.interner.global_kind(signature.ret) {
+        let output =
+            crate::templates::result_payload(world, sigs, signature.ret).unwrap_or(signature.ret);
+        let category = match sigs.interner.global_kind(output) {
             Kind::Adt(item, _) if world.is_lang(item, "macros.record") => item,
             _ => {
-                let Some(tag) = argument(signature.ret, "macros.fragments") else {
+                let Some(tag) = argument(output, "macros.fragments") else {
                     return;
                 };
                 let Kind::Adt(item, _) = sigs.interner.global_kind(tag) else {
@@ -2952,11 +2954,12 @@ impl Program {
                 item
             }
         };
-        let mut views = signature
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| argument(p.ty, "macros.struct").map(|ty| (i as u32, ty)));
+        let mut views = signature.params.iter().enumerate().filter_map(|(i, p)| {
+            ["macros.struct", "macros.enum", "macros.decl"]
+                .into_iter()
+                .find_map(|tag| argument(p.ty, tag))
+                .map(|ty| (i as u32, ty))
+        });
         let Some((index, subject)) = views.next() else {
             return;
         };
@@ -3104,7 +3107,7 @@ impl Program {
                     self.register_record(sigs, key);
                 }
             }
-            if entry {
+            if entry || resolved.world.record_input(f.file, f.node) {
                 let tags = &sigs.adts[&item].variants;
                 let tag = |name: &str| {
                     tags.iter()
