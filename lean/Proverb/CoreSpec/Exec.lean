@@ -1224,10 +1224,11 @@ def putJumps (j : String) (es : List (List String × List String × State Tm LT)
     M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
-/-- The target already has fresh leaves. Reconstruct their types from
+/-- The target starts with fresh leaves. Restore original terms only at their original types. Reconstruct their types from
 all arrivals, never by copying one jump's dependent types. Recursive
 calls descend into a strictly smaller opened component. -/
 partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
+    (original : Option (CTy Tm LT × Content Tm LT))
     (rows : List (Content Tm LT × List String)) : Option (Content Tm LT) := do
   let .opened gs ob := target | none
   let ds ← D.fieldsOf T
@@ -1246,8 +1247,14 @@ partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
     let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
     match selected <|> (if common then some A else none) with
     | some B =>
+      let old := original.bind fun (V,v) => originalField K D V v f
       let d ← match c with
-        | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
+        | .whole _ =>
+          if let some (A,.whole t) := old then
+            if A == B && actual.all (fun (_,_,_,v) => v == .whole t) then pure (.whole t)
+            else pure c
+          else pure c
+        | .opened .. => joinFields B c old (actual.map fun (_, names, _, d) => (d, names))
         | _ => pure c
       out := out.set i (f, B, d)
     | none =>
@@ -1276,7 +1283,7 @@ def takeDiffs (j : String) (base : Option (State Tm LT) := none) :
           let target := c.renameLeaves (fun p => K.var (S.leafName x p)) []
           let rows := cs.map fun (a, s) =>
             (a, (jumpNames s).filter fun n => !(jumpNames S).contains n)
-          let some result := joinFields K D l.ty target rows
+          let some result := joinFields K D l.ty target (some (l.ty,l.content)) rows
             | throw (err "core.check.join" "no common field type at partial join")
           shaped := (x, result) :: shaped
   pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped.reverse)
@@ -1303,7 +1310,9 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
   let shapeVars := shaped.flatMap fun e =>
-    (e.2.wholePaths .bool []).map fun pT => (base.leafName e.1 pT.1, K.snap pT.2)
+    ((e.2.wholePaths .bool []).zip (e.2.wholeLeaves .bool)).filterMap fun ((path,T),(t,_)) =>
+      let x := base.leafName e.1 path
+      if t == K.var x then some (x,K.snap T) else none
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
       (base.lookup e.1).isSome)
     (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")

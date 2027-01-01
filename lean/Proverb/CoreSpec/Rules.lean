@@ -360,7 +360,8 @@ mutual
 logical value may be forgotten when the shapes differ. -/
 inductive JoinContent (S base : State Tm LT) :
     CTy Tm LT → Content Tm LT → Content Tm LT → Prop
-  | whole {T t u} : JoinContent S base T (.whole t) (.whole u)
+  | retained {T t} : JoinContent S base T (.whole t) (.whole t)
+  | fresh {T t x} : base.fresh x → JoinContent S base T (.whole t) (.whole (K.var x))
   | opened {T fs gs ob ds} :
       D.fieldsOf T = some ds → JoinFields S base fs gs ds fs gs →
       JoinContent S base T (.opened fs ob) (.opened gs ob)
@@ -406,11 +407,40 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
 def Mergeable (S : State Tm LT) (x : String) : Prop :=
   ∃ l, S.lookup x = some l ∧ l.access = .owned ∧ D.plain l.ty ∧ ∀ e ∈ S.held, e.1.root ≠ .loc x
 
+/-- RFC 0240. Follow a field in the original state. An unopened
+record supplies projections, an opened one its stored types and terms. -/
+def originalField (T : CTy Tm LT) (c : Content Tm LT) (f : String) :
+    Option (CTy Tm LT × Content Tm LT) := do
+  match c with
+  | .opened fs _ => fs.lookup f
+  | .whole t =>
+    let fs ← D.fieldsOf T
+    let U ← fs.lookup f
+    return (K.substTy (K.siblings t fs) U, .whole (K.part t (.field f)))
+  | _ => none
+
+def shapeLeaves (base : State Tm LT) (shaped : List (String × Content Tm LT)) :=
+  shaped.flatMap fun (x,c) =>
+    ((c.wholePaths .bool []).zip (c.wholeLeaves .bool)).map fun ((path,_),leaf) =>
+      let orig := do
+        let l ← base.lookup x
+        path.foldlM (fun (T,d) f => originalField K D T d f) (l.ty,l.content)
+      (orig,leaf)
+
+/-- A retained term needs no new binder. Its original type must be
+identical to the chosen type. Arrives checks it at each incoming edge. -/
+inductive ShapeBindings :
+    List (Option (CTy Tm LT × Content Tm LT) × Tm × CTy Tm LT) → List (String × LT) → Prop
+  | nil : ShapeBindings [] []
+  | keep {T t rest vars} : ShapeBindings rest vars →
+      ShapeBindings ((some (T,.whole t),t,T)::rest) vars
+  | fresh {orig T x rest vars} : ShapeBindings rest vars →
+      ShapeBindings ((orig,K.var x,T)::rest) ((x,K.snap T)::vars)
+
 /-- `entered` is the state at the start of a join point's body or after a
 loop: each listed place written with a fresh variable, the unavailable locals
 moved-out, each shaped local with the types justified by Arrives and its whole components at
-fresh variables (including with respect to every earlier shape still in
-scope), and `L` what was known at the statement with the
+their original terms or variables fresh even for earlier shapes in scope, and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
@@ -430,8 +460,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
     (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map (·.place)) ∧
     (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map (·.place) ∧ e.1 ∉ unavailable ∧
       (base.lookup e.1).isSome) ∧
-    Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
+    ShapeBindings K (shapeLeaves K D base shaped) shapeVars ∧
     entered =
       { locals := at_.locals.map (fun e =>
           match shaped.lookup e.1 with

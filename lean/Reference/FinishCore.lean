@@ -434,9 +434,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
     (partly : ∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ ls.map Listed.place ∧
       e.1 ∉ xs ∧ (S.lookup e.1).isSome)
-    (leaves : Forall₂ (fun (tT : T × CTy T L) (vA : String × L) =>
-      tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K S shaped))
+    (leaves : ShapeBindings K (shapeLeaves K D S shaped) (shapedTypes K S shaped))
     (entered : entry =
       {locals := after.locals.map (fun e =>
         match shaped.lookup e.1 with
@@ -472,7 +470,7 @@ open Lean Meta Elab Tactic in
 elab "normalizePairs" : tactic => withMainContext do
   let g ← getMainGoal
   let goal ← instantiateMVars (← g.getType)
-  unless goal.isAppOf ``Forall₂ do throwError "expected a pair of related lists"
+  unless goal.isAppOf ``ShapeBindings do throwError "expected shape bindings"
   let args := goal.getAppArgs
   let i := args.size - 2
   let left ← withTransparency .all (reduce args[i]!)
@@ -499,7 +497,7 @@ macro "enterOwnedProof" : tactic => `(tactic| (
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   · eachMember (decideCore)
   · normalizePairs
-    repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
+    repeat' first | exact ShapeBindings.nil | apply ShapeBindings.fresh
   · coreReflexivity))
 
 -- The reference fragment uses declared field types. Supply the
@@ -508,7 +506,8 @@ macro "enterOwnedProof" : tactic => `(tactic| (
 -- This fixes the record types and field lists before reducing substitutions.
 macro "joinedContentProof" : tactic => `(tactic| (
   repeat' first
-    | exact JoinContent.whole
+    | (apply JoinContent.fresh; freshId)
+    | exact JoinContent.retained
     | (apply JoinContent.opened; · rfl)
     | exact JoinFields.nil
     | (apply JoinFields.moved; · exact Or.inl rfl)
