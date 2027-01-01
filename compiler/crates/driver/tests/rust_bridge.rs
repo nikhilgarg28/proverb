@@ -1319,7 +1319,7 @@ use rust::rust_std::vec::Vec as List;";
 #[test]
 #[ignore = "needs rustc-dev"]
 fn a_key_is_looked_up_by_text() {
-    let uses = "use rust::helpers::{Bag, twice};
+    let uses = "use rust::helpers::{Bag, Tin, twice};
 use rust::rust_std::string::String as Text;
 struct P { a: u32 }";
     let f = Fixture::new(
@@ -1334,7 +1334,11 @@ struct P { a: u32 }";
          }
          pub trait Plus<T> { fn plus(self, other: T) -> Self; }
          impl Plus<u32> for u32 { fn plus(self, other: u32) -> u32 { self + other } }
-         pub fn twice<T: Copy + Plus<T>>(x: T) -> T { x.plus(x) }",
+         pub fn twice<T: Copy + Plus<T>>(x: T) -> T { x.plus(x) }
+         impl<K: Plus<K>> Bag<K> { pub fn sum(mut self, more: K) -> K { self.0.pop().unwrap().plus(more) } }
+         pub struct Tin<T>(T);
+         impl<T> Tin<T> { pub fn new(x: T) -> Self { Tin(x) } pub fn open(self) -> T { self.0 } }
+         impl<T> Plus<T> for Tin<T> { fn plus(self, _: T) -> Self { self } }",
         uses,
         "    let mut b: Bag<Text> = Bag::new();
     let mut k = Text::new(); k.push_str(\"fig\"); b.add(k);
@@ -1343,7 +1347,7 @@ struct P { a: u32 }";
     let mut n: Bag<u32> = Bag::new(); n.add(4u32);
     let (four, five) = (4u32, 5u32);
     check(n.has(&four) && !n.has(&five));
-    check(twice(4u32) == 8);",
+    check(twice(4u32) == 8 && n.sum(5u32) == 9 && Tin::new(four).open() == 4);",
     );
     f.succeeds(&["run"]);
     f.succeeds(&["run", "--backend", "c"]);

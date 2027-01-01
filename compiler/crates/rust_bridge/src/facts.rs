@@ -1065,10 +1065,6 @@ impl<'tcx> Reader<'tcx> {
                 _ => clauses.push(self.named_through(c)),
             }
         }
-        known.retain(|old, new| old != new);
-        if known.values().any(|t| t.has_param()) {
-            return None;
-        }
         // they have to hold for the types that are known now
         let put = |c: &ty::Clause<'tcx>| {
             (known.iter()).fold(*c, |c, (old, new)| match (old.as_type(), new.as_type()) {
