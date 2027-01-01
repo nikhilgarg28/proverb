@@ -1,0 +1,18 @@
+{
+  "question": "Can a local trait argument cover a preceding bare receiver?",
+  "spec": [
+    "mod.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "base/Proverb.toml": "manifest-version = 1\n[package]\nname = \"base\"\nversion = \"0.1.0\"\n",
+    "base/src/lib.prvb": "pub trait Convert<X> {}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbase = { path = \"../base\", public = true }\n",
+    "app/src/lib.prvb": "pub struct Local {}\nimpl<T> base::Convert<Local> for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "uncovered"
+  }
+}

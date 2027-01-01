@@ -1,0 +1,16 @@
+{
+  "question": "May a same-receiver step grow the trait arguments?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A<X> {}\ntrait B {}\nimpl<T: A<u8>> B for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "smaller"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "May the declaring module supply the blanket implementation?",
+  "spec": [
+    "gen.impl.no-blanket"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod inner { pub trait Count {} impl<T> Count for T {} }\n"
+  }
+}
