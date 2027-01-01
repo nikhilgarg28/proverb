@@ -10,8 +10,5 @@
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub trait Sink { fn put(&mut self, n: u32); fn empty() -> Self where Self: Sized; }\npub trait Save { fn save<S: Sink>(&self, s: &mut S); }\npub struct Sum(u32);\nimpl Sum { pub fn total(&self) -> u32 { self.0 } }\nimpl Sink for Sum { fn empty() -> Self { Sum(0) } fn put(&mut self, n: u32) { self.0 += n } }\npub fn sum<T: Save>(t: &T) -> u32 { let mut s = Sum(0); t.save(&mut s); s.0 }\npub fn only_sum(s: &mut Sum) { s.0 += 1 }\n",
     "app/src/main.prvb": "use rust::helpers::{Save, Sink, sum};\nuse rust::prelude::{Rust, Type};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Mine { a: u32, b: u32 }\n\nimpl Save for Mine {\n    fn save<S: Type + Sink>(&self, s: &mut S) needs(&Rust, &S::Needs) { s.put(self.a); *s = S::empty(); s.put(self.b); }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    if sum(&Mine { a: 3, b: 4 }) == 4 { 0 } else { 1 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "RFC 0229 writes `*r` before the value"
   }
 }

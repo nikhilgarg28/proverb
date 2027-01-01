@@ -1,0 +1,3 @@
+fn f(asm: u64) {}
+fn g(x: u64, mut match: u64, y: u64) {}
+fn h(type) {}

@@ -278,15 +278,19 @@ where
         | "MatchExpr" =>
           let (root,wrap) ← patternRoot f (← node f e 0)
           let arms := (f.nodes e).drop 1
+          let returns := outer && rest.isEmpty && !f.has st "Semi" && r != .unit
           if let #[arm] := arms then
             let pat ← node f arm 0
             if ["StructPat","TuplePat","WildPat"].contains (f.kind pat) then
               unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded place match"
               let b ← node f arm 1
-              let body ← if f.kind b == "Block" then block f cs r false b
+              -- Preserve the tail result so typing does not reject it as a
+              -- discarded statement before the borrowed-pattern gap is reached.
+              let body ← if f.kind b == "Block" then block f cs r returns b
+                else if returns then pure (.ret (← atom f b))
                 else pure (.statement (← atom f b) .done)
-              return wrap (.matchPlace (← letPlacePattern f pat) root body (← next ()))
-          let returns := outer && rest.isEmpty && !f.has st "Semi" && r != .unit
+              let k ← if returns then pure .done else next ()
+              return wrap (.matchPlace (← letPlacePattern f pat) root body k)
           let arms ← arms.toList.mapM fun arm => do
             unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded or unknown match arm"
             let pattern ← enumPattern f (← node f arm 0)

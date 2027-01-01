@@ -530,7 +530,7 @@ fn link_in_memory(
     let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let entry = (entry.function(), &loaded.imports[..]);
+    let entry = (entry.function(), &loaded.imports[..], loaded.rust.as_ref());
     let program = resources.link(db, verified, entry, &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program

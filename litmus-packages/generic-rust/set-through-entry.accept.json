@@ -10,8 +10,5 @@
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub struct Shelf<T>(T);\nimpl<T> Shelf<T> {\n    pub fn new(t: T) -> Self { Shelf(t) }\n    pub fn top(&self) -> &T { &self.0 }\n    pub fn top_mut(&mut self) -> &mut T { &mut self.0 }\n}\n",
     "app/src/main.prvb": "use rust::helpers::Shelf;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut s = Shelf::new(3u32);\n    *s.top_mut() += 1;\n    if *s.top() == 4 { 0 } else { 1 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "RFC 0229 writes `*r` before the value"
   }
 }

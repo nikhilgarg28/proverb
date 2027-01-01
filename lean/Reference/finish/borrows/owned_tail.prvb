@@ -1,0 +1,10 @@
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn first(p: Pair) -> u32 {
+    match p {
+        Pair { a, .. } => a,
+    }
+}
