@@ -124,8 +124,10 @@ It is the answer that is fixed, and nothing else:
 need not be `Closed`: its thread takes the entry out before the block begins, so what lifetimes `c` names are
 still alive.
 
-The block knows that the condition held of the value at its entry, by `entered` of the scope (chapter 145). So
-after `lock_when(|n| n > 0)`, `n.* - 1` needs no check.
+The block knows that the condition held of the value at its entry, by `entered` of the scope (chapter 145):
+after `lock_when(|n| n > 0)`, a proof in the block may use `model!(n) > 0`. A read through an exclusive reference
+says nothing of what the reference was made with today, for a lock as for `lend_mut`. So `n.* - 1` still needs a check
+of its own, until such a read says what it gives. The draft RFC 0227 proposes that.
 
 ### Closures
 
@@ -212,8 +214,8 @@ on tests, and on the contract of `Condition`.
 - **A trial in std**, on the cells of RFC 0217. It has the form above without cancelling, which isn't built, so
   its block gets the value and no `Result`. Its conditions are written by hand. Two threads put into a line of bounded
   length and two take from it, 20,000 times each. The result is right on the C, LLVM and Cranelift backends, in
-  dev and release builds. The type and proof checks pass, but the block doesn't know yet that the condition held:
-  the compiler refuses a scope that holds a `Ref` and states a fact about itself. That has to be fixed first.
+  dev and release builds. The type and proof checks pass, and the block's contract says that the condition held.
+  That took two fixes in the compiler, which refused a scope that holds a `Ref` and states a fact about itself.
   Time for one item with four threads on 4 cores, release, in ns:
 
   | Length | Rust's `Mutex` and two `Condvar`s | This algorithm in Rust | The trial, C and LLVM | The trial, Cranelift |

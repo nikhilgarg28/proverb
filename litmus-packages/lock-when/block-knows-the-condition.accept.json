@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn take<k: Lifetime>(count: Ref<k, Mutex<u32>>) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {\n    using count.lock_when(|n| n > 0) as n {\n        let mut n = n?;\n        n.* = n.* - 1;\n        Ok(n.*)\n    }\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn take<k: Lifetime>(count: Ref<k, Mutex<u32>>) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {\n    using count.lock_when(|n| n > 0) as n {\n        let mut n = n?;\n        let _known: @(model!(n) > 0) = _;\n        Ok(n.*)\n    }\n}\n"
   }
 }
