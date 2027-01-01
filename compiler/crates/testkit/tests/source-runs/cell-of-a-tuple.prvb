@@ -1,0 +1,23 @@
+//~ exit 42
+// A cell whose content is a tuple, or has no bytes, works as any other.
+use std::cell::Cell;
+
+fn main() -> u32 {
+    let a = Cell::new((1u64, 2u64));
+    let b = Cell::new((3u64, 4u64));
+    a.swap(&b);
+    if a.get().1 != 4 {
+        return 1;
+    }
+    if b.replace((5, 6)).0 != 1 {
+        return 2;
+    }
+    let none = Cell::new(());
+    let other = Cell::new(());
+    none.swap(&other);
+    none.set(());
+    if b.into_inner().1 != 6 {
+        return 3;
+    }
+    42
+}

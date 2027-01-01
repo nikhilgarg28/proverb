@@ -1,0 +1,5 @@
+fn use_it(a: &u32, b: &u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize) needs(@(i < 3)) {
+    use_it(&xs[i], &xs[i]);
+}
