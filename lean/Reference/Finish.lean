@@ -1125,12 +1125,25 @@ private def intactTransfer (p : Input) (candidate : Tree) : Bool :=
     !p.world.copyTy ty && observesThenReturns p.world x ty candidate
   | _ => false
 
+-- Whole linear enums have no record fields to move piecemeal. Keep
+-- non-enum declarations and assignment/loop obligations outside this
+-- extension. Source cleanup checks the payloads and Core checks joins.
+private def linearEnumFragment (w : World) (candidate : Tree) : Bool :=
+  w.linearNames.all (fun name => (w.enums.lookup name).any fun e => !e.drop && !e.copy) &&
+    candidate.fold (fun _ layer => match layer with
+      | .done | .implicitReturn | .ret _ => true
+      | .call _ _ k | .letPlace (.tuple _) _ k | .bind _ (.localVar _) k false => k
+      | .matchEnum _ arms k => k && arms.all Prod.snd
+      | .branch _ l r k => l && r && k
+      | _ => false) "body"
+
 def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
   let reach := candidate.fold (reachNode p.world) "body"
   let env := p.header.params.map fun (x,_,t) => (x,t)
   Build.stage (reach.check true) fun () =>
     Build.stage (candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env) fun () =>
-      if p.world.linearNames.isEmpty || intactTransfer p candidate then pure ()
+      if p.world.linearNames.isEmpty || intactTransfer p candidate ||
+          linearEnumFragment p.world candidate then pure ()
       else .blocked (atType "body" "types.class.discard") "linear obligations"
 
 namespace TypingCandidate

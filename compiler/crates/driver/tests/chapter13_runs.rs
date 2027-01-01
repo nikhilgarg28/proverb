@@ -1301,3 +1301,124 @@ fn main() -> u32 {
         assert_eq!(out.stdout, b"1A2B", "{profile}");
     }
 }
+
+#[test]
+fn enum_payloads_drop_in_declaration_order() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+enum E { D(G, G), N }
+enum F { X(G, G, G), Y(G), N }
+struct S { a: G, e: E, z: G }
+fn a() -> G { G { tag: 65i32 } }
+fn b() -> G { G { tag: 66i32 } }
+fn c() -> G { G { tag: 67i32 } }
+fn make() -> E { E::D(a(), c()) }
+fn pair(_e: E) {}
+fn triple(_f: F) {}
+fn record(_s: S) {}
+fn generic<T>(_t: T) {}
+fn local() { let _e = make(); }
+fn early(stop: bool) { let _e = make(); if stop { return; } }
+fn leaving() { loop { let _e = make(); break; } }
+fn ignored(e: E) { match e { E::D(_, _) => {}, E::N => {} } }
+fn named(e: E) { match e { E::D(_a, _b) => {}, E::N => {} } }
+fn sep() { let _ = putchar(124i32); }
+fn main() -> u32 {
+    pair(make()); sep();
+    triple(F::X(a(), b(), c())); sep();
+    record(S { a: a(), e: E::D(b(), c()), z: G { tag: 68i32 } }); sep();
+    local(); sep();
+    let _ = make(); sep();
+    early(true); sep();
+    leaving(); sep();
+    ignored(make()); sep();
+    generic(make()); sep();
+    generic((a(), c())); sep();
+    named(make());
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, b"AC|ABC|ABCD|AC|AC|AC|AC|AC|AC|AC|CA",
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn named_parts_drop_before_ignored_enum_fields() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+enum E { X(G, G), N }
+enum F { X(G, G, G), N }
+struct P { a: G, b: G }
+enum Outer { X(P, G), N }
+fn a() -> G { G { tag: 65i32 } }
+fn b() -> G { G { tag: 66i32 } }
+fn c() -> G { G { tag: 67i32 } }
+fn make() -> F { F::X(a(), b(), c()) }
+fn sep() { let _ = putchar(124i32); }
+fn partial(e: F) { match e { F::X(_, _b, _) => {}, F::N => {} } }
+fn n01(_c: bool, e: E) {
+    match e { E::X(a, _) => {}, E::N => {} }
+    let z = G { tag: 90i32 };
+}
+fn several(e: F) { match e { F::X(a, _, c) => {}, F::N => {} } }
+fn nested(e: Outer) { match e { Outer::X(P { a, b: _ }, _) => {}, Outer::N => {} } }
+fn early(e: F) { if let F::X(_, _b, _) = e { return; } }
+fn leave(e: F) { let F::X(_, _b, _) = e else { return; }; let z = G { tag: 90i32 }; }
+fn moved(e: F) -> G { match e { F::X(a, _, c) => c, F::N => c() } }
+fn repeat(e: F) { while let F::X(_, _b, _) = e { break; } }
+fn main() -> u32 {
+    partial(make()); sep();
+    n01(true, E::X(a(), b())); sep();
+    several(make()); sep();
+    nested(Outer::X(P { a: a(), b: b() }, c())); sep();
+    early(make()); sep();
+    leave(make()); sep();
+    repeat(make()); sep();
+    let last = moved(make());
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"BAC|ABZ|CAB|ABC|BAC|ZBAC|BAC|ABC", "{profile}");
+    }
+}

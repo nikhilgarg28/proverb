@@ -38,7 +38,7 @@ def policy (w : World) (s : Flow T L) (x : String) (l : Local T L) : ArrivalMerg
   let home := match l.access with
     | .owned => if s.held.any (fun e => decide (e.1.root = .loc x)) then Home.heldLocal else .freeLocal
     | _ => .borrowed
-  ⟨home,if w.cleanup l.ty then .supplied else .plain⟩
+  ⟨home,if w.containsLinear l.ty then .linear else if w.cleanup l.ty then .supplied else .plain⟩
 
 def shapes (edges : At (Flow T L)) (x : String) : Option (List Shape) :=
   edges.mapM fun (_,s) => match s.lookup x with
@@ -175,6 +175,7 @@ inductive SourceSite (T L : Type) where
   | returnLoans
   | scopeExit (retained : Nat)
   | cleanupRoot (name : String)
+  | linearRoot (name : String)
   | literal (a : Atom)
   | bind (name : String)
   | assignLocal (name : String)
@@ -602,6 +603,18 @@ def dropAction (w : World) (s : Flow T L) (x : String) : SourceAnswer T L :=
     else .dropTarget none
   | _ => .dropTarget none
 
+-- spec: types.class.discard
+def linearExit : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "types.class.discard"
+  checkParts := ["linear values consumed"]
+  applies i := match i.node with | .linearRoot _ => true | _ => false
+  says i := match i.node with
+    | .linearRoot x =>
+      let live := (i.old.flow.lookup x).any fun l =>
+        l.access == .owned && (l.content.wholeLeaves l.ty).any fun (_,t) => i.world.containsLinear t
+      {checks := [("linear values consumed",!live)]}
+    | _ => {}
+
 -- spec: values.drop
 def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.drop"
@@ -612,7 +625,7 @@ def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
 
 def sourceRules (K : Logic T L) : SourceRules T L :=
   [valuesOpenJoin,valuesModesBare,valuesMoved,opsPatLetPlace,valuesOpenOwned,valuesMatchMove,valuesOpenMove,valuesOpenUse,valuesOpenClose,
-   typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
+   typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,linearExit,valuesDropSource,
    logicVersion K,fnContractFinal K,valuesOpenBorrowed,holdExit]
 
 -- Interpret state edits. The site supplies their names, destinations, and
@@ -640,6 +653,8 @@ def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String) :
     List String → Build (Arrival T L)
   | [] => pure ⟨s,[],s⟩
   | x::xs =>
+    Build.stage (if w.linearNames.isEmpty then pure () else
+      RuleSite.check .source p ["linear values consumed"] ⟨.linearRoot x,w,{flow := s}⟩ rules) fun () =>
     Build.stage (RuleSite.one .source p "drop action" ⟨.cleanupRoot x,w,{flow := s}⟩ rules) fun
       | .dropTarget none => clean rules w s p xs
       | .dropTarget (some target) =>
@@ -1486,7 +1501,15 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let pick ← select K rules w s p (.localVar root)
   let .named name [] [] [] := pick.ty | return ← .blocked (src p "values.open.enum") "enum root type"
   let some decl := w.enums.lookup name | return ← .blocked (src p "values.open.enum") "enum declaration"
-  let binds := arms.any (fun (pat,_) => !pat.names.isEmpty)
+  -- RFC 0235. A copy alone cannot discharge a mixed linear enum.
+  let linear := w.linearNames.contains name
+  let allPlain := decl.variants.all fun (_,ts) =>
+    ts.all fun t => !w.nonPlain (T := T) (L := L) t.core
+  let binds := arms.any fun (pat,_) =>
+    if linear && !allPlain then (pat.boundTypes w).any fun (_,t) => !w.copyTy t
+    else !pat.names.isEmpty
+  if linear && !binds && arms.any (fun (pat,_) => !pat.names.isEmpty) then
+    return ← .blocked (src p "values.match.move") "copy payload without consuming a mixed enum"
   let tag := freshSlot s.flow.names ("$enum." ++ p)
   let mut plans := []
   let mut arrivals := []
@@ -1497,8 +1520,13 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
     let some (pat,arm) := arms.find? (fun a => a.1.variant == variant)
       | return ← RuleSite.modelError .source p "missing typed match arm"
     let site := p ++ "." ++ variant
-    let binderList ← enumBinders ⟨.enumArm pick.ty (!pat.names.isEmpty) binds,w,s⟩ rules site pat
+    let binderList ← enumBinders ⟨.enumArm pick.ty (if linear then binds else !pat.names.isEmpty) binds,w,s⟩ rules site pat
     let entry := armState K s.flow pick.after pick.ty pick.value tag variant binderList (Ty.coreFields fields)
+    -- Keep the Core binder list in variant order. Register ignored parts
+    -- before the named locals, reversed for newest-first scope cleanup.
+    let old := pick.after.locals.length
+    let (named,ignored) := (entry.locals.drop old).partition fun e => pat.names.contains e.1
+    let entry := {entry with locals := entry.locals.take old ++ ignored.reverse ++ named}
     let (plan,out) ← arm {s with flow := entry, transfers := []}
     plans := plans ++ [(variant,binderList,plan)]
     if out.live then

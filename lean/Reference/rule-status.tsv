@@ -1209,7 +1209,7 @@ types.class.copy.param	outside the fragment
 types.class.default	partly	Reference.Shared.World.copies	An ordinary record is moved by value unless it explicitly derives Copy.
 types.class.derive	partly	Reference.Shared.JsonInput.convert	Reads the compiler's derive(Copy) syntax. Other derives are outside the fragment.
 types.class.derive.compiler	partly	Reference.Shared.typesClassCopy	Checks Copy field requirements and rejects an own Drop. Other class checks are deferred.
-types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Linear declarations are deferred.
+types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Explicitly linear enums and tuple components must be consumed on every path in the supported fragment.
 types.class.discard.fields	outside the fragment
 types.class.discard.param	outside the fragment
 types.class.literal	outside the fragment
