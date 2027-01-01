@@ -1,9 +1,9 @@
 # 227. Proposed: references with lifetimes (RFC 0227)
 
-**Every rule in this chapter is proposed by
-[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md). None binds until the
-owner accepts it.** The owner made the six choices on
-[references-with-lifetimes](../issues/references-with-lifetimes.md) on 2027-01-01.
+**Every rule in this chapter is from
+[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md). which the
+owner accepted on 2027-01-01. They are being built.** Until they are, the chapters that the table at the end names keep their text. The six choices behind it are on
+[references-with-lifetimes](../issues/references-with-lifetimes.md).
 
 A **borrow** is one evaluation of `&p` or `&mut p`. Its value is a **reference**.
 

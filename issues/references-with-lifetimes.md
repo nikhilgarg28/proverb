@@ -1,15 +1,15 @@
 # Rust's references in the language
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** `design/decisions/rfc-0227-accepted.md`
 - **Blocks:** building references with lifetimes, and moving `std` off `Ref`
 - **Rules:** `refs.type`, `refs.value`, `refs.alive.trait`, `refs.fn-pointer`, `refs.end`, `refs.final`, `core.check.join.release`, `core.check.fn-address.lifetime`
 
 ## Question
 
 [RFC 0227](../design/rfcs/0227-references-with-lifetimes.md) gives Proverb one kind of reference, `&'a T` and `&'a mut T`, with
-Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. The owner agreed to the recommended option of each of its six choices on 2027-01-01. Left is
-whether to accept the RFC.
+Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. The owner agreed to the recommended option of each of its six choices and accepted the RFC on 2027-01-01.
 
 ## Options
 
@@ -160,3 +160,7 @@ The owner also asked whether function pointers with lifetimes work with C. Callb
 Accepting the RFC is still open.
 
 The third session read these changes. It found nothing that accepts something false. Two sentences refused too much: a callback's `needs` block may name a lifetime of the import, as the decided example `loan-used-by-workers` does, and `alias!` may follow from what a callee promises. Both are changed. All of this is by reading.
+
+### 2027-01-01, accepted
+
+"Yes I do, start the impl." The owner accepted this RFC and RFC 0229, and the rewriting of about 1,900 decided programs to the new syntax.

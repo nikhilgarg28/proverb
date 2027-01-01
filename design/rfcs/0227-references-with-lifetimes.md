@@ -1,6 +1,6 @@
 # RFC 0227: References as in Rust
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/references-with-lifetimes.md
 - **Supersedes:** none
 
@@ -11,7 +11,7 @@ They could be stored, returned and captured. A borrow would end after its last u
 would be needed for it. Proofs would know what a place holds after an exclusive borrow, however the reference travelled.
 
 **The owner agreed on 2026-12-31 to one kind of reference, with no public `Ref` for now, and asked for this text.** On 2027-01-01 the owner agreed to the recommended option of
-each of its six choices ([decision](../decisions/references-as-in-rust.md)). The RFC itself isn't accepted yet. The first two choices change the core, and the fourth adds trusted library rules. [The issue](../../issues/references-with-lifetimes.md) has the alternatives:
+each of its six choices ([decision](../decisions/references-as-in-rust.md)). The owner accepted the RFC the same day ([decision](../decisions/rfc-0227-accepted.md)). The first two choices change the core, and the fourth adds trusted library rules. [The issue](../../issues/references-with-lifetimes.md) has the alternatives:
 
 1. a rule in the core about holds at a join;
 2. a rule in the core for function pointers with lifetimes;
@@ -474,11 +474,11 @@ out lifetimes follow [Rust's](https://doc.rust-lang.org/reference/lifetime-elisi
 
 ## Unresolved questions
 
-None for the owner but whether to accept the RFC. The six choices named in the summary are made.
+None for the owner. The six choices named in the summary are made.
 
 Left for later: `'static`, bounds between lifetimes that a signature writes out, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
 
-If this is accepted, the build goes in this order. The first step can still change the design:
+The build goes in this order. The first step can still change the design:
 
 1. The two core rules in the Lean model, with programs that they accept and refuse, and the two bugs of the compiler named under "What has been run". The rule for joins has been tried there, and the one for pointers has a proof but no programs.
 2. The core checker's rules, and `Live`.
