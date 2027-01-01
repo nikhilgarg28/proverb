@@ -1,10 +1,17 @@
-struct G { n: u32 }
+struct G {
+    n: u32,
+}
+
 impl Drop for G {
     type Needs = ();
+
     type NeedsMut = ();
+
     type Gives = ();
+
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
+
 fn f(c: bool) {
     if c {
         let g = G { n: 1 };
