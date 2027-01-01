@@ -18,10 +18,10 @@ theorem fieldIds_eq (fs : List (String × Stored)) : storedIds fs = fieldIds fs 
 section
 variable {ι : Type} [BEq ι] [LawfulBEq ι]
 
-def updateEntry (fs : List (ι × Stored)) (f : ι) (v : Stored) : List (ι × Stored) :=
+def updateEntry {α} (fs : List (ι × α)) (f : ι) (v : α) : List (ι × α) :=
   fs.map fun (k,x) => (k, if k == f then v else x)
 
-private theorem unchanged (fs : List (ι × Stored)) (f : ι) (v : Stored)
+theorem unchanged {α} (fs : List (ι × α)) (f : ι) (v : α)
     (absent : f ∉ fs.map Prod.fst) : updateEntry fs f v = fs := by
   induction fs with
   | nil => rfl
@@ -100,13 +100,14 @@ theorem Parent.wrap_ids (p : Parent) (fs) :
 
 variable {root v : Stored} {path : List String}
 
-theorem Focus.field (p : Parent) {fs : List (String × Stored)} {f : String}
+theorem Focus.extend (p : Parent) {fs : List (String × Stored)} {f : String}
     (unique : (fs.map Prod.fst).Nodup) (found : fs.lookup f = some root)
-    (focus : Focus root path v) : Nonempty (Focus (p.wrap fs) (f::path) v) := by
+    (focus : Focus root path v) : ∃ outer : Focus (p.wrap fs) (f::path) v,
+      ∀ w, outer.put w = p.wrap (updateEntry fs f (focus.put w)) := by
   obtain ⟨back,others,split⟩ := splitEntry unique found
   simp only [fieldIds_eq] at split
   refine ⟨⟨fun x => p.wrap (updateEntry fs f (focus.put x)), ?_,
-    p.ids ++ others ++ focus.outside, ?_, ?_⟩⟩
+    p.ids ++ others ++ focus.outside, ?_, ?_⟩,fun _ => rfl⟩
   · rw [focus.back, back]
   · intro x
     rw [Parent.wrap_ids, List.append_assoc, List.append_assoc]
@@ -114,6 +115,11 @@ theorem Focus.field (p : Parent) {fs : List (String × Stored)} {f : String}
   · intro α s dropping op a x ok
     have child := focus.alter_ok s dropping op ok
     cases p <;> simp [Parent.wrap,alter,Stored.available,found,child,updateEntry] <;> rfl
+
+theorem Focus.field (p : Parent) {fs : List (String × Stored)} {f : String}
+    (unique : (fs.map Prod.fst).Nodup) (found : fs.lookup f = some root)
+    (focus : Focus root path v) : Nonempty (Focus (p.wrap fs) (f::path) v) := by
+  exact ⟨(focus.extend p unique found).choose⟩
 
 theorem Focus.move (focus : Focus root path v) (s : Slot) (how : Gone)
     (atPath : s.path = path) (whole : v.whole s (how == .dropped) = .ok ()) :
