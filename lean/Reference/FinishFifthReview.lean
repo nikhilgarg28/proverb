@@ -136,9 +136,8 @@ fifth_break_drop_split_use,
   fifth_unknown_type,
   fifth_unknown_var]
 
--- This mixed element/value argument is outside the fixture syntax.
-#guard match Fixture.read (include_str "finish/fifth/swap_xs_i.prvb") with
-  | .error _ => true
-  | _ => false
+-- The reader now reaches the ill-typed second argument. The compiler
+-- reports both a mode error and a type error for this call.
+#guard verdict (fixture% "finish/fifth/swap_xs_i.prvb") == some (.reject "types.primitive")
 
 end Reference.Shared.Sample

@@ -1,0 +1,18 @@
+{
+  "question": "Can a value that stays on its thread be given to a generic function that waits?",
+  "spec": [
+    "rust.generic.needs"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::{fmt::Debug, rc::Rc};\n\n#[derive(Debug)]\npub struct Here(Rc<u32>);\n\nimpl Here { pub fn new() -> Self { Here(Rc::new(1)) } }\n\npub async fn nap<T: Debug>(t: &T) { let _ = format!(\"{t:?}\"); }\n",
+    "app/src/main.prvb": "use rust::helpers::{Here, nap};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Current, Deadlock, Spawn, Suspend, ThreadId};\n\nfn main<t: ThreadId>() -> u32 needs(&Current<t>, Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend) {\n    let h = Here::new();\n    nap(&h);\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Send"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Can the continuation read a field consumed before break?",
+  "spec": [
+    "values.open.join",
+    "core.check.join",
+    "core.check.loop"
+  ],
+  "rfc": "0237",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct G { n: u32 }\nimpl Drop for G {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nstruct S { a: G, b: G }\nfn take(_x: G) {}\nfn show(_g: &G) {}\nfn f(s: S, c: bool) { loop { take(s.a); break; } take(s.a); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no longer available on every path"
+  }
+}

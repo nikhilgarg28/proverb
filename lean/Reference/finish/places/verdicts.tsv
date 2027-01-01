@@ -5,8 +5,8 @@ enum_temporary.accept.prvb	accept
 extra_payload.reject.prvb	reject	ops.pat.forms
 field_replace.accept.prvb	accept
 let_temporary.accept.prvb	accept
-linear_let.reject.prvb	reject	ops.pat.linear
-linear_match.reject.prvb	reject	ops.pat.linear
+linear_let.accept.prvb	accept
+linear_match.accept.prvb	accept
 match_call.accept.prvb	accept
 match_temporary.accept.prvb	accept
 nested_again.reject.prvb	reject	values.open.use
@@ -17,8 +17,8 @@ review_immutable.reject.prvb	reject	values.local
 review_l1.accept.prvb	accept
 review_l2.accept.prvb	accept
 review_local.accept.prvb	accept
-review_r1.accept.prvb	gap	assignment through a borrow
-review_r2.accept.prvb	gap	assignment through a borrow
+review_r1.accept.prvb	accept
+review_r2.accept.prvb	accept
 review_shared.reject.prvb	reject	values.local
 review_t1.accept.prvb	accept
 review_t2.accept.prvb	accept

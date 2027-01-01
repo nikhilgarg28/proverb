@@ -69,7 +69,9 @@ A bound may fix an associated type, `Tr2<N = U>`, when `U`
 names no associated type and its parameters occur in `H` or `A..`. So
 `impl<T: Eq> Eq for Option<T>` and
 `impl<D, T: Descend<Wrap<D>>> Descend<D> for Wrap<T>` are allowed, and
-`impl<T> P for Wrap<T> where Wrap<Wrap<T>>: P` is an error. A bound such as
+`impl<T> P for Wrap<T> where Wrap<Wrap<T>>: P` is an error. `H` and `A..` name no
+associated type either, wherever in them it would stand, but for `ModelOf<..>` as above and
+an associated type of a type that a trait value type hides, `S::Item` in `Any<|S: Src| -> ..>`. A bound such as
 `where I::Item: Clone` on `impl<I: Iterator> Clone for Peekable<I>` is an
 error: `I::Item` may be any type, larger than `Peekable<I>`. The
 `where` clause of an implementation with no trait (`impl<T> Wrap<T> ..`)

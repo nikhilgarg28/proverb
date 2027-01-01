@@ -1,0 +1,23 @@
+//~ exit 42
+// An empty slot moves into a call, and a call fills a slot that nobody reads.
+// The call must still run.
+use std::heap::Slot;
+
+fn count(n: &mut u32) -> Slot<u32> {
+    n = n.wrapping_add(1);
+    Slot::Init(5)
+}
+
+fn given(s: Slot<u32>) -> Slot<u32> {
+    s
+}
+
+fn main() -> u32 {
+    let mut n = 40;
+    let a = count(&mut n);
+    let b = a;
+    let c = given(Slot::Uninit);
+    let d = c;
+    let e = count(&mut n);
+    n
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Does an array of handles cross?",
+  "spec": [
+    "rust.types.arrays"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn two() -> [String; 2] { [\"a\".into(), \"b\".into()] }\n",
+    "app/src/main.prvb": "use rust::helpers::two;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let t = two();\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "two"
+  }
+}

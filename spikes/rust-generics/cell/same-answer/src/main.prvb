@@ -1,0 +1,19 @@
+use std::cell::PrimitiveCell;
+import c "t.h" {
+    trusted "changes it through &" fn rc_set(c: &RCell, n: u32);
+    trusted "reads it" fn rc_get(c: &RCell) -> u32;
+}
+struct RCell { b: PrimitiveCell<u32> }
+fn main() -> u32 {
+    let c = rc_make(1);
+    let x = rc_get(&c);
+    rc_set(&c, 2);
+    let y = rc_get(&c);
+    let _p: @(x === y) = _;
+    0
+}
+
+fn rc_make(n: u32) -> RCell {
+    let (_, b, _right) = PrimitiveCell::new(n);
+    RCell { b }
+}

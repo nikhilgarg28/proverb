@@ -17535,438 +17535,57 @@ std/sync/blocks.prvb:
   97:21 apart: @(..)
   106:21 apart: @(..)
 std/sync/atomic_impl.prvb:
-  75:15 a: HeapStake
-  75:29 b: HeapStake
-  79:18 a: HeapStake
-  85:6 _w: Word
-  85:17 _d: HeapStake
-  89:6 _w: Nat
-  89:16 _d: HeapStake
-  92:21 d: HeapStake
-  92:35 e: @(..)
-  95:9 l: @(..)
-  95:68 x: HeapStake
-  96:9 r: @(..)
-  102:5 l: Loc
-  103:5 x: HeapStake
-  104:5 d: HeapStake
-  105:5 u: Word
-  106:5 w: Word
-  107:5 b: @(..)
-  124:21 l: Loc
-  124:29 x: HeapStake
-  124:43 u: Word
-  124:52 w: Word
-  137:10 d: HeapStake
-  137:25 m: View
-  137:35 rest: HeapStake
-  137:53 b: @(..)
-  138:13 _k: @(..)
-  143:22 l: Loc
-  143:30 x: HeapStake
-  143:44 next: Nat -> Nat
-  155:10 v: Nat
-  155:19 d: HeapStake
-  155:34 m: View
-  155:44 rest: HeapStake
-  156:13 b: @(..)
-  157:12 _k: @(..)
-  168:21 l: Loc
-  168:29 x: HeapStake
-  168:43 u: Word
-  174:10 d: HeapStake
-  174:25 m: View
-  174:35 rest: HeapStake
-  174:53 _b: @(..)
-  175:13 _k: @(..)
-  177:17 a: @(..)
-  178:17 b: @(..)
-  184:22 l: Loc
-  184:30 w: Word
-  199:5 a: Loc
-  200:5 l: Loc
-  201:5 x: HeapStake
-  202:5 e: @(..)
-  203:5 is: @(..)
-  205:9 h: @(..)
-  206:9 h1: @(..)
-  206:25 y: HeapStake
-  207:9 h2: @(..)
-  207:29 z: Loc
-  208:9 h3: @(..)
-  208:38 y: HeapStake
-  219:10 z: HeapStake
-  219:13 zt: @(..)
-  219:17 h: Holding<HeapStake, Heap, z>
-  220:9 e: @(..)
-  224:44 t: Taken<HeapStake, Heap, K2, x>
-  225:11 e: @(..)
-  235:20 self: Snap<Shared<T>>
-  235:38 a: Loc
-  239:20 self: Snap<Shared<T>>
-  239:38 a: Loc
-  248:30 s: Snap<Shared<T>>
-  248:50 a: Loc
-  255:19 x: Loc
-  255:27 y: Loc
-  255:35 z: Loc
-  255:43 e: @(..)
-  255:58 h: @(..)
-  276:42 p: Ptr<T>
-  276:53 g: Grant<T, a, FULL>
-  276:75 v: T
-  277:5 c: Claim<Heap, Loc, Shared<T>, a>
-  279:11 at: @(..)
-  279:33 free: @(..)
-  281:9 same: @(..)
-  282:9 h: Holding<HeapStake, Heap, _>
-  283:9 b: @(..)
-  294:14 z: Loc
-  303:9 h: Holding<HeapStake, Heap, {
-                shared_cell<T>(a)
-            }>
-  315:9 ok: @(..)
-  328:41 p: Ptr<T>
-  328:52 c: Claim<Heap, Loc, Shared<T>, a>
-  329:5 v: T
-  330:5 g: Grant<T, a, FULL>
-  332:11 at: @(..)
-  335:9 ok: @(..)
-  336:9 h: Holding<HeapStake, Heap, {
-                shared_cell<T>(a)
-            }>
-  347:9 b: @(..)
-  350:14 z: Loc
-  353:18 _w: Word
-  353:29 _d: <Heap as Corp>::Stake
-  357:10 _d: HeapStake
-  357:14 y: HeapStake
-  357:17 v: T
-  357:20 h: Holding<HeapStake, Heap, y>
-  357:26 came: @(..)
-  357:32 seen: @(..)
-  365:18 _w: Word
-  365:29 _d: HeapStake
-  366:9 e: @(..)
-  367:9 h: Holding<HeapStake, Heap, cell_of<T>(a, emptied<T>())>
-  373:9 g: Grant<T, a, FULL>
-  374:9 r: @(..)
-  379:12 v: T
-  379:60 m: Malloc, held by `&mut`
-  380:13 size: usize
-  381:13 align: usize
-  382:13 e: @(..)
-  383:13 pow2: @(..)
-  383:54 k: Nat
-  385:18 a: Loc
-  385:21 p: Ptr<u8>
-  385:24 b: Bytes<a, 0>
-  385:27 ticket: Receipt<a, 0>
-  386:17 raw: Raw<a, 0>
-  390:31 a: Loc
-  390:34 n: Nat
-  390:37 block: Raw<a, n>
-  390:44 _h: @(..)
-  396:13 v: T
-  396:19 a: Loc
-  396:27 n: Nat
-  396:35 block: Raw<a, n>
-  403:24 raw: Ptr<u8>
-  403:33 raw_at: @(..)
-  403:41 bytes: Bytes<a, n>
-  403:48 ticket: Receipt<a, n>
-  403:56 paired: @(..)
-  404:14 grant: Grant<T, a, FULL>
-  404:21 rest: Spent<a, n>
-  405:13 ptr: Ptr<T>
-  406:13 at: @(..)
-  407:13 cell: Claim<Heap, Loc, Shared<T>, a>
-  412:19 self: Atomic<T>
-  412:43 m: Malloc, held by `&mut`
-  413:22 ptr: Ptr<T>
-  413:27 a: Loc
-  413:30 at: @(..)
-  413:34 cell: Claim<Heap, Loc, Shared<T>, a>
-  413:43 _n: Nat
-  413:47 sized: @(..)
-  413:54 rest: Spent<a, _n>
-  413:60 carved: @(..)
-  413:68 ticket: Receipt<a, _n>
-  413:76 from: @(..)
-  414:14 v: T
-  414:17 grant: Grant<T, a, FULL>
-  415:13 bytes: Bytes<a, _n>
-  419:17 raw: Ptr<u8>
-  420:17 raw_at: @(..)
-  426:28 self: Atomic<T>, held by `&`
-  426:34 order: O
-  437:30 self: Atomic<T>, held by `&`
-  437:36 v: T
-  437:42 order: O
-  449:28 self: Atomic<T>, held by `&`
-  449:34 v: T
-  449:40 order: O
-  462:10 self: Atomic<T>, held by `&`
-  463:9 expected: T
-  464:9 v: T
-  465:9 order: O
-  466:9 failed: F
-  467:11 r: Result<T, T>
-  471:32 x: Snap<T>
-  472:33 x: Snap<T>
-  490:5 p: Ptr<T>
-  491:5 order: O
-  492:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  494:11 at: @(..)
-  496:9 ok: @(..)
-  497:9 here: @(..)
-  498:9 q: @(..)
-  498:22 u: Snap<T>
-  499:10 u: Snap<T>
-  500:10 x: HeapStake
-  500:13 _d: HeapStake
-  500:17 v: T
-  500:20 more: Taken<HeapStake, Heap, O, x>
-  500:29 came: @(..)
-  500:35 seen: @(..)
-  516:9 e: @(..)
-  522:5 p: Ptr<T>
-  523:5 v: T
-  524:5 order: O
-  525:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  527:11 at: @(..)
-  529:9 ok: @(..)
-  530:9 here: @(..)
-  531:9 q: @(..)
-  532:9 hand: Holding<HeapStake, Heap, _>
-  533:9 got: Holding<HeapStake, Heap, none()>
-  556:5 p: Ptr<T>
-  557:5 v: T
-  558:5 order: O
-  559:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  561:11 at: @(..)
-  563:9 ok: @(..)
-  564:9 here: @(..)
-  565:9 q: @(..)
-  566:17 u: Snap<T>
-  579:10 u: Snap<T>
-  580:9 hand: Holding<HeapStake, Heap, _>
-  581:10 l: HeapStake
-  581:13 _d: HeapStake
-  581:17 old: T
-  581:22 got: Holding<HeapStake, Heap, none()>
-  581:27 more: Taken<HeapStake, Heap, O, l>
-  581:36 came: @(..)
-  581:42 seen: @(..)
-  602:9 e: @(..)
-  609:5 b: bool
-  610:5 l: HeapStake
-  611:5 x: HeapStake
-  612:5 no: @(..)
-  613:5 y: @(..)
-  614:5 n: @(..)
-  616:8 h: @(..)
-  619:13 e: @(..)
-  625:5 b: bool
-  626:5 l: HeapStake
-  627:5 x: HeapStake
-  628:5 no: @(..)
-  629:5 y: @(..)
-  630:5 n: @(..)
-  632:8 h: @(..)
-  633:13 e: @(..)
-  640:18 w: Word
-  640:27 d: HeapStake
-  645:5 p: Ptr<T>
-  646:5 expected: T
-  647:5 v: T
-  648:5 order: O
-  649:5 failed: F
-  650:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  651:7 r: Result<T, T>
-  652:11 at: @(..)
-  656:28 x: Snap<T>
-  657:29 x: Snap<T>
-  662:9 ok: @(..)
-  663:9 here: @(..)
-  664:9 q: @(..)
-  665:9 not: @(..)
-  666:17 u: Snap<T>
-  669:10 u: Snap<T>
-  670:9 hand: Holding<HeapStake, Heap, _>
-  671:10 g: HeapStake
-  671:13 l: HeapStake
-  671:16 k: HeapStake
-  671:19 d: HeapStake
-  671:22 done: bool
-  671:28 old: T
-  671:33 got: Holding<HeapStake, Heap, g>
-  671:38 more: Taken<HeapStake, Heap, O, l>
-  671:44 copy: Taken<HeapStake, Heap, F, k>
-  671:53 _seen: @(..)
-  671:60 same: @(..)
-  671:66 other: @(..)
-  695:9 i: @(..)
-  696:9 kn: @(..)
-  697:9 gn: @(..)
-  698:9 ln: @(..)
-  711:33 self: Atomic<T>, held by `&`
-  711:39 n: T
-  711:45 order: O
-  723:33 self: Atomic<T>, held by `&`
-  723:39 n: T
-  723:45 order: O
-  735:33 self: Atomic<T>, held by `&`
-  735:39 n: T
-  735:45 order: O
-  747:32 self: Atomic<T>, held by `&`
-  747:38 n: T
-  747:44 order: O
-  759:33 self: Atomic<T>, held by `&`
-  759:39 n: T
-  759:45 order: O
-  771:33 self: Atomic<T>, held by `&`
-  771:39 n: T
-  771:45 order: O
-  783:33 self: Atomic<T>, held by `&`
-  783:39 n: T
-  783:45 order: O
-  796:5 p: Ptr<T>
-  797:5 n: T
-  798:5 order: O
-  799:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  801:11 at: @(..)
-  803:9 ok: @(..)
-  804:9 here: @(..)
-  805:9 q: @(..)
-  806:50 v: Nat
-  807:9 hand: Holding<HeapStake, Heap, _>
-  808:10 l: HeapStake
-  808:13 _d: HeapStake
-  808:17 old: T
-  808:22 got: Holding<HeapStake, Heap, none()>
-  808:27 more: Taken<HeapStake, Heap, O, l>
-  808:36 came: @(..)
-  808:42 seen: @(..)
-  829:9 e: @(..)
-  836:5 p: Ptr<T>
-  837:5 n: T
-  838:5 order: O
-  839:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  841:11 at: @(..)
-  843:9 ok: @(..)
-  844:9 here: @(..)
-  845:9 q: @(..)
-  849:14 v: Nat
-  851:9 hand: Holding<HeapStake, Heap, _>
-  852:10 l: HeapStake
-  852:13 _d: HeapStake
-  852:17 old: T
-  852:22 got: Holding<HeapStake, Heap, none()>
-  852:27 more: Taken<HeapStake, Heap, O, l>
-  852:36 came: @(..)
-  852:42 seen: @(..)
-  873:9 e: @(..)
-  880:5 p: Ptr<T>
-  881:5 n: T
-  882:5 order: O
-  883:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  885:11 at: @(..)
-  887:9 ok: @(..)
-  888:9 here: @(..)
-  889:9 q: @(..)
-  889:54 v: Nat
-  890:9 hand: Holding<HeapStake, Heap, _>
-  891:10 l: HeapStake
-  891:13 _d: HeapStake
-  891:17 old: T
-  891:22 got: Holding<HeapStake, Heap, none()>
-  891:27 more: Taken<HeapStake, Heap, O, l>
-  891:36 came: @(..)
-  891:42 seen: @(..)
-  912:9 e: @(..)
-  919:5 p: Ptr<T>
-  920:5 n: T
-  921:5 order: O
-  922:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  924:11 at: @(..)
-  926:9 ok: @(..)
-  927:9 here: @(..)
-  928:9 q: @(..)
-  928:54 v: Nat
-  929:9 hand: Holding<HeapStake, Heap, _>
-  930:10 l: HeapStake
-  930:13 _d: HeapStake
-  930:17 old: T
-  930:22 got: Holding<HeapStake, Heap, none()>
-  930:27 more: Taken<HeapStake, Heap, O, l>
-  930:36 came: @(..)
-  930:42 seen: @(..)
-  951:9 e: @(..)
-  958:5 p: Ptr<T>
-  959:5 n: T
-  960:5 order: O
-  961:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  963:11 at: @(..)
-  965:9 ok: @(..)
-  966:9 here: @(..)
-  967:9 q: @(..)
-  967:54 v: Nat
-  968:9 hand: Holding<HeapStake, Heap, _>
-  969:10 l: HeapStake
-  969:13 _d: HeapStake
-  969:17 old: T
-  969:22 got: Holding<HeapStake, Heap, none()>
-  969:27 more: Taken<HeapStake, Heap, O, l>
-  969:36 came: @(..)
-  969:42 seen: @(..)
-  990:9 e: @(..)
-  997:5 p: Ptr<T>
-  998:5 n: T
-  999:5 order: O
-  1000:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  1002:11 at: @(..)
-  1004:9 ok: @(..)
-  1005:9 here: @(..)
-  1006:9 q: @(..)
-  1007:50 v: Nat
-  1008:9 hand: Holding<HeapStake, Heap, _>
-  1009:10 l: HeapStake
-  1009:13 _d: HeapStake
-  1009:17 old: T
-  1009:22 got: Holding<HeapStake, Heap, none()>
-  1009:27 more: Taken<HeapStake, Heap, O, l>
-  1009:36 came: @(..)
-  1009:42 seen: @(..)
-  1030:9 e: @(..)
-  1037:5 p: Ptr<T>
-  1038:5 n: T
-  1039:5 order: O
-  1040:5 c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  1042:11 at: @(..)
-  1044:9 ok: @(..)
-  1045:9 here: @(..)
-  1046:9 q: @(..)
-  1050:14 v: Nat
-  1052:9 hand: Holding<HeapStake, Heap, _>
-  1053:10 l: HeapStake
-  1053:13 _d: HeapStake
-  1053:17 old: T
-  1053:22 got: Holding<HeapStake, Heap, none()>
-  1053:27 more: Taken<HeapStake, Heap, O, l>
-  1053:36 came: @(..)
-  1053:42 seen: @(..)
-  1074:9 e: @(..)
-  1081:20 self: Atomic<u32>, held by `&`
-  1081:26 old: u32
-  1085:14 self: Atomic<u32>, held by `&`
-  1085:20 all: bool
-  1094:21 p: Ptr<u32>
-  1094:34 old: u32
-  1094:44 c: Claim<Heap, Loc, Shared<u32>, a>, held by `&`
-  1095:11 at: @(..)
-  1097:9 ok: @(..)
-  1098:9 here: @(..)
+  14:12 v: T
+  15:14 i: CellId
+  15:17 cell: PrimitiveCell<T>
+  15:23 right: Right<i, T>
+  19:19 self: Atomic<T>
+  20:22 cell: PrimitiveCell<T>
+  20:31 _i: CellId
+  20:49 _right: AtomicRight<_i, Free>
+  24:21 self: Atomic<T>, held by `&mut`
+  25:13 out: T, held by `&mut`
+  29:28 self: Atomic<T>, held by `&`
+  29:34 order: O
+  33:30 self: Atomic<T>, held by `&`
+  33:36 v: T
+  33:42 order: O
+  37:28 self: Atomic<T>, held by `&`
+  37:34 v: T
+  37:40 order: O
+  42:10 self: Atomic<T>, held by `&`
+  43:9 expected: T
+  44:9 v: T
+  45:9 order: O
+  46:9 failed: F
+  47:11 r: Result<T, T>
+  51:32 x: Snap<T>
+  52:33 x: Snap<T>
+  62:33 self: Atomic<T>, held by `&`
+  62:39 n: T
+  62:45 order: O
+  66:33 self: Atomic<T>, held by `&`
+  66:39 n: T
+  66:45 order: O
+  70:33 self: Atomic<T>, held by `&`
+  70:39 n: T
+  70:45 order: O
+  74:32 self: Atomic<T>, held by `&`
+  74:38 n: T
+  74:44 order: O
+  78:33 self: Atomic<T>, held by `&`
+  78:39 n: T
+  78:45 order: O
+  82:33 self: Atomic<T>, held by `&`
+  82:39 n: T
+  82:45 order: O
+  86:33 self: Atomic<T>, held by `&`
+  86:39 n: T
+  86:45 order: O
+  92:20 self: Atomic<u32>, held by `&`
+  92:26 old: u32
+  96:14 self: Atomic<u32>, held by `&`
+  96:20 all: bool
 std/sync/arc_impl.prvb:
   210:25 y: Nat
   210:33 x: Nat
@@ -22725,6 +22344,123 @@ std/boxed_impl.prvb:
   495:25 r: T
   504:23 self: Box<T, A>, held by `&mut`
   504:33 r: T
+std/cell_impl.prvb:
+  35:17 self: Snap<PrimitiveCell<T>>
+  39:12 v: T
+  39:22 i: CellId
+  39:33 c: PrimitiveCell<T>
+  39:54 r: Right<a tuple component, T>
+  42:14 id: CellId
+  42:18 right: Right<id, T>
+  42:25 is: @(..)
+  49:13 c: PrimitiveCell<T>
+  53:19 self: PrimitiveCell<T>
+  54:33 _i: CellId
+  54:37 held: Content<_i, T>
+  58:24 self: PrimitiveCell<T>, held by `&`
+  58:30 r: Right<i, T>, held by `&`
+  58:51 place: T
+  62:13 out: T, held by `&`
+  66:28 self: PrimitiveCell<T>, held by `&`
+  66:34 r: Right<i, T>, held by `&mut`
+  66:59 place: T
+  70:13 out: T, held by `&mut`
+  74:34 self: PrimitiveCell<T>, held by `&`
+  74:40 r: LocalRight<i, Free>, held by `&`
+  74:65 v: T
+  77:17 right: Right<i, T>
+  82:10 self: PrimitiveCell<T>, held by `&`
+  83:9 _r: LocalRight<i, Free>, held by `&`
+  84:9 other: PrimitiveCell<T>, held by `&`
+  85:9 _s: LocalRight<j, Free>, held by `&`
+  89:13 a: Ptr<T>
+  90:13 b: Ptr<T>
+  91:13 mine: T
+  92:13 theirs: T
+  97:35 self: PrimitiveCell<T>, held by `&`
+  97:41 r: AtomicRight<i, Free>, held by `&mut`
+  97:75 place: T
+  100:13 out: T, held by `&mut`
+  104:34 self: PrimitiveCell<T>, held by `&`
+  104:40 r: LocalRight<i, Free>, held by `&mut`
+  104:73 place: T
+  107:13 out: T, held by `&mut`
+  138:35 self: AtomicRight<i, Free>
+  138:41 _c: PrimitiveCell<T>, held by `&`
+  146:39 self: PrimitiveCell<T>, held by `&`
+  146:45 r: AtomicRight<i, Free>, held by `&`
+  146:71 order: O
+  152:41 self: PrimitiveCell<T>, held by `&`
+  152:47 r: AtomicRight<i, Free>, held by `&`
+  152:73 v: T
+  152:79 order: O
+  158:39 self: PrimitiveCell<T>, held by `&`
+  158:45 r: AtomicRight<i, Free>, held by `&`
+  158:71 v: T
+  158:77 order: O
+  165:10 self: PrimitiveCell<T>, held by `&`
+  166:9 r: AtomicRight<i, Free>, held by `&`
+  167:9 expected: T
+  168:9 v: T
+  169:9 order: O
+  170:9 failed: F
+  171:11 r2: Result<T, T>
+  176:32 x: Snap<T>
+  177:33 x: Snap<T>
+  182:14 done: bool
+  182:20 old: T
+  192:44 self: PrimitiveCell<T>, held by `&`
+  192:50 r: AtomicRight<i, Free>, held by `&`
+  192:76 n: T
+  192:82 order: O
+  198:44 self: PrimitiveCell<T>, held by `&`
+  198:50 r: AtomicRight<i, Free>, held by `&`
+  198:76 n: T
+  198:82 order: O
+  204:44 self: PrimitiveCell<T>, held by `&`
+  204:50 r: AtomicRight<i, Free>, held by `&`
+  204:76 n: T
+  204:82 order: O
+  210:43 self: PrimitiveCell<T>, held by `&`
+  210:49 r: AtomicRight<i, Free>, held by `&`
+  210:75 n: T
+  210:81 order: O
+  216:44 self: PrimitiveCell<T>, held by `&`
+  216:50 r: AtomicRight<i, Free>, held by `&`
+  216:76 n: T
+  216:82 order: O
+  222:44 self: PrimitiveCell<T>, held by `&`
+  222:50 r: AtomicRight<i, Free>, held by `&`
+  222:76 n: T
+  222:82 order: O
+  228:44 self: PrimitiveCell<T>, held by `&`
+  228:50 r: AtomicRight<i, Free>, held by `&`
+  228:76 n: T
+  228:82 order: O
+  236:17 self: PrimitiveCell<u32>, held by `&`
+  246:30 self: PrimitiveCell<T>, held by `&`
+  246:36 r: LocalRight<i, Free>, held by `&`
+  249:13 right: Right<i, T>
+  281:12 v: T
+  282:14 i: CellId
+  282:17 cell: PrimitiveCell<T>
+  282:23 right: Right<i, T>
+  286:19 self: Cell<T>
+  287:20 cell: PrimitiveCell<T>
+  287:29 _i: CellId
+  287:37 _is: @(..)
+  287:49 _right: LocalRight<_i, Free>
+  291:21 self: Cell<T>, held by `&mut`
+  292:13 out: T, held by `&mut`
+  296:17 self: Cell<T>, held by `&`
+  296:23 v: T
+  300:14 self: Cell<T>, held by `&`
+  300:20 other: Cell<T>, held by `&`
+  306:13 self: Cell<T>, held by `&`
+  306:19 v: T
+  307:13 _old: T
+  312:13 self: Cell<T>, held by `&`
+  318:14 self: Cell<Option<T>>, held by `&`
 std/heap/heap_impl.prvb:
   3:47 e: @(..)
   16:20 self: Snap<Cell<T>>

@@ -1832,6 +1832,22 @@ impl<'p> Fx<'_, 'p> {
             }
             return self.mark_static(op, part(usize::from(stored)), ret);
         }
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::CellAt,
+        } = i
+        {
+            let ([Arg::Shared(place)], FnResult::Owned { ty }) = (args.as_slice(), ret) else {
+                return Err(unsupported("a cell's address without its place"));
+            };
+            let Ty::Ptr { target } = ty else {
+                return Err(unsupported("a cell's address of another type"));
+            };
+            return Ok(if self.rty(target)?.is_runtime() {
+                Value::Address(place.clone().field(0))
+            } else {
+                Value::EmptyPtr
+            });
+        }
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -1850,6 +1866,27 @@ impl<'p> Fx<'_, 'p> {
             let to = self.rty(block_pointer(ret)?)?;
             let to = self.type_id(to);
             return self.bare_block(ret, Value::PointerCast(p.clone(), to));
+        }
+        if let c::Intrinsic::Mem {
+            op: op @ (c::MemOp::CellNew | c::MemOp::CellInto),
+        } = i
+        {
+            let ([given], FnResult::Owned { ty }) = (ins, ret) else {
+                return Err(unsupported("a cell operation without its value"));
+            };
+            let rt = self.rty(ty)?;
+            if !rt.is_runtime() {
+                return Ok(Value::Use(Operand::Unit));
+            }
+            if op == c::MemOp::CellNew {
+                return Ok(Value::Struct(self.type_id(rt).0, operands));
+            }
+            let [o] = operands.as_slice() else {
+                return Err(unsupported("a cell operation without its value"));
+            };
+            let whole = Place::local(self.temp(self.rty(given)?));
+            self.emit(Stmt::Assign(whole.clone(), Value::Use(o.clone())));
+            return Ok(Value::Use(Operand::Read(whole.field(0))));
         }
         if let c::Intrinsic::Mem { op } = i {
             if op == c::MemOp::ReserveSystem {
@@ -1919,13 +1956,15 @@ impl<'p> Fx<'_, 'p> {
             let value = self.mem_op(op, ins, operands)?;
             // A load or take through a Corp's Share gives the Share back
             // beside the value (`corp.trait`): a tuple whose other parts
-            // erase.
+            // erase. One that gives just the value has the type that the
+            // pointer leads to, which may be a tuple too.
             if let (
                 c::MemOp::Load | c::MemOp::Take,
                 FnResult::Owned {
-                    ty: Ty::Tuple { elems, .. },
+                    ty: ty @ Ty::Tuple { elems, .. },
                 },
             ) = (op, ret)
+                && !matches!(ins.first(), Some(Ty::Ptr { target }) if **target == *ty)
             {
                 let rt = result_rty(self.cx, ret)?;
                 let Some(first) = elems.first() else {
@@ -2205,10 +2244,6 @@ impl<'p> Fx<'_, 'p> {
                 let Some(value) = self.value(&one, &ty)? else {
                     return Err(unsupported("an array of logical values"));
                 };
-                // a union's variant without fields has no cells to store
-                if self.is_union(&ty) {
-                    return Ok(None);
-                }
                 let element = self.temp(rt);
                 self.emit(Stmt::Assign(Place::local(element), value));
                 Some(Value::ArrayRepeat(Operand::Read(Place::local(element))))
@@ -2698,6 +2733,17 @@ impl<'p> Fx<'_, 'p> {
                 Some(Arg::Value(p)) => Value::Use(p.clone()),
                 Some(Arg::Moved(p)) => Value::Use(Operand::Read(p.clone())),
                 _ => return Err(unsupported("via without its pointer")),
+            }
+        } else if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CellGet | c::MemOp::CellGetMut
+            })
+        ) {
+            // the content of a cell: a place with bytes is passed
+            match args.first() {
+                Some(Arg::Shared(p)) => Value::Address(p.clone().field(0)),
+                _ => Value::Use(Operand::Unit),
             }
         } else {
             Value::Call(self.callee(&g, types, evs)?, args)
@@ -3734,7 +3780,7 @@ impl Fx<'_, '_> {
                 let out = self.wrapped(out, given)?;
                 self.emit(Stmt::Return(read(out)));
             }
-            "std::task::sleep" => {
+            "std::task::sleep" | "std::task::sleep_at" => {
                 let [at, old, ..] = params else {
                     return Err(invalid());
                 };

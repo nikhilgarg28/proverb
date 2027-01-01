@@ -1,0 +1,20 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn inc(x: &mut u32) -> u32 {
+    x = 9;
+    1
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    n.x = 3;
+    if c {
+        let a = inc(&mut n.x);
+    }
+    three(&n.x);
+}

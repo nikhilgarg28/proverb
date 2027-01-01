@@ -1,0 +1,4 @@
+fn f(k: usize) {
+    let i = k;
+    prove!(i === k);
+}

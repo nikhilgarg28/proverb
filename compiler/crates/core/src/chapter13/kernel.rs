@@ -197,6 +197,21 @@ impl Inst {
 /// The type parameters a trait's member signatures are written over:
 /// `Self`, bounded by the trait at its own parameters, then those
 /// parameters (`Kernel.TraitDecl.lead`).
+/// A trait's interface at these arguments (`applyInterface`). One of them
+/// that proofs can't describe, as a function's model type, is put in place of
+/// its parameter: it is then nowhere in the type unless some law speaks about
+/// it, and a type that holds it is refused.
+pub(super) fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> Tm {
+    if !(args.iter()).any(|a| super::terms::any_unrepresented(st, *a)) {
+        return apps(st, interface, args);
+    }
+    args.into_iter()
+        .fold(interface, |f, a| match st.tm_view(f) {
+            View::Lam { body, .. } => super::terms::instantiate(st, body, a),
+            _ => mk::app(st, f, a),
+        })
+}
+
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
 /// of the trait's arguments and of its associated types, then the
@@ -210,11 +225,8 @@ pub fn dict_ty(
     assocs: Vec<Tm>,
     dicts: Vec<Tm>,
 ) -> Tm {
-    apps(
-        st,
-        t.interface,
-        std::iter::once(me).chain(args).chain(assocs).chain(dicts),
-    )
+    let all = std::iter::once(me).chain(args).chain(assocs).chain(dicts);
+    apply_interface(st, t.interface, all.collect())
 }
 
 /// The supertraits whose dictionaries `t`'s interface takes, at the
@@ -2979,7 +2991,7 @@ impl Classes<'_> {
             .collect()
         };
         if let Some(d) = declared(self.structs, name) {
-            let us = at(&d.type_params, &mut d.fields.iter().map(|f| &f.1));
+            let us = at(&d.type_params, &mut d.parts());
             Some((us, d.plain, d.copy))
         } else if let Some(d) = declared(self.enums, name) {
             let us = at(&d.type_params, &mut d.variants.iter().flat_map(|v| &v.1));
@@ -3259,6 +3271,20 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
         _ => {}
     }
 }
+
+impl Ty {
+    /// A type parameter or an associated type of one, for which no evidence is
+    /// an implementation (`core.check.evidence`): an associated type of it
+    /// stays as it is written (`Kernel.isAbstract`).
+    pub(super) fn is_abstract(&self) -> bool {
+        match self {
+            Ty::Param { .. } => true,
+            Ty::Assoc { args, .. } => matches!(args.first(), Some(Ty::Param { .. })),
+            _ => false,
+        }
+    }
+}
+
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
     match t {
@@ -3327,169 +3353,6 @@ pub(super) fn logical_names<'v>(
         vars.clone().find(is)
     }));
     constants
-}
-
-/// A most general substitution of `vars` making two types equal
-/// (`Kernel.unifyTy`, first-order unification with the occurs check).
-pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
-    let is_var = |x: &str| vars.iter().any(|v| v == x);
-    let walk = |t: &Ty, s: &Vec<(Name, Ty)>| match t {
-        Ty::Param { name }
-        | Ty::Const {
-            arg: Len::Param { name },
-        } if is_var(name) => lookup(s, name.as_str())
-            .cloned()
-            .unwrap_or_else(|| t.clone()),
-        _ => t.clone(),
-    };
-    let (a, b) = (walk(a, s), walk(b, s));
-    match (&a, &b) {
-        // a const argument is a number or a const parameter
-        // (`gen.impl.const`)
-        (p @ Ty::Param { name: x }, t)
-        | (t, p @ Ty::Param { name: x })
-        | (
-            p @ Ty::Const {
-                arg: Len::Param { name: x },
-            },
-            t @ Ty::Const { .. },
-        )
-        | (
-            t @ Ty::Const { .. },
-            p @ Ty::Const {
-                arg: Len::Param { name: x },
-            },
-        ) if is_var(x) && lookup(&*s, x.as_str()).is_none() => {
-            if t == p {
-                return Some(());
-            }
-            let t = t.subst_types(s);
-            let mut ps = vec![];
-            ty_params_of(&t, &mut ps);
-            if ps.contains(x) {
-                return None;
-            }
-            let one = [(*x, t.clone())];
-            for e in s.iter_mut() {
-                e.1 = e.1.subst_types(&one);
-            }
-            s.push((*x, t));
-            Some(())
-        }
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
-        | (Ty::Static { target: p }, Ty::Static { target: t }) => unify_ty(vars, s, p, t),
-        (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
-            unify_ty(vars, s, &const_arg(n), &const_arg(m))?;
-            unify_ty(vars, s, p, t)
-        }
-        (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => unify_tys(vars, s, ps, ts),
-        // indices are disregarded: an implementation is selected by types
-        // alone (`gen.impl.coherence`), its index constraints checked after
-        (
-            Ty::Named {
-                name: n, args: ps, ..
-            },
-            Ty::Named {
-                name: m, args: ts, ..
-            },
-        ) if n == m => unify_tys(vars, s, ps, ts),
-        (
-            Ty::FnPtr {
-                modes: ms,
-                params: ps,
-                ret: r,
-            },
-            Ty::FnPtr {
-                modes: ns,
-                params: ts,
-                ret: q,
-            },
-        ) if ms == ns => {
-            unify_ty(vars, s, r, q)?;
-            unify_tys(vars, s, ps, ts)
-        }
-        (
-            Ty::ExternFn {
-                modes: ms,
-                params: ps,
-                ret: r,
-            },
-            Ty::ExternFn {
-                modes: ns,
-                params: ts,
-                ret: q,
-            },
-        ) if ms == ns => {
-            unify_ty(vars, s, r, q)?;
-            unify_tys(vars, s, ps, ts)
-        }
-        (Ty::Logical { ty: p, form: f }, Ty::Logical { ty: t, form: g }) if p == t => {
-            unify_form(vars, s, f, g)
-        }
-        _ => (a == b).then_some(()),
-    }
-}
-
-/// [`unify_ty`] on the forms of two types of the logic (`Kernel.unifyForms`).
-fn unify_form(vars: &[Name], s: &mut Vec<(Name, Ty)>, f: &Form, g: &Form) -> Option<()> {
-    match (f, g) {
-        (Form::Snap { ty: p }, Form::Snap { ty: t })
-        | (Form::Model { ty: p }, Form::Model { ty: t })
-        | (Form::Itself { ty: p }, Form::Itself { ty: t }) => unify_ty(vars, s, p, t),
-        (Form::Parts { forms: fs }, Form::Parts { forms: gs }) if fs.len() == gs.len() => {
-            (fs.iter().zip(gs)).try_for_each(|(f, g)| unify_form(vars, s, f, g))
-        }
-        _ => (f == g).then_some(()),
-    }
-}
-
-pub fn unify_tys(vars: &[Name], s: &mut Vec<(Name, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
-    if ps.len() != ts.len() {
-        return None;
-    }
-    for (p, t) in ps.iter().zip(ts) {
-        unify_ty(vars, s, p, t)?;
-    }
-    Some(())
-}
-
-/// Two implementations of one trait could apply to one type: their heads,
-/// with the parameters of each renamed apart, unify (`Kernel.Impl.overlaps`).
-pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
-    if i.r#trait != j.r#trait {
-        return false;
-    }
-    // The PR's rule: a suffix of primes longer than any binder of `i`,
-    // so that no renamed binder of `j` can meet one of `i`'s.
-    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
-        let longest = i
-            .type_params
-            .iter()
-            .map(|q| q.name.chars().count())
-            .max()
-            .unwrap_or(0);
-        Cow::Owned("'".repeat(longest + 1))
-    } else {
-        Cow::Borrowed("'")
-    };
-    let mut vars: Vec<Name> = i.type_params.iter().map(|q| q.name).collect();
-    let mut ren: Vec<(Name, Ty)> = Vec::with_capacity(j.type_params.len());
-    for q in &j.type_params {
-        let apart = TyParam {
-            name: format!("{}{suffix}", q.name).into(),
-            ..q.clone()
-        };
-        vars.push(apart.name);
-        ren.push((q.name, apart.arg()));
-    }
-    let head = |m: &super::Impl| -> Vec<Ty> {
-        std::iter::once(m.ty.clone())
-            .chain(m.args.iter().cloned())
-            .collect()
-    };
-    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst_types(&ren)).collect();
-    unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
 /// Types for type parameters.
@@ -3656,7 +3519,7 @@ impl Supertraits for TypesOnly {
 
 impl<'p> Impls<'p, '_> {
     /// The same implementations under a declaration's own type parameters.
-    fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
+    pub(super) fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
         Impls {
             program: self.program,
             scope,
@@ -4563,6 +4426,13 @@ impl<'p> Impls<'p, '_> {
         u.subst(st, sigma, iota)
     }
 
+    /// The type at the types `sigma` for parameters in scope, normalized.
+    pub(super) fn at_types(&self, st: &mut Store, sigma: &[(Name, Ty)], t: &Ty) -> Ty {
+        let terms = self.binding_terms(st, sigma, &[], self.scope, &[], std::iter::once(t));
+        let t = self.subst_ty_ev(st, sigma, &terms, &[], self.scope, t);
+        self.norm_ty(st, &t)
+    }
+
     /// The types of the logical parameters of the associated type `n` of `t`
     /// at the receiver `recv` and the trait's arguments `args`, where `own`
     /// is the evidence that `recv` meets the trait there: a parameter's
@@ -4829,7 +4699,7 @@ impl<'p> Impls<'p, '_> {
                         return self.discard_by_drop(st, n, &d.type_params, &args, &evidence.0, f);
                     }
                     let (ps, s) = (&d.type_params, sigma(&d.type_params));
-                    d.fields.iter().all(|(_, u)| {
+                    d.parts().all(|u| {
                         let u = self.part_ty(st, ps, &s, &evidence.0, u);
                         self.discard(st, n, &u)
                     })
@@ -5043,11 +4913,7 @@ impl<'p> Impls<'p, '_> {
                 indices: idx,
                 reqs,
             } => {
-                let abstract_ = match &t {
-                    Ty::Param { .. } => true,
-                    Ty::Assoc { args: ts, .. } => matches!(ts.first(), Some(Ty::Param { .. })),
-                    _ => false,
-                };
+                let abstract_ = t.is_abstract();
                 if name == DISCARD_IMPL {
                     // a type with a `drop` in the program has that one alone
                     // (`values.drop.discard`)
@@ -5624,14 +5490,16 @@ impl<'p> Kernel<'p> {
 
     /// The logical variables a type parameter of that name with those
     /// bounds brings into `L` (`core.check.trait`): what `open` adds for
-    /// each type it binds (`core.any.kernel`).
+    /// each type it binds (`core.any.kernel`). They are read in the scope of
+    /// the body that opens it: a bound may name the function's type
+    /// parameters and the types opened with it.
     pub fn type_var_context(
         &self,
         st: &mut Store,
         v: &str,
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
-        self.scoped(vec![TyParam {
+        let opened = TyParam {
             any_level: false,
             name: Name::new(v),
             r#const: false,
@@ -5641,9 +5509,16 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
             maybe_foreign: false,
-        }])
-        .find_scope_context(st)
-        .0
+        };
+        // in its own place: the scope's order numbers its level variables
+        let mut scope = self.scope.to_vec();
+        match scope.iter_mut().find(|p| p.name == opened.name) {
+            Some(p) => *p = opened.clone(),
+            None => scope.push(opened.clone()),
+        }
+        self.scoped(scope)
+            .find_scope_context(st, std::slice::from_ref(&opened))
+            .0
     }
 
     /// Whether the static `name` is a `static mut`, whose storage the program
@@ -7414,7 +7289,9 @@ impl<'p> Kernel<'p> {
 
     /// The model type of a type argument, as a term; a type whose
     /// declaration names no model, or that holds one, is seen by its
-    /// snapshot type.
+    /// snapshot type. One that has neither, as a function has, gives a term
+    /// that the kernel refuses: no type may stand in for it, since a law
+    /// about the other type would count for this one (`Kernel.modelImage`).
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_image_within(st, &Within::TOP, t)
     }
@@ -7422,10 +7299,7 @@ impl<'p> Kernel<'p> {
     fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
         match self.model_within(st, at, t) {
             Some(m) => m,
-            None => match self.shape_within(st, at, t) {
-                Some(s) => s.as_type(st),
-                None => c(st, "Nat", &[]),
-            },
+            None => self.image_within(st, at, t),
         }
     }
 
@@ -7837,8 +7711,10 @@ impl<'p> Kernel<'p> {
                 evidence,
             } => {
                 // nothing builds a foreign object, takes it apart or
-                // reaches a part of it (`foreign.object.foreign`)
-                let d = declared(&self.program.structs, name).filter(|d| !d.foreign)?;
+                // reaches a part of it (`foreign.object.foreign`), nor of the
+                // content of a cell (`cell.primitive`)
+                let d = declared(&self.program.structs, name)
+                    .filter(|d| !d.foreign && d.cell.is_none())?;
                 let (es, named) = (&evidence.0, FieldScope::Named);
                 self.fields_at(st, Walk::TOP, d, args, indices, es, named)
             }
@@ -7901,7 +7777,7 @@ impl<'p> Kernel<'p> {
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let (entries, level_params) = self.find_scope_context(st);
+        let (entries, level_params) = self.find_scope_context(st, &self.scope);
         let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
@@ -8065,7 +7941,13 @@ impl<'p> Kernel<'p> {
         super::levels::instantiate(st, t.interface, &us)
     }
 
-    fn find_scope_context(&self, st: &mut Store) -> (Vec<(String, LogicalTy)>, u32) {
+    /// The variables of `params`, which are all in scope. What their bounds
+    /// say is read where the whole scope is known (`scopeContextOf`).
+    fn find_scope_context(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+    ) -> (Vec<(String, LogicalTy)>, u32) {
         let vars = self.level_vars(st);
         let levels = |st: &mut Store, x: &str| {
             let Some(i) = vars.iter().position(|v| v == x) else {
@@ -8077,11 +7959,11 @@ impl<'p> Kernel<'p> {
             })
         };
         let mut out = vec![];
-        for a in self.scope.iter().filter(|a| a.r#const) {
+        for a in params.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
         }
         let mut dicts = vec![];
-        for a in self.scope.iter().filter(|a| !a.r#const) {
+        for a in params.iter().filter(|a| !a.r#const) {
             let us = levels(st, &a.name);
             out.extend(type_var_context(st, self.usize(), &a.name, us));
             let me = Ty::Param { name: a.name };
@@ -8169,7 +8051,7 @@ impl<'p> Kernel<'p> {
             } else {
                 t.interface
             };
-            let ty = apps(st, interface, models.into_iter().chain(supers));
+            let ty = apply_interface(st, interface, models.into_iter().chain(supers).collect());
             out.push((name, LogicalTy::Ty { r#type: ty }));
         }
         (out, 2 * vars.len() as u32)
@@ -9907,6 +9789,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `T`, if `t` is the content of a cell that holds a `T`
+    /// (`cell.primitive`, `Kernel.cellOf`).
+    pub fn cell_of(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let [content] = args.as_slice() else {
+            return None;
+        };
+        declared(&self.program.structs, name)?.cell.as_ref()?;
+        Some(content.clone())
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
     /// the static's key, a logical number, its storage, a `Slot<T>`, and the
     /// mark that says whether the storage is held, a `Slot<bool>`
@@ -10172,7 +10067,7 @@ impl<'p> Kernel<'p> {
             })
         };
         if let Some(d) = declared(&self.program.structs, name) {
-            all(&d.type_params, d.fields.iter().map(|f| &f.1).collect())
+            all(&d.type_params, d.parts().collect())
         } else if let Some(d) = declared(&self.program.enums, name) {
             all(
                 &d.type_params,

@@ -495,14 +495,56 @@ fn push(queue: &Mutex<Vec<Task, Malloc>>, task: Task, limit: usize) -> bool
 }
 ```
 
-`m.lock_when(c)` is entered when the lock is free and the closure `c` gives `true` for the value.
-`c` runs on the waiting thread, with the lock held, and has no `Suspend`. Nobody stays asleep in a
-`lock_when` while the lock is free and `c` would give `true`: whoever was woken and finds that its
-own `c` gives `false`, or is cancelled, passes the wake on to one that has not looked since the
-value last changed. If `c` reads something other than the value, such as an atomic, a change of
-that wakes nobody. The wait may be cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and
-holds no lock where that is an `Err`. `m.try_lock()` does not wait and gives an `Option<RefMut<k,
-T>>`. Both hold `&mut Suspend` too: a holder that could wait may be waited for.
+`m.try_lock()` does not wait and gives an `Option<RefMut<k, T>>`. It holds `&mut Suspend` too: a
+holder that could wait may be waited for.
+
+r[std.lock.when]
+`m.lock_when(c)`, for an `m: Ref<o, Mutex<T>>`, is a scope like that of `m.lock()`, entered when the lock
+is free and the condition `c` holds of the value. It is a value that holds `m` and `c`, so it needs
+`&Alive<o>`. The wait may be cancelled, so the block gets a `Result<RefMut<k, T>, Cancelled>`, and holds no
+lock where that is an `Err`.
+
+```proverb
+fn next<o: Lifetime>(queue: Ref<o, Mutex<Queue>>) -> Result<Task, Cancelled>
+    needs(&Alive<o>, &mut Suspend)
+{
+    let w = queue.lock_when(|q| !q.is_empty());
+    using w as q {
+        let mut q = q?;
+        Ok(q.take_first())
+    }
+}
+```
+
+`c` is a `Condition<T>`, for which a closure may be written (`fn.closure.function`):
+
+```proverb
+pub trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+
+    fn holds(&self, v: &T) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)));
+}
+```
+
+In the block it is known that `C::answer(c, v)` held of the value `v` at its entry.
+
+`c` has `Send`, and is owned by the scope, so a closure given here lists only what it can own, as `limit` in
+`[limit] |q| q.len < limit`. It runs with the lock held, on the thread that waits or on another one that frees the lock. How often it runs
+and on which thread is not promised. Its method lists no permission, so it can't wait by `Suspend`. Its answer
+changes only when the value does, since a model shows no content of a cell (`cell.id`).
+
+Those that wait are in the order in which they came, and stay in it until they enter the block or are
+cancelled. Whoever may have changed the value asks their conditions in this order before it frees the lock,
+in whatever way it was taken, and passes over those that are chosen already. The first one whose condition
+holds is chosen, and is woken after the lock is free. It takes the lock as anyone does, so others may come
+before it. If its condition doesn't hold any more, it waits again, and is not chosen any more. One that is
+cancelled after it was chosen asks the others too.
+
+So nobody stays asleep in a `lock_when` while the lock is free and their condition holds, unless another
+one has been chosen that has not had the lock since. A fiber that is chosen and cannot run, because nobody
+runs its `Runtime` (`rt.start`, chapter 151), stays chosen: here, unlike in a `lock`, it keeps the others
+asleep until it runs.
 
 r[std.lock.guard]
 `m.acquire()` gives a `Guard<k, T>` for a lock that is lent for `k`. It is linear, leads to the
