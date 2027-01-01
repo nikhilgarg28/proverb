@@ -1,6 +1,7 @@
 """Measure cold dev object builds and independently exercise every exported function."""
 
 import argparse
+import contextlib
 import json
 import os
 import resource
@@ -8,6 +9,8 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+from session import adopt_daemons
 
 FIXED = """use std::macros::Expr;
 macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
@@ -78,6 +81,11 @@ int main(void) {
 
 
 def child_cpu():
+    """The daemon that compiles for a command ends after it and is ours to
+    wait for. Older compilers have none."""
+    with contextlib.suppress(ChildProcessError):
+        while True:
+            os.wait()
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 
@@ -159,6 +167,7 @@ def main():
         parser.error("set PROVERB_SYSROOT to a prepared, matching standard library")
     os.environ["PROVERB_SYSROOT"] = str(Path(os.environ["PROVERB_SYSROOT"]).resolve(strict=True))
     args.compiler = args.compiler.resolve(strict=True)
+    adopt_daemons()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         check = root / "verify.c"

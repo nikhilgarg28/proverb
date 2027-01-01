@@ -1458,9 +1458,8 @@ bodies or native functions fails the run. After timing, a C program links
 the object, calls every export on five inputs and compares it with its own
 loop. Each JSON row retains the driver's stages. Wall time covers the driver
 command. `child_cpu_ms` counts waited children, including their own waited
-children. Use this CPU measure with an in-process driver. A detached
-compiler requires separate CPU accounting. Pin to one core for single-core
-comparisons, and measure cold std generation separately.
+children and the daemon that compiles for the command. Pin to one core for
+single-core comparisons, and measure cold std generation separately.
 
 For the edit runs replace `plain` by `copy` to put `#[derive(Copy)]` on an
 unrelated struct, or compare `expanded` and `fixed` to put an unrelated
