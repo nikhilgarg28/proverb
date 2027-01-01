@@ -265,6 +265,7 @@ cargo xtask bench                 # time the core checker; --record --note "<wha
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
 cargo xtask tuned-build           # a release `proverb` that compiles faster, built in two passes (needs `rustup component add llvm-tools`)
+cargo xtask rust-bridge           # lets the `proverb` built here use Rust crates (needs `rustup component add rustc-dev llvm-tools`)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
