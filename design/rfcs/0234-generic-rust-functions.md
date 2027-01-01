@@ -31,7 +31,7 @@ use rust::rust_std::HashMap;
 // Generic code of the program can use it as well.
 fn roll<R: Type + ?Discard + Rng>(r: &mut R) -> u32 needs(&Rust, &R::Needs) { rust::dice::pick(&mut r) }
 
-let mut ages: HashMap<String, u32> = HashMap::new();
+let mut ages: HashMap<String, u32> = HashMap::new();    // the third parameter has a default in Rust
 ages.insert(name, 41);
 ```
 
@@ -50,7 +50,7 @@ bounds, in the program's own generic code too, and reports an error in the progr
 Proverb a pointer does.
 
 **References to `T` that Rust returns** have a form that depends on `T`, as without this RFC: `get` of a map gives an `Option<u32>` for numbers and an `Option<Ref<k, V>>` for a handle. `Type` has an associated type for it,
-`Lent<k>`. A `&mut T` is a `RefMut<k, T>`, which has `set` for a new value, so a program can count with `entry`:
+`Lent<k>`. A `&mut T` is a `rust::prelude::RefMut<k, T>`, which has `set` for a new value, so a program can count with `entry`:
 
 ```proverb-loose
 let mut n = counts.entry(word).or_insert(0u32);
@@ -89,11 +89,15 @@ An `impl Trait` in a parameter is a type parameter after the named ones.
 handle has `Type` if it has no lifetime parameter and its type arguments have `Type`. No other type has it: none that the program declares, and no `Option`, `Result` or tuple with a handle inside. An argument is never `&X` or `&mut X`.
 
 `rust.generic.type`: A generic Rust type is a generic handle type of the same name, with the same parameters. A method is there for the arguments for which Rust has it. Where no
-value determines an argument, as in `HashMap::new()`, the program writes its type. Rust's ranges, as `Range<u32>`, have a function `new`, since they have none in Rust.
+value determines an argument, as in `HashMap::new()`, the program writes its type. A parameter with a default in Rust is left out, and has that default. An instance in a signature whose arguments lack `Type`, as
+`Vec<Match<'h>>`, stays a handle of its own, as `rust.instances` says, with the methods that don't need `Type`. A generic handle that isn't `Send` even where its arguments are, as `Rc<T>`, has the parameter `t` of
+`rust.threads.stay` after its own, and `Current<t>` in its `Needs`. An instance that lacks `Send` for another reason isn't allowed.
+ Rust's ranges, as `Range<u32>`, have a function `new`, since they have none in Rust.
 
-`rust.generic.borrows`: Where `T` is a value, a `&T` that Rust takes is one to a copy made for the call, and a `&mut T` is one to a copy that is moved back after it. If Rust could keep either, since its lifetime occurs elsewhere, the function
-is left out. A `&'a T` that Rust returns is `<T as Type>::Lent<a>`: a copy for a number, `bool`, `char` or copied type, text for a `String`, the same for each part of an `Option`, `Result`, tuple or array, and `Ref<a, T>` for a handle.
-A `&'a mut T` that Rust returns is `RefMut<a, T>`, with `get`, which gives a `Lent`, and `set`, which takes a `T`. A slice of `T` crosses as `rust.types.slices` says, and `T` then has the bound `rust::prelude::Element`, which
+`rust.generic.borrows`: Where `T` is a value, a `&T` that Rust takes is one to a copy made for the call, and a `&mut T` is one to a copy that is moved back after it. If the lifetime of either occurs elsewhere in the signature, so that
+Rust could keep it, `T` has the bound `rust::prelude::Handle`, which the handles with `Type` have. A `&'a T` that Rust returns is `<T as Type>::Lent<a>`: a copy for a number, `bool`, `char` or copied type, text for a `String`, the same for each part of an `Option`, `Result`, tuple or array, and `Ref<a, T>` for a handle.
+A `&'a mut T` that Rust returns is `rust::prelude::RefMut<a, T>`, a type of its own, which never gives a place or a `&mut T`. Its `get(&self)` lends what is there for the borrow of `self` only, and gives a
+copy of a value with a `String` inside. Its `set(&mut self, v: T)` drops the old value. Both need `&Alive<a>`, `&Rust` and `&T::Needs`. A callback that Rust gives a `&mut T` gets a `RefMut` too. A slice of `T` crosses as `rust.types.slices` says, and `T` then has the bound `rust::prelude::Element`, which
 integers of at most 64 bits, `f32`, `f64`, `bool` and `char` have.
 
 `rust.generic.lifetimes`: `rust.references.checked` holds for each generic function, with its type parameters, and not only for the instances. So rustc knows nothing of `T` there but its bounds, and that it is `'static`, which
@@ -105,7 +109,8 @@ that has no form in Proverb is stated without that member. Except as `rust.callb
 
 `rust.generic.needs`: `Type` has an associated type `Needs: Fungible + ?Discard`, which is what using and dropping a value of the type needs besides `&Rust`: `Current<t>` for a handle that stays on its thread
 (`rust.threads.stay`), and `()` otherwise. For a type with arguments it is that of all of them. A generic Rust function needs `&T::Needs` for each parameter `T`, and a method also for those of its type. A bound `Send` of Rust is
-one of Proverb. A generic function that returns a future has the bound `Send` on each parameter, and is left out if rustc can't show that the future is then `Send`.
+one of Proverb. A generic function that returns a future or states `Suspend` has the bound `Send` on each parameter, which the bridge's check tells rustc as `Send + Sync`. It is left out if rustc can't show that the future is
+then `Send`.
 
 `rust.generic.instances`: The program's Rust code has one instance for each choice of type arguments that the program uses, in packages it depends on too, in every build mode. `proverb check` of a program has rustc check them.
 If rustc refuses one, that is an error at a call that uses it, and it names the function and the types. A type that a program gets by taking an `Any` apart is no argument.
@@ -113,13 +118,24 @@ If rustc refuses one, that is an error at a call that uses it, and it names the 
 `rust.generic.stated`: A function or method with a type parameter, its own or its type's, needs `&Rust`, whatever it states with `#[proverb::needs(..)]`, and `&mut Suspend` if it states `Suspend`. For other functions a list also covers
 the code that is reached through a `dyn` value or a pointer to a function. If a type parameter of some function can supply that code, the list has `Rust`.
 
-Of RFC 0228, `rust.instances`, `rust.references.mut` and `rust.rights.stated` change accordingly.
+These rules of RFC 0228 change accordingly:
+
+| Rule | Change |
+|---|---|
+| `rust.instances` | Holds only for instances whose arguments lack `Type`, and for the parameters that aren't generic |
+| `rust.names`, `rust.rights` | `prelude` is no crate, and `Rust` is in it |
+| `rust.references.copied` | A `&mut T` to a value crosses for a type parameter |
+| `rust.references.mut` | A returned `&mut T` is a `RefMut` for a type parameter |
+| `rust.rights.stated` | As `rust.generic.stated` says |
+| `rust.async` | A generic function is left out if its future isn't `Send` |
+| `rust.threads.stay` | The place of `t` in a generic handle |
+| `rust.unsupported` | A function may have several type parameters that nothing decides |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `rust::prelude` is new, and `rust::Rust` moves there. Programs that use `HashMap_String_u32` or `get_usize` change. No release has these names |
+| Types and interfaces | `rust::prelude` is new, and `rust::Rust` moves there. Programs that use `HashMap_String_u32` or `get_usize` change. No release has these names. A `&str` is no longer an argument by value, as in `largest("a", "b")` for `T: Ord`. A program passes a `String` |
 | Contracts, logic and proofs | None. A trait that the bridge declares has no laws |
 | Ownership and permissions | `Needs` keeps a handle on its thread in generic code |
 | Erasure and runtime behavior | One Rust function for each choice of types, as in Rust |
