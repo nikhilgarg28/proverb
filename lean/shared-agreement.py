@@ -587,6 +587,7 @@ def category(source, core, actual):
 # These accepted programs need borrowed pattern semantics. Pin the blocking
 # rule and reason so a different gap or newly supported case needs review.
 BORROW_GAPS = {
+    "borrowed_tail.prvb": ("values.match.move", "match pattern on borrowed place"),
     "shared_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
     "mut_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
 }
