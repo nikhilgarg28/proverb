@@ -515,7 +515,6 @@ fn template<'r>(
         || s.default.is_some()
         || decl.children().any(|n| {
             !n.is_token()
-                && !(n.kind() == K::Attr && numbered_producer(reader, file, decl))
                 && !matches!(
                     n.kind(),
                     K::Vis | K::MacroWord | K::Generics | K::Params | K::Ret | K::Block

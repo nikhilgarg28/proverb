@@ -537,14 +537,14 @@ fn spelling_suggestions_count_characters_on_both_sides() {
 }
 
 #[test]
-fn numbered_comparison_requires_the_registered_producers_opt_in() {
+fn library_comparison_always_uses_the_registered_producer() {
     let client = r#"use std::logical::PartialEquiv;
         use std::cmp::PartialEq as Same;
         #[derive(Model(derive(PartialEquiv)), Same)]
         enum Signal { A, B, C, D }"#;
-    for opt_in in [false, true] {
+    for replaced_default in [false, true] {
         let mut library = proverb_resolve::foundation();
-        if !opt_in {
+        if replaced_default {
             let (_, text) = library
                 .files
                 .iter_mut()
@@ -563,7 +563,7 @@ fn numbered_comparison_requires_the_registered_producers_opt_in() {
             .find(|(_, item)| item.name == "Signal" && !r.world.beside_std(item.file))
             .unwrap();
         let f = r.world.file(signal.file);
-        assert_eq!(f.expanded_derives.len(), if opt_in { 2 } else { 1 });
+        assert_eq!(f.expanded_derives.len(), 1);
     }
 }
 

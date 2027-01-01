@@ -1663,19 +1663,6 @@ mod closed_functions;
 mod closed_templates;
 mod declaring;
 
-/// Only the selected library macro can mark its numbered comparison.
-/// An additional attribute still invalidates the template signature.
-pub(crate) fn numbered_producer(reader: &Reader<'_>, file: FileId, decl: Node<'_>) -> bool {
-    reader
-        .std()
-        .lang_item("cmp.partial_eq.numbered")
-        .is_some_and(|id| {
-            let maker = reader.item(id);
-            maker.file == file
-                && maker.node == decl.index()
-                && decl.children().filter(|n| n.kind() == K::Attr).count() == 1
-        })
-}
 pub(crate) use declaring::{Registered, subject_initializer};
 pub(crate) use declaring::{fragment_interface, quoted_interface, record_subject, subject_bounds};
 pub(crate) mod generated;

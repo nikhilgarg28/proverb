@@ -585,8 +585,7 @@ pub(super) fn stages(
             p.mode != Mode::Val
                 || ((options.is_none() || i + 1 != f.params.len()) && !parameter(p.ty))
         })
-        || (decl.child(K::Attr).is_some()
-            && !crate::items::numbered_producer(&cx.reader, f.file, decl))
+        || decl.child(K::Attr).is_some()
         || [K::Needs, K::Gives]
             .iter()
             .any(|&k| decl.child(k).is_some())

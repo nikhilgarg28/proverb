@@ -60,10 +60,6 @@ logic fn same_nil() -> @(true <==> true) {
     _
 }
 
-logic fn distinct_variants() -> @(false <==> false) {
-    _
-}
-
 // A comparison at two known constructors proves the method's guarantee
 // after substituting the two equalities introduced by the match arms.
 logic fn compare_at<T: ?Discard>(
@@ -134,9 +130,8 @@ fn checked<S: ?Discard>(f: Field) -> Some<|T: ?Discard + PartialEq| -> FieldOf<S
     f.require()
 }
 
-// For large enums with a derived model relation, emit one comparison
-// and fallback per tag. Fieldless tags can also use numbering.
-#[attr(Lang { item: "cmp.partial_eq.numbered" })]
+// Bind the same variant twice so each payload has its own locals.
+// One fallback covers every different tag without enumerating pairs.
 macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
     match subject.as_struct() {
         Some(record) => {
@@ -163,85 +158,68 @@ macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
                     xs = xs.joined(elem);
                 }
                 let lhs: Expr<Snap<S>> = `$v($xs)`;
-                let mut rhs: Arms = ``;
-                for w in e.variants {
-                    let b = w.bind();
-                    let mut ys: Elems = ``;
-                    for y in b.fields {
-                        let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = y.require();
-                        let elem: Elems = `snap!($t),`;
-                        ys = ys.joined(elem);
-                    }
-                    let rhs_value: Expr<Snap<S>> = `$w($ys)`;
-                    // Use both match identities while the payload bindings
-                    // are in scope. Only the resulting proof crosses release.
-                    if v.name == w.name {
-                        let mut i = 0usize;
-                        let ok: Var<bool> = Var::new("ok");
-                        let pr: Var<Any> = Var::new("proof");
-                        let prefix: Var<Prop> = Var::new("prefix");
-                        let mut steps: Stmts = `let $ok = true; let $pr = same_nil();`;
-                        for x in a.fields {
-                            match b.fields.get(i) {
-                                Some(y) => {
-                                    let left: Some<|T: ?Discard + PartialEq| -> Expr<T>> =
-                                        x.require();
-                                    if i == 0usize {
-                                        steps = `let $ok # k =
-                                            $left.eq(&$y); let $pr = k; let $prefix: Prop =
-                                            $left == $y;`;
-                                    } else {
-                                        let step: Stmts = `let $ok # k =
-                                            compare_next(
-                                                $prefix,
-                                                $ok,
-                                                $pr,
-                                                &$left,
-                                                &$y,
-                                            ); let $pr = k; let $prefix: Prop =
-                                            $prefix && $left == $y;`;
-                                        steps = `$steps $step`;
-                                    }
-                                }
-                                None => {},
-                            }
-                            if i < a.fields.len() {
-                                i += 1usize;
+                let b = v.bind();
+                let mut ys: Elems = ``;
+                for y in b.fields {
+                    let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = y.require();
+                    let elem: Elems = `snap!($t),`;
+                    ys = ys.joined(elem);
+                }
+                let rhs_value: Expr<Snap<S>> = `$v($ys)`;
+                // Use both match identities while the payload bindings
+                // are in scope. Only the resulting proof crosses release.
+                let mut i = 0usize;
+                let ok: Var<bool> = Var::new("ok");
+                let pr: Var<Any> = Var::new("proof");
+                let prefix: Var<Prop> = Var::new("prefix");
+                let mut steps: Stmts = `let $ok = true; let $pr = same_nil();`;
+                for x in a.fields {
+                    match b.fields.get(i) {
+                        Some(y) => {
+                            let left: Some<|T: ?Discard + PartialEq| -> Expr<T>> =
+                                x.require();
+                            if i == 0usize {
+                                steps = `let $ok # k =
+                                    $left.eq(&$y); let $pr = k; let $prefix: Prop =
+                                    $left == $y;`;
+                            } else {
+                                let step: Stmts = `let $ok # k =
+                                    compare_next(
+                                        $prefix,
+                                        $ok,
+                                        $pr,
+                                        &$left,
+                                        &$y,
+                                    ); let $pr = k; let $prefix: Prop =
+                                    $prefix && $left == $y;`;
+                                steps = `$steps $step`;
                             }
                         }
-                        let yes: Arms = `$(b.pat) => {
-                            $steps;
-                            let law =
-                                compare_at<S>(
-                                    snap!($me),
-                                    snap!($other),
-                                    $lhs,
-                                    $rhs_value,
-                                    $ok,
-                                    _,
-                                    _,
-                                    $pr,
-                                );
-                            $ok # (law)
-                        },`;
-                        rhs = `$rhs $yes`;
-                    } else {
-                        let no: Arms = `$(b.pat) => {
-                            let law =
-                                compare_at<S>(
-                                    snap!($me),
-                                    snap!($other),
-                                    $lhs,
-                                    $rhs_value,
-                                    false,
-                                    _,
-                                    _,
-                                    distinct_variants(),
-                                );
-                            false # (law)
-                        },`;
-                        rhs = `$rhs $no`;
+                        None => {},
                     }
+                    if i < a.fields.len() {
+                        i += 1usize;
+                    }
+                }
+                let yes: Arms = `$(b.pat) => {
+                    $steps;
+                    let law =
+                        compare_at<S>(
+                            snap!($me),
+                            snap!($other),
+                            $lhs,
+                            $rhs_value,
+                            $ok,
+                            _,
+                            _,
+                            $pr,
+                        );
+                    $ok # (law)
+                },`;
+                let mut rhs: Arms = yes;
+                if e.variants.len() > 1usize {
+                    let no: Arms = `_ => false # (prove!(false <==> $me == $other)),`;
+                    rhs = `$rhs $no`;
                 }
                 let sub: Expr<bool> = `match &$other {
                     $rhs

@@ -25828,6 +25828,11 @@ fn plain_expr(e: &t::Expr) -> bool {
         t::ExprKind::Lit(_) | t::ExprKind::ConstParam(_) | t::ExprKind::Local(_) => true,
         t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
         t::ExprKind::Block(b) => plain_block(b),
+        // Written proofs do not add runtime work. Keep them on each path
+        // with its constructor equations, just like the plain result.
+        t::ExprKind::Giving { value, entries } => {
+            entries.iter().all(|e| matches!(e, t::Entry::Given(_))) && plain_expr(value)
+        }
         t::ExprKind::Return(value) => value.as_deref().is_none_or(plain_expr),
         _ => false,
     }

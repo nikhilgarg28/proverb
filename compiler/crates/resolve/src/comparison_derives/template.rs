@@ -229,17 +229,6 @@ impl<'a> Declaration<'a> {
             .collect()
     }
 
-    /// The structural comparison emits one same-tag arm and one fallback
-    /// per variant. Keep numbering as a separate optimization for unit tags.
-    pub(super) fn large_enum(&self) -> bool {
-        self.decl.child(K::VariantList).is_some_and(|list| {
-            list.children()
-                .filter(|v| v.kind() == K::Variant)
-                .nth(3)
-                .is_some()
-        })
-    }
-
     /// The variants without fields, where the derived `eq` compares their
     /// numbers ([`Numbers`]).
     ///

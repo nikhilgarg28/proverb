@@ -3247,9 +3247,6 @@ impl<'a> Emit<'a> {
             return None;
         }
         proverb_resolve::lang_attr(decl, self.text)
-            // This marker selects a token expansion in the resolver. The
-            // guest still compiles the producer as an ordinary function.
-            .filter(|key| decl.kind() != K::MacroItem || key != "cmp.partial_eq.numbered")
     }
 
     /// The entries of `needs`, each a local: a proof of a proposition, or

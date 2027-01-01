@@ -137,7 +137,6 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         };
         let mut imports = std::collections::BTreeMap::new();
         let mut direct = Vec::new();
-        let mut candidates = Vec::new();
         let mut model: Vec<(&'static str, Span)> = Vec::new();
         for attr in decl.children().filter(|n| n.kind() == K::Attr) {
             let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
@@ -207,18 +206,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                             .find(|key| world.is_lang(id, key))
                     })
                 {
-                    if let Some(maker) = world.library_derives.get(&id) {
-                        // Only the registered producer can opt in to the existing
-                        // numbered implementation. A replacement runs as written.
-                        if relation == "cmp.partial_eq"
-                            && b.child(K::DeriveArgs).is_none()
-                            && maker.is_some_and(|m| world.is_lang(m, "cmp.partial_eq.numbered"))
-                        {
-                            candidates.push((
-                                b.index(),
-                                (relation, Tokens::capture(path, text), id, b.span()),
-                            ));
-                        }
+                    if world.library_derives.contains_key(&id) {
                         continue;
                     }
                     direct.push((relation, Tokens::capture(path, text), id, b.span()));
@@ -232,16 +220,6 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             continue;
         }
         let input = Declaration::new(decl, text);
-        if !candidates.is_empty()
-            && model.iter().any(|m| m.0 == "logic.partial_equiv")
-            && input.large_enum()
-        {
-            for (index, request) in candidates {
-                expanded.push(index);
-                direct.push(request);
-            }
-            expanded.sort_unstable();
-        }
         // Macro-local aliases must not capture a written path, including
         // an import from another file in this module.
         let mut prefix = format!("{PREFIX}{}X{name}X", name.len());
