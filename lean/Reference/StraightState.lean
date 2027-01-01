@@ -19,31 +19,33 @@ structure Contents (K : Logic Term SortOf) (D : Decls Term SortOf)
     | _, _ => False
   discard : Discardable D T c → v.ids = []
 
-def Accounted (m : Machine) : Prop :=
-  ((storedIds m.heap).map Identity.serial ++ dropped m).Perm (List.range m.nextId)
+/-- During evaluation an operand can temporarily own identities outside the heap. -/
+def Accounted (m : Machine) (pending : List Identity := []) : Prop :=
+  ((storedIds m.heap ++ pending).map Identity.serial ++ dropped m).Perm (List.range m.nextId)
 
 structure Related (K : Logic Term SortOf) (D : Decls Term SortOf)
-    (S : State Term SortOf) (m : Machine) : Prop where
+    (S : State Term SortOf) (m : Machine) (pending : List Identity := []) : Prop where
   loans : m.frame.loans = []
   opened : m.frame.opened = []
   payloads : S.payloads = []
   unique : (m.heap.map Prod.fst).Nodup
   fresh : ∀ b ∈ m.heap.map Prod.fst, b < m.nextBlock
-  account : Accounted m
+  account : Accounted m pending
+  names : (S.locals.map Prod.fst).Nodup
   localOk : ∀ x l, (x,l) ∈ S.locals → ∃ b t v,
     m.frame.locals.lookup x = some b ∧ m.types.lookup b = some t ∧
     Input.ty l.ty = .ok t ∧ m.heap.lookup b = some v ∧ Contents K D l.ty l.content v
   back : ∀ x b, (x,b) ∈ m.frame.locals → x ∈ S.locals.map Prod.fst ∧ m.frame.locals.lookup x = some b
   own : ∀ x y b, (x,b) ∈ m.frame.locals → (y,b) ∈ m.frame.locals → x = y
 
-private theorem member {ι α} [BEq ι] [LawfulBEq ι] {xs : List (ι × α)} {k a}
+theorem member {ι α} [BEq ι] [LawfulBEq ι] {xs : List (ι × α)} {k a}
     (h : xs.lookup k = some a) : (k,a) ∈ xs := by
   obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp h
   simp [eq]
 
 theorem Related.initial {k : Body} (locals : S.locals = []) (payloads : S.payloads = []) :
     Related K D S {pc := .exec k} := by
-  exact ⟨rfl,rfl,payloads,.nil,by simp,List.Perm.refl [],by simp [locals],by simp,by simp⟩
+  exact ⟨rfl,rfl,payloads,.nil,by simp,List.Perm.refl [],by simp [locals],by simp [locals],by simp,by simp⟩
 
 theorem Related.bound (r : Related K D S m) (x b) (h : (x,b) ∈ m.frame.locals) :
     b < m.nextBlock := by
@@ -54,7 +56,7 @@ theorem Related.bound (r : Related K D S m) (x b) (h : (x,b) ∈ m.frame.locals)
   cases loc
   exact r.fresh _ (List.mem_map_of_mem (member heap))
 
-theorem Related.reads (r : Related K D S m) : ReadsState K D S m := by
+theorem Related.reads {pending} (r : Related K D S m pending) : ReadsState K D S m := by
   refine ⟨r.loans,fun x l h => ?_⟩
   obtain ⟨b,t,v,a,_,_,heap,c⟩ := r.localOk x l (member h)
   exact ⟨b,v,a,heap,c.read⟩
@@ -69,13 +71,17 @@ theorem Related.var (r : Related K D S m) {P : Program} {t : Ty} {k : Body}
   have newBlock : m.nextBlock ∉ m.heap.map Prod.fst := fun h =>
     Nat.lt_irrefl _ (r.fresh _ h)
   refine ⟨{m.alloc x t .empty with pc := .exec k},?_,rfl,
-    ⟨r.loans,r.opened,r.payloads,List.nodup_cons.mpr ⟨newBlock,r.unique⟩,?_,r.account,?_,?_,?_⟩,rfl⟩
+    ⟨r.loans,r.opened,r.payloads,List.nodup_cons.mpr ⟨newBlock,r.unique⟩,?_,r.account,?_,?_,?_,?_⟩,rfl⟩
   · cases m; cases pc; rfl
   · simp only [Machine.alloc,List.map_cons,List.mem_cons]
     intro b h
     rcases h with rfl | h
     · exact Nat.lt_succ_self _
     exact Nat.lt_succ_of_lt (r.fresh _ h)
+  · simp only [State.addLocal,List.map_append,List.map_cons,List.map_nil,List.nodup_append]
+    exact ⟨r.names,by simp,fun a ha b hb => by
+      cases List.mem_singleton.mp hb
+      exact fun eq => newName (eq ▸ ha)⟩
   · intro y l allMem
     rcases List.mem_append.mp allMem with mem | mem
     · obtain ⟨b,u,v,addr,decl,proj,heap,c⟩ := r.localOk _ _ mem
@@ -158,7 +164,7 @@ theorem Related.endE (r : Related K D S m) {P : Program} {l : Local Term SortOf}
   have sub := (List.filter_sublist (p := fun e : Nat × Stored => e.1 != b)
     (l := m.heap)).map Prod.fst
   refine ⟨release m b k,?_,rfl,⟨r.loans,r.opened,r.payloads,r.unique.sublist sub,
-    fun a h => r.fresh a (sub.subset h),?_,?_,?_,?_⟩,rfl⟩
+    fun a h => r.fresh a (sub.subset h),?_,?_,?_,?_,?_⟩,rfl⟩
   · have free : m.free x = .ok {release m b k with pc := m.pc} := by
       simp [Machine.free,addr,heap,Stored.endAt,empty]; rfl
     apply execStep (n := {release m b k with pc := m.pc}) (next := .exec k) pc
@@ -169,6 +175,7 @@ theorem Related.endE (r : Related K D S m) {P : Program} {l : Local Term SortOf}
   · unfold Accounted
     simp only [release,freeIds r.unique heap empty]
     exact r.account
+  · exact r.names.sublist (List.filter_sublist.map Prod.fst)
   · intro y a mem
     obtain ⟨old,ne⟩ := List.mem_filter.mp mem
     obtain ⟨j,u,w,loc,decl,ty,val,ok⟩ := r.localOk y a old
