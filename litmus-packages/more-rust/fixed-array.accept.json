@@ -1,0 +1,14 @@
+{
+  "question": "Does an array of a fixed length cross, also behind a reference?",
+  "spec": [
+    "rust.types.arrays"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Id([u8; 4]);\n\nimpl Id {\n    pub fn new(b: &[u8; 4]) -> Self { Id(*b) }\n    pub fn turned(&self) -> [u8; 4] { let [a, b, c, d] = self.0; [d, c, b, a] }\n    pub fn bytes(&self) -> &[u8; 4] { &self.0 }\n}\n",
+    "app/src/main.prvb": "use std::mem::drop;\nuse rust::helpers::Id;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let four = [1u8, 2u8, 3u8, 4u8];\n    let id = Id::new(&four);\n    let t = id.turned();\n    let b = id.bytes();\n    drop(id);\n    if t[0] != 4u8 || t[1] != 3u8 || t[2] != 2u8 || t[3] != 1u8 { return 1; }\n    if b[0] == 1u8 && b[3] == 4u8 { 0 } else { 2 }\n}\n"
+  }
+}

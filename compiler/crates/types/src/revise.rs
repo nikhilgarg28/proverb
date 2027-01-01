@@ -531,6 +531,7 @@ impl Sigs {
             crate::finite::hold_inline(self);
             crate::send::reach_all(self);
         }
+        crate::implied_bindings(self);
         crate::implied_equalities(self);
         crate::defaults::lower(&reader, self);
 

@@ -1,0 +1,14 @@
+{
+  "question": "Does a stated permission count for a function without type parameters?",
+  "spec": [
+    "rust.generic.stated"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/rust/src/lib.rs": "#[proverb::needs(Heap, Abort, why = \"only makes text\")]\npub fn show(n: u32) -> String { n.to_string() }\n",
+    "app/src/main.prvb": "use rust::helpers::show;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn text(n: u32) -> String needs(&Abort, &Heap) { show(n) }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let _s = text(3);\n    0\n}\n"
+  }
+}

@@ -6306,7 +6306,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         let same = p
             .overlap_candidates(i)
-            .filter(|j| super::kernel::impls_overlap(j, i))
+            .filter(|j| super::overlap::impls_overlap(k, st, j, i))
             .count();
         if same != 1 {
             fail!(
@@ -6499,7 +6499,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
                 fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
             };
-            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+            let all = models.into_iter().chain(dicts).collect();
+            let want = super::kernel::apply_interface(st, interface, all);
 
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
@@ -9794,6 +9795,29 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     Ok(())
 }
 
+/// The types that a struct names, each field's under the ones before it.
+fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
+    let under = k.scoped(d.type_params.clone());
+    let mut l = d.indices.clone();
+    for (x, t) in &d.fields {
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
+        l.push((x.clone(), under.snap(st, t)));
+    }
+    Ok(())
+}
+
+/// The types that an enum names.
+fn enum_levels(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    let fields = d.variants.iter().flat_map(|v| &v.1);
+    k.declaration_levels(st, &d.name, &d.type_params, &[], fields)
+}
+
+/// The type of a static.
+fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    k.declaration_levels(st, &d.name, &[], &[], [&d.ty])
+}
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
@@ -9820,25 +9844,13 @@ fn declaration_checks(
         let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
         let functions = library.map_or(0, |l| l.functions());
         for d in p.structs.iter().skip(structs) {
-            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
-            let under = k.scoped(d.type_params.clone());
-            let mut l = d.indices.clone();
-            for (x, t) in &d.fields {
-                (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
-                l.push((x.clone(), under.snap(st, t)));
-            }
+            struct_levels(k, st, d)?;
         }
         for d in p.enums.iter().skip(enums) {
-            k.declaration_levels(
-                st,
-                &d.name,
-                &d.type_params,
-                &[],
-                d.variants.iter().flat_map(|v| &v.1),
-            )?;
+            enum_levels(k, st, d)?;
         }
         for d in p.statics.iter().skip(statics) {
-            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
+            static_levels(k, st, d)?;
         }
         let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
         for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
@@ -9937,6 +9949,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
 /// What the declaration of a struct owes on its own, in the order of
 /// [`declaration_checks`].
 fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    struct_levels(k, st, d)?;
     struct_cleanup_ok(d)?;
     drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
@@ -9952,6 +9965,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
 
 /// The same for an enum.
 fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    enum_levels(k, st, d)?;
     enum_cleanup_ok(d)?;
     drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
@@ -10612,6 +10626,7 @@ impl Session {
                 }
                 Table::Static => {
                     if let Some(d) = p.statics.get(i) {
+                        static_levels(&k, st, d).ok()?;
                         static_ok(&k, st, d).ok()?;
                     }
                 }
@@ -11118,6 +11133,13 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    // The types that the body opens are in scope in all of it: two of one
+    // name would share their bounds.
+    let mut named = std::collections::BTreeSet::new();
+    if !k.scope.iter().all(|p| named.insert(p.name)) {
+        let shared = "two types that a body opens have one name";
+        return Err(CoreError::new(Rule::AnyOpen, shared).here());
+    }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);

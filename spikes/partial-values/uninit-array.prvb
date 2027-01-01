@@ -1,0 +1,37 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::{Slot, slot_image};
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+use foundation::mem::{map_array, map_array_at};
+fn from_slots<P: ?Discard + ?Send, const N: usize>(s: [Slot<P>; N], p: Snap<P>) -> (r: [P; N])
+    needs(same: @(layout_size<Slot<P>>() === layout_size<P>()), al: @(layout_align<Slot<P>>() === layout_align<P>()), fits: @(layout_fits<Slot<P>>() ==> layout_fits<P>()), full: @(forall |i: Nat| i < N ==> snap!(s)[i] === Slot::Init(p)))
+    gives(@(forall |i: Nat| i < N ==> snap!(r)[i] === p)) {
+    let _u # (filled, _back) = slot_image<P>();
+    let x = snap!(s);
+    let v: Snap<[P; N]> = map_array<Slot<P>, P, N>(x, |_q: Snap<Slot<P>>| p);
+    let vals: @(forall |i: Nat| i < N ==> v[i] === p) = |i: Nat| |h: @(i < N)| map_array_at<Slot<P>, P, N>(x, |_q: Snap<Slot<P>>| p, i, h);
+    let each: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<Slot<P>, P>(x[i], v[i])) = |i: Nat| |a: @(i < N)| |_b: @(i < N)|
+        subst(sym(vals(i)(a)), |z: Snap<P>| reinterprets<Slot<P>, P>(x[i], z), full_image<P>(x[i], p, full(i)(a), filled));
+    let r = reinterpret(s, v);
+    let q: @(snap!(r) === v) = _;
+    let out: @(forall |i: Nat| i < N ==> snap!(r)[i] === p) = |i: Nat| |h: @(i < N)| subst(sym(q), |z: Snap<[P; N]>| z[i] === p, vals(i)(h));
+    r }
+#[repr(C)] struct Point { x: u32, y: u64 }
+#[repr(C)] struct PointPartial { x: Slot<u32>, y: Slot<u64> }
+fn nothing() -> (p: PointPartial) gives(@(snap!(p) === PointPartial { x: Slot::Uninit, y: Slot::Uninit })) { PointPartial { x: Slot::Uninit, y: Slot::Uninit } }
+fn main() -> u32 {
+    let k = nothing();
+    let v0 = snap!(k);
+    let a: [Slot<PointPartial>; 3] = [Slot::Init(nothing()), Slot::Init(nothing()), Slot::Init(nothing())];
+    let full: @(forall |i: Nat| i < 3 ==> snap!(a)[i] === Slot::Init(v0)) = |i: Nat| |h: @(i < 3)| if decide!(i === 0) { let e: @(0 === i) = _; let z: @(i < 3 ==> snap!(a)[i] === Slot::Init(v0)) = subst(e, |n: Nat| n < 3 ==> snap!(a)[n] === Slot::Init(v0), |_k: @(0 < 3)| _); z(h) } else { if decide!(i === 1) { let e: @(1 === i) = _; let z: @(i < 3 ==> snap!(a)[i] === Slot::Init(v0)) = subst(e, |n: Nat| n < 3 ==> snap!(a)[n] === Slot::Init(v0), |_k: @(1 < 3)| _); z(h) } else { let e: @(2 === i) = _; let z: @(i < 3 ==> snap!(a)[i] === Slot::Init(v0)) = subst(e, |n: Nat| n < 3 ==> snap!(a)[n] === Slot::Init(v0), |_k: @(2 < 3)| _); z(h) } };
+    let mut r = from_slots<PointPartial, 3>(a, v0);
+    let p = &mut r[1];
+    p.x = Slot::Init(42);
+    let y: @(snap!(p.x) === Slot::Init(42)) = _;
+    match p.x { Slot::Init(n) => n, Slot::Uninit => unreachable(_) }
+}

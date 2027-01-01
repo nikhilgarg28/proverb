@@ -1,0 +1,14 @@
+{
+  "question": "Can Rust move values of the program that it is lent?",
+  "spec": [
+    "rust.generic.bytes"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn turn<T>(xs: &mut [T]) { xs.reverse() }\n",
+    "app/src/main.prvb": "use rust::helpers::turn;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Mine { n: u32 }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut xs = [Mine { n: 1 }, Mine { n: 0 }];\n    turn(&mut xs[..]);\n    xs[0].n\n}\n"
+  }
+}

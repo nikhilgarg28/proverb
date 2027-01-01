@@ -1,0 +1,15 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::{Slot, slot_image};
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+use std::alloc::Malloc;
+fn f<A: ?Discard + std::alloc::Allocator>(b: Box<Slot<u32>, A>, v: Snap<u32>) -> Box<u32, A> needs(e: @(Box::value(snap!(b)) === Slot::Init(v))) {
+    let _u # (filled, _back) = slot_image<u32>();
+    let h = full_image<u32>(Box::value(snap!(b)), v, e, filled);
+    b.coerce_inner() }
+fn main() {}

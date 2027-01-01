@@ -1,0 +1,21 @@
+{
+  "question": "Can it be a type argument if a method takes no value of the type?",
+  "spec": [
+    "rust.generic.implement.lifetimes"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Make { fn make() -> u32; }\npub fn later<T: Make>(_: &T) -> u32 { T::make() }\n",
+    "app/src/main.prvb": "use rust::helpers::{Make, later};\nuse rust::prelude::Rust;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Look<'a> { at: &'a u32 }\n\nimpl<'a> Make for Look<'a> {\n    fn make() -> u32 needs(&Rust) { 0 }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let zero = 0u32;\n    later(&Look { at: &zero })\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Make"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "RFC 0227 writes a lifetime as `'a`"
+  }
+}
