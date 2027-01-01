@@ -104,23 +104,37 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
-    for name in &facts.bounds {
+    for (name, many, belongs) in &facts.bounds {
         if facts.members.contains_key(name) {
             continue;
         }
         let _ = writeln!(
             out.api,
-            "\n/// A trait of Rust, which rustc says who has.\npub trait {name}: ?Send {{}}"
+            "\n/// A trait of Rust, which rustc says who has.\npub trait {}: ?Send {{{}}}",
+            applied(
+                name,
+                &(0..*many)
+                    .map(|i| format!("T{i}_: ?Discard + ?Send"))
+                    .collect::<Vec<_>>()
+            ),
+            belongs
+                .iter()
+                .map(|x| format!(" type {x}: ?Discard + ?Send; "))
+                .collect::<String>(),
         );
     }
-    for (name, keys, types, of) in &facts.implement {
+    for (name, keys, types, of, belongs) in &facts.implement {
         let keys = keys.iter().map(|k| format!("{k}: Lifetime"));
         let all: Vec<_> = keys.chain(types.iter().map(TypeParam::proverb)).collect();
         let types = applied("", &all);
         let bodies = (out.bodies.get(name)).map(|b| in_place(b, "Self0", of));
         let _ = match bodies.filter(|b| !b.is_empty()) {
             Some(bodies) => writeln!(out.api, "impl{types} {name} for {of} {{\n{bodies}}}"),
-            None => writeln!(out.api, "impl{types} {name} for {of} {{}}"),
+            None => {
+                let belongs = belongs.iter().map(|(x, t)| format!(" type {x} = {t}; "));
+                let belongs: String = belongs.collect();
+                writeln!(out.api, "impl{types} {name} for {of} {{{belongs}}}")
+            }
         };
     }
     for name in out.picked.clone() {
@@ -615,7 +629,7 @@ pub unsafe fn generic_lose<T, M: Mode>(_: *mut u8, x: *mut u8) { unsafe { drop(M
             _ => None,
         });
         let lent = (words.iter().copied()).filter(|w| w.starts_with("Slice_"));
-        let bounds = facts.bounds.iter().map(String::as_str);
+        let bounds = facts.bounds.iter().map(|(name, ..)| name.as_str());
         let calls = facts.calls.keys().map(String::as_str);
         let all = (handles
             .chain(mirrors)
