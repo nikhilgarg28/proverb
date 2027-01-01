@@ -76,10 +76,14 @@ impl Session {
         Box::leak(Box::default())
     }
 
-    /// Wait until what is meant for the next process is on its way to disk.
+    /// Wait until what is meant for the next process is on its way to disk,
+    /// and until the process that runs tests is gone.
     pub(crate) fn save(&self) {
         #[cfg(jit)]
-        self.jitter.retire();
+        {
+            self.jitter.retire();
+            self.jitter.factory.close();
+        }
     }
 
     /// The folders that have the sources of the last commands.

@@ -42,8 +42,10 @@ private def overlapHead (binder : String) (receiver argument : Ty) : Impl :=
   {trait := "Relation", witness := .var "w", typeParams := [{name := binder}], ty := receiver, args := [argument]}
 
 -- Both declarations admit Relation<char, bool>, regardless of their order.
-#guard (overlapHead "T'" (.param "T'") .bool).overlaps (overlapHead "T" .char (.param "T"))
-#guard (overlapHead "T" .char (.param "T")).overlaps (overlapHead "T'" (.param "T'") .bool)
+run_cmd do
+  let P : Program := { env := ← Lean.getEnv }
+  let (i, j) := (overlapHead "T'" (.param "T'") .bool, overlapHead "T" .char (.param "T"))
+  unless i.overlaps P j && j.overlaps P i do throwError "one type has two implementations of Relation"
 
 private def u32Snaps : TypeDecls :=
   { snaps := [{ name := "Row", isStruct := true, variants := [("mk", .ofList [("value", .scalar (intTy 32 false))])] },

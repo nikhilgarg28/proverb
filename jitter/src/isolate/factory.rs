@@ -120,6 +120,11 @@ impl ImageFactory {
         })
     }
 
+    /// End the worker once no image uses it, and wait until it is gone.
+    pub fn close(&self) {
+        drop(std::mem::take(&mut *self.slot()));
+    }
+
     /// Start the worker while there is no program yet. Nothing runs in it.
     /// Returns whether it did.
     pub fn prestart(&self) -> Result<bool> {

@@ -1774,6 +1774,16 @@ pub fn is_tm(s: &Store, id: Id) -> bool {
     s.sort_of(id) == Sort::Term
 }
 
+/// Parse JSON with no nesting limit: a program's statements nest, one
+/// inside the next, as deep as the program is long.
+pub fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_str(text);
+    de.disable_recursion_limit();
+    let value = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
 /// The terms in a JSON value: each object that reads as a term, outermost
 /// first, its own subterms not listed again. For tests and differential
 /// checks over exported programs.
@@ -1838,10 +1848,7 @@ mod tests {
         paths.sort();
         for p in paths {
             let text = std::fs::read_to_string(&p).unwrap();
-            // a program nested past serde_json's limit is left out
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                terms_in_json(&v, &mut out);
-            }
+            terms_in_json(&from_json(&text).unwrap(), &mut out);
         }
         out
     }

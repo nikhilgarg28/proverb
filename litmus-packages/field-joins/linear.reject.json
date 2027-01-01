@@ -1,0 +1,16 @@
+{
+  "question": "May a remaining linear field be discarded at the merge?",
+  "spec": [
+    "values.open.join"
+  ],
+  "rfc": "0237",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct T { n: u32 }\nfn take(t: T) { let T { .. } = t; }\nfn f(s: (T, u32), c: bool) -> u32 { if c { take(s.0); } else {} s.1 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "disagree about which values have been moved"
+  }
+}
