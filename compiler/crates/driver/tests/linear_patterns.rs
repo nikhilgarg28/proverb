@@ -1121,3 +1121,29 @@ fn f(c: bool) {
         "{errors}"
     );
 }
+
+#[test]
+fn rebuild_then_move_again_with_a_sibling_proof() {
+    let declarations = r#"struct G { n: u32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+fn take(_x: G) {}
+struct D { a: G, n: u32, p: @(n < 10u32), b: G }
+fn make() -> D { D { a: G { n: 1u32 }, n: 3u32, p: _, b: G { n: 2u32 } } }
+"#;
+    for (body, expected) in [
+        (
+            "fn f(c: bool) { let mut v = make(); take(v.a); if c { v = D { a: G { n: 1u32 }, n: 5u32, p: _, b: G { n: 2u32 } }; take(v.a); } take(v.b); }",
+            None,
+        ),
+        (
+            "fn f(c: bool) { let mut v = make(); take(v.a); loop { if c { v = D { a: G { n: 1u32 }, n: 5u32, p: _, b: G { n: 2u32 } }; take(v.a); break; } break; } take(v.b); }",
+            None,
+        ),
+        (
+            "fn f(c: bool, d: bool) { let mut v = make(); take(v.a); let mut c = c; while c { v = make(); take(v.a); c = d; } take(v.b); }",
+            Some("P0305"),
+        ),
+    ] {
+        check(&format!("{declarations}{body}"), expected);
+    }
+}

@@ -16136,6 +16136,7 @@ impl<'a> Body<'a> {
         xs: impl Iterator<Item = &'x String>,
         written: &Writes,
         joined: &Flow,
+        at_head: bool,
         head: impl Fn(&str) -> Option<String>,
     ) -> R<Vec<c::Listed>> {
         let mut out = vec![];
@@ -16155,6 +16156,11 @@ impl<'a> Body<'a> {
                 if paths.iter().any(Vec::is_empty)
                     && let Some(ty) = self.owned.get(x).cloned()
                 {
+                    // After a join Core names the remaining fields itself. A
+                    // loop head has only the types from before the loop.
+                    if !at_head || self.sibling_typed(&ty, open)? {
+                        continue;
+                    }
                     paths.clear();
                     self.whole_fields(&ty, open, &[], &mut paths)?;
                 }
@@ -16202,6 +16208,28 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// Whether a field that an open place still has takes its type from a
+    /// sibling's value, at any depth.
+    fn sibling_typed(&mut self, ty: &c::Ty, open: &Opened) -> R<bool> {
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(d) = declared(&self.tys.env.adts.0, name)
+            && d.fields.iter().enumerate().any(|(i, (f, u))| {
+                !matches!(open.get(f), Some(Part::Moved))
+                    && d.fields[..i].iter().any(|(g, _)| u.mentions(self.st, g))
+            })
+        {
+            return Ok(true);
+        }
+        for (f, u) in self.fields_of(ty)? {
+            if let Some(Part::Open(inner)) = open.get(&f)
+                && self.sibling_typed(&u, inner)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The fields of an open place that are whole, at every depth.
     fn whole_fields(
         &mut self,
@@ -16242,7 +16270,7 @@ impl<'a> Body<'a> {
             .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
             .cloned()
             .collect();
-        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None)?;
+        let listed = self.listed(places.iter(), &flow.written, &flow, false, |_| None)?;
         // Core joins a partly moved product by its remaining shape.
         // After repacking it, the old projections need not be definitionally
         // equal to the new ones. An enclosing loop or join must therefore
@@ -19263,7 +19291,7 @@ impl<'a> Body<'a> {
             .collect();
         self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
-        let listed = self.listed(changed.iter(), &back, &head, |x| {
+        let listed = self.listed(changed.iter(), &back, &head, true, |x| {
             Some(steps(x)?.head.clone())
         })?;
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
