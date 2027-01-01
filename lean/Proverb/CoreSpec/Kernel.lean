@@ -3966,8 +3966,8 @@ def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × T
     (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
   typeTermsWith P (typeVarTerms P image) (typeVarTerms P image) types params evs
 
-/-- The fields of a struct type. -/
-def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
+/-- `fieldsOf`, for a type that is not a projection. -/
+def fieldsOfWritten (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is es => do
     let d ← P.structs.find? (·.name == n)
@@ -3976,6 +3976,13 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     guard (!d.foreign && d.cell.isNone)
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
+
+/-- The fields of a struct type. -/
+def fieldsOf (P : Program) (T : Ty) : Option (List (String × Ty)) :=
+  match T with
+  -- the type that the implementation gives (`types.assoc`)
+  | .assoc .. => fieldsOfWritten P (normTy P T)
+  | _ => fieldsOfWritten P T
 
 /-- `T`, if `S` is the content of a cell that holds a `T` (`cell.primitive`). -/
 def cellOf (P : Program) (S : Ty) : Option Ty := do

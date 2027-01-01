@@ -911,6 +911,16 @@ def bindingCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody), ("fixed", .ret (.copy (loc "x")) [])]
       sig := callerSig, body := fixedCall pair, expect := "ok" }
   [ { base with name := "an associated type a bound fixes is that type", body := retBool true },
+    -- a place's fields are those of the type the implementation gives
+    { base with name := "a field of a place whose type is a projection"
+                impls := [flagImpl (.tuple [.bool, .bool] [])]
+                sig := { params := [("p", .val, outOf pair)], ret := .owned .bool }
+                body := .ret (.copy (.field (loc "p") "1")) [] },
+    { base with name := "a field that the projection's type does not have"
+                impls := [flagImpl (.tuple [.bool, .bool] [])]
+                sig := { params := [("p", .val, outOf pair)], ret := .owned .bool }
+                body := .ret (.copy (.field (loc "p") "2")) []
+                expect := "core.syntax.places" },
     { base with name := "an associated type of a bound that fixes none stays opaque"
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Flag")], body := retBool true
                 expect := "core.check.copy" },

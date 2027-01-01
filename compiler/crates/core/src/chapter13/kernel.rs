@@ -9773,6 +9773,14 @@ impl<'p> Kernel<'p> {
                     .map(|i| (i.to_string(), Ty::tuple_element(st, elems, i)))
                     .collect(),
             ),
+            // the type that the implementation gives (`types.assoc`)
+            Ty::Assoc { .. } => {
+                let u = self.norm_ty(st, t);
+                match u {
+                    Ty::Assoc { .. } => None,
+                    u => self.fields_of(st, &u),
+                }
+            }
             _ => self.fields_of_named(st, t),
         }
     }
