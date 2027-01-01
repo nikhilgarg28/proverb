@@ -1,0 +1,17 @@
+{
+  "question": "May a constant hold an atomic that a function made?",
+  "spec": [
+    "const.fn.call",
+    "cell.bytes"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Atomic;\n\nconst ZERO: Atomic<u64> = Atomic::new(0);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Literal"
+  }
+}
