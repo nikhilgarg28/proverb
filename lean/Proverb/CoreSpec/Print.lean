@@ -381,6 +381,8 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
+      | .cellNew => "cell_new" | .cellInto => "cell_into" | .cellAt => "cell_at"
+      | .cellGet => "cell_get" | .cellGetMut => "cell_get_mut"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .atomic op => "atomic " ++ match op with
       | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"

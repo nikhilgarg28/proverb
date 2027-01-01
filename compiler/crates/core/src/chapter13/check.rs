@@ -6773,6 +6773,7 @@ fn mem_op_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
@@ -6891,6 +6892,25 @@ fn mem_op_ok(
         (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
             static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
         }
+        (M::CellNew, [t], [(Mode::Val, v)]) => {
+            is_param(v, t)
+                && matches!(&sig.ret, FnResult::Owned { ty }
+                    if cell(ty).is_some_and(|c| is_param(&c, t)))
+        }
+        (M::CellInto, [t], [(Mode::Val, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+        }
+        (M::CellAt, [t], [(Mode::Shr, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if ptr(ty, t))
+        }
+        (M::CellGet, [t, ..], [(Mode::Shr, c), (Mode::Shr, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(false, t)
+        }
+        (M::CellGetMut, [t, ..], [(Mode::Shr, c), (Mode::Mut, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(true, t)
+        }
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -6988,11 +7008,12 @@ pub fn intrinsic_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom, static_mut);
+        return mem_op_ok(op, sig, phantom, static_mut, cell);
     }
     if let I::Atomic { op } = i {
         return atomic_ok(op, sig, phantom);
@@ -8406,7 +8427,7 @@ fn merged_ok(p: &Program) -> Chk<()> {
 /// fields, under its own type parameters.
 fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let under = k.scoped(d.type_params.clone());
-    if d.phantom && !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+    if d.phantom && !d.parts().all(|t| under.phantom(st, t)) {
         let detail = "a field of a type declared Phantom has a runtime representation";
         return Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
     }
@@ -8423,6 +8444,33 @@ fn struct_order_ok(d: &super::StructDecl) -> Chk<()> {
         return Err(CoreError::new(Rule::CheckPrim, detail).in_decl(&d.name));
     }
     Ok(())
+}
+
+/// `cell.primitive`: the content of a cell is its one type parameter, and
+/// the declaration says nothing else of it.
+fn struct_cell_ok(d: &super::StructDecl) -> Chk<()> {
+    let Some(content) = &d.cell else {
+        return Ok(());
+    };
+    let own = matches!((&d.type_params[..], content), ([q], Ty::Param { name })
+        if q.name == *name && !q.r#const);
+    let classes = d.c_abi || d.linear || d.copy || d.phantom || d.foreign || d.merged;
+    let ok = own
+        && d.fields.is_empty()
+        && d.plain
+        && !classes
+        && d.drop.is_none()
+        && d.own.is_none()
+        && d.align.is_none()
+        && d.order.is_none()
+        && d.sealed.is_some();
+    match ok {
+        true => Ok(()),
+        false => {
+            let detail = "the declaration is not that of a cell's content";
+            Err(CoreError::new(Rule::CellPrimitive, detail).in_decl(&d.name))
+        }
+    }
 }
 
 /// `core.type.exact`: a parameter that a struct's declaration says is a proof
@@ -9852,6 +9900,7 @@ fn declaration_checks(
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
     merged_ok(p)?;
     p.structs.iter().try_for_each(struct_order_ok)?;
+    p.structs.iter().try_for_each(struct_cell_ok)?;
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
@@ -9944,6 +9993,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
         merged_ok(k.program())?;
     }
     struct_order_ok(d)?;
+    struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
     own_model_ok(k, st, d)
 }
@@ -9982,7 +10032,13 @@ fn primitive_ok(
     }
     let under = k.scoped(sig.type_params.clone());
     let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref()) {
+    if !intrinsic_ok(
+        i,
+        sig,
+        &mut |t| under.phantom(st, t),
+        static_mut.as_ref(),
+        &|t| under.cell_of(t),
+    ) {
         return fail("the signature is not the primitive operation's");
     }
     if i.proved() {

@@ -1887,81 +1887,6 @@ partial def linearTy (t : Ty) : B Bool := do
     return false
   | _ => return false
 
-mutual
-/-- The first linear part a by-value pattern leaves under `_` or `..`
-(`ops.pat.linear`): where. -/
-partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
-  let f ← file
-  let subs := patternsIn f p
-  match f.kind p with
-  | "WildPat" => return if ← linearTy t then some p else none
-  | "ParenPat" | "WitnessPat" =>
-    match subs[0]? with
-    | some s => droppedPart s t
-    | none => return none
-  | "OrPat" =>
-    for s in subs do
-      if let some at_ ← droppedPart s t then return some at_
-    return none
-  | "TuplePat" =>
-    let .tuple parts ← shallow t | return none
-    positionalDropped subs parts
-  | "TupleStructPat" | "PathPat" =>
-    match ← shapeOf t with
-    | .variants vs =>
-      let some (_, i) ← variantOf f p | return none
-      let some parts := vs[i]? | return none
-      positionalDropped subs parts
-    | .single parts => positionalDropped subs parts
-    | _ => return none
-  | "StructPat" =>
-    let .adt key _ ← patternTy t | return none
-    let .single parts ← shapeOf t | return none
-    let some a := (← read).w.adts[key]? | return none
-    let mut named := Array.replicate parts.length false
-    for fp in f.nodes p do
-      if f.kind fp != "FieldPat" then continue
-      let some tok := f.child fp "Ident" | continue
-      let some i := a.fields.findIdx? (·.name == f.text tok) | continue
-      named := named.set! i true
-      if let some sub := (f.nodes fp).find? (fun c => isPatternKind (f.kind c)) then
-        if let some at_ ← droppedPart sub parts[i]! then return some at_
-    let some rest := (f.nodes p).find? (fun c => f.kind c == "RestPat") | return none
-    for (u, i) in parts.zipIdx do
-      if !named[i]! then
-        if ← linearTy u then return some rest
-    return none
-  | "SlicePat" =>
-    let .array elem len ← shallow t | return none
-    for s in subs do
-      if f.kind s == "RestPat" then
-        let written := subs.size - 1
-        if len.count.any (· > written) then
-          if ← linearTy elem then return some s
-      else if f.kind s != "BindPat" then
-        if let some at_ ← droppedPart s elem then return some at_
-    return none
-  | _ => return none
-
-partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option Nat) := do
-  let f ← file
-  let rest := subs.findIdx? (fun s => f.kind s == "RestPat")
-  let written := subs.size - (if rest.isSome then 1 else 0)
-  if written > parts.length || (rest.isNone && written != parts.length) then return none
-  for (s, i) in subs.zipIdx do
-    match rest with
-    | some r =>
-      if i == r then
-        for k in [r:r + (parts.length - written)] do
-          if ← linearTy parts[k]! then return some s
-      else
-        let at_ := if i > r then parts.length - (subs.size - i) else i
-        if let some found ← droppedPart s parts[at_]! then return some found
-    | none =>
-      if let some found ← droppedPart s parts[i]! then return some found
-  return none
-end
-
 /-- Whether a trait declares its associated type `name` as `Copy`. -/
 def declaresCopyPart (w : World) (owner name : String) : Bool := (w.locate owner).any fun (fi, n) =>
   let f := w.files[fi]!.src
@@ -2051,12 +1976,90 @@ def bindsOwned (p : Nat) : B Bool := do
         if !(← copyTy l.ty) then return true
   return false
 
-/-- A pattern that consumes its scrutinee leaves no linear part under `_`
-or `..` (`ops.pat.linear`). -/
-def requireKept (p : Nat) (t : Ty) (consumed : Bool) : B Unit := do
-  -- logical values are models, copied and dropped freely
-  if !consumed || (← get).logic then return
-  if let some at_ ← droppedPart p t then report "P0245" at_
+mutual
+/-- The first linear part a pattern loses under `_` or `..`
+(`ops.pat.linear`): where. -/
+partial def droppedPart (p : Nat) (t : Ty) (lost : Bool) : B (Option Nat) := do
+  let f ← file
+  let subs := patternsIn f p
+  match f.kind p with
+  | "WildPat" => return if lost && (← linearTy t) then some p else none
+  | "ParenPat" | "WitnessPat" =>
+    match subs[0]? with
+    | some s => droppedPart s t lost
+    | none => return none
+  | "OrPat" =>
+    for s in subs do
+      if let some at_ ← droppedPart s t lost then return some at_
+    return none
+  | "TuplePat" =>
+    let .tuple parts ← shallow t | return none
+    positionalDropped subs parts lost
+  | "TupleStructPat" | "PathPat" =>
+    match ← shapeOf t with
+    | .variants vs =>
+      let some (_, i) ← variantOf f p | return none
+      let some parts := vs[i]? | return none
+      positionalDropped subs parts (lost || (← bindsOwned p))
+    | .single parts => positionalDropped subs parts lost
+    | _ => return none
+  | "StructPat" =>
+    let .adt key _ ← patternTy t | return none
+    let .single parts ← shapeOf t | return none
+    let some a := (← read).w.adts[key]? | return none
+    let mut named := Array.replicate parts.length false
+    for fp in f.nodes p do
+      if f.kind fp != "FieldPat" then continue
+      let some tok := f.child fp "Ident" | continue
+      let some i := a.fields.findIdx? (·.name == f.text tok) | continue
+      named := named.set! i true
+      if let some sub := (f.nodes fp).find? (fun c => isPatternKind (f.kind c)) then
+        if let some at_ ← droppedPart sub parts[i]! lost then return some at_
+    if !lost then return none
+    let some rest := (f.nodes p).find? (fun c => f.kind c == "RestPat") | return none
+    for (u, i) in parts.zipIdx do
+      if !named[i]! then
+        if ← linearTy u then return some rest
+    return none
+  | "SlicePat" =>
+    let .array elem len ← shallow t | return none
+    for s in subs do
+      if f.kind s == "RestPat" then
+        let written := subs.size - 1
+        if len.count.any (· > written) then
+          if ← linearTy elem then return some s
+      else if f.kind s != "BindPat" then
+        if let some at_ ← droppedPart s elem true then return some at_
+    return none
+  | _ => return none
+
+partial def positionalDropped (subs : Array Nat) (parts : List Ty) (lost : Bool) : B (Option Nat) := do
+  let f ← file
+  let rest := subs.findIdx? (fun s => f.kind s == "RestPat")
+  let written := subs.size - (if rest.isSome then 1 else 0)
+  if written > parts.length || (rest.isNone && written != parts.length) then return none
+  for (s, i) in subs.zipIdx do
+    match rest with
+    | some r =>
+      if i == r then
+        if !lost then continue
+        for k in [r:r + (parts.length - written)] do
+          if ← linearTy parts[k]! then return some s
+      else
+        let at_ := if i > r then parts.length - (subs.size - i) else i
+        if let some found ← droppedPart s parts[at_]! lost then return some found
+    | none =>
+      if let some found ← droppedPart s parts[i]! lost then return some found
+  return none
+end
+
+/-- A temporary or loop item disappears immediately. On a place only
+a move out of a variant loses its payload. Struct and tuple siblings
+remain available, with their ordinary obligations at exit. -/
+def requireKept (p : Nat) (t : Ty) (temporary : Bool) : B Unit := do
+  if (← get).logic then return
+  if !temporary && !(← bindsOwned p) then return
+  if let some at_ ← droppedPart p t temporary then report "P0245" at_
 
 /-- Whether some value of `t` does not match `p`; `none` when the type has
 no shape here or the pattern has an error. -/
@@ -4591,7 +4594,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
-    requireKept p elem true
+    requireKept p (← resolvedType elem) true
     requireIrrefutable p elem
   -- `for x # (st) in ..`: the step's proof (`ops.for.place`)
   bindProofNames (f.child n "PermBinds")
@@ -6788,8 +6791,7 @@ place it moves a part out of. -/
 partial def requireConsumedKept (value : Option Nat) (mode : Mode) (p : Nat) (t : Ty) : B Unit := do
   let some e := value | return
   if (← heldMode (some e) mode) != .val then return
-  let consumed := !(← isPlaceExpr e) || (← bindsOwned p)
-  requireKept p t consumed
+  requireKept p t (!(← isPlaceExpr e))
 
 /-- A condition that is one `let` link can fail (`ops.pat.refutable`);
 `if h: c` names a proof of `c` (`ops.match.named`; the grammar keeps `let`
@@ -6903,14 +6905,12 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         found := some t
         if result.isNone then result := some t
   checkArms n st (parts.extract 1 parts.size)
-  -- a by-value arm consumes a value, and a place when the arm moves out of
-  -- it; an arm that moves nothing leaves the place whole (`values.match.move`)
+  -- Ownership checks outstanding obligations in the other arms at exit.
   if held == .val then
     let pats := (parts.extract 1 parts.size).filterMap fun arm =>
       if f.kind arm == "MatchArm" then (f.nodes arm)[0]?.filter (fun p => isPatternKind (f.kind p)) else none
     for p in pats do
-      let consumed := !place || (← bindsOwned p)
-      requireKept p st consumed
+      requireKept p st (!place)
   return found.getD .never
 
 /-- A pattern against the type of what it matches, binding its names with

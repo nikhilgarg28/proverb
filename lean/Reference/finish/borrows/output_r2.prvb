@@ -1,0 +1,14 @@
+fn h(x: u32) -> u32 {
+    x
+}
+
+fn f(c: bool, v: u32) {
+    let mut x = 1u32;
+    let y = h(v);
+    if c {
+        x = y;
+    } else {
+        x = y;
+    }
+    prove!(x === y);
+}
