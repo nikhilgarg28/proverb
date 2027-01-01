@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn same<'a>(t: (&'a mut u32,)) -> (r: (&'a mut u32,)) gives(@(alias!(r, t))) { t }\n\npub fn go(a: &mut u32) {\n    let t = (a,);\n    let u = same(t);\n    let p: @(alias!(u, t)) = _;\n}\n"
+    "app/main.prvb": "fn same<'a>(t: (&'a mut u32,)) -> (r: (&'a mut u32,)) gives(@(alias!(r, t))) { t }\n\npub fn go(a: &mut u32) {\n    let t = (a,);\n    let s = snap!(t);\n    let u = same(t);\n    let p: @(alias!(u, s)) = _;\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

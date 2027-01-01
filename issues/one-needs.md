@@ -35,3 +35,8 @@ it for the two cases that Rust's tuples don't have, a side of a `Merged` and a g
 By reading only. Lending a group again is sound in principle, and the text left four holes, all closed since: a group that isn't known could be lent twice for one lifetime; a contract's
 promise about its parameter could be read as one about the caller's tuple; a local tuple of references had no origins; and the sides of a `Merged` would each have had a final value. It also found that a result can't
 name a group's lifetime without a change to the core, so that is gone, that a bound on `NeedsMut` alone had no counterpart, for which there is now `Copy`, and that `?Send` was missing. The counts for std were right.
+
+### 2027-01-01, second look by the same reader
+
+It found no way to get two exclusive borrows, or to keep one past a call, with the new text. That is by reading and not a proof. Two gaps were left: a parameter whose type is unknown in a trait and known in an implementation had two
+meanings, and the bound `Copy` would have needed a change to the core for adapters. Both are changed: the declaration decides, and an adapter isn't `Copy`, as `NeedsMut = ()` fails for one today. Nobody has read these last changes.

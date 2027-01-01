@@ -121,7 +121,7 @@ reads `Journal` and one that changes it, that is `&'a mut Journal`.
 
 ### A bound on one half
 
-Today a bound can say `NeedsMut = ()` and leave `Needs` open, so that generic code may share what the closure reads. The test `compiler/crates/testkit/tests/source-runs/slice-contracts.prvb` does that. With one type it is `where F::Needs<'_>: Copy`, since a group of `&` alone can be copied. A bound
+Today a bound can say `NeedsMut = ()` and leave `Needs` open, so that generic code may share what the closure reads. The test `compiler/crates/testkit/tests/source-runs/slice-contracts.prvb` does that. With one type it is `where F::Needs<'_>: Copy`, since a group of `&` alone can be copied. As today, no adapter meets such a bound, because its type is a `Merged`, even of two parts that only read. A bound
 `NeedsMut = Malloc` with `Needs` open, as in `litmus-packages/drop-contracts/derive-lists-a-type-once.accept.json`, has no counterpart. Such a function lists the whole `T::Needs<'_>`.
 
 ### What the compiler does
@@ -137,6 +137,7 @@ rule in the core. And a reference to a permission without size would be passed a
 - The language still has to explain `Merged`.
 - There is one more bound to know, `Borrows`, and `<'_>` at each use.
 - `Deref` and `Index` keep `type Needs` borrowed with `&`, because one permission may serve several steps of an expression. So two forms of `Needs` remain.
+- A tuple of references that is given to a call is no longer moved, also at its last use. So the callee's parameter is a new borrow, and a fact `alias!(t, s)` about the old one can't be handed along with it.
 - A bound that fixes only what is borrowed with `&mut`, other than to nothing, can't be written any more.
 - No program works that couldn't be written before, but for the tuple that is lent again.
 
@@ -149,9 +150,9 @@ The proposed text is [chapter 245](../../spec/245-proposed-one-needs.md).
 
 | Rule | Examples |
 |---|---|
-| `perm.borrows` | `litmus-packages/one-needs/group-as-fungible.reject.json`, `litmus-packages/one-needs/lifetime-inside-a-part.reject.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/only-shared-parts.accept.json`, `litmus-packages/one-needs/owned-part.reject.json`, `litmus-packages/one-needs/unknown-group-for-two.reject.json` |
+| `perm.borrows` | `litmus-packages/one-needs/adapter-is-not-copy.reject.json`, `litmus-packages/one-needs/group-as-fungible.reject.json`, `litmus-packages/one-needs/lifetime-inside-a-part.reject.json`, `litmus-packages/one-needs/method-parameter-kept.reject.json`, `litmus-packages/one-needs/method-parameter-used.accept.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/only-shared-parts.accept.json`, `litmus-packages/one-needs/owned-part.reject.json`, `litmus-packages/one-needs/reader-is-copy.accept.json`, `litmus-packages/one-needs/unknown-group-for-two.reject.json` |
 | `perm.borrows.entry` | `litmus-packages/one-needs/entry-with-a-mode.reject.json`, `litmus-packages/one-needs/exclusive-part-shared-held.reject.json`, `litmus-packages/one-needs/one-for-two-parts.reject.json`, `litmus-packages/one-needs/parts-from-different-places.accept.json`, `litmus-packages/one-needs/result-names-the-group.reject.json`, `litmus-packages/one-needs/unknown-group-for-two.reject.json`, `litmus-packages/one-needs/written-out.accept.json` |
-| `perm.borrows.again` | `litmus-packages/one-needs/behind-a-shared-reference.reject.json`, `litmus-packages/one-needs/no-alias-of-the-place.reject.json`, `litmus-packages/one-needs/parameter-used-twice.accept.json`, `litmus-packages/one-needs/result-ended-then-again.accept.json`, `litmus-packages/one-needs/result-in-use.reject.json`, `litmus-packages/one-needs/tuple-moved-by-a-let.reject.json`, `litmus-packages/one-needs/tuple-of-references-twice.accept.json`, `litmus-packages/one-needs/tuple-with-a-value-moved.reject.json`, `litmus-packages/one-needs/unknown-group-stored.reject.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
+| `perm.borrows.again` | `litmus-packages/one-needs/behind-a-shared-reference.reject.json`, `litmus-packages/one-needs/method-parameter-kept.reject.json`, `litmus-packages/one-needs/method-parameter-used.accept.json`, `litmus-packages/one-needs/no-alias-of-the-place.reject.json`, `litmus-packages/one-needs/parameter-used-twice.accept.json`, `litmus-packages/one-needs/result-ended-then-again.accept.json`, `litmus-packages/one-needs/result-in-use.reject.json`, `litmus-packages/one-needs/tuple-moved-by-a-let.reject.json`, `litmus-packages/one-needs/tuple-of-references-twice.accept.json`, `litmus-packages/one-needs/tuple-with-a-value-moved.reject.json`, `litmus-packages/one-needs/tuple-with-an-unknown-group.accept.json`, `litmus-packages/one-needs/unknown-group-stored.reject.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
 | `perm.borrows.merged` | `litmus-packages/one-needs/both-sides-at-once.reject.json`, `litmus-packages/one-needs/merged-written-with-one-place.accept.json`, `litmus-packages/one-needs/one-reads-one-changes.reject.json`, `litmus-packages/one-needs/reads-beside-a-change.accept.json`, `litmus-packages/one-needs/two-parts-one-permission.accept.json` |
 | `gen.trait.perm.one` | `litmus-packages/one-needs/bound-without-needs.accept.json`, `litmus-packages/one-needs/entry-left-out.reject.json`, `litmus-packages/one-needs/mixed-modes.accept.json`, `litmus-packages/one-needs/two-parts-one-permission.accept.json`, `litmus-packages/one-needs/used-in-a-loop.accept.json` |
 | `fn.closure.needs.one` | `litmus-packages/one-needs/closure-by-value.reject.json`, `litmus-packages/one-needs/closure-in-two-modes.accept.json` |
@@ -169,7 +170,7 @@ isn't new. It refuses a parameter that takes such a type by value (P0263). The t
 | Area | Effect |
 |---|---|
 | Types and interfaces | `Iterator`, `Allocator`, `Drop`, the traits for closures, and those of RFCs 0150 and 0151 declare one type. A new bound, `Borrows<'a>` |
-| Contracts, logic and proofs | A group's name stands for what its parts lead to, without origins. Contracts on the state of a permission are as before |
+| Contracts, logic and proofs | The name of an entry or of an unknown group stands for what its parts lead to, without origins. A tuple of references keeps its meaning. Contracts on the state of a permission are as before |
 | Ownership and permissions | A tuple of references given to a call is borrowed again. `&Merged<..>` goes |
 | Erasure and runtime behavior | None. Permissions without size pass nothing, as today |
 | Modules, compilation and caching | Fewer entries to read, the same number in the core. Not measured |

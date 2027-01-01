@@ -19,27 +19,31 @@ implements. A type that meets it is a *group* of borrows for `'a`. These do:
   (`perm.borrows.merged`);
 - an associated type that its trait declares with this bound, as `I::Needs<'a>`.
 
-No other type does. No `T` in a group mentions the group's own lifetime `'a`, so
+No other type does. The bound leaves its own `Self` marked `?Discard` and `?Send`. No `T` in a group mentions the group's own lifetime `'a`, so
 a group for `'a` differs from the same group for `'b` in nothing but how long
 the borrows last. A group is not `Fungible` for being one, so nothing says that
 two values of it have one snapshot: two exclusive references have two origins
 ([refs.final.rules](227-proposed-references.md)).
 
-A group is `Copy` if none of its parts is a `&mut`. A bound may ask for that, as
-`where F::Needs<'_>: Copy`. A permission found for such a group may serve other `&`
+A group is `Copy` if none of its parts is a `&mut`, an unknown group or a `Merged`, but
+for an unknown group that a bound says is `Copy`. For an associated type this is decided where an
+implementation defines it, with the implementation's own parameters unknown. So the `Needs` of an adapter, which is a `Merged`, is not `Copy`, whatever it is an adapter of.
+A bound may ask for it, as `where F::Needs<'_>: Copy`. A permission found for such a group may serve other `&`
 parts and entries of the call as well. Whether a group has `Send` follows from what
 its parts lead to, so a trait marks the type `?Send` where a permission
 without `Send` may be in it.
 
-A group is an *unknown* one while it is an associated type of a type that isn't
-known. A tuple of references that is written out, or that an associated type of a
+A group is an *unknown* one if it is an associated type of a type that isn't
+known. For a parameter or an entry, the declaration of the function decides this, and for a trait's method the trait's. Callers read the
+contract so too, also where they know the type. In an implementation such a parameter is used as an entry whose parts are known.
+Nothing says that two unknown groups have the same snapshot, since a group gives no `Fungible` law. A tuple of references that is written out, or that an associated type of a
 known type stands for, is an ordinary value by [refs.value](227-proposed-references.md)
-wherever it isn't an entry.
+wherever it isn't an entry or such a parameter.
 
 r[perm.borrows.entry]
 An entry of a `needs` block whose type is a group has no mode of its own:
 `needs(I::Needs<'_>)`, or `needs(n: I::Needs<'_>)` with a name. `&N` and `&mut N`
-are errors for a group `N` other than `()`. The entry stands for the parts of the group
+are errors for a group `N` that has parts. The entry stands for the parts of the group
 ([perm.tuple.parts](49-proposed-drop-contracts.md)), each borrowed in the mode
 of its reference.
 
@@ -53,9 +57,10 @@ of its reference.
   part, as `# ((&heap, &mut suspend))`, or the name of a group of that type.
 - *In the body*, each part is a permission of its own in its mode. With a name
   `n` for the entry, the parts are also `n.0`, `n.1` and so on.
-- *How long.* The parts are borrowed until the call returns, and every reference
-  to what one leads to ends before. In a signature the lifetime of an
-  unknown group or a `Merged` is `'_`, and no result names it. A function that returns a borrow of a
+- *How long.* An entry that is a single reference, `&'a T` or `&'a mut T`, is as
+  [refs.lifetime](227-proposed-references.md) has it. For every other group the parts are borrowed until the call returns, and every reference
+  to what one leads to ends before. In a signature its lifetime
+  is `'_`, and no result names it. A function that returns a borrow of a
   permission has an entry `&'a T` or `&'a mut T` of its own for it
   ([refs.lifetime](227-proposed-references.md)). The lifetime of a group
   adds neither an `Alive` nor an `Outlasts` to what
@@ -77,9 +82,12 @@ the lifetime of a reference in `t` itself, [refs.part](227-proposed-references.m
 holds of it, and an exclusive one is used up. In the contract of the call the parameter
 is the new tuple. Its exclusive references have new origins, so it is no alias of `t`.
 
-An unknown group, and a `Merged`, is lent again as a whole: as one exclusive
-borrow of all its parts, or as a shared one if it is known to be `Copy`. A `Merged` is one place for this, by `core.check.merged`. Its
-sides aren't borrowed one by one, and no part of it has an origin. The new loan ends when the call returns.
+An unknown group, and a `Merged`, is lent again as a whole: as one exclusive borrow
+of all its parts, or as a shared one if it is known to be `Copy`. A `Merged` is one
+place for this, by `core.check.merged`. Its sides aren't borrowed one by one, and no
+part of it has an origin. The new loan ends when the call returns. An entry or a
+parameter whose type is a tuple with such a group in it, as `(&mut A, A::Needs<'_>)`,
+is lent again part by part, and that group is one part.
 
 This holds for arguments and entries alike, and for nothing else. A `let`, a
 field, an element, an assignment and a `return` move a tuple that has an
@@ -167,7 +175,8 @@ group: a `&'a T` for each of the first list, and after them the sides of the sec
 `&'a mut` before each permission, in a `Merged` if there is more than one side. So
 a permission that one field borrows with `&` and another with `&mut` is listed
 once, with `&mut`. An unknown group, as the `T::Needs<'a>` of a field of type `T`, is one
-side of its own, whole and listed once.
+side of its own, whole and listed once. Where a field's `Needs` has it in a tuple with other parts, as
+`(&'a mut A, A::Needs<'a>)` of a `Vec`, it stays in that side.
 
 ## Translation to the core
 
@@ -178,8 +187,8 @@ The core doesn't change. Elaboration gives each associated type with the bound
 to, and that of its `&mut` parts. They mention no lifetime. An entry or a parameter of
 the type is two parameters there, one in the mode `&` and one in the mode
 `&mut`. A `Merged` gives the tuple of its sides' first types, and a `Merged` of their
-second ones. A half in which nothing is left is `()`, so a group that is `Copy` has
-`()` as its second type, and the bound says that equality. This is what std writes by hand under RFC 0049, so the core of a
+second ones. The second type of a group that is `Copy` is `()`, and the bound says that equality, as
+`NeedsMut = ()` does today. This is why an adapter isn't `Copy`: its second type is a `Merged`, and `Merged<(), ()>` isn't `()`. This is what std writes by hand under RFC 0049, so the core of a
 program that moves to this chapter differs from today's only in how entries are grouped. To
 lend an unknown group again is to lend a borrowed parameter on, which the core does at each call today.
 A tuple of references that is given again is the tuple of borrows that a program can write by hand. No
@@ -191,6 +200,7 @@ reference is a value in the core, and the two parameters have no lifetime to mak
 | Existing rule | Change on acceptance |
 |---|---|
 | `gen.trait.perm.modes` (chapter 49) | Replaced by `gen.trait.perm.one`. Its last two paragraphs stay, about two parts that borrow one permission in two modes, and about a closure passed for a closure type. |
+| `syntax.generics` (chapter 30), `refs.lifetime` (chapter 227) | A binding in a bound may be `Name<'_> = type`, and `'_` may stand in a `where` clause. Both mean every lifetime. |
 | `perm.merged` (chapter 49) | Revised by `perm.borrows.merged`. `&Merged<A, B>` goes, since a `Merged` of `&` parts asks for what their tuple does. |
 | `perm.tuple.parts` (chapter 49) | It is also how a group's parts are counted. |
 | `values.drop.contract`, `values.drop.discard`, `values.drop.derive`, `values.drop.param` (chapter 49) | `Needs` and `NeedsMut` become the one `Needs` (`values.drop.needs`). A bound on a parameter still constrains `Gives` alone. |
