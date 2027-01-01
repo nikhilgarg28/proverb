@@ -6429,6 +6429,12 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
   -- parameter, which comes last: a function that needs nothing of it leaves
   -- out what the member asks, there and in each later one.
   let mut leftOut := false
+  -- Equal under what the member asks: under the function's own bounds, a
+  -- binding would prove itself.
+  let member := (sig.typeParams.zip other.typeParams).map fun (q, r) =>
+    { r with name := q.name, bounds := r.bounds.map (Bound.substAt · [] rename) }
+  let asked := { P with
+    scope := P.scope.take (P.scope.length - sig.typeParams.length) ++ member }
   for (q, r) in sig.typeParams.zip other.typeParams do
     let fixed := r.name.startsWith "$where"
     leftOut := leftOut || (fixed && q.bounds.isEmpty && !r.bounds.isEmpty)
@@ -6436,7 +6442,7 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
       if leftOut then q.bounds.isEmpty
       else q.bounds.length == r.bounds.length &&
         -- a bound may name the logical parameters
-        (q.bounds.zip r.bounds).all fun (b, c) => sameBound P L b (Bound.substAt c [] rename)
+        (q.bounds.zip r.bounds).all fun (b, c) => sameBound asked L b (Bound.substAt c [] rename)
     unless bounds && asksNoMore q r && (fixed || asksNoMore r q) do return false
   -- a parameter's type and the result's are compared up to conversion of
   -- their logical parts, under the entries before them (`Logic.convTy`)
@@ -6849,7 +6855,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
                       value := .assoc b.trait name (recv :: args) []
                         (own <|> given.lookup u.name).toList
             types := types ++ [(u.name, value)]
-          let exp := substSig Pi types
+          -- The member as it declares itself: under the function's bounds a
+          -- binding of the member would take the value the function gives it.
+          let asked := (msig.typeParams.zip fs.typeParams).map fun (u, v) =>
+            { u with name := v.name, bounds := u.bounds.map (Bound.substAt · types []) }
+          let exp := substSig { P with scope := i.typeParams ++ asked } types
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
             evs
           -- parameter and result types are compared, up to conversion, by

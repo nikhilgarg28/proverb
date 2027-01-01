@@ -6548,7 +6548,14 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
-            let exp = under.subst_sig(
+            // The member as it declares itself: under the function's bounds a
+            // binding of the member would take the value the function gives it.
+            let mut asked = i.type_params.clone();
+            for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
+                let bounds = (u.bounds.iter()).map(|b| b.subst_all(st, &types, &[])).collect();
+                asked.push(TyParam { name: v.name.clone(), bounds, ..u.clone() });
+            }
+            let exp = k.scoped(asked).subst_sig(
                 st,
                 &types,
                 &lead,
@@ -6675,6 +6682,21 @@ fn entries_convert(
     // parameter, which comes last: a function that needs nothing of it leaves
     // out what the member asks, there and in each later one.
     let mut left_out = false;
+    // Equal under what the member asks: under the function's own bounds, a
+    // binding would prove itself.
+    let own = k.scope.len() - sig.type_params.len();
+    let mut asked = k.scope[..own].to_vec();
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let bounds = (r.bounds.iter())
+            .map(|b| b.subst_all(st, &[], &rename))
+            .collect();
+        asked.push(TyParam {
+            name: q.name.clone(),
+            bounds,
+            ..r.clone()
+        });
+    }
+    let asked = k.scoped(asked);
     for (q, r) in sig.type_params.iter().zip(&other.type_params) {
         let fixed = r.name.starts_with("$where");
         left_out |= fixed && q.bounds.is_empty() && !r.bounds.is_empty();
@@ -6685,7 +6707,7 @@ fn entries_convert(
                     && q.bounds.iter().zip(&r.bounds).all(|(b, c)| {
                         // a bound may name the logical parameters
                         let c = c.subst_all(st, &[], &rename);
-                        same_bound(k, st, &l, b, &c)
+                        same_bound(&asked, st, &l, b, &c)
                     })
             }
         };

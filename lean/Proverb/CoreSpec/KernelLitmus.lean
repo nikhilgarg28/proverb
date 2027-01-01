@@ -406,6 +406,18 @@ def askCases : List TraitCase :=
   let one (name : String) (u v : TyParam) (expect : String) :=
     case_ name (keep { u with name := "U" }) (keep { v with name := "V" }) expect
   let flagAt (T : Ty) : Bound := { trait := "Flag", bindings := [("Out", T)] }
+  -- A trait's bound may name itself, `U: Flag<Out = <U as Flag>::Out>`: it
+  -- fixes nothing, whatever the function's bound says under its own.
+  let outOf (tr x : String) : Ty := .assoc tr "Out" [.param x] [] []
+  let twinAt (T : Ty) : Bound := { trait := "Twin", bindings := [("Out", T)] }
+  let twin : TraitDecl := { flagTrait with name := "Twin", members := [] }
+  -- the member gives `<U as Flag>::Out`, and the function a `bool`
+  let gives (name : String) (asked given : List Bound) : TraitCase :=
+    let sig (x : String) (bounds : List Bound) (ret : Ty) : Sig :=
+      { typeParams := [{ name := x, bounds }], params := [("x", .val, .bool)], ret := .owned ret }
+    let t := case_ name (sig "U" asked (outOf "Flag" "U")) (sig "V" given .bool) differ
+    { t with traits := twin :: t.traits,
+             bodies := [("pair_get", pairGetBody), ("pair_keep", retBool true)] }
   -- the conditions as the bounds of hidden parameters, after the member's own
   let hidden (name : String) (asked given : List (List Bound)) :=
     let sig (u : String) (conditions : List (List Bound)) : Sig :=
@@ -453,7 +465,11 @@ def askCases : List TraitCase :=
     hidden "a method with only the last of its trait's conditions" [["Flag"], ["Seal"]] [[], ["Seal"]] differ,
     hidden "a method with a condition that its trait lacks" [["Flag"], []] [["Flag"], ["Seal"]] differ,
     default_ "a default that asks for a closed type as its trait does" ["U"] ["U"] "ok",
-    default_ "a default that asks for a closed type and its trait does not" [] ["U"] differ]
+    default_ "a default that asks for a closed type and its trait does not" [] ["U"] differ,
+    gives "a method that fixes a type that its trait's bound only names"
+      [flagAt (outOf "Flag" "U")] [flagAt .bool],
+    gives "a method that fixes two types that its trait's bounds only name"
+      [flagAt (outOf "Twin" "U"), twinAt (outOf "Flag" "U")] [flagAt .bool, twinAt .bool]]
 
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
