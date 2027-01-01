@@ -4657,3 +4657,83 @@ fn nested_calls_take_their_levels_from_their_own_arguments() {
         )
     );
 }
+
+thread_local! {
+    pub(super) static JOIN_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count the work of elaboration. Counting statements in the emitted
+/// Core misses every discarded pass over the nested joins.
+#[test]
+fn nested_join_work() {
+    check_join_work(false, true, false);
+    check_join_work(false, true, true);
+}
+
+#[test]
+fn nested_stale_join_work() {
+    check_join_work(true, false, false);
+    check_join_work(true, true, false);
+}
+
+fn check_join_work(stale: bool, drops: bool, fields: bool) {
+    use crate::from_source::{chapter13_program_after, std_library};
+    use proverb_resolve::{PackageSource, resolve};
+    use proverb_types::check_with_locals;
+
+    let links = 10;
+    let mut text = String::from(
+        "
+        struct G { n: u32 }
+        impl Drop for G {
+            type Needs = (); type NeedsMut = (); type Gives = ();
+            fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+        }
+        struct Pair { a: G, b: G }
+        fn take(g: G) {}
+        fn k(m: u32, h: @(m < 9u32)) {}
+        fn f(a: u32",
+    );
+    if drops {
+        for i in 0..links {
+            let ty = if fields { "Pair" } else { "G" };
+            text.push_str(&format!(", x{i}: {ty}"));
+        }
+    }
+    text.push_str(") { ");
+    if stale {
+        text.push_str("let mut m = 5u32; let mut h: @(m < 9u32) = _; ");
+    }
+    for i in 0..links {
+        text.push_str(&format!("if a == {i} {{ "));
+        if drops {
+            let path = if fields { ".a" } else { "" };
+            text.push_str(&format!("take(x{i}{path}); "));
+        }
+        if stale {
+            text.push_str("m = 6u32; h = _; m = 7u32; ");
+        }
+        text.push_str("} else ");
+    }
+    text.push_str("{} ");
+    if stale {
+        text.push_str("m = 1u32; h = _; k(m, h); ");
+    }
+    text.push('}');
+    let resolved = resolve(PackageSource::from_example(&text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let st = &mut c::new_store();
+    let (std, view, _) = std_library(st, &resolved, &checked, 0).unwrap();
+    JOIN_VISITS.set(0);
+    let (program, _) = chapter13_program_after(st, &resolved, &checked, &view, &std)
+        .unwrap_or_else(|e| panic!("{}", e.why));
+    let visits = JOIN_VISITS.get();
+    assert!(
+        (links..=4 * links * links).contains(&visits),
+        "{visits} join visits"
+    );
+    let kernel = c::kernel::LibraryKernel::admit(st, &std).unwrap();
+    c::check::check_program_over(st, &program, Some(&FactSearch), &kernel).unwrap();
+}

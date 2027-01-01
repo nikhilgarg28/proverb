@@ -11408,6 +11408,34 @@ enum WrappedValue {
     Before(String),
 }
 
+/// A source join may occur more than once in a decision tree. Rewind
+/// the visit number with the paths, independently of generated names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropSite {
+    Arms(Option<t::NodeId>),
+    If(t::NodeId),
+    Else(t::NodeId),
+    Test(t::NodeId),
+    Gather(t::NodeId),
+    Pattern(t::NodeId, bool),
+}
+
+struct JoinPlan {
+    site: DropSite,
+    ends: Vec<(String, Part)>,
+    // Only the sources to snapshot. Proofs and saved values belong to
+    // the current path and must be built anew on every replay.
+    stale: Stale,
+}
+
+#[derive(Default)]
+struct JoinDrops {
+    ends: Vec<(String, Part)>,
+    // Drops mask the moves that justified them. Recompute the exact plan
+    // from pre-drop paths, including nested fields and variant evidence.
+    incoming: Vec<Flow>,
+}
+
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -11457,7 +11485,9 @@ struct Body<'a> {
     /// For a join point, the locals that some paths to it move and others
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
-    doomed: BTreeMap<String, Vec<(String, Part)>>,
+    doomed: BTreeMap<String, JoinDrops>,
+    drop_visit: usize,
+    drop_plans: BTreeMap<usize, JoinPlan>,
     /// The depth each match being lowered ends to: an arm reached on one
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
@@ -12562,6 +12592,8 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            drop_visit: 0,
+            drop_plans: BTreeMap::new(),
             binder_tys: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
@@ -15824,9 +15856,11 @@ impl<'a> Body<'a> {
     }
 
     fn drop_doomed(&mut self, j: &str) -> R<()> {
-        let Some(xs) = self.doomed.get(j).cloned() else {
+        let Some(plan) = self.doomed.get_mut(j) else {
             return Ok(());
         };
+        plan.incoming.push(self.seg.flow.clone());
+        let xs = plan.ends.clone();
         self.drop_join_ends(xs)
     }
 
@@ -15885,28 +15919,89 @@ impl<'a> Body<'a> {
     /// about.
     fn with_drops<T>(
         &mut self,
+        site: DropSite,
         j: &str,
         scope: &[String],
         mut paths: impl FnMut(&mut Self) -> R<(T, Vec<Flow>)>,
     ) -> R<(T, Vec<Flow>)> {
+        #[cfg(test)]
+        tests::JOIN_VISITS.set(tests::JOIN_VISITS.get() + 1);
+        let visit = self.drop_visit;
+        self.drop_visit += 1;
         let fresh = self.fresh;
         let marks: Vec<(usize, usize)> = self
             .loops
             .iter()
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
+        let frames = self.seg.frames.len();
+        let mut prior = None;
+        if let Some(plan) = self.drop_plans.get(&visit)
+            && plan.site == site
+            && plan.ends.iter().all(|(x, _)| scope.contains(x))
+            && plan.stale.values().flatten().all(|source| match source {
+                Source::Place(x) => scope.contains(x),
+                Source::Value(_) => true,
+            })
+        {
+            self.doomed.insert(
+                j.to_string(),
+                JoinDrops {
+                    ends: plan.ends.clone(),
+                    ..Default::default()
+                },
+            );
+            if !plan.stale.is_empty() {
+                let stale = plan.stale.clone();
+                prior = Some(self.bases.clone());
+                self.join_stale.insert(j.to_string(), stale.clone());
+                for h in stale.keys() {
+                    self.save_reads(*h)?;
+                }
+            }
+        }
         let (out, arrivals) = paths(self)?;
+        if let Some(bases) = prior {
+            self.bases = bases;
+        }
+        let applied = self.doomed.remove(j);
         let doomed = self.join_ends(scope, &arrivals);
         let stale = self.stale_at(j)?;
-        if doomed.is_empty() && stale.is_empty() {
+        let valid = applied
+            .as_ref()
+            .is_none_or(|plan| self.join_ends(scope, &plan.incoming) == plan.ends);
+        // Recompute the exact sources from this pass's edges, even if
+        // the prediction required no drops.
+        let same_reads = match self.join_stale.get(j) {
+            Some(predicted) => *predicted == stale,
+            None => stale.is_empty(),
+        };
+        if valid && doomed.is_empty() && same_reads {
             return Ok((out, arrivals));
         }
+        self.drop_visit = visit + 1;
         self.fresh = fresh;
         self.edges.remove(j);
         for (l, (c, b)) in self.loops.iter_mut().zip(marks) {
             l.conts.truncate(c);
             l.breaks.truncate(b);
         }
+        if applied.is_some() {
+            // A changed path or proof needs the ordinary discovery pass.
+            self.join_stale.remove(j);
+            self.seg.frames.truncate(frames);
+            self.drop_plans.remove(&visit);
+            self.drop_visit = visit;
+            return self.with_drops(site, j, scope, paths);
+        }
+        self.drop_plans.insert(
+            visit,
+            JoinPlan {
+                site,
+                ends: doomed.clone(),
+                stale: stale.clone(),
+            },
+        );
         self.join_stale.insert(j.to_string(), stale.clone());
         // a path that proves none of them again has the proof from here,
         // whose saved values are in scope only up to the join point
@@ -15916,7 +16011,13 @@ impl<'a> Body<'a> {
         }
         // An enclosing replay resets `fresh` and can reuse this name for
         // a different join. Only this replay may apply these drops.
-        self.doomed.insert(j.to_string(), doomed);
+        self.doomed.insert(
+            j.to_string(),
+            JoinDrops {
+                ends: doomed,
+                ..Default::default()
+            },
+        );
         let r = paths(self);
         self.doomed.remove(j);
         self.bases = bases;
@@ -23243,7 +23344,8 @@ impl<'a> Body<'a> {
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
         self.match_depths.push(depth);
-        let r = self.with_drops(&end, &base.scope, |fx| {
+        let site = DropSite::Arms(arms.first().map(|a| a.node));
+        let r = self.with_drops(site, &end, &base.scope, |fx| {
             let mut arrivals = vec![];
             // The tree, on a path of its own that ends in jumps.
             let tree = fx.path_from(inner.clone(), |fx| {
@@ -23392,7 +23494,7 @@ impl<'a> Body<'a> {
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let (rest, ends) = self.with_drops(&end, &base.scope, |fx| {
+        let (rest, ends) = self.with_drops(DropSite::If(then.node), &end, &base.scope, |fx| {
             let ce = ChainEnd::If {
                 then,
                 dest: dest.clone(),
@@ -23401,7 +23503,8 @@ impl<'a> Body<'a> {
                 depth,
                 name,
             };
-            let ((chain, mut arrivals), entries) = fx.with_drops(&je, &base.scope, |fx| {
+            let site = DropSite::Else(then.node);
+            let ((chain, mut arrivals), entries) = fx.with_drops(site, &je, &base.scope, |fx| {
                 let mut arrivals = vec![];
                 let chain = fx.path(|fx| fx.condition_chain(links, &ce, &mut arrivals))?;
                 let entries: Vec<Flow> = arrivals

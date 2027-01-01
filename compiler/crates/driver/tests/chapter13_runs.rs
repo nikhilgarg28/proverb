@@ -1233,6 +1233,12 @@ impl Drop for G {
     }
 }
 enum E { A(G), B(G) }
+enum E3 { X(G, G), Y(G, G), N }
+struct S { o: E3, g: G }
+fn fallback(s: S) {
+    if let E3::X(x, y) = s.o { p(49i32); } else { p(50i32); }
+    p(51i32);
+}
 fn p(n: i32) { let _ = putchar(n); }
 fn f(m: E) {
     if let E::A(_t) = m { p(49i32); } else { p(50i32); }
@@ -1245,6 +1251,7 @@ fn control(m: E) {
 fn main() -> u32 {
     f(E::B(G { tag: 66i32 }));
     control(E::B(G { tag: 66i32 }));
+    fallback(S { o: E3::Y(G { tag: 65i32 }, G { tag: 66i32 }), g: G { tag: 67i32 } });
     0
 }
 "#,
@@ -1256,7 +1263,7 @@ fn main() -> u32 {
             "{profile}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(out.stdout, b"2B32B3", "{profile}");
+        assert_eq!(out.stdout, b"2B32B32AB3C", "{profile}");
     }
 }
 
