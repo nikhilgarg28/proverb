@@ -23,7 +23,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   from `//` to the end of its line.
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
-- Keywords: `as break const continue else enum exists extern false fn for
+- Keywords: `as asm break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
   self Self static struct trait true trusted try type unfold union use
   using where while`.
@@ -165,7 +165,7 @@ entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
 
 An expression that ends with its own block (`if`, `match`, `while`,
-`loop`, `for`, `using .. { }`, `try`, a block) needs no `;` as a statement.
+`loop`, `for`, `using .. { }`, `try`, `asm`, a block) needs no `;` as a statement.
 
 ## Expressions
 
@@ -187,13 +187,13 @@ From loosest to tightest. Operators on one line hold equally.
 | `+` `-` | to the left |
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
-| prefix `-` `!` `&` `&mut` `take` | |
+| prefix `-` `!` `*` `&` `&mut` `take` | |
 | postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix   -- `*x`: the value that `x` leads to
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+            | (`move` | captures generics?)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
@@ -202,7 +202,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
-                   | `.*`                            -- the value that it leads to
+                   | `.*`                            -- the same as a prefix `*`, until no file uses it
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -222,12 +222,13 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `for` pattern bindings? `in` expr gives? block (`else` block)?
             | `using` (`<` alternative `>`)? expr (`as` alternative)? block
             | `try` block                    -- where the `?`s in it go
+            | `asm` name (`[` list(name `=` expr) `]`)? block   -- instructions, after the registers' first values
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
-captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+captures    = `[` list((`&` `mut`? `*`?)? (name | `self`) | `mut` name) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
@@ -347,6 +348,7 @@ fn capture(n: u32) {
             x + n
         },
     );
+    spawn([n]<t> || on<t>(n));
 }
 
 spec mod api {
@@ -493,6 +495,13 @@ fn walk(xs: Items) {
         let x # known = first(xs)?;
         x + second(xs)?
     };
+    let high = asm x86_64 [rax = a, rcx = b] {
+        mul(rcx);
+        rdx.get()
+    };
+    asm aarch64 {
+        nop();
+    }
     if ok: (h: valid(x)) && ready {
         return x;
     } else {

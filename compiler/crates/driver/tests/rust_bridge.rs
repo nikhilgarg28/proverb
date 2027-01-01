@@ -1,0 +1,694 @@
+//! Programs that use Rust crates (RFC 0228). They need `proverb-rust-bridge`,
+//! which is built here with rustc's own libraries:
+//! `rustup component add rustc-dev llvm-tools`. So they run only when asked for:
+//! `cargo test -p proverb-driver --test rust_bridge -- --ignored`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+const HEAD: &str = "use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn, Suspend};
+
+fn check(ok: bool) needs(&Abort) { if !ok { abort() } }
+";
+
+fn rustc() -> (String, PathBuf) {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let output = Command::new(&rustc)
+        .args(["--print", "sysroot"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    let sysroot = String::from_utf8(output.stdout).unwrap().trim().into();
+    (rustc, sysroot)
+}
+
+fn bridge() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        if let Some(path) = std::env::var_os("PROVERB_RUST_BRIDGE") {
+            return path.into();
+        }
+        let to = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rust_bridge");
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "--target-dir"])
+            .arg(&to)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust_bridge"))
+            .env("RUSTC_BOOTSTRAP", "1")
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "the bridge needs rustc-dev and llvm-tools"
+        );
+        to.join("debug/proverb-rust-bridge")
+    })
+}
+
+struct Fixture(tempfile::TempDir);
+
+impl Fixture {
+    /// A program with one Rust crate, `helpers`. `uses` comes before `main`.
+    fn new(rust: &str, uses: &str, main: &str) -> Self {
+        let f = Self(tempfile::tempdir().unwrap());
+        f.write(
+            "Proverb.toml",
+            "[package]\nname = \"app\"\n\n[dependencies.rust]\nhelpers = { path = \"helpers\" }\n",
+        );
+        f.rust("helpers", rust);
+        f.main(uses, main);
+        f
+    }
+
+    fn main(&self, uses: &str, main: &str) {
+        let needs = "Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend";
+        let text = format!("{HEAD}{uses}\nfn main() needs({needs}) {{\n{main}\n}}\n");
+        self.write("src/main.prvb", &text);
+    }
+
+    fn rust(&self, name: &str, text: &str) {
+        self.write(
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n"),
+        );
+        self.write(&format!("{name}/src/lib.rs"), text);
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let path = self.0.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .args(arguments)
+            .current_dir(self.0.path())
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("PROVERB_RUST", rustc().1)
+            .env("PROVERB_RUST_BRIDGE", bridge())
+            .output()
+            .unwrap();
+        let said = [&output.stdout, &output.stderr].map(|b| String::from_utf8_lossy(b));
+        let said = said.concat();
+        (output, said)
+    }
+
+    fn succeeds(&self, arguments: &[&str]) {
+        let (output, said) = self.proverb(arguments);
+        assert!(output.status.success(), "{said}");
+        assert!(!said.contains("warning"), "{said}");
+    }
+
+    fn fails(&self, arguments: &[&str], why: &str) {
+        let (output, said) = self.proverb(arguments);
+        assert!(!output.status.success(), "accepted, but expected: {why}");
+        assert!(said.contains(why), "expected {why:?} in:\n{said}");
+    }
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn values_text_and_errors_cross() {
+    let f = Fixture::new(
+        "pub struct Book { words: Vec<String> }
+         impl Book {
+             pub fn new() -> Self { Book { words: vec![] } }
+             pub fn add(&mut self, word: &str) -> Result<usize, String> {
+                 if word.is_empty() { return Err(\"no word\".into()) }
+                 self.words.push(word.into());
+                 Ok(self.words.len())
+             }
+             pub fn longest(&self) -> Option<&str> { self.words.iter().map(|w| w.as_str()).max_by_key(|w| w.len()) }
+         }
+         #[derive(Clone, Copy)]
+         pub enum Side { Left, Right(u32) }
+         pub fn turned(side: Side) -> Side { match side { Side::Left => Side::Right(1), Side::Right(_) => Side::Left } }",
+        "use rust::helpers::{Book, Side, turned};",
+        "    let mut book = Book::new();
+    match book.add(\"fig\") { Ok(n) => check(n == 1), Err(_) => abort() }
+    match book.add(\"\") { Ok(_) => abort(), Err(e) => check(e.len() == 7) }
+    match turned(Side::Left) { Side::Right(n) => check(n == 1), Side::Left => abort() }",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn slices_are_lent_without_a_copy() {
+    let f = Fixture::new(
+        "pub fn double(xs: &mut [i64]) { for x in xs { *x *= 2 } }
+         pub fn total(xs: &[u32]) -> u32 { xs.iter().sum() }
+         pub struct Source { at: u8 }
+         impl Source {
+             pub fn new() -> Self { Source { at: 0 } }
+             pub fn seen(&self) -> &[u8] { std::slice::from_ref(&self.at) }
+             pub async fn read(&mut self, to: &mut [u8]) -> usize {
+                 for x in to.iter_mut() { self.at += 1; *x = self.at }
+                 to.len()
+             }
+         }",
+        "use rust::helpers::{Source, double, total};",
+        "    let mut a = [3i64; 2];
+    double(&mut a[..]);
+    check(a[0] == 6 && a[1] == 6);
+    let b = [1u32, 2, 3];
+    check(total(&b[1..]) == 5);
+    let mut s = Source::new();
+    let mut c = [0u8; 4];
+    check(s.read(&mut c[..]) == 4 && c[3] == 4);
+    check(s.seen().len() == 1);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_calls_a_proverb_type_that_may_abort() {
+    let rust = "pub trait Keep { fn keep(&self, n: u32) -> bool; }
+         pub fn count(upto: u32, k: &dyn Keep) -> u32 { (0..upto).filter(|n| k.keep(*n)).count() as u32 }";
+    let uses = "use rust::Rust;
+use rust::helpers::{Keep, count};
+struct Below { n: u32 }
+impl Keep for Below {
+    fn keep(&self, n: u32) -> bool needs(&Rust) { if n < 100 { n < self.n } else { abort() } }
+}";
+    let f = Fixture::new(
+        rust,
+        uses,
+        "    let k = Below { n: 3 };
+    check(count(10, &k) == 3);",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        uses,
+        "    let k = Below { n: 3 };
+    check(count(101, &k) == 3);",
+    );
+    f.fails(&["run"], "explicit abort");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_change_in_a_rust_body_reaches_the_program() {
+    let f = Fixture::new(
+        "pub fn answer() -> u32 { 42 }",
+        "use rust::helpers::answer;",
+        "    check(answer() == 42);",
+    );
+    f.succeeds(&["run"]);
+    f.rust("helpers", "pub fn answer() -> u32 { 41 }");
+    f.fails(&["run"], "explicit abort");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_name_that_cannot_be_used_says_why() {
+    let f = Fixture::new(
+        "pub fn kept(f: impl Fn() + Send + 'static) { std::thread::spawn(f); }
+         struct Hidden;
+         pub struct Many<T>(pub T, Hidden);",
+        "use rust::helpers::Hidden;",
+        "",
+    );
+    f.fails(&["check"], "no public `Hidden` in `helpers`");
+    f.main("use rust::helpers::kept;", "");
+    f.fails(&["check"], "`rust::helpers::kept` in line 6 can't be used");
+    f.main("use rust::helpers::Many;", "");
+    f.fails(&["check"], "`Many` has type parameters");
+    f.main("use rust::other::thing;", "");
+    f.fails(&["check"], "no Rust crate `other` is listed");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn each_crate_sees_what_it_lists() {
+    let f = Fixture::new(
+        "pub fn one() -> u32 { 1 }",
+        "use rust::helpers::one;",
+        "    check(one() == 1);",
+    );
+    f.rust("tried", "pub fn two() -> u32 { 2 }");
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\nhelpers = { path = \"helpers\" }\n\n\
+         [dev-dependencies.rust]\ntried = { path = \"tried\" }\n",
+    );
+    f.write(
+        "tests/both.prvb",
+        "use rust::helpers::one;\nuse rust::tried::two;\nuse std::perm::{Abort, Globals, Heap};\n\
+         use std::thread::{Deadlock, Spawn};\nuse std::ops::abort;\n\n\
+         #[test]\nfn both() needs(Abort, Heap, Globals, Spawn, Deadlock) { if one() != 1 || two() != 2 { abort() } }\n",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["test"]);
+    // the program itself has no crate for tests, and nobody has the C functions
+    f.main("use rust::tried::two;", "    check(two() == 2);");
+    f.fails(&["run"], "cannot resolve `tried`");
+    f.main(
+        "use rust::helpers::one;\nuse rust::raw;",
+        "    check(one() == 1);",
+    );
+    f.fails(&["run"], "cannot resolve `raw`");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_package_that_uses_rust_is_trusted_by_name() {
+    let f = Fixture::new(
+        "pub fn one() -> u32 { 1 }",
+        "use near::first;",
+        "    check(first() == 1);",
+    );
+    let manifest = |trusted| {
+        format!(
+            "[package]\nname = \"app\"\n\n[dependencies]\nnear = {{ path = \"near\"{trusted} }}\n"
+        )
+    };
+    f.write("Proverb.toml", &manifest(""));
+    f.write(
+        "near/Proverb.toml",
+        "[package]\nname = \"near\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"../helpers\" }\n",
+    );
+    f.write(
+        "near/src/lib.prvb",
+        "use rust::Rust;\nuse rust::helpers::one;\n\npub fn first() -> u32 needs(&Rust) { one() }\n",
+    );
+    f.fails(&["run"], "needs a `trusted` approval for version 0.1.0");
+    f.write("Proverb.toml", &manifest(", trusted = \"=0.1.0\""));
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn types_of_the_crates_below_cross() {
+    // `a` and `b` give a type of `deep`, each of another version, and neither names it
+    let f = Fixture::new(
+        "",
+        "use rust::a::one;\nuse rust::b::two;",
+        "    check(one().get() == 1 && two().get() == 2);",
+    );
+    for (n, user) in [(1, "a"), (2, "b")] {
+        f.rust(
+            &format!("deep{n}"),
+            "mod inner {
+                 pub struct Deep(u32);
+                 impl Deep { pub fn new(n: u32) -> Self { Deep(n) } pub fn get(&self) -> u32 { self.0 } }
+             }
+             pub use inner::Deep;",
+        );
+        f.write(
+            &format!("deep{n}/Cargo.toml"),
+            &format!("[package]\nname = \"deep\"\nversion = \"{n}.0.0\"\nedition = \"2024\"\n"),
+        );
+        let name = ["one", "two"][n - 1];
+        f.rust(
+            user,
+            &format!("pub fn {name}() -> deep::Deep {{ deep::Deep::new({n}) }}"),
+        );
+        f.write(
+            &format!("{user}/Cargo.toml"),
+            &format!("[package]\nname = \"{user}\"\nedition = \"2024\"\n\n[dependencies]\ndeep = {{ path = \"../deep{n}\" }}\n"),
+        );
+    }
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    f.succeeds(&["run"]);
+    // which doesn't make it a crate that the program may name
+    f.main("use rust::deep::Deep;", "");
+    f.fails(&["check"], "no Rust crate `deep` is listed");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_person_can_ask_what_crosses() {
+    let f = Fixture::new(
+        "pub mod inner { pub fn one() -> u32 { 1 } }
+         pub struct Book(u32);
+         impl Book {
+             pub fn new() -> Self { Book(1) }
+             pub fn pages(&self) -> u32 { self.0 }
+             pub fn each<F: Fn() + Send + 'static>(&self, f: F) { std::thread::spawn(f); }
+             pub fn deeper(&self) -> Wrap<Wrap<u32>> { Wrap(Wrap(self.0)) }
+         }
+         pub type Maybe = Option<Book>;
+         pub struct Wrap<T>(pub T);
+         impl<T> Wrap<T> { pub fn more(self) -> Wrap<Wrap<T>> { Wrap(self) } }
+         pub fn two() -> u32 { 2 }",
+        "",
+        "",
+    );
+    let shows = |path: &str, lines: &[&str]| {
+        let (output, said) = f.proverb(&["bridge", "show", path]);
+        assert!(output.status.success(), "{said}");
+        for line in lines {
+            assert!(
+                said.lines().any(|l| l.trim().starts_with(line)),
+                "no {line:?} in:\n{said}"
+            );
+        }
+        said
+    };
+    // `more` gives a new type each time, so only what is asked for is followed.
+    let book = [
+        "pub fn new() -> Book needs(&Rust)",
+        "pub fn pages(&self) -> u32 needs(&Rust)",
+        "Book::each: ",
+    ];
+    let said = shows("helpers::Book", &book);
+    assert!(!said.contains("two"), "{said}");
+    shows("helpers", &book);
+    shows(
+        "helpers",
+        &[
+            "pub fn two() -> u32",
+            "helpers::Wrap: `Wrap` has type parameters",
+            "helpers::inner",
+        ],
+    );
+    shows("rust::helpers::inner::one", &["pub fn one() -> u32"]);
+    f.fails(
+        &["bridge", "show", "helpers::Nope"],
+        "no public `Nope` in `helpers`",
+    );
+    f.fails(
+        &["bridge", "show", "other"],
+        "no Rust crate `other` is listed",
+    );
+    // `new`, `pages`, `deeper`, `two` and `one`, but not `each`; `Wrap` has a type parameter
+    let (output, said) = f.proverb(&["bridge", "status"]);
+    let status =
+        "helpers 0.0.0: 5 of 6 functions cross; generic types that need a named instance: 1";
+    assert!(output.status.success() && said.contains(status), "{said}");
+    let nothing = "names nothing after `rust::`";
+    let (_, said) = f.proverb(&["bridge", "generate"]);
+    assert!(said.contains(nothing), "{said}");
+    // It leaves nothing behind that a build would take for its own.
+    f.main("use rust::helpers::two;", "    check(two() == 2);");
+    let (_, said) = f.proverb(&["bridge", "generate"]);
+    let path = said
+        .lines()
+        .find_map(|l| l.strip_prefix("the Proverb side: "));
+    let made = std::fs::read_to_string(path.expect(&said)).unwrap();
+    assert!(made.contains("pub fn two() -> u32"), "{made}");
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_program_in_memory_calls_rust() {
+    let f = Fixture::new(
+        "pub fn answer(n: u32) -> u32 { n + 40 }
+         pub fn word(n: usize) -> String { \"fig\".repeat(n) }",
+        "use rust::helpers::{answer, word};",
+        "    check(answer(2) == 42);\n    check(word(2).len() == 6);",
+    );
+    let in_memory = || {
+        let (output, said) = f.proverb(&["run", "--jit"]);
+        assert!(said.contains("in memory"), "{said}");
+        (output.status.success(), said)
+    };
+    assert!(in_memory().0);
+    // The next runs take over what was linked, and still get the new library.
+    f.rust("helpers", "pub fn answer(n: u32) -> u32 { n + 41 }\npub fn word(n: usize) -> String { \"fig\".repeat(n) }");
+    let (succeeded, said) = in_memory();
+    assert!(!succeeded && said.contains("explicit abort"), "{said}");
+    f.rust(
+        "helpers",
+        "pub fn other(a: u64) -> u64 { a }\npub fn answer(n: u32) -> u32 { n + 41 }",
+    );
+    f.main(
+        "use rust::helpers::{answer, other};",
+        "    check(answer(1) == 42);\n    check(other(7) == 7);",
+    );
+    assert!(in_memory().0);
+    // and one without Rust after it
+    f.main("", "    check(true);");
+    assert!(in_memory().0);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn one_form_that_cannot_cross_leaves_the_others() {
+    // With text the result would keep what it was given.
+    let f = Fixture::new(
+        "pub trait Keeps { type Kept; fn keep(self) -> Self::Kept; }
+         impl<'a> Keeps for &'a str { type Kept = Vec<&'a str>; fn keep(self) -> Self::Kept { vec![self] } }
+         impl Keeps for u32 { type Kept = u32; fn keep(self) -> u32 { self + 1 } }
+         impl Keeps for u64 { type Kept = u64; fn keep(self) -> u64 { self + 2 } }
+         pub fn keep<K: Keeps>(k: K) -> K::Kept { k.keep() }",
+        "use rust::helpers::{keep, keep_u64};",
+        "    check(keep(1u32) == 2u32);\n    check(keep_u64(1u64) == 3u64);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn what_rust_may_keep_is_left_out() {
+    // rustc accepts each of these functions, which is not enough: `Shorten` implies
+    // that `'b` outlives `'a`, and the others borrow a value made for the call.
+    let f = Fixture::new(
+        "use std::marker::PhantomData;
+         pub struct Book(Vec<u32>);
+         pub struct Iter<'a>(std::slice::Iter<'a, u32>);
+         impl Book {
+             pub fn new() -> Self { Book(vec![7]) }
+             pub fn iter(&self) -> Iter<'_> { Iter(self.0.iter()) }
+         }
+         impl<'a> Iter<'a> { pub fn first(&mut self) -> u32 { *self.0.next().unwrap() } }
+         pub struct Shorten<'a, 'b>(PhantomData<&'a &'b ()>);
+         impl<'a, 'b> Shorten<'a, 'b> {
+             pub fn new(_a: &'a Book, _b: &'b Book) -> Self { Shorten(PhantomData) }
+             pub fn run(&self, b: &'b Book) -> Iter<'a> { b.iter() }
+         }
+         pub struct Inside<'a, 'b>(&'a mut Iter<'b>);
+         impl<'b> Iter<'b> { pub fn inside<'a>(&'a mut self) -> Inside<'a, 'b> { Inside(self) } }
+         impl Inside<'_, '_> { pub fn first(&mut self) -> u32 { self.0.first() } }
+         pub fn pick<'a, 'b>(_: Option<&'a Iter<'b>>, b: &'b Book) -> Iter<'a> { b.iter() }
+         pub struct Span { pub start: u32, pub end: u32 }
+         impl Span { pub fn bounds(&self) -> &[u32] { std::slice::from_ref(&self.start) } }
+         pub trait Keep { fn keep(&self, n: u32) -> bool; }
+         pub unsafe trait Len { fn len(&self) -> usize; }
+         pub struct Marks<'a>(Vec<&'a Span>, Vec<&'a u32>, Vec<&'a dyn Keep>);
+         impl<'a> Marks<'a> {
+             pub fn new() -> Self { Marks(vec![], vec![], vec![]) }
+             pub fn span(&mut self, s: &'a Span) { self.0.push(s) }
+             pub fn number(&mut self, n: &'a u32) { self.1.push(n) }
+             pub fn keep(&mut self, k: &'a dyn Keep) { self.2.push(k) }
+             pub fn len(&self, l: &dyn Len) -> usize { l.len() }
+             pub fn count(&self) -> usize { self.0.len() }
+         }",
+        "",
+        "",
+    );
+    let shows = |path: &str, crosses: &[&str], left_out: &[&str]| {
+        let (output, said) = f.proverb(&["bridge", "show", path]);
+        assert!(output.status.success(), "{said}");
+        for name in crosses {
+            assert!(said.contains(&format!("pub fn {name}")), "{name}: {said}");
+        }
+        for reason in left_out {
+            assert!(said.contains(reason), "{reason}: {said}");
+        }
+    };
+    let outlives = "a lifetime that has to outlive another, which no parameter shows";
+    shows(
+        "helpers::Shorten",
+        &["run"],
+        &[&format!("Shorten::new: {outlives}")],
+    );
+    shows("helpers::pick", &[], &[outlives]);
+    // Here the value that is lent shows it.
+    shows("helpers::Iter", &["first", "inside"], &[]);
+    let copied = "a borrow that Rust may keep of a value that is copied";
+    shows("helpers::Span", &[], &[&format!("Span::bounds: {copied}")]);
+    shows(
+        "helpers::Marks",
+        &["new", "count"],
+        &[
+            &format!("Marks::span: {copied}"),
+            &format!("Marks::number: {copied}"),
+            "Marks::keep: an implementation of a trait that Rust may keep",
+            "Marks::len: the trait `Len`, which is `unsafe` to implement",
+        ],
+    );
+    // The rest of the crate still builds and runs.
+    f.main(
+        "use rust::helpers::Book;",
+        "    let b = Book::new();
+             let n = using b.lend() as r { let mut i = Book::iter(r); let mut j = i.first(); j };
+             check(n == 7u32);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn stated_permissions_count_in_every_crate() {
+    // What the attribute `#[proverb::needs(..)]` leaves behind is this documentation.
+    let own = "#[doc = \"Proverb: needs() because it returns a number\"]
+         pub fn near() -> u32 { 1 }
+         pub use below::far;
+         #[doc = \"Proverb: needs()\"]
+         pub fn bare() -> u32 { 3 }
+         #[doc = \"Proverb: needs(Rust, Suspend)\"]
+         pub fn sleeps(n: u32) -> u32 { n }
+         #[doc = \"Proverb: needs(Rust, Suspend)\"]
+         pub fn stays(n: &std::cell::Cell<u32>) -> u32 { n.get() }";
+    let f = Fixture::new(
+        own,
+        "use rust::helpers::near;\nfn quiet() -> u32 { near() }",
+        "    check(quiet() == 1);",
+    );
+    let below =
+        "#[doc = \"Proverb: needs() because it returns a number\"]\npub fn far() -> u32 { 2 }";
+    f.rust("below", below);
+    f.write(
+        "helpers/Cargo.toml",
+        "[package]\nname = \"helpers\"\nedition = \"2024\"\n\n[dependencies]\nbelow = { path = \"../below\" }\n",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::far;\nfn quiet() -> u32 { far() }",
+        "    check(quiet() == 2);",
+    );
+    f.succeeds(&["run"]);
+    // The claim is trusted, so the report has it with its reason.
+    let (output, said) = f.proverb(&["build", "--trust-report", "report.txt"]);
+    assert!(output.status.success(), "{said}");
+    let report = fs::read_to_string(f.0.path().join("report.txt")).unwrap();
+    assert!(
+        report.contains("needs no more: it returns a number"),
+        "{report}"
+    );
+    f.main("use rust::helpers::bare;", "    check(bare() == 3);");
+    f.fails(&["check"], "without a reason");
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("pub fn sleeps"), "{said}");
+    assert!(
+        said.contains("stays: `Suspend`, for which the call may run on another thread"),
+        "{said}"
+    );
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn arrays_and_wide_integers_cross() {
+    let f = Fixture::new(
+        r#"pub struct Small { pub b: bool, pub n: u16 }
+pub struct Point { pub x: u32, pub s: Small }
+pub enum Kind { Dot(u8), Line(Point), Other }
+pub fn turn(ps: [Point; 2]) -> [Point; 2] { let [a, b] = ps; [b, a] }
+pub fn kinds(k: [Kind; 3]) -> [Kind; 3] { let [a, b, c] = k; [c, a, b] }
+pub fn grid(x: [[u8; 3]; 2]) -> [[u8; 2]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| x[j][i])) }
+pub fn grid_ref(x: &[[u8; 3]; 2]) -> &[[u8; 3]; 2] { x }
+pub fn cgrid(x: [[char; 2]; 2]) -> [[char; 2]; 2] { [x[1], x[0]] }
+pub fn wides(x: [u128; 2]) -> Option<[i128; 2]> { Some([-(x[1] as i128), x[0] as i128]) }
+pub fn floats(x: [f64; 3]) -> ([f32; 3], u128) { (x.map(|v| v as f32 * 2.0), 7) }
+pub fn empty(x: [u32; 0]) -> [u64; 0] { x.map(u64::from) }
+pub fn empties(x: [[u32; 0]; 3]) -> [[u32; 0]; 3] { x }
+pub fn big(x: [u64; 1000]) -> [u64; 1000] { x.map(|v| v + 1) }
+pub fn maybe(x: Option<[u8; 4]>) -> Result<[u8; 4], [u16; 2]> { x.ok_or([1, 2]) }
+pub fn cell(x: &u128) -> u128 { *x * 2 }
+pub struct Hash { h: [u8; 32], w: u128 }
+impl Hash {
+    pub fn new(h: [u8; 32], w: u128) -> Self { Hash { h, w } }
+    pub fn wide(&self) -> &u128 { &self.w }
+    pub fn bytes(&self) -> &[u8; 32] { &self.h }
+    pub fn fields(&self) -> (u32, &[u8; 32]) { (9, &self.h) }
+    pub fn point(&self) -> Option<&[u8; 32]> { Some(&self.h) }
+}
+pub struct Parts<const N: usize> { v: [u16; N] }
+impl<const N: usize> Parts<N> { pub fn of(v: [u16; N]) -> Self { Parts { v } } pub fn get(&self) -> [u16; N] { self.v } }
+pub type Two = Parts<2>;
+pub struct Lent { s: [Small; 2] }
+impl Lent { pub fn new() -> Self { Lent { s: [Small { b: true, n: 1 }, Small { b: false, n: 2 }] } } pub fn small(&self) -> &[Small; 2] { &self.s } }
+pub fn larger<'a>(a: &'a u32, b: &'a u32) -> &'a u32 { a.max(b) }
+pub struct Inner { pub n: u8 }
+pub struct Outer { pub i: Inner, pub m: u32 }
+pub struct Keeps { o: Outer }
+impl Keeps { pub fn new() -> Self { Keeps { o: Outer { i: Inner { n: 3 }, m: 4 } } } pub fn outer(&self) -> &Outer { &self.o } }
+#[derive(Clone, Copy)]
+pub struct Twin { pub a: u32, pub b: bool }
+pub fn twins(x: [[Twin; 2]; 2]) -> [[Twin; 2]; 2] { [[x[0][1], x[0][0]], [x[1][1], x[1][0]]] }
+pub fn total(xs: &[u128]) -> u128 { xs.iter().sum() }"#,
+        "use rust::helpers::{Hash, Keeps, Kind, Point, Small, Twin, Two, big, cell, cgrid, empties, empty, floats, grid, grid_ref, kinds, larger, maybe, twins, turn, wides};
+fn p(x: u32) -> Point { Point { x: x, s: Small { b: true, n: 5u16 } } }
+fn code(k: &Kind) -> u32 { match k { Kind::Dot(n) => n as u32, Kind::Line(p) => p.x, Kind::Other => 99 } }",
+        "    let t = turn([p(1), p(2)]);
+    check(!(t[0].x != 2 || t[1].x != 1 || t[1].s.n != 5u16 || !t[0].s.b));
+    let k = kinds([Kind::Dot(4u8), Kind::Line(p(8)), Kind::Other]);
+    check(!(code(&k[0]) != 99 || code(&k[1]) != 4 || code(&k[2]) != 8));
+    let g = grid([[1u8, 2u8, 3u8], [4u8, 5u8, 6u8]]);
+    check(!(g[0][1] != 4u8 || g[2][0] != 3u8 || g[1][1] != 5u8));
+    let rows = [[1u8, 2u8, 3u8], [4u8, 5u8, 6u8]];
+    let r = grid_ref(&rows);
+    check(!(r[1][2] != 6u8));
+    let c = cgrid([['a', 'b'], ['c', 'é']]);
+    check(!(c[0][1] != 'é' || c[1][0] != 'a'));
+    match wides([18446744073709551617u128, 3u128]) { Some(w) => check(!(w[0] != -3i128 || w[1] != 18446744073709551617i128)), None => abort() }
+    let (f, seven) = floats([0.5, 1.5, 2.5]);
+    check(!(f[2].to_bits() != 0x40a00000 || f[0].to_bits() != 0x3f800000 || seven != 7u128));
+    let e = empty([]);
+    check(!(e.len() != 0usize));
+    let es = empties([[], [], []]);
+    check(!(es.len() != 3usize));
+    let b = big([41u64; 1000]);
+    check(!(b[999] != 42u64 || b[0] != 42u64));
+    match maybe(Some([1u8, 2u8, 3u8, 4u8])) { Ok(x) => check(!(x[3] != 4u8)), Err(_) => abort() }
+    match maybe(None) { Ok(_) => abort(), Err(e) => check(!(e[1] != 2u16)) }
+    check(!(cell(9223372036854775808u128) != 18446744073709551616u128));
+    let h = Hash::new([7u8; 32], 18446744073709551617u128);
+    let hs = h.bytes();
+    check(!(h.wide() != 18446744073709551617u128 || hs[31] != 7u8));
+    let (n, hb) = h.fields();
+    check(!(n != 9 || hb[0] != 7u8));
+    match h.point() { Some(x) => check(!(x[1] != 7u8)), None => abort() }
+    let two = Two::of([3u16, 4u16]).get();
+    check(!(two[1] != 4u16));
+    check(!(larger(3, 9) != 9));
+    let _o = Keeps::new();
+
+    let w = twins([[Twin { a: 1, b: true }, Twin { a: 2, b: false }], [Twin { a: 3, b: true }, Twin { a: 4, b: false }]]);
+    check(!(w[0][1].a != 1 || w[1][0].b || w[1][1].a != 3));",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c", "--profile", "release"]);
+    f.main(
+        "use rust::helpers::total;",
+        "    let xs = [1u128, 2u128];\n    let _n = total(&xs[..]);",
+    );
+    f.fails(&["check"], "`&[u128]`");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_rust_function_may_never_return() {
+    let f = Fixture::new(
+        "pub fn quit(code: i32) -> ! { std::process::exit(code) }
+         pub fn next() -> Result<u32, !> { Ok(7) }
+         pub fn take(r: Result<u32, !>) -> u32 { match r { Ok(n) => n } }
+         pub trait End { fn end(&self, n: u32) -> !; }
+         pub fn until(e: &dyn End) -> u32 { e.end(8) }",
+        "use rust::helpers::quit;\nfn code(n: u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { if n == 1 { 5 } else { quit(7) } }",
+        "    check(code(1) == 5);\n    let _n = code(2);\n    abort()",
+    );
+    let (output, said) = f.proverb(&["run"]);
+    assert_eq!(output.status.code(), Some(7), "{said}");
+    f.main("use rust::helpers::next;", "    let _n = next();");
+    f.fails(&["check"], "can't take apart yet");
+    f.main("use rust::helpers::take;", "    let _n = take(Ok(3));");
+    f.fails(&["check"], "`rust::helpers::take`");
+    f.main(
+        "use rust::Rust;\nuse rust::helpers::{End, quit, until};\nstruct Quits {}\nimpl End for Quits { fn end(&self, n: u32) -> ! needs(&Rust) { quit(i32::truncate(n)) } }",
+        "    let quits = Quits {};\n    let _n = until(&quits);",
+    );
+    let (output, said) = f.proverb(&["run"]);
+    assert_eq!(output.status.code(), Some(8), "{said}");
+}

@@ -24,7 +24,7 @@ impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
             ),
         )
     {
-        match &self {
+        match &*self {
             Ok(_) => true,
             Err(_) => false,
         }
@@ -41,7 +41,7 @@ impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
             ),
         )
     {
-        match &self {
+        match &*self {
             Ok(_) => false,
             Err(_) => true,
         }
@@ -159,14 +159,14 @@ impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq
 
 impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        match &self {
-            Ok(a) => match &other {
-                Ok(b) => a == b,
+        match &*self {
+            Ok(a) => match &*other {
+                Ok(b) => *a == *b,
                 Err(_) => false,
             },
-            Err(a) => match &other {
+            Err(a) => match &*other {
                 Ok(_) => false,
-                Err(b) => a == b,
+                Err(b) => *a == *b,
             },
         }
     }
@@ -230,14 +230,14 @@ impl<T: ?Discard + ?Send + PartialOrd, E: ?Discard + ?Send + PartialOrd> Partial
     E,
 > {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            Ok(a) => match &other {
-                Ok(b) => a.partial_cmp(&b),
+        match &*self {
+            Ok(a) => match &*other {
+                Ok(b) => a.partial_cmp(b),
                 Err(_) => Some(Ordering::Less),
             },
-            Err(a) => match &other {
+            Err(a) => match &*other {
                 Ok(_) => Some(Ordering::Greater),
-                Err(b) => a.partial_cmp(&b),
+                Err(b) => a.partial_cmp(b),
             },
         }
     }
@@ -261,14 +261,14 @@ impl<T: ?Discard + ?Send + Ord, E: ?Discard + ?Send + Ord> Ord for Result<T, E> 
             ),
         )
     {
-        match &self {
-            Ok(a) => match &other {
-                Ok(b) => a.cmp(&b),
+        match &*self {
+            Ok(a) => match &*other {
+                Ok(b) => a.cmp(b),
                 Err(_) => Ordering::Less,
             },
-            Err(a) => match &other {
+            Err(a) => match &*other {
                 Ok(_) => Ordering::Greater,
-                Err(b) => a.cmp(&b),
+                Err(b) => a.cmp(b),
             },
         }
     }

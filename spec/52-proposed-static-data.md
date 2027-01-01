@@ -8,6 +8,9 @@ differ, the table wins until the text of those chapters is edited. The
 `types.class.` rules and the `types.static` rules move to chapter 2 when
 that edit is made.
 
+`mod.prelude` gains "| `Structural` | `std::cmp` |". The table of
+[chapter 16](16-modules.md) takes the row when it is next revised.
+
 ## Two classes
 
 r[types.class.literal]

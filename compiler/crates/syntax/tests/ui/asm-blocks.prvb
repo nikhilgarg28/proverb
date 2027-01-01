@@ -1,0 +1,10 @@
+fn no_target(x: u64) {
+    asm { nop(); }
+    asm [rax = x] { nop(); }
+}
+fn inputs(x: u64) {
+    asm x86_64 [rax] { nop(); }
+    asm x86_64 [rax = x rcx = x] { nop(); }
+    asm x86_64 [rax = x];
+}
+fn asm() {}
