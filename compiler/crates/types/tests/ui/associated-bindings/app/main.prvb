@@ -34,3 +34,10 @@ fn below<N: Node>(n: &N) -> N::Item { n.child().item() }
 fn deeper<N: Node>(n: &N) -> N::Item { n.child().child().item() }
 
 fn main() {}
+
+// The same associated type has a bound that fixes something in both traits. It is
+// one type, so the bound counts once.
+trait Tag { type Key; fn key(&self) -> Self::Key; }
+trait Inner { type Item: Tag<Key = u32>; fn item(&self) -> Self::Item; }
+trait Outer { type Item: Tag<Key = u32>; type Part: Inner<Item = Self::Item>; fn part(&self) -> Self::Part; }
+fn keyed<O: Outer>(o: &O) -> u32 { let i = o.part().item(); i.key() }
