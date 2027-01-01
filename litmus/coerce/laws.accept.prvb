@@ -1,0 +1,45 @@
+//~ question: Can a generic client use the matching laws without seeing the fields?
+//~ spec: coerce.match
+
+use foundation::logical::{len, snapshots};
+use foundation::mem::{
+    coerces,
+    same_parts,
+    coerces_layout,
+    coerces_back,
+    parts_back,
+    parts_one,
+    takes_each,
+    parts_each,
+    layout_size,
+    layout_align,
+};
+
+logic fn restore<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    b: Snap<B>,
+    c: Snap<A>,
+    p: @(same_parts<A, B>(a, b)),
+    q: @(same_parts<B, A>(b, c)),
+) -> @(a === c) {
+    parts_one<B, A>(b, a, c, parts_back<A, B>(a, b, p), q)
+}
+
+logic fn reverse_layout<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(
+    layout_size<B>() === layout_size<A>() && layout_align<B>() === layout_align<A>()
+) {
+    coerces_layout<B, A>(coerces_back<A, B>(h))
+}
+
+logic fn elements<A: ?Discard, B: ?Discard>(
+    x: Snap<[A]>,
+    y: Snap<[B]>,
+    h: @(coerces<A, B>()),
+    eq: @(same_parts<[A], [B]>(x, y)),
+) -> @(len(snapshots(x)) === len(snapshots(y))) {
+    let law = parts_each<A, B>(x, y, h);
+    let admissible = takes_each<A, B>(x, h);
+    _
+}
+
+fn main() {}

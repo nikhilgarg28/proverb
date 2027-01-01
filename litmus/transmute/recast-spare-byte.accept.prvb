@@ -1,0 +1,50 @@
+//~ question: When only the live bytes divide evenly, does the caller get its vector back?
+//~ spec: mem.recast
+
+use std::alloc::Malloc;
+use foundation::mem::{sequence, sequence_size};
+use foundation::logical::len;
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut bytes: Vec<u8, Malloc> = Vec::new();
+    bytes.push(10).or_abort();
+    bytes.push(15).or_abort();
+    bytes.push(17).or_abort();
+    let cap = bytes.capacity();
+    if bytes.len() != 3 {
+        bytes.clear();
+        bytes.deinit();
+        return 1;
+    }
+    let xs = Vec::elems(snap!(bytes));
+    let count: @(len(xs) === 3) = _;
+    let size = sequence_size<u8>(xs);
+    let live: @(len(sequence<u8>(xs)) === 3) = _;
+    let exact: @(len(sequence<u8>(xs)) % 3 === 0) = _;
+    let res: Result<Vec<[u8; 3], Malloc>, Vec<u8, Malloc>> = bytes.recast();
+    match res {
+        Ok(mut triples) => {
+            triples.clear();
+            triples.deinit();
+            1
+        }
+        Err(mut old) => {
+            let kept = old.len() == 3 && old.capacity() == cap;
+            let mut total: u8 = 0;
+            while let Some(n) = old.pop() {
+                total = total.wrapping_add(n);
+            }
+            old.clear();
+            old.deinit();
+            if kept && total == 42 {
+                42
+            } else {
+                0
+            }
+        },
+    }
+}
+
+//~ run: main() => 42

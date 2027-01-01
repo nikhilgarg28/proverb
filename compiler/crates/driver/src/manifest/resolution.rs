@@ -33,7 +33,7 @@ pub struct Resolution {
     snapshots: BTreeMap<PathBuf, PathBuf>,
     versions: BTreeMap<PathBuf, String>,
     /// The Rust crates, if some package lists one.
-    pub rust: Option<crate::rust_bridge::Bridge>,
+    pub rust: Option<std::sync::Arc<crate::rust_bridge::Bridge>>,
 }
 
 struct Member {
@@ -392,7 +392,11 @@ impl Resolution {
         let rust = cargo.map(|crates| {
             let packages = graph.packages.iter();
             let packages = packages.map(|(path, m)| (path.clone(), !m.rust.is_empty()));
-            crate::rust_bridge::Bridge::new(crates, packages.collect(), &options)
+            std::sync::Arc::new(crate::rust_bridge::Bridge::new(
+                crates,
+                packages.collect(),
+                &options,
+            ))
         });
         for (path, metadata) in graph.packages {
             if let Some(version) = metadata.lock_record.version {

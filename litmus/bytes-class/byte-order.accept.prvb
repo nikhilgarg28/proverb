@@ -1,0 +1,25 @@
+//~ question: Does a proof know which number four bytes are, on the target of the build?
+//~ spec: bytes.order, bytes.value, types.target.proofs
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[cfg(target_endian = "little")]
+fn one() -> u32 {
+    let b = [1u8, 0u8, 0u8, 0u8];
+    let n = b.transmute<u32>();
+    let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);
+    prove!(n === 1);
+    n
+}
+
+#[cfg(target_endian = "big")]
+fn one() -> u32 {
+    let b = [0u8, 0u8, 0u8, 1u8];
+    let n = b.transmute<u32>();
+    let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);
+    prove!(n === 1);
+    n
+}
+
+fn main() {}

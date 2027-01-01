@@ -38,8 +38,8 @@ fn replace_loop<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {
     x
 }
 struct Value { value: u32 }
-fn replace_borrowed<T>(x: &mut T, y: T) { x = y; }
-fn self_borrowed<T: Copy>(x: &mut T) { x = x; }
+fn replace_borrowed<T>(x: &mut T, y: T) { *x = y; }
+fn self_borrowed<T: Copy>(x: &mut T) { *x = *x; }
 #[derive(Copy)]
 struct CopyValue { value: u32 }
 fn main() -> u32 {

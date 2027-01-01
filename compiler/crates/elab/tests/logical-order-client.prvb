@@ -37,12 +37,12 @@ impl Compared for u8 {
             ),
         )
     {
-        let _dir = Nat::order_le(self, other);
-        let _rev = Nat::order_le(other, self);
-        if self < other {
+        let _dir = Nat::order_le(*self, *other);
+        let _rev = Nat::order_le(*other, *self);
+        if *self < *other {
 
             Ordering::Less
-        } else if self == other {
+        } else if *self == *other {
             Ordering::Equal
         } else {
 
@@ -54,7 +54,7 @@ impl Compared for u8 {
 fn ordered_pair<T: Compared + Model>(x: &T, y: &T) -> (r: bool)
     gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
 {
-    match x.compare(&y) {
+    match x.compare(y) {
         Ordering::Less => true,
         Ordering::Equal => true,
         Ordering::Greater => false,

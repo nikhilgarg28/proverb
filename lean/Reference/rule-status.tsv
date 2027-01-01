@@ -33,6 +33,10 @@ asm.reg.read	outside the fragment
 asm.stack	outside the fragment
 builtin.assert	outside the fragment
 builtin.syntax	outside the fragment
+bytes.class	outside the fragment
+bytes.class.derive	outside the fragment
+bytes.order	outside the fragment
+bytes.value	outside the fragment
 cancel.abort	outside the fragment
 cancel.report	outside the fragment
 cancel.request	outside the fragment
@@ -58,6 +62,9 @@ cfg.placement	outside the fragment
 cfg.predicate	outside the fragment
 cfg.selection	outside the fragment
 cfg.target-contexts	outside the fragment
+coerce.inner	outside the fragment
+coerce.match	outside the fragment
+coerce.value	outside the fragment
 compile.c	outside the fragment
 compile.modules	outside the fragment
 compile.overflow	outside the fragment
@@ -486,7 +493,14 @@ heap.grants	outside the fragment
 layout.enum	outside the fragment
 layout.enum.absent	outside the fragment
 layout.enum.spare	outside the fragment
+layout.offset	outside the fragment
 layout.order	outside the fragment
+layout.repr	outside the fragment
+layout.repr.align	outside the fragment
+layout.repr.c	outside the fragment
+layout.repr.common	outside the fragment
+layout.repr.tag	outside the fragment
+layout.repr.transparent	outside the fragment
 layout.spare	outside the fragment
 layout.spare.read	outside the fragment
 life.alive-explicit	outside the fragment
@@ -687,6 +701,7 @@ mem.lend	outside the fragment
 mem.lend.slice	outside the fragment
 mem.model	outside the fragment
 mem.no-local-ptr	outside the fragment
+mem.recast	outside the fragment
 mem.retype	outside the fragment
 mem.trusted	outside the fragment
 mem.vacate	outside the fragment
@@ -782,11 +797,11 @@ ops.deref.index	outside the fragment
 ops.deref.limit	outside the fragment
 ops.deref.logic	outside the fragment
 ops.deref.operand	outside the fragment
-ops.deref.star	outside the fragment
+ops.deref.star	partly	Reference.Shared.writtenDeref	Written steps through shared and mutable parameters. Trait selection and aliases remain outside.
 ops.deref.std	outside the fragment
 ops.deref.trait	outside the fragment
 ops.deref.trait.shows	outside the fragment
-ops.deref.written	outside the fragment
+ops.deref.written	partly	Reference.Shared.JsonInput.starRoot	The prefix step on a named parameter and projections of the resulting place. Multiple steps remain outside.
 ops.float.bits	outside the fragment
 ops.float.convert	outside the fragment
 ops.float.env	outside the fragment
@@ -987,6 +1002,15 @@ pkg.workspace.root	outside the fragment
 pkg.workspace.selection	outside the fragment
 ptr.borrow	outside the fragment
 ptr.offset	outside the fragment
+ptr.tag	outside the fragment
+reprchange.authority	outside the fragment
+reprchange.borrow	outside the fragment
+reprchange.derived	outside the fragment
+reprchange.image	outside the fragment
+reprchange.owner	outside the fragment
+reprchange.parts	outside the fragment
+reprchange.shared	outside the fragment
+reprchange.write	outside the fragment
 refs.alive	outside the fragment
 refs.alive.trait	outside the fragment
 refs.closure	outside the fragment
@@ -1177,6 +1201,13 @@ thread.current	outside the fragment
 thread.join	outside the fragment
 thread.scoped	outside the fragment
 thread.start	outside the fragment
+transmute.proof	outside the fragment
+transmute.try	outside the fragment
+transmute.value	outside the fragment
+transmute.view	outside the fragment
+transmute.view.mut	outside the fragment
+transmute.view.try	outside the fragment
+transmute.zeroed	outside the fragment
 trust.abi	outside the fragment
 trust.abi.call	outside the fragment
 trust.abi.callback	outside the fragment
@@ -1273,6 +1304,7 @@ types.param.type	outside the fragment
 types.primitive	partly	Reference.Shared.typesPrimitive, Reference.Shared.IntegerTyping.validType	Models fixed-width integer inference from represented uses and defaults unconstrained numerals to i32. Target-sized literal values and general inference are deferred.
 types.ptr	outside the fragment
 types.remains	outside the fragment
+types.same	outside the fragment
 types.slice	outside the fragment
 types.slice.array-loan	outside the fragment
 types.snapshot.recursive	outside the fragment

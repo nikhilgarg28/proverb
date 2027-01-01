@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub fn ok(text: &Vec<u32>) -> usize {\n    let n = using text.lend() as s { s.len() };\n    n\n}\n"
+    "app/src/lib.prvb": "pub fn ok(text: &Vec<u32>) -> usize {\n    let n = using *text.lend() as s { s.len() };\n    n\n}\n"
   }
 }

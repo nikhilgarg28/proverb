@@ -11,7 +11,7 @@ fn group(x: u32) -> u32 needs(&(Abort, Heap)) { x }
 fn beside(x: u32, _a: &Abort) -> u32 needs(&Abort) { x }
 
 fn same(a: Abort) -> Abort { a }
-fn grow(n: &mut u32, a: Abort) -> Abort { n = 9; a }
+fn grow(n: &mut u32, a: Abort) -> Abort { *n = 9; a }
 
 // a field, lent, changed and moved
 fn fields(mut p: Pair) -> u32 gives(Abort) {
@@ -32,7 +32,7 @@ fn argument(mut x: u32, a: Abort) -> u32 { take(x) # (grow(&mut x, a)) }
 fn borrowed(mut a: Abort, b: Abort) -> u32 {
     let h = &mut a;
     let n = write(1) # (&mut h);
-    h = b;
+    *h = b;
     n
 }
 // an entry declared `mut` is assigned as a parameter is

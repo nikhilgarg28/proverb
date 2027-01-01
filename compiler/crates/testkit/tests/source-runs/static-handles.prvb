@@ -63,7 +63,7 @@ fn main() -> u32 {
     let zeros: Static<[u8]> = [0; 16];
     let pair: Static<(u8, bool)> = (1u8, true);
     let texts =
-        labelled() == 5 && NAMES[1].len() == 5 && TWICE[1].len() == 2 && CHAIN.*.len() == 1
+        labelled() == 5 && NAMES[1].len() == 5 && TWICE[1].len() == 2 && (*CHAIN).len() == 1
             && name_of(Field { name: "offset", offset: 0 }).len() == 6
             && length("hi") == 2
             && length(NORTH) == 5;

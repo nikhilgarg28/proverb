@@ -39,8 +39,6 @@ struct Memory {
 pub(super) struct Parts {
     /// A call of an `open` fn.
     pub open: FxMap<Id, bool>,
-    /// A value of a type without a snapshot type.
-    pub unrepresented: FxMap<Id, bool>,
 }
 
 /// `f` with what the search keeps.

@@ -1,0 +1,11 @@
+//~ question: Is there a `repr(packed)`?
+//~ spec: layout.repr.align, layout.repr, syntax.attr
+//~ rfc: 0111
+
+#[repr(C, packed)] //~ error[P0296]: `packed`
+struct Record {
+    flag: u8,
+    count: u32,
+}
+
+fn main() {}

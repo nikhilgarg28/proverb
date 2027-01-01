@@ -10,5 +10,5 @@ fn bump_n(o: &mut Outer)
 {
     let i = &mut o.inner;
     let n = &mut i.n;
-    n += 1;
+    *n += 1;
 }

@@ -29,11 +29,11 @@ fn marker<T>() -> Marker<T> { Marker {} }
 fn dec<F: Format>(_m: Marker<F>, bits: u32) -> u32 { F::decode(bits) }
 
 pub fn read(m: &Message) -> u32 {
-    match &m { Any::<F>(p) => dec(marker<F>(), p.bits) }
+    match &*m { Any::<F>(p) => dec(marker<F>(), p.bits) }
 }
 
 fn update(m: &mut Message) {
-    let Any::<F>(p) = &mut m;
+    let Any::<F>(p) = &mut *m;
     p.bits = F::decode(p.bits);
 }
 
@@ -66,7 +66,7 @@ fn change(e: &mut Envelope) {
 }
 
 fn slot(s: &Slot) -> u32 {
-    match &s {
+    match &*s {
         Slot::Full(Any::<T>(p)) => T::decode(p.bits),
         Slot::Empty => 0u32,
     }

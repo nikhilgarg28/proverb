@@ -1,0 +1,14 @@
+//~ question: May a type that names a lifetime be compared at run time?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::same_type;
+use std::alloc::Malloc;
+use std::lifetime::{Lifetime, Ref};
+use std::vec::Vec;
+
+fn same<j: Lifetime, k: Lifetime>() -> bool {
+    same_type<Vec<Ref<j, u8>, Malloc>, Vec<Ref<k, u8>, Malloc>>() //~ error[P0225]: does not implement `Typed`
+}
+
+fn main() {}

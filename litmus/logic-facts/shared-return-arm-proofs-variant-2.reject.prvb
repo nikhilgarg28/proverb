@@ -3,16 +3,16 @@
 
 logic fn key(n: Nat) -> Nat { n }
 fn choose(n: &mut u32) -> (r: u32) gives(@(key(r) === key(42))) {
-    match &mut n {
+    match &mut *n {
         3 => 42u32,
         7 => 42u32,
-        value => { prove(value === 9); value = 42u32; value }, //~ error[P0312]: cannot prove `(value === 9)`
+        value => { prove(value === 9); *value = 42u32; *value }, //~ error[P0312]: cannot prove `(value === 9)`
     }
 }
 fn boolean(b: &mut bool) -> (r: u32) gives(@(key(r) === key(42))) {
-    match &mut b {
+    match &mut *b {
         false => 42u32,
-        value => { value = true; prove(value === true); 42u32 },
+        value => { *value = true; prove(value === true); 42u32 },
     }
 }
 

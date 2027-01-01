@@ -6,9 +6,9 @@ fn select<T: ?Discard>(x: &T, b: bool, h: @(b === true)) -> (r: &T)
 fn main() -> u32 {
     let x = 42u32;
     let h = prove!(true === true);
-    let a = &select(&x, true, h);
+    let a = &*select(&x, true, h);
     prove!(a === x);
-    a
+    *a
 }
 
 //~ run: main() => 42

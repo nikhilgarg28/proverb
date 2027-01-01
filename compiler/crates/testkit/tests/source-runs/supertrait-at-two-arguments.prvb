@@ -35,16 +35,16 @@ impl Holds for Outer {
     fn item(&self) -> One { One {} }
 }
 
-fn one<T: Both<u32, (u32, u32)>>(t: &T) -> u32 { <T as Pick<u32>>::pick(&t, 3u32) }
+fn one<T: Both<u32, (u32, u32)>>(t: &T) -> u32 { <T as Pick<u32>>::pick(t, 3u32) }
 
 fn two<T: Both<u32, (u32, u32)>>(t: &T) -> u32 {
-    <T as Pick<(u32, u32)>>::pick(&t, (90u32, 4u32))
+    <T as Pick<(u32, u32)>>::pick(t, (90u32, 4u32))
 }
 
-fn deep_one<T: Nested<u32>>(t: &T) -> u32 { <T as Pick<u32>>::pick(&t, 5u32) }
+fn deep_one<T: Nested<u32>>(t: &T) -> u32 { <T as Pick<u32>>::pick(t, 5u32) }
 
 fn deep_two<T: Nested<u32>>(t: &T) -> u32 {
-    <T as Pick<(u32, u32)>>::pick(&t, (90u32, 6u32))
+    <T as Pick<(u32, u32)>>::pick(t, (90u32, 6u32))
 }
 
 fn item_one<T: Holds>(t: &T) -> u32 {
