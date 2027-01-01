@@ -468,6 +468,7 @@ elab "rhsProof" : tactic => withMainContext do
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
+        · exact trivial
         · rfl
         · rfl
         · operandsProof
@@ -479,6 +480,7 @@ elab "rhsProof" : tactic => withMainContext do
         · exact Or.inl rfl
         · exact fun h => nomatch h
         · rfl
+        · exact trivial
         · operandsProof
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · exact Forall₂.nil))
@@ -663,6 +665,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         apply Checks.pack
         · ownedPlace
         · rfl
+        · exact trivial
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
