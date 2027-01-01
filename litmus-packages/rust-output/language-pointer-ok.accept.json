@@ -1,0 +1,21 @@
+{
+  "question": "Does this pointer name a language?",
+  "spec": [
+    "rustout.language",
+    "syntax.type",
+    "fn.pointer.extern",
+    "refs.fn-pointer.extern",
+    "trust.abi.pointer",
+    "foreign.callback.type",
+    "foreign.value"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "type Callback = extern \"C\" fn(u32) -> u32;\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

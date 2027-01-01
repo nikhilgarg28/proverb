@@ -1,0 +1,17 @@
+{
+  "question": "Does this call use the selected Rust function directly?",
+  "spec": [
+    "rustout.import"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies.rust]\nleaf = {path=\"../leaf\"}\n",
+    "app/src/lib.prvb": "use rust::leaf::value;\nuse rust::prelude::Rust;\npub fn get() -> u32 needs(&Rust) { value() }\n",
+    "leaf/Cargo.toml": "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition=\"2024\"\n[features]\nextra=[]\n",
+    "leaf/src/lib.rs": "pub fn value() -> u32 { 1 }\n",
+    "app/request.txt": "Resolve and lock the package, emit Rust, then validate the consumer graph with the indicated features.\n",
+    "app/features.txt": "leaf = []\n",
+    "app/candidate.rs": "use leaf::value;\n"
+  }
+}

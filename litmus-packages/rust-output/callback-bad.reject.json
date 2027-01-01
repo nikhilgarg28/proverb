@@ -1,0 +1,19 @@
+{
+  "question": "Which assertion belongs in a callback that a checked operation invokes?",
+  "spec": [
+    "rustout.callback"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[test]\nfn one() {}\n",
+    "app/inventory.txt": "one\n",
+    "app/request.txt": "Judge just the callback translation for a test that calls with_callback. The callback runs inside a partial write. assert! is the marked testing macro.\n",
+    "app/candidate.txt": "with_callback(|| assert!(ok));\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "callback"
+  }
+}

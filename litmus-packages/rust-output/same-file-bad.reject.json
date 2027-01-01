@@ -1,5 +1,5 @@
 {
-  "question": "May this test hook let a panic through using the caller location?",
+  "question": "Can the test hook exempt a panic based on the reported file?",
   "spec": [
     "rustout.hook"
   ],
@@ -8,7 +8,7 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn helper() {}\n#[test]\nfn one() { helper(); }\n",
-    "app/plan.txt": "Install the shared aborting hook before executing one. Return from it when the reported file is the test file.\n"
+    "app/plan.txt": "In addition to a marked test failure, allow any panic reported in the same file.\n"
   },
   "error": {
     "path": "app/plan.txt",
