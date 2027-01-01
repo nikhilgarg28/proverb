@@ -10405,7 +10405,10 @@ fn restarted_macro_edit_checks_obligations_in_an_unselected_caller() {
                 .filter(|s| s["stage"] == "checked-components")
                 .map(|s| s["omitted"].as_u64().unwrap())
                 .collect::<Vec<_>>();
-            assert_eq!(slices, vec![40; if success { 2 } else { 1 }], "{body}");
+            // A session without --verify-incremental checks just the test
+            // target, including on a successful restart. All forty spare
+            // bodies must be omitted from that check.
+            assert_eq!(slices, [40], "{body}");
         }
         drop(request);
         assert_eq!(child.wait().unwrap().success(), success);

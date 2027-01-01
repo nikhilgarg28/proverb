@@ -11223,6 +11223,13 @@ fn emit_where(
         let body = checked.bodies.get(i).and_then(Option::as_ref);
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         if sigs.computation(f, decl).is_some() {
+            // A tree-only export has no guest backend. Library producers
+            // are not runtime declarations. Leave them unbound so that a
+            // use still fails at placement, without suppressing unrelated
+            // trees merely because the library defines a derive.
+            if prepare.is_none() && resolved.world.beside_std(f.file) {
+                continue;
+            }
             let built = body
                 .ok_or_else(|| Unsupported::new(f.node, "missing checked macro body"))
                 .and_then(|body| program.add(resolved, sigs, body, id));

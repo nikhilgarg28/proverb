@@ -1650,7 +1650,11 @@ fn template_parameter_splices_resolve_as_macro_variables() {
         .world
         .items
         .iter()
-        .find(|(_, i)| i.name == "attach" && i.kind == proverb_resolve::ItemKind::Macro)
+        .find(|(_, i)| {
+            i.name == "attach"
+                && !r.world.beside_std(i.file)
+                && i.kind == proverb_resolve::ItemKind::Macro
+        })
         .unwrap();
     let names = r.files[entry.file.0 as usize]
         .uses

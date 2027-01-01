@@ -576,7 +576,25 @@ fn comparison_macro_follows_a_renamed_language_item() {
             )],
         },
     );
-    for sources in [sources, shipped] {
+    // The shipped trait now has a registered producer. Resolution
+    // must preserve the alias and leave its implementation to typing.
+    let r = resolve(shipped);
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    let partial = r.world.lang_item("cmp.partial_eq").unwrap();
+    let (_, pair) = r
+        .world
+        .items
+        .iter()
+        .find(|(_, i)| i.name == "Pair" && !r.world.beside_std(i.file))
+        .unwrap();
+    let file = r.world.file(pair.file);
+    assert!(r.files[pair.file.0 as usize].uses.iter().any(|u| {
+        matches!(u.def, proverb_resolve::Def::Item(id) if id == partial)
+            && file.parsed.tree.node(u.at).text(&file.text) == "Equal"
+    }));
+    assert!(file.parsed.tree.root().child(Kind::ImplItem).is_none());
+    // The unregistered fixture keeps the source expansion path.
+    {
         let resolved = resolve(sources);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         let file = resolved

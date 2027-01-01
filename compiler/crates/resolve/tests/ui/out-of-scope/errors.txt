@@ -41,6 +41,10 @@ error[P0100]: nothing named `Elem` is in scope
    |
 28 | fn generic_two(x: Elem) {}
    |                   ^^^^ not found
+help: the module `foundation::macros` declares a struct `Elem`: import it
+   |
+ 2 | use foundation::macros::{Elem};
+   | fn arms(o: Option<u32>) -> u32 {
 
 error[P0100]: nothing named `len` is in scope
   --> app/main.prvb:31:24
