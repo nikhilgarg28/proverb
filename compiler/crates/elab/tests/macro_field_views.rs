@@ -1052,7 +1052,12 @@ fn evaluated_member_lists_keep_splices_in_source_order() {
                 .contains("item sequence")
         );
         RESULTS
-            .set(vec![record[0].clone(), empty[0].clone(), fixed[0].clone()])
+            .set(vec![
+                record[0].clone(),
+                empty[0].clone(),
+                fixed[0].clone(),
+                all[0].clone(),
+            ])
             .unwrap();
         Ok(guest.expressions())
     }
@@ -1125,6 +1130,17 @@ fn main() -> u32 { keep!(43u32) }
     assert_eq!(first.1.as_ref(), "ExampleBox");
     assert!(matches!(first.0.field_paths.as_slice(), [(_, None)]));
     assert!(second.0.field_paths.is_empty());
+    // A checked free function can follow records in a module. A method
+    // with a receiver still requires its enclosing implementation.
+    let mixed = checked.sigs.record_outputs(&r, &selected[..3]).unwrap();
+    assert!(matches!(
+        mixed.as_slice(),
+        [
+            Value(_),
+            Value(_),
+            proverb_resolve::records::NamedDeclaration::Function(_)
+        ]
+    ));
     assert!(checked.sigs.record_outputs(&r, selected).is_none());
 }
 
