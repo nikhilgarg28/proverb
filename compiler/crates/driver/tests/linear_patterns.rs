@@ -751,3 +751,53 @@ fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
         );
     }
 }
+
+#[test]
+fn nested_enum_payloads_end_at_the_arm_exit() {
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = ();
+ fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); } }
+fn g(t: i32) -> G { G { tag: t } }
+fn pc(t: i32) { let _ = putchar(t); }
+fn eat(x: G) { let _ = putchar(40i32); }
+fn eatf(x: F) { let _ = putchar(41i32); }
+fn eatp(x: P) { let _ = putchar(42i32); }
+fn eate(x: E) { let _ = putchar(43i32); }
+enum F { X(G, G), Y(G), Z }
+struct P { a: F, b: G }
+enum E { A(F, G), B(P, G), C(G, F, G), D }
+
+fn m7(e: E) { let E::B(P { a: _, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
+fn m1(e: E) { let E::B(P { a: F::Z, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
+fn s389(e: E) { let E::B(P { a: F::X(_, _), b: _ }, v1) = e else { pc(47i32); return; }; eat(v1); pc(46i32); }
+
+fn o1(e: E) { if let E::A(F::Y(v1), v2) = e { pc(45i32); } pc(46i32); }   // E::A(F::Y(A), B)
+
+fn o5(e: E) { if let E::C(_, F::X(v1, _), _) = e { eat(v1); pc(45i32); } pc(46i32); }
+
+fn o3(e: E) { match e { E::B(v1, v2) => { pc(48i32); } E::A(_, _) => { pc(45i32); } _ => { pc(47i32); } } pc(46i32); }   // E::A(F::Y(A), B)
+
+fn os(e: E) { if let E::B(P { a: _, b: v2 }, v3) = e { pc(45i32); } pc(46i32); }
+fn main() -> u32 {
+    m7(E::B(P { a: F::Y(g(65i32)), b: g(66i32) }, g(67i32)));
+    m1(E::B(P { a: F::Z, b: g(66i32) }, g(67i32)));
+    s389(E::B(P { a: F::X(g(65i32), g(66i32)), b: g(67i32) }, g(68i32)));
+    o1(E::A(F::Y(g(65i32)), g(66i32)));
+    os(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+    o5(E::C(g(65i32), F::X(g(66i32), g(67i32)), g(68i32)));
+    o3(E::A(F::Y(g(65i32)), g(66i32)));
+    0
+}"#);
+    for profile in ["dev", "release"] {
+        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let expected = concat!(".CAB", ".CB", "(D.ABC", "-BA.", "-BA.", "(B-ACD.", "-AB.");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{profile}");
+    }
+}
