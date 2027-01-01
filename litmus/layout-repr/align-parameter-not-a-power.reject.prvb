@@ -1,0 +1,12 @@
+//~ question: Is a program built with a struct aligned to 100, by its const parameter?
+//~ spec: layout.repr.align
+//~ rfc: 0111
+
+#[repr(align(ALIGN))]
+struct Block<const ALIGN: usize> {
+    byte: u8,
+}
+
+fn main() {
+    let _b: Block<100> = Block { byte: 0 }; //~ error[P0901]: 100 is not a power of two
+}

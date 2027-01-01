@@ -4,7 +4,7 @@ error[P0020]: unknown attribute `inline`
 3 | #[inline]
   |   ^^^^^^ not an attribute of Proverb
   |
-  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `repr` and `attr`
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `check`, `repr` and `attr`
 
 error[P0020]: unknown attribute `when`
  --> attributes.prvb:9:3
@@ -12,7 +12,7 @@ error[P0020]: unknown attribute `when`
 9 | #[when(test, derive(Copy))]
   |   ^^^^ not an attribute of Proverb
   |
-  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `repr` and `attr`
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `check`, `repr` and `attr`
 
 error[P0017]: `#[model]` is no longer an attribute
   --> attributes.prvb:13:3
@@ -45,5 +45,19 @@ error[P0020]: unknown attribute `inline`
 24 | #[cfg_attr(false, inline)]
    |                   ^^^^^^ not an attribute of Proverb
    |
-   = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `repr` and `attr`
+   = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `check`, `repr` and `attr`
+
+error[P0341]: `#[check]` needs a proof field
+  --> attributes.prvb:28:5
+   |
+28 |     #[check(false)]
+   |     ^^^^^^^^^^^^^^^ this is not a proof field
+help: put the test before the field it proves, such as `#[check(n != 0)] h: @(n !== 0)`
+
+error[P0341]: a proof field has one test
+  --> attributes.prvb:31:5
+   |
+31 |     #[check(true)]
+   |     ^^^^^^^^^^^^^^ a second `#[check]` here
+help: use one test that proves the whole proposition
 

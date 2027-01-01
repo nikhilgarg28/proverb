@@ -767,7 +767,7 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
-  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
   proveBody 0
 
 end Reference.Shared

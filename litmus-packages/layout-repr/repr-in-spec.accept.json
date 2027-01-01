@@ -1,0 +1,13 @@
+{
+  "question": "Does a `repr` written in a `spec mod` lay out the whole struct?",
+  "spec": [
+    "layout.repr",
+    "layout.repr.align"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    #[repr(align(64))]\n    pub struct Slot { pub head: u64, .. }\n    pub fn fresh() -> Slot;\n}\nimpl mod ring {\n    struct Slot { head: u64, tail: u64 }\n    fn fresh() -> Slot { Slot { head: 0, tail: 0 } }\n}\npub fn head() -> u64 { let s = ring::fresh(); s.head }\n"
+  }
+}

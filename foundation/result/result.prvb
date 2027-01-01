@@ -1,0 +1,227 @@
+// The result of a checked conversion (transmute.try). As with Option,
+// std re-exports the type and adds the operations that depend on std.
+
+use foundation::cmp::{PartialEq, Eq};
+use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
+use foundation::proof::Goal;
+use foundation::ops::abort;
+
+#[attr(Lang { item: "result" })]
+#[derive(Copy, Drop, Literal, Model(derive(DecidableEq)))]
+pub enum Result<T: ?Discard + ?Send, E: ?Discard + ?Send> {
+    Ok(T),
+    Err(E),
+}
+
+impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
+    pub fn is_ok(&self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Ok(_) => true,
+                        Err(_) => false,
+                    }
+            ),
+        )
+    {
+        match &*self {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_err(&self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Ok(_) => false,
+                        Err(_) => true,
+                    }
+            ),
+        )
+    {
+        match &*self {
+            Ok(_) => false,
+            Err(_) => true,
+        }
+    }
+
+    // proved: the precondition is about the shape of the value (`ops.split`)
+    pub fn unwrap(self) -> (x: T)
+        needs(@(matches!(self, Ok(_))))
+        gives(@(snap!(self) === Ok(snap!(x))))
+    {
+        match self {
+            Ok(x) => x,
+            Err(_) => unreachable(_),
+        }
+    }
+
+    // the value, or an abort: for a type bound to the system allocator
+    // (`mem.alloc.failure`)
+    pub fn or_abort(self) -> (x: T) needs(&Abort) gives(@(snap!(self) === Ok(snap!(x)))) {
+        match self {
+            Ok(x) => x,
+            Err(_) => abort(),
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEquiv for ModelOf<
+    Result<T, E>,
+> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => x == y,
+                Err(_) => False,
+            },
+            Err(x) => match b {
+                Ok(_) => False,
+                Err(y) => x == y,
+            },
+        }
+    }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<T> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                },
+                Err(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Err(y) => {
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<E> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                },
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => match c {
+                    Ok(z) => {
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                    },
+                    Err(_) => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                },
+                Err(_) => {
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
+                },
+                Err(y) => match c {
+                    Ok(_) => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                    Err(z) => {
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<E> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                    },
+                },
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq for Result<T, E> {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        match &*self {
+            Ok(a) => match &*other {
+                Ok(b) => *a == *b,
+                Err(_) => false,
+            },
+            Err(a) => match &*other {
+                Ok(_) => false,
+                Err(b) => *a == *b,
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Equiv for ModelOf<Result<T, E>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            Ok(x) => {
+                let r = <ModelOf<T> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            }
+            Err(x) => {
+                let r = <ModelOf<E> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            },
+        }
+    }
+}
+
+// Two results are the same when what they hold is (`gen.std.exact-equiv`).
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> ExactEquiv for ModelOf<Result<T, E>>
+where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
+{
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    let k: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let e = <ModelOf<T> as ExactEquiv>::exact(x, y, k);
+                    _
+                },
+                Err(_) => {
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
+                },
+                Err(y) => {
+                    let k: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let e = <ModelOf<E> as ExactEquiv>::exact(x, y, k);
+                    _
+                },
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Eq for Result<T, E> {}

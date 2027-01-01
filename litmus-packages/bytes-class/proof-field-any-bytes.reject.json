@@ -1,0 +1,15 @@
+{
+  "question": "Are any bytes a value of a struct with a proof about them?",
+  "spec": [
+    "bytes.class.derive"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::FromBytes;\n\n#[repr(C)]\n#[derive(FromBytes)]\nstruct Span {\n    lo: u32,\n    hi: u32,\n    #[check(lo <= hi)]\n    h: @(lo <= hi),\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`h` is a proof"
+  }
+}

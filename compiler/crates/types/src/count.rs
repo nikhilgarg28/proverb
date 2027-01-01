@@ -304,3 +304,131 @@ fn mismatch(n: Node<'_>, found: &str) -> NoCount {
         format!("this is {found}"),
     ))
 }
+
+/// Which type parameters of a stored field need the owner's layout?
+/// Resolve the field where it is declared, even in another file. This
+/// runs before signature merging, so a forward reference has no AdtSig yet.
+fn needs_layout(
+    reader: &Reader<'_>,
+    owner: ItemId,
+    file: FileId,
+    ty: Node<'_>,
+    params: &[u32],
+    seen: &mut crate::FastMap<(ItemId, Vec<bool>), bool>,
+) -> bool {
+    let ty = ty.unparenthesized_type();
+    if matches!(ty.kind(), K::ArrayType | K::TupleType) {
+        return ty
+            .children()
+            .filter(|c| c.kind().is_type_node())
+            .any(|t| needs_layout(reader, owner, file, t, params, seen));
+    }
+    // Borrows, pointers, functions and proofs do not store their arguments.
+    if ty.kind() != K::PathType {
+        return false;
+    }
+    let id = match last_segment(ty).and_then(|last| reader.def(file, last.index())) {
+        Some(Def::Item(id)) => id,
+        Some(Def::Local(l)) => return params.contains(&l.decl),
+        _ => return false,
+    };
+    if id == owner {
+        return true;
+    }
+    let item = reader.item(id);
+    if !matches!(
+        item.kind,
+        ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::Type
+    ) {
+        return false;
+    }
+    let class = crate::items::declared_class(reader, id);
+    if class.logical || class.phantom {
+        return false;
+    }
+    let args = crate::items::last_args(ty)
+        .into_iter()
+        .flat_map(|a| a.children())
+        .filter(|a| !a.is_token())
+        .map(|a| needs_layout(reader, owner, file, a, params, seen))
+        .collect::<Vec<_>>();
+    let key = (id, args);
+    if let Some(&answer) = seen.get(&key) {
+        return answer;
+    }
+    seen.insert(key.clone(), false);
+    let inner: Vec<_> = crate::items::generics_of(reader, id)
+        .iter()
+        .zip(&key.1)
+        .filter_map(|(g, &needs)| needs.then_some(g.decl))
+        .collect();
+    let decl = reader.node(item.file, item.node);
+    let mut stored = |t| needs_layout(reader, owner, item.file, t, &inner, seen);
+    let answer = if item.kind == ItemKind::Type {
+        decl.children()
+            .filter(|c| c.kind().is_type_node())
+            .any(stored)
+    } else {
+        decl.children()
+            .filter(|c| matches!(c.kind(), K::FieldList | K::TupleFieldList | K::VariantList))
+            .flat_map(|c| c.children())
+            .filter(|c| matches!(c.kind(), K::Field | K::TupleField | K::Variant))
+            .any(|f| {
+                f.children()
+                    .filter(|t| t.kind().is_type_node())
+                    .any(&mut stored)
+            })
+    };
+    seen.insert(key, answer);
+    answer
+}
+
+/// Does an alignment name a constant that asks for this struct's own
+/// layout? Look through chains of constants and resolve names at their
+/// declarations, so renamed imports and other types of the same name work.
+pub(crate) fn self_alignment(
+    reader: &Reader<'_>,
+    owner: ItemId,
+    file: FileId,
+    n: Node<'_>,
+) -> bool {
+    fn visit(
+        reader: &Reader<'_>,
+        owner: ItemId,
+        file: FileId,
+        n: Node<'_>,
+        visited: &mut Vec<ItemId>,
+    ) -> bool {
+        let named = |t| last_segment(t).and_then(|last| reader.def(file, last.index()));
+        let own = |t| needs_layout(reader, owner, file, t, &[], &mut crate::FastMap::default());
+        if n.kind() == K::OffsetExpr {
+            return n
+                .children()
+                .find(|c| c.kind().is_type_node())
+                .is_some_and(own);
+        }
+        if matches!(n.kind(), K::PathExpr | K::PathType)
+            && let Some(Def::Item(id)) = named(n)
+        {
+            let item = reader.item(id);
+            if item.kind == ItemKind::Fn && crate::check::is_layout_fn(reader.std(), id) {
+                return crate::items::last_args(n)
+                    .and_then(|args| args.children().find(|c| c.kind().is_type_node()))
+                    .is_some_and(own);
+            }
+            if item.kind == ItemKind::Const && !visited.contains(&id) {
+                visited.push(id);
+                return reader
+                    .node(item.file, item.node)
+                    .children()
+                    .skip_while(|c| c.kind() != K::Eq)
+                    .find(|c| !c.is_token())
+                    .is_some_and(|v| visit(reader, owner, item.file, v, visited));
+            }
+        }
+        n.children()
+            .filter(|c| !c.is_token())
+            .any(|c| visit(reader, owner, file, c, visited))
+    }
+    visit(reader, owner, file, n, &mut Vec::new())
+}

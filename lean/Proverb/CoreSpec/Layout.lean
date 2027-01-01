@@ -25,8 +25,8 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
 - A struct declared with an alignment (`layout.repr.align`) that its fields
   do not reach is aligned to it, and its size is rounded up to a multiple of
   it. One without bytes is not.
-- An enum is a `u32` tag at 0. When some variant has a payload, the
-  payloads share the space after the tag, starting at 4 rounded up to the
+- An enum stores its declared tag, or a `u32`, at 0. When some variant has a payload, the
+  payloads share the space after the tag, starting at its size rounded up to the
   largest payload alignment, and the size is rounded up to the enum's
   alignment.
 - An enum of two variants, one with nothing at run time and the other with
@@ -130,7 +130,7 @@ partial def layout (P : IProgram) : IType → Except String Layout
                variants := payloads.map (·.fields) }
     if let (none, some null) := (P.tags.lookup n, nullVariant P (vs.map (·.2))) then
       return { scalar (P.word / 8) with variants := payloads.map (·.fields), null := some null }
-    -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+    -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
     let tag ← layout P ((P.tags.lookup n).getD .u32)
     if unionSize == 0 then
       pure { tag with variants := payloads.map (·.fields) }

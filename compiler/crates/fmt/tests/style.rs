@@ -350,3 +350,31 @@ fn a_prefix_star_stands_close() {
 ",
     );
 }
+
+#[test]
+fn declared_variant_tags() {
+    golden(
+        "#[repr(C, i8)]enum Message<T>{Empty=-1,Data(T)=4,Done}",
+        "#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
+}
+",
+    );
+}
+
+#[test]
+fn check_on_a_proof_field() {
+    golden(
+        "struct Span{lo:u32,hi:u32,#[check(lo <= hi)]ordered:@(lo<=hi)}",
+        "struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
+}
+",
+    );
+}

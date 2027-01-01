@@ -153,9 +153,9 @@ error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
     |
  55 |     let _not = p[0];
     |                ^^^^ missing `Point: Index<usize>`
-   ::: std/ops.prvb:444:8
+   ::: std/ops.prvb:438:8
     |
-444 |     fn index<A: ?Send + Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
+438 |     fn index<A: ?Send + Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
     |        ----- the signature requires `Point: Index<usize>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 

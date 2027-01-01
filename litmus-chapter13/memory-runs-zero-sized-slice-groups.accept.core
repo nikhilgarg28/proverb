@@ -1,0 +1,23 @@
+#[intrinsic(coerce_mut)]
+fn join<T, U>(x: &mut T) -> (result: &mut U);
+
+#[intrinsic(coerce_ref)]
+fn cut<T, U>(x: &T) -> (result: &U);
+
+fn main() -> (result: val usize) {
+    var u: ();
+    u := ();
+    var t: [(); 3];
+    t := [copy u; 3];
+    var xs: [[(); 3]; 2];
+    xs := [copy t; 2];
+    hold a = join<[[(); 3]], [()]>(&mut xs[0u64..2u64; @72ce5ade]);
+    hold b = cut<[()], [[(); 2]]>(&a);
+    var n: usize;
+    n := len(&b);
+    release b;
+    release a;
+    return (copy n)
+}
+
+@72ce5ade := And.intro (Nat.le 0 2) (Nat.le 2 2) (Nat.ble.sound 0 2 (Eq.refl.{1} Bool Bool.true)) (Nat.ble.sound 2 2 (Eq.refl.{1} Bool Bool.true))
