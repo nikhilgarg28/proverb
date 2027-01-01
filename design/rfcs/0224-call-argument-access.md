@@ -1,6 +1,7 @@
 # RFC 0224: When a call borrows its arguments
 
-- **Status:** draft
+- **Status:** accepted
+- **Accepted:** [1 January 2027, 00:05 UTC](https://github.com/nikhilgarg28/proverb/pull/1186#issuecomment-8268814354)
 - **Issue:** issues/call-argument-access-start.md
 - **Supersedes:** none
 

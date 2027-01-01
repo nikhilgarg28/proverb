@@ -1,0 +1,5 @@
+[package]
+name = "leveldb"
+
+[lib]
+path = "leveldb.prvb"
