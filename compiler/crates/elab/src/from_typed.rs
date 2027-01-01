@@ -10437,6 +10437,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.grants_aligned" => c::MemOp::GrantsAligned,
         "mem.coerce_cells" => c::MemOp::CoerceCells,
         "mem.recast" => c::MemOp::Recast,
+        "mem.convert" => c::MemOp::Convert,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.coerce" => c::MemOp::Coerce,
         "mem.common" => c::MemOp::Common,

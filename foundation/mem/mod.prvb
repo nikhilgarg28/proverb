@@ -791,7 +791,7 @@ logic fn mismatch(fuel: Nat, x: Shape, y: Shape) -> Disagreement {
 
 // A consuming operation fixes the result predicate before the move.
 // Keep the witness inside Prop. Erasure never extracts a value from it.
-logic fn request<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
+pub logic fn request<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
     exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
 }
 

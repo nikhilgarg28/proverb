@@ -1,0 +1,191 @@
+// Changing the type of a run of stored values (RFC 0247 `corp.convert`),
+// for the claim of any Corp. No byte changes: the record of each full cell
+// is replaced, as by a take and then a store of the new value. The Lean
+// model is `Proverb/Machine/Convert.lean` and `ConvertOwns.lean`.
+
+use foundation::corp::{Access, Corp, Holding, keeps, may, view};
+use foundation::logical::{List, Nat, Snap, get, len};
+use foundation::marker::typeid;
+use foundation::mem::{layout_align, layout_fits, layout_size, reinterprets, request};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Mem, copyable, store, stored, take, with_rec};
+
+// What the cells of a run hold before and after: an empty cell stays empty,
+// and the values of a full one are related by `post`.
+pub logic fn related<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> Prop {
+    match old {
+        List::Nil => match new {
+            List::Nil => true,
+            List::Cons(_, _) => false,
+        },
+        List::Cons(x, xs) => match new {
+            List::Nil => false,
+            List::Cons(y, ys) => related_cell<T, U>(x, y, post) && related<T, U>(xs, ys, post),
+        },
+    }
+}
+
+pub logic fn related_cell<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    old: Option<Snap<T>>,
+    new: Option<Snap<U>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> Prop {
+    match old {
+        Option::None => match new {
+            Option::None => true,
+            Option::Some(_) => false,
+        },
+        Option::Some(v) => match new {
+            Option::None => false,
+            Option::Some(w) => post(v)(w),
+        },
+    }
+}
+
+// Cell `i` is full and holds `v`.
+pub logic fn holds<T: ?Discard + ?Send>(xs: List<Option<Snap<T>>>, i: Nat, v: Snap<T>) -> Prop {
+    i < len(xs) && (forall |inside: @(i < len(xs))| get(xs, i) # (inside) === Option::Some(v))
+}
+
+// The memory after one cell. `stored` changes records and no byte.
+pub logic fn changed_cell<U: ?Discard + ?Send>(m: Mem, a: Loc, new: Option<Snap<U>>) -> Mem {
+    match new {
+        Option::None => m,
+        Option::Some(w) => stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+    }
+}
+
+// The memory after a run, whose cells are as far apart as `T`s.
+pub logic fn changed<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    new: List<Option<Snap<U>>>,
+) -> Mem {
+    match new {
+        List::Nil => m,
+        List::Cons(y, ys) => changed<T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), ys),
+    }
+}
+
+// No take or store of the run faults, and each is in a block of `K`'s.
+pub logic fn step_cell<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: Option<Snap<T>>,
+    new: Option<Snap<U>>,
+) -> Prop {
+    match old {
+        Option::None => match new {
+            Option::None => true,
+            Option::Some(_) => false,
+        },
+        Option::Some(v) => match new {
+            Option::None => false,
+            Option::Some(w) => (m.tags)(a.addr().blk) === typeid<K>()
+                && take(m, a, v, copyable<T>(), with_rec(m, a, Option::None))
+                && store(
+                    with_rec(m, a, Option::None),
+                    a,
+                    w,
+                    copyable<U>(),
+                    stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+                ),
+        },
+    }
+}
+
+pub logic fn steps<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+) -> Prop {
+    match old {
+        List::Nil => match new {
+            List::Nil => true,
+            List::Cons(_, _) => false,
+        },
+        List::Cons(x, xs) => match new {
+            List::Nil => false,
+            List::Cons(y, ys) => step_cell<K, T, U>(m, a, x, y)
+                && steps<K, T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), xs, ys),
+        },
+    }
+}
+
+// What a Corp allows: the run changed in any memory its books accept with
+// `x`, after which they accept it with `y`. Between the cells they need not.
+pub logic fn relabels<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    y: <K as Corp>::Stake,
+) -> Prop {
+    (
+        forall |i: Nat|
+            forall |v: Snap<T>|
+                holds<T>(old, i, v) ==> may<K>(x, a.elem<T>(i), layout_size<T>(), Access::Write)
+    )
+        && (
+            forall |i: Nat|
+                forall |w: Snap<U>|
+                    holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
+        )
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            steps<K, T, U>(m, a, old, new)
+                                && K::books(
+                                    view(changed<T, U>(m, a, new), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
+                        )
+        )
+}
+
+// The claim stays at the same place and covers the same bytes. Both types
+// have to fit the target's size limit, as a condition: this call is erased,
+// so no build would refuse a type that does not.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.convert" })]
+pub fn convert_at<
+    T: ?Discard + ?Send,
+    U: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+>(
+    h: Holding<S, K, x>,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    after: List<Option<Snap<U>>> -> S,
+) -> (
+    new: List<Option<Snap<U>>>,
+    y: S,
+    ok: @(related<T, U>(old, new, post) && y === after(new)),
+    h2: Holding<S, K, y>,
+)
+    needs(
+        @(layout_fits<T>()),
+        @(layout_fits<U>()),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+        @(
+            forall |i: Nat|
+                forall |v: Snap<T>|
+                    holds<T>(old, i, v) ==> request<U>(|w: Snap<U>| reinterprets<T, U>(v, w), post(v))
+        ),
+        @(
+            forall |new: List<Option<Snap<U>>>|
+                related<T, U>(old, new, post) ==> relabels<K, T, U>(x, a, old, new, after(new))
+        ),
+    );

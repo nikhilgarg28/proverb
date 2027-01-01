@@ -33,6 +33,10 @@ use foundation::typed::{
 #[path = "atomic.prvb"]
 pub mod atomic;
 
+// Changing the type of stored values (`corp.convert`).
+#[path = "convert.prvb"]
+pub mod convert;
+
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
 #[derive(Logical, Copy)]
