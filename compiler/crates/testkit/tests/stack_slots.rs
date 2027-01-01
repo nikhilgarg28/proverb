@@ -47,26 +47,38 @@ fn frame_bytes(source: &str, name: &str) -> u64 {
             },
         )
         .unwrap();
-        let path =
-            std::env::temp_dir().join(format!("proverb-stack-slots-{}.o", std::process::id()));
+        // One directory for each call: the tests run at the same time in
+        // one process.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("frame.o");
         std::fs::write(&path, &out.object).unwrap();
+        // In a Mach-O object a temporary label can hide the entry's
+        // symbol, so ask for the entry by name there.
+        let only_entry: &[&str] = if cfg!(target_os = "macos") {
+            &["--disassemble-symbols=_test_entry"]
+        } else {
+            &[]
+        };
         let disassembly = std::process::Command::new("objdump")
             .args(["-d", &path.to_string_lossy()])
+            .args(only_entry)
             .output()
             .unwrap_or_else(|e| panic!("objdump is required to measure the frame: {e}"));
-        std::fs::remove_file(&path).ok();
         let text = String::from_utf8_lossy(&disassembly.stdout);
+        // Mach-O puts `_` before a symbol's name, and ELF does not.
         let at = text
             .find("<test_entry>:")
+            .or_else(|| text.find("<_test_entry>:"))
             .expect("test_entry in the object");
         let mut largest = 0u64;
         for line in text[at..].lines() {
             // A new function ends the entry's disassembly.
-            if line.contains(": <") && !line.contains("<test_entry>:") {
+            if line.contains(" <") && line.ends_with(">:") && !line.contains("test_entry>:") {
                 break;
             }
-            // objdump separates the mnemonic from its operands with a tab.
-            let line = line.replace('\t', " ");
+            // The space between the mnemonic and its operands is a tab in
+            // LLVM's objdump and several spaces in GNU's on x86_64.
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
             // `sub sp, sp, #N` on AArch64, `sub $N, %rsp` on x86_64;
             // objdump prints immediates in hex on AArch64.
             let number = line
@@ -84,6 +96,8 @@ fn frame_bytes(source: &str, name: &str) -> u64 {
                     if let Some(shift) = parts.next() {
                         let shift = shift.trim();
                         if let Some(k) = shift.strip_prefix("lsl #") {
+                            // Apple's objdump adds a comment after the shift.
+                            let k = k.split(' ').next()?;
                             return k.parse::<u64>().ok().map(|k| value << k);
                         }
                     }

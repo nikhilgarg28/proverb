@@ -70,6 +70,8 @@ pub const UNNAMED_OPERAND: Code = Code(324);
 /// (`logic.strategy.names`)
 pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
+/// a name in a derive list that says nothing there (`types.class.derive`)
+pub const DERIVE_NAME: Code = Code(339);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
 pub const GUARD_CHANGES: Code = Code(243);
@@ -222,6 +224,7 @@ pub const ALL: &[Code] = &[
     UNNAMED_OPERAND,
     NAMES_PLACE,
     DERIVE_ARGUMENT,
+    DERIVE_NAME,
     UNREACHABLE,
     EMPTY_RANGE,
     GUARD_CHANGES,
