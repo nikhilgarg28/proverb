@@ -1,0 +1,19 @@
+{
+  "question": "May a borrow of an expression with a constant of a type parameter have any lifetime?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Cipher { const BLOCK: usize; }\n\nfn half<'a, C: Cipher>(c: &C) -> Option<&'a usize> { Some(&(C::BLOCK / 2)) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not live long enough"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

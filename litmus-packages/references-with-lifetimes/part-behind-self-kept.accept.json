@@ -1,0 +1,16 @@
+{
+  "question": "May what a stored `&mut` leads to be returned inside an `Option`?",
+  "spec": [
+    "refs.part",
+    "refs.final.rules"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Writer<'a> { buf: &'a mut u32 }\n\nimpl<'a> Writer<'a> {\n    fn buf(&mut self) -> Option<&mut u32> { Some(&mut *self.buf) }\n}\n\nfn f() -> u32 {\n    let mut n = 1u32;\n    let mut w = Writer { buf: &mut n };\n    match w.buf() { Some(r) => { *r = 42; } None => {} }\n    n\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

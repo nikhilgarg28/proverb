@@ -1,0 +1,12 @@
+{
+  "question": "Can a tag-only match return its original linear owner?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\n#[derive(!Discard)]\nenum E { A(Ticket), B }\n\nfn f(e: E) -> E {\n    match e { E::A(_) => {}, E::B => {} }\n    e\n}\n"
+  }
+}

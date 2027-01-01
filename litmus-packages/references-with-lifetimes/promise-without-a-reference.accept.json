@@ -1,0 +1,12 @@
+{
+  "question": "May a type without a reference implement a trait that promises `alias!`?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Put {\n    fn put(&mut self, b: u8) gives(@(alias!(final!(self), self)));\n}\n\nstruct Counter { n: u32 }\n\nimpl Put for Counter {\n    fn put(&mut self, b: u8) gives(@(alias!(final!(self), self))) { self.n = self.n.wrapping_add(1); }\n}\n"
+  }
+}
