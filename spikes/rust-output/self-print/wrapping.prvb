@@ -1,0 +1,5 @@
+//! A step modulo 2 to the power 32.
+
+fn eval(x: u32) -> u32 {
+    x.wrapping_mul(3).wrapping_add(1)
+}

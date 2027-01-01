@@ -1,0 +1,7 @@
+fn eval(x: u32) -> u32 {
+    let value = if x == 0 { None } else { Some(x) };
+    match value {
+        Some(n) => n,
+        None => 13,
+    }
+}

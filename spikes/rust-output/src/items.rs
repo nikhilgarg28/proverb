@@ -359,7 +359,8 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
             matches!(code.cx.decl.ty(n.ty),Ty::Adt{path,..} if
                 matches!(code.cx.path(*path),"std::perm::Heap" | "std::heap::Heap" | "std::perm::Abort" | "std::ops::Abort")));
     let vis = if vis == "pub "
-        && ((!builder && !f.needs.is_empty())
+        && (!f.attrs.c_abi
+            || (!builder && !f.needs.is_empty())
             || !f.generic.is_empty()
             || f.params
                 .iter()

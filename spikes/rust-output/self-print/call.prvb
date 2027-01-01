@@ -1,0 +1,7 @@
+fn twice(n: u32) -> u32 {
+    n.wrapping_add(n)
+}
+
+fn eval(x: u32) -> u32 {
+    twice(twice(x))
+}

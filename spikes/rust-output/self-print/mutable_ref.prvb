@@ -1,0 +1,11 @@
+fn reset(n: &mut u32) {
+    *n = 42;
+}
+
+fn eval(x: u32) -> u32 {
+    let mut n = x;
+    if n != 0 {
+        reset(&mut n);
+    }
+    n
+}

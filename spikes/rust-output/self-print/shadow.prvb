@@ -1,0 +1,5 @@
+fn eval(x: u32) -> u32 {
+    let x = x.wrapping_mul(3);
+    let x = x ^ 5;
+    x
+}

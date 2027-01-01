@@ -33,7 +33,7 @@ pub struct Package {
     pub folder: std::path::PathBuf,
     pub binary: bool,
     /// The names that it gives other packages, and theirs.
-    pub uses: Vec<(String, usize)>,
+    pub uses: Vec<(String, usize, bool)>,
     /// The declarations checked with the driver, used only to resolve calls.
     pub rust: bool,
 }
@@ -61,7 +61,7 @@ pub fn load_package(folder: &Path, test: bool) -> R<World> {
             aliases: p
                 .uses
                 .iter()
-                .map(|(n, i)| (n.clone(), (PackageId(*i as u32), false)))
+                .map(|(n, i, public)| (n.clone(), (PackageId(*i as u32), *public)))
                 .collect::<BTreeMap<_, _>>(),
         });
     }
@@ -116,7 +116,7 @@ fn find(folder: &Path, out: &mut Vec<Package>) -> R<usize> {
                 let path = folder.join("target/proverb-cache/rust/bridge/proverb");
                 let i = find(&path, out)?;
                 out[i].rust = true;
-                out[at].uses.push(("rust".into(), i));
+                out[at].uses.push(("rust".into(), i, false));
                 continue;
             }
             let path = of
@@ -124,7 +124,8 @@ fn find(folder: &Path, out: &mut Vec<Package>) -> R<usize> {
                 .and_then(|p| p.as_str())
                 .ok_or("only `path` dependencies")?;
             let i = find(&folder.join(path), out)?;
-            out[at].uses.push((alias.replace('-', "_"), i));
+            let public = of.get("public").and_then(|v| v.as_bool()).unwrap_or(false);
+            out[at].uses.push((alias.replace('-', "_"), i, public));
         }
     }
     Ok(at)

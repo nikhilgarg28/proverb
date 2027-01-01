@@ -1,0 +1,4 @@
+fn eval(x: u32) -> u32 {
+    let pair = (x, 19u32);
+    pair.0 ^ pair.1
+}

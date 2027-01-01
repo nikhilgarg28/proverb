@@ -64,8 +64,9 @@ worker's failed join. Both panics printed and the process exited 0 with
 relies on restoring a nonzero field before the exclusive loan ends, the
 caller can now observe the forbidden value. Skipped linear obligations
 and a destructor running with a broken invariant are related risks.
-A panic hook or a catch at a public entry is too late for cleanup,
-interior catches and independent workers.
+A catch at a public entry cannot prevent cleanup, interior catches or
+independent workers. Correction after [trying hooks](DIRECTION.md#hooks):
+the hook runs **before** unwinding, with gaps described in that trial.
 
 ### Two ways I tried to run tests
 

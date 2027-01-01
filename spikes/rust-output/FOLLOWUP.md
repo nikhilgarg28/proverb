@@ -176,11 +176,11 @@ also checks the documentation sits immediately above that field.
 | Input | Files | Source comments | In Rust | In report |
 |---|---:|---:|---:|---:|
 | LevelDB | 16 | 122 | 120 | 2 |
-| proof | 1 | 4 | 4 | 0 |
+| proof | 1 | 5 | 5 | 0 |
 | packages | 4 | 2 | 2 | 0 |
 | floats | 1 | 2 | 2 | 0 |
 | words and native | 2 | 0 | 0 | 0 |
-| Total | 24 | 130 | 128 | 2 |
+| Total | 24 | 131 | 129 | 2 |
 
 **Zero unaccounted for.** The [two displaced comments](samples/leveldb/comments.txt)
 document `HEADER` and `DONE`. The spike folded their values into uses.

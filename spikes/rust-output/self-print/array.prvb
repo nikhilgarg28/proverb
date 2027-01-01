@@ -1,0 +1,4 @@
+fn eval(x: u32) -> u32 {
+    let values = [x, 42u32];
+    values[0] ^ values[1]
+}

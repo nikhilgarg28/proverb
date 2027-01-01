@@ -1,0 +1,9 @@
+fn eval(x: u32) -> u32 {
+    let mut i = 0u32;
+    let mut sum = 0u32;
+    while i < x & 7 {
+        sum = sum.wrapping_add(i);
+        i = i.wrapping_add(1);
+    }
+    sum
+}

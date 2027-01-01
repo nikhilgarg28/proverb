@@ -1,0 +1,16 @@
+enum Choice {
+    Empty,
+    Value(u32),
+}
+
+fn eval(x: u32) -> u32 {
+    let c = if x == 0 {
+        Choice::Empty
+    } else {
+        Choice::Value(x)
+    };
+    match c {
+        Choice::Empty => 7,
+        Choice::Value(n) => n,
+    }
+}

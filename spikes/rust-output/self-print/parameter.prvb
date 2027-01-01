@@ -1,0 +1,7 @@
+fn number(x: &u32) -> u32 {
+    *x
+}
+
+fn eval(x: u32) -> u32 {
+    number(&x)
+}

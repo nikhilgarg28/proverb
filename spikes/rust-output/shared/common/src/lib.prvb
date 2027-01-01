@@ -1,0 +1,8 @@
+#[derive(Copy)]
+pub extern struct Token {
+    pub code: u32,
+}
+
+pub fn checked(code: u32) -> Token needs(@(code <= 255)) {
+    Token { code: code }
+}

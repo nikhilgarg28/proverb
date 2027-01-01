@@ -49,9 +49,9 @@ def package(name,d):
         file=d/"src/lib.rs"
         write(file,"#![no_std]\n"+file.read_text())
         write(d/"examples/index.rs",'''fn main() {
-    assert_eq!(bounds::byte(b"ab", 1), Some(b'b'));
-    assert_eq!(bounds::byte(b"ab", 2), None);
-    assert_eq!(bounds::byte(b"", usize::MAX), None);
+    assert_eq!(bounds::lookup(b"ab", 1), 98);
+    assert_eq!(bounds::lookup(b"ab", 2), 999);
+    assert_eq!(bounds::lookup(b"", usize::MAX), 999);
 }''')
     if name=="native":
         link(d,"answer")
@@ -112,6 +112,10 @@ def tests(name):
             p=run(Q,"build","--locked","--offline","--example","index",cwd=d,env=WARN,ok=False)
             assert p.returncode==101 and "E0603" in p.stdout,p.stdout
             print("direct proof call refused E0603")
+            write(f,'fn main() { let _ = bounds::byte(b"", 0); }')
+            p=run(Q,"build","--locked","--offline","--example","index",cwd=d,env=WARN,ok=False)
+            assert p.returncode==101 and "E0603" in p.stdout,p.stdout
+            print("ordinary pub fn refused E0603")
         finally: write(f,old)
     file,old,new,case=DAMAGE[name]
     save=(d/file).read_text()

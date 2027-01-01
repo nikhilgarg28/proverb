@@ -8,22 +8,21 @@ to publish a safe API or to tell that the Rust means the same thing.
 |---|---|
 | `pub fn at(bytes: &[u8], i: usize) -> u8 needs(@(i < bytes.len()))` | `pub(crate) fn at(bytes: &[u8], i: usize) -> u8` |
 | `bytes[i]` | `bytes[i]` |
-| `pub fn byte(bytes: &[u8], i: usize) -> Option<u8>` | `pub fn byte(bytes: &[u8], i: usize) -> Option<u8>` |
+| `pub fn byte(bytes: &[u8], i: usize) -> Option<u8>` | `pub(crate) fn byte(bytes: &[u8], i: usize) -> Option<u8>` |
 | `if i >= bytes.len() { return None; }` | `if i >= bytes.len() { return None; }` |
 | `// Here the proof is available.` | `// Here the proof is available.` |
 | `Some(at(&bytes, i))` | `Some(at(bytes, i))` |
+| `pub extern fn lookup(bytes: &[u8], i: usize) -> u32` | `pub fn lookup(bytes: &[u8], i: usize) -> u32` |
 
-A different crate can call `byte(b"", usize::MAX)` and gets `None`. Calling
-`at` directly failed with E0603. The comment explains where the proof
-came from. The visibility does the work.
+A different crate can call `lookup(b"", usize::MAX)` and gets 999. Calling
+either `at` or `byte` directly failed with E0603.
 
-Read [the follow-up](FOLLOWUP.md) for the guard counterexamples, the
-comment audit and exactly how the samples were produced. Nikhil decided
-four points after the first report. Proof inputs limit visibility, C-lendable
-roots permit it, Proverb dependencies become modules, selected calls into Rust
-require a guard outside tests, and unknown operations fail emission with
-repository executions compared against C. The scope of the guard and how to
-isolate tests need another look. The `!Discard` exception remains open.
+Read [the latest trials](DIRECTION.md) for external entries, shared types
+and panic hooks, [the self-printing files](SELF.md) for the four checks on
+each module, and [the first follow-up](FOLLOWUP.md) for mixed Cargo builds,
+the comment audit and how the samples were produced. These revise the
+first report. The publication of `!Discard` results and the implementation
+of test isolation and panic policy remain open.
 
 The first report for RFC 0248 has three parts.
 
@@ -156,6 +155,10 @@ python3 pure.py
 RUST_MIN_STACK=33554432 python3 pure_assert.py
 python3 test_shape.py
 python3 inputs.py && python3 output.py && python3 compare.py
+RUST_MIN_STACK=33554432 python3 shared.py
+python3 hooks.py
+RUST_MIN_STACK=33554432 python3 selfprint.py
+RUST_MIN_STACK=33554432 python3 obstacles.py
 ```
 
 [trials.py](trials.py) sets `PROVERB_RUST` from the installed compiler.

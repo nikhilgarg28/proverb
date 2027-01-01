@@ -1,0 +1,4 @@
+fn eval(x: u32) -> u32 {
+    // Keep the second byte.
+    (x >> 8) & 255
+}
