@@ -9566,42 +9566,85 @@ fn partial_source(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> Option<Item
                     .is_some_and(|bs| bs.children().any(|b| b.span() == origin))
         })?;
     let tr = w.std_item("partial", "Partible")?;
-    fn supported(
-        resolved: &Resolved,
-        sigs: &Sigs,
-        tr: ItemId,
-        id: ItemId,
-        stack: &mut Vec<ItemId>,
-    ) -> bool {
-        if stack.contains(&id) {
+    partial_supported(resolved, sigs, tr, source, &mut FastMap::default()).then_some(source)
+}
+
+fn partial_supported(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    tr: ItemId,
+    id: ItemId,
+    memo: &mut FastMap<ItemId, bool>,
+) -> bool {
+    if let Some(&answer) = memo.get(&id) {
+        return answer;
+    }
+    // A back edge sees false until this declaration has been checked.
+    memo.insert(id, false);
+    let a = &sigs.adts[&id];
+    let ok = a.fields.iter().all(|f| {
+        if a.bounds
+            .iter()
+            .any(|b| b.receiver == f.ty && b.interface == tr)
+        {
             return false;
         }
-        stack.push(id);
-        let a = &sigs.adts[&id];
-        let ok = a.fields.iter().all(|f| {
-            if a.bounds
-                .iter()
-                .any(|b| b.receiver == f.ty && b.interface == tr)
-            {
-                return false;
-            }
-            let Kind::Adt(child, _) = sigs.interner.global_kind(f.ty) else {
+        let Kind::Adt(child, _) = sigs.interner.global_kind(f.ty) else {
+            return true;
+        };
+        sigs.impls_of.get(&child).into_iter().flatten().all(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            if !matches!(imp.interface, Some((Def::Item(t), _)) if t == tr) {
                 return true;
-            };
-            sigs.impls_of.get(&child).into_iter().flatten().all(|i| {
-                let imp = &sigs.impls[i.0 as usize];
-                if !matches!(imp.interface, Some((Def::Item(t), _)) if t == tr) {
-                    return true;
-                }
-                let file = resolved.world.file(imp.file);
-                file.in_derive(file.parsed.tree.node(imp.node).span().start)
-                    && supported(resolved, sigs, tr, child, stack)
-            })
-        });
-        stack.pop();
-        ok
+            }
+            let file = resolved.world.file(imp.file);
+            file.in_derive(file.parsed.tree.node(imp.node).span().start)
+                && partial_supported(resolved, sigs, tr, child, memo)
+        })
+    });
+    memo.insert(id, ok);
+    ok
+}
+
+#[test]
+fn repeated_partial_fields_share_the_check() {
+    use proverb_resolve::{PackageSource, resolve};
+
+    // The derive emits one contract per leaf. Double the fields after
+    // expansion so this test measures the walk over signatures alone.
+    let mut src = String::from("use std::partial::Partible;\n");
+    let mut prev = "u8".to_string();
+    for i in 0..30 {
+        src.push_str(&format!(
+            "#[derive(Partible)] struct Layer{i} {{ left: {prev} }}\n"
+        ));
+        prev = format!("Layer{i}");
     }
-    supported(resolved, sigs, tr, source, &mut Vec::new()).then_some(source)
+    let r = resolve(PackageSource::from_example(&src));
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    let mut checked = crate::check_beside_checked_std(&r, 1, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&r));
+    let sigs = std::sync::Arc::make_mut(&mut checked.sigs);
+    let mut root = None;
+    for i in 0..30 {
+        let name = format!("Layer{i}");
+        let id = sigs
+            .adts
+            .iter()
+            .find(|(_, d)| d.name == name)
+            .unwrap()
+            .1
+            .item;
+        let fields = &mut sigs.adts.get_mut(&id).unwrap().fields;
+        let mut right = fields[0].clone();
+        right.name = "right".into();
+        fields.push(right);
+        root = Some(id);
+    }
+    let tr = r.world.std_item("partial", "Partible").unwrap();
+    let mut memo = FastMap::default();
+    assert!(partial_supported(&r, sigs, tr, root.unwrap(), &mut memo));
+    assert_eq!(memo.len(), 30);
 }
 
 pub fn emit_adt(
