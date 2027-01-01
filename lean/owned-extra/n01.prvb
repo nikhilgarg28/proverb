@@ -1,13 +1,21 @@
-struct G { n: u32 }
+struct G {
+    n: u32,
+}
+
 impl Drop for G {
     type Needs = ();
+
     type NeedsMut = ();
+
     type Gives = ();
 
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
 
-enum E { X(G, G), N }
+enum E {
+    X(G, G),
+    N,
+}
 
 fn f(c: bool, e: E) {
     match e {

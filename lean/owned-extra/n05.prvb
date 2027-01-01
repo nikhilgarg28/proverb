@@ -1,12 +1,22 @@
-struct G { n: u32 }
+struct G {
+    n: u32,
+}
+
 impl Drop for G {
     type Needs = ();
+
     type NeedsMut = ();
+
     type Gives = ();
 
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
-struct P { a: G, b: G }
+
+struct P {
+    a: G,
+    b: G,
+}
+
 fn eat(_g: G) {}
 
 fn f(c: bool, p: P) {
@@ -17,7 +27,9 @@ fn f(c: bool, p: P) {
             d = false;
             eat(p.a);
             p.a = G { n: 7 };
-            if c { continue; } else {}
+            if c {
+                continue;
+            } else {}
         } else {}
         break;
     }
