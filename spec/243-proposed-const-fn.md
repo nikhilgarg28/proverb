@@ -25,7 +25,7 @@ parameter, might. To index an array or a slice with an integer or a range is an 
 `abort()`. It uses no `assert!`, which can write a message.
 
 The body takes no atomic step, contains no assembly, and names no shared static and no `static mut`. It turns no address into a
-number, and compares no two addresses.
+number and no number into an address, and compares no two addresses.
 
 A function of a trait or of an implementation of a trait, a `logic fn` and an `extern fn` can't be `const`. A function without a body can be `const` in std,
 where the compiler supplies what it does, and in a `spec mod`, where the implementation has the body and repeats the mark, as
@@ -129,7 +129,7 @@ Each element is known to have its value, at every index.
 
 r[core.check.const.fn]
 A function in the core may have the mark `const`. Then its body, and each proof in it, names no static that is made. What the body runs is only
-functions with the mark and the operations that the compiler supplies. These are a fixed list, in which no operation makes a number from an address, compares addresses, or is an
+functions with the mark and the operations that the compiler supplies. These are a fixed list, in which no operation makes a number from an address or the reverse, compares addresses, or is an
 atomic step. Of a trait it calls only members that are erased. It calls no function pointer.
 
 The core checks this at the function, with the signatures of what it calls.

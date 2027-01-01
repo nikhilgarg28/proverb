@@ -224,7 +224,7 @@ that, so the build should prepare each function once for all of them. The times 
 | Modules, compilation and caching | See "Order and time". A package keeps the compiled form of its `const fn`s for its dependents, as it does for generic functions. |
 | C interoperability | An `extern fn` and a function of C can't be `const`. A constant made by a call can be exported as any other. |
 | Diagnostics | New errors for each part of `const.fn` and `const.fn.bounds`. The message "a constant cannot call a function" adds: that is not `const`. |
-| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets a mark on functions, the content of a made static, and one array value, in Lean first. |
+| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets a mark on functions, the content of a made static, and two array values, in Lean first. |
 | RFC 0241 | It keeps its main part: a shared static is the value itself. Its table, the mark in std and the step of the type checker for `= 0` go, or are never built. |
 
 ## Alternatives
