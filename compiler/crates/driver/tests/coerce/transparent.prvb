@@ -1,0 +1,47 @@
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Id {
+    n: u32,
+}
+
+fn wrap(n: u32) -> (id: Id) gives(@(snap!(id).n === snap!(n))) {
+    n.coerce()
+}
+
+fn unwrap(id: Id) -> (n: u32) gives(@(snap!(id).n === snap!(n))) {
+    id.coerce()
+}
+
+fn view(xs: &[u32]) -> (ys: &[Id])
+    gives(
+        @(xs.len() === ys.len()),
+        @(forall |i: Nat| i < xs.len() ==> i < ys.len() ==> snap!(xs)[i] === snap!(ys)[i].n),
+    )
+{
+    xs.coerce_ref()
+}
+
+fn edit(x: &mut u32) -> (id: &mut Id) gives(@(snap!(final!(id)).n === snap!(final!(x)))) {
+    x.coerce_mut()
+}
+
+fn borrow(x: &Id) -> (y: &u32) gives(@(snap!(x).n === snap!(y))) {
+    x.coerce_ref()
+}
+
+fn main() -> u32 {
+    let mut n = 2u32;
+    {
+        let id = &mut edit(&mut n);
+        id.n = 42;
+    }
+    let a: [Id; 2] = [1u32, n].coerce();
+    let b: [u32; 2] = a.coerce();
+    let v = &view(&b[..]);
+    let id = wrap(v[1].n);
+    if borrow(&id) != 42 {
+        return 1;
+    }
+    unwrap(id)
+}

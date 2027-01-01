@@ -36,6 +36,10 @@ import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.ReleaseGuard
+import Proverb.CoreSpec.Consuming
+import Proverb.CoreSpec.MoveForwarder
+import Proverb.CoreSpec.RecordTranslation
 import Proverb.CoreSpec.Revision
 import Proverb.CoreSpec.Prim
 import Proverb.CoreSpec.Run
@@ -55,6 +59,7 @@ import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.CellLitmus
 import Proverb.CoreSpec.StaticMutLitmus
+import Proverb.CoreSpec.ReinterpretLitmus
 import Proverb.CoreSpec.AtomicLitmus
 import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
@@ -63,6 +68,7 @@ import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.InstanceLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
+import Proverb.Coerce
 import Proverb.TermStore
 import Proverb.ProofLibrary
 import Proverb.CoreSpec.TermStore

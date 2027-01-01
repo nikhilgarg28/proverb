@@ -1,0 +1,17 @@
+//~ question: Is a cell at the start of every variant of a union common to them?
+//~ spec: cell.bytes, layout.repr.common
+
+use std::cell::PrimitiveCell;
+
+#[repr(C)]
+struct Entry { hits: PrimitiveCell<u32>, key: u32 }
+
+#[repr(C)]
+#[derive(!Discard)]
+union Slot { Used(Entry), Free(Entry) }
+
+fn hits(s: &Slot) -> u32 {
+    s.common(0) //~ error[P0312]: cannot prove
+}
+
+fn main() {}
