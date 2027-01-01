@@ -227,7 +227,7 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
-captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+captures    = `[` list((`&` `mut`? `*`?)? (name | `self`) | `mut` name) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?

@@ -5316,6 +5316,11 @@ impl<'a> Emit<'a> {
             && self.yields.contains(&n.index())
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // `&x # (p)` yields `x`, and gives `p` beside it
+            if self.return_tails.contains(&inner.index()) {
+                self.yields.insert(inner.index());
+                return self.value(inner);
+            }
             return self.expr(inner);
         }
         if self.return_tails.contains(&n.index()) {

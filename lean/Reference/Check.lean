@@ -2395,14 +2395,27 @@ def entriesAfterValue (f : SFile) (e : Nat) : Bool :=
     | some v => !["CallExpr", "MethodCall"].contains (f.kind v)
     | none => false
 
+/-- What a function returns, without a prefix `&` or `*` before `v # (..)`:
+the entries belong to the exit, and not to `v`. -/
+def returnedValue (f : SFile) (e : Nat) : Nat :=
+  if ["RefExpr", "DerefExpr"].contains (f.kind e) && !f.has e "DotStar" then
+    match (f.nodes e)[0]? with
+    | some v => if entriesAfterValue f v then v else e
+    | none => e
+  else e
+
+/-- The expression that a block ends in, if it has a value. -/
+def lastOf (f : SFile) (block : Nat) : Option Nat := do
+  let last ← (f.nodes block).back?
+  if f.kind last == "ExprStmt" then
+    if f.has last "Semi" then none else (f.nodes last)[0]?
+  else some last
+
 /-- The tail `v # (p, ..)` or `v # {h: p}` of a loop's `else` block, which
 passes the loop's entries at its exit (`ops.loop.gives`): a `#` list after
 an expression that is not a call. A call's own entries stay its. -/
 def exitTail (f : SFile) (block : Nat) : Option Nat := do
-  let last ← (f.nodes block).back?
-  let e ← if f.kind last == "ExprStmt" then
-      if f.has last "Semi" then none else (f.nodes last)[0]?
-    else some last
+  let e ← lastOf f block
   if entriesAfterValue f e then some e else none
 
 /-- The open names `t` mentions (`gen.any.closed`), each once, in the order
@@ -2987,8 +3000,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let ret := (← get).ret.getD (← read).sig.ret
     match parts[0]? with
     | some p =>
-      if entriesAfterValue f p then
-        modify fun st => { st with returnTails := p :: st.returnTails }
+      let exit := returnedValue f p
+      if entriesAfterValue f exit then
+        modify fun st => { st with returnTails := exit :: st.returnTails }
       let _ ← exprR p (some ret) true
     | none => expect n unit (some ret)
     return .never
@@ -8499,8 +8513,9 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let _ ← exprR b (some ret) true
         modify fun st => { st with logic := false }
       else
-        if let some t := exitTail f b then
-          modify fun st => { st with returnTails := [t] }
+        if let some t := (lastOf f b).map (returnedValue f) then
+          if entriesAfterValue f t then
+            modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some ret) true
     finishChecks w tb s sc
     -- the hidden types of `let`s' and of a result's `Some` types

@@ -380,6 +380,11 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
                 }
             }
         }
+        // the entries of `&x # (p)` and `*x # (p)` belong to the exit
+        K::RefExpr | K::DerefExpr => match first_expr(e) {
+            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            _ => found(e),
+        },
         _ => found(e),
     }
 }

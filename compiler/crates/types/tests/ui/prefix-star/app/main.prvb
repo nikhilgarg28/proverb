@@ -21,3 +21,7 @@ fn call_as_exclusive(p: &Point) { write(first(p)); }
 fn in_a_contract(n: &u32) needs(@(*n === 1)) {}
 
 fn main() {}
+
+// the proofs after `&x` and `*x` belong to the return
+fn lent(p: &Point) -> (r: &u32) gives(@(r === p.x)) { &p.x # (_) }
+fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }
