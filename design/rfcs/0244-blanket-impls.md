@@ -40,20 +40,28 @@ fails in the combined graph, even without a call. Two sibling crates
 cannot both supply blankets for a shared trait. Resolve aliases and
 deduplicate a shared declaration by identity before comparing.
 
+Derives and direct closure impls compete like written heads. Keep
+`Model` structural unless a particular type replaces it. For dot calls
+`mod.method.clash` counts applicable methods. If only one blanket's
+bounds hold, it wins. If an edit makes both hold, `x.count()` becomes
+ambiguous. Write `First::count(&x)` to pin the choice.
+
 ### Why search ends
 
-Keep RFC 0044's strict steps. For a blanket only, also allow a plain
-bound on the very same receiver with a non-growing whole goal. If it
-doesn't already decrease, draw an edge from implemented trait to required
-trait. Reject cycles of these edges. In particular `T: Iterator` works
-for `Itertools` unless there is a path back. The ordinary equal-size
-`Wrap<T>` rejection in RFC 0044 stays.
+A blanket may now ask for `T: Into<Error>` or forward an item with
+`impl<I: Iterator> Stream for I { type Item = I::Item; }`. Both keep the
+receiver. Include ordinary non-shrinking receiver steps too. Otherwise
+a downstream impl shrinking only its arguments could take the search
+back to the first trait. See the [graph rule](../../spec/244-proposed-blanket-impls.md#search).
 
-Order steps by receiver size, whole goal size, then longest remaining
-edge path. The occurrence tests preserve the size inequalities under
-substitution. Every strict bound or associated definition decreases
-one of the first two coordinates. Every tie decreases the third.
-Scope expansion is separately acyclic and branching is finite.
+Order goals lexicographically by receiver size, rank of the trait's
+strongly connected component (longest outgoing path in the condensation),
+then whole goal size. A smaller receiver wins unconditionally. Otherwise
+an edge leaving a component lowers rank. Inside a component no edge can
+use the new allowance, so RFC 0044 lowers the whole size. Its occurrence
+test preserves those comparisons under substitution. The assertion about
+whole size concerns search and normalization steps. Trait requirements
+expand separately along an acyclic hierarchy. Branching is finite.
 RFC 0099 is still marked proposed. Preserve Nikhil's projected-bounds
 decision and its implemented limits, including counting plain steps
 under a projection. Between counted steps the argument above applies.
@@ -78,12 +86,19 @@ check and every premise check remain. A substitution for `U` carries
 its evidence into the same checked declaration. Uniqueness prevents a
 different impl or associated definition from taking over. A bare bound
 doesn't reveal an output. Reduction via a named impl requires its
-evidence, even inside another projection. Preserve the existing checks
-against circular requirements and laws.
+evidence, even inside another projection.
+A finite proof tree alone is insufficient. With `trait A: B {}` and
+`impl<T: A> B for T {}`, the graph rejects the blanket at declaration.
+Otherwise `impl A for u8 {}` could supply its own premise beneath the
+blanket and a law of B could prove itself. Include trait where clauses
+even on models. Check actual evidence dependencies transitively too,
+since a smaller receiver can hide a return path from the rank graph.
 
 This revises RFC 0089 G6. At `U: A + B` there can be two open terms,
 the dictionary parameter for `B` and the blanket witness built from
-`A`. Prefer the bound. Do not equate those logical terms by fiat.
+`A`. Prefer the bound. Consequently
+`fn f<T: A + B>(x: <T as B>::Out) -> u32 { x }` gets a type mismatch
+even if the blanket defines `Out = u32`. Write `B<Out = u32>` to expose it. Do not equate those logical terms by fiat.
 After closing substitution, any valid evidence for that application
 must use the same head. Its arguments are fixed by the application
 and its premises agree recursively by induction on finite evidence.
@@ -98,15 +113,18 @@ dictionary is proposed.
 
 | Rule | Examples |
 |---|---|
-| `gen.impl.no-blanket` | `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/module.accept.json`, `litmus-packages/blanket/sibling.reject.json`, `litmus-packages/blanket/linear.accept.json`, `litmus-packages/blanket/discard.reject.json` |
-| `gen.impl.coherence` | `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/diagonal-hit.reject.json`, `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/outputs.reject.json`, `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/const-overlap.reject.json` |
-| `core.check.impl.founded` | `litmus-packages/blanket/projection-head.reject.json`, `litmus-packages/blanket/chain.accept.json`, `litmus-packages/blanket/cycle.reject.json`, `litmus-packages/blanket/swap.reject.json`, `litmus-packages/blanket/growth.reject.json`, `litmus-packages/blanket/self-cycle.reject.json`, `litmus-packages/blanket/strict-return.accept.json` |
+| `core.check.evidence` | `litmus-packages/blanket/abstract-item.accept.json`, `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/concrete-bound.accept.json`, `litmus-packages/blanket/item-missing.reject.json`, `litmus-packages/blanket/missing.reject.json` |
+| `mod.method.clash` | `litmus-packages/blanket/ambiguous.reject.json`, `litmus-packages/blanket/method.accept.json` |
+| `core.ty.assoc` | `litmus-packages/blanket/bound-output.accept.json`, `litmus-packages/blanket/opaque-output.reject.json`, `litmus-packages/blanket/projection.accept.json`, `litmus-packages/blanket/wrong-output.reject.json` |
+| `core.check.trait` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super-missing.reject.json`, `litmus-packages/blanket/super.accept.json` |
+| `gen.impl.no-blanket` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/discard.reject.json`, `litmus-packages/blanket/linear.accept.json`, `litmus-packages/blanket/model.reject.json`, `litmus-packages/blanket/module.accept.json`, `litmus-packages/blanket/sibling.reject.json` |
+| `gen.impl.coherence` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/const-overlap.reject.json`, `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/diagonal-hit.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/outputs.reject.json` |
+| `core.check.impl.founded` | `litmus-packages/blanket/chain.accept.json`, `litmus-packages/blanket/cycle.reject.json`, `litmus-packages/blanket/growth.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/ordinary-return.reject.json`, `litmus-packages/blanket/projection-head.reject.json`, `litmus-packages/blanket/self-cycle.reject.json`, `litmus-packages/blanket/strict-return.accept.json`, `litmus-packages/blanket/swap.reject.json` |
 | `gen.impl.const` | `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/const-value.reject.json` |
-| `mod.coherence` | `litmus-packages/blanket/downstream.accept.json`, `litmus-packages/blanket/downstream-hit.reject.json`, `litmus-packages/blanket/uncovered.reject.json` |
-| `core.check.evidence` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/concrete-bound.accept.json`, `litmus-packages/blanket/abstract-item.accept.json`, `litmus-packages/blanket/item-missing.reject.json` |
-| `core.check.trait` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super.accept.json`, `litmus-packages/blanket/super-missing.reject.json` |
-| `core.ty.assoc` | `litmus-packages/blanket/projection.accept.json`, `litmus-packages/blanket/wrong-output.reject.json` |
-| `gen.any.no-impl` | `litmus-packages/blanket/packed.accept.json`, `litmus-packages/blanket/hidden.reject.json` |
+| `mod.coherence` | `litmus-packages/blanket/downstream-hit.reject.json`, `litmus-packages/blanket/downstream.accept.json`, `litmus-packages/blanket/uncovered.reject.json` |
+| `core.check.impl.founded.assoc` | `litmus-packages/blanket/forward.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/nested.reject.json` |
+| `core.check.trait.acyclic` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-cycle.reject.json`, `litmus-packages/blanket/model-cycle.reject.json` |
+| `gen.any.no-impl` | `litmus-packages/blanket/hidden.reject.json`, `litmus-packages/blanket/packed.accept.json` |
 
 ## Interactions
 

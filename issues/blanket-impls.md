@@ -12,32 +12,28 @@ with the following choices? The first option in each pair is recommended.
 
 1. **Placement.** For `mod a { pub trait B {} } impl<T> a::B for T {}`,
    reject outside `a`, extending RFC 0051 S21 so a module spec can show
-   the blanket header. Alternatively allow any module in the trait's
+   the blanket header. This gives up Rust’s freedom to put the impl
+   in any module of the crate. Alternatively allow any module in the trait's
    crate under the orphan rule alone, relaxing S21 for the replacement
    of a derived trait. This blocks module checking.
-2. **Search.** Allow `impl<T: A> B for T {}` on an acyclic edge when
-   the whole goal cannot grow. Keep rejecting
+2. **Receiver swaps.** For now reject
    `impl<T,U> Into<U> for T where U: From<T> {}`. Alternatively allow
-   a change of receiver across ordered trait groups, checking every
-   return path including ordinary impls. That changes RFC 0044 more
-   broadly and requires a wider dependency graph. Keep RFC 0234's
-   concrete Rust instances either way. This blocks the termination check.
-3. **Abstract evidence.** Given `impl<T: A> B for T { type Out = u32; }`,
-   allow `fn f<T: A>(x: <T as B>::Out) -> u32 { x }` by checked named
-   evidence, also when the receiver is itself an abstract projection.
-   Revise RFC 0089 G6 to require agreement under closing substitution.
-   At `T: A + B`, prefer the bound without equating open dictionaries.
-   Alternatively keep RFC 0089's restriction for projected receivers
-   and require explicit bounds there. That loses uniform application.
-   Both preserve Nikhil's decision that Core never selects an impl.
-   This blocks projection checking and dictionary substitution.
-4. **Trait values.** With `impl<T: ?Discard + ?Send> Tag for T {}`,
-   let a packed `Any` itself satisfy `Tag` by the ordinary rule, preserving
-   substitution when a generic argument is a package. Alternatively
-   reserve the RFC 0012 exception for all-type traits such as lending,
-   which would also require restricting generic instantiation. Keep
-   RFC 0053's ban on repacking an opened witness with a new bound.
-   This blocks trait value checking.
+   swaps between ordered groups after checking every return path,
+   including decreases in ordinary implementations. The RFC shows why
+   counting swaps alone loops. This blocks the scope of the search rule.
+   RFC 0234’s concrete Rust instances stay available either way.
+
+## Consequences of the proposal
+
+A blanket applies uniformly to an abstract parameter or associated type.
+Core checks named evidence for `T: B` from `T: A` and
+`impl<T: A> B for T {}`. This revises RFC 0089 G6 while keeping
+selection in elaboration. At `T: A + B` prefer the bound and require
+agreement under closing substitution.
+
+A packed `Any` can itself satisfy a blanket just as any other generic
+argument can. This extends the RFC 0012 exception to preserve substitution.
+RFC 0053 still prevents repacking an opened witness with a new bound.
 
 ## Log
 

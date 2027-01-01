@@ -11,8 +11,12 @@ expansion. The orphan test rules out a foreign trait for such a receiver.
 Within the defining crate, write this blanket implementation in the
 module that declares the trait. Its parameters obey the ordinary rules, including
 `types.param.discard` and `types.class.send`. A bound restricts application.
-There is no requirement that every type meet it. The restrictions on
-compiler-supplied traits and the rules for per-type derives still apply.
+There is no requirement that every type meet it. A blanket cannot replace structural
+`Model`, structural `Typed`, the compiler's `Drop` for discardable types,
+or its tuple implementations of `Scope` and `ScopeMut`, or the built-in cases of `Fungible`. A written `Drop`
+still requires its own declared type. `Copy`, `Discard`, `Send`, `Closed`
+and `Logical` remain classes with their own checks. The compiler
+alone supplies Rust's `Type`.
 
 **`gen.impl.coherence`** and **`mod.coherence`** (replace the blanket
 restriction). Include blanket implementations in the same overlap test
@@ -23,7 +27,15 @@ Reject if they have a common instance. Expand aliases and use the existing
 target and structural model equalities. Repeated parameters have one
 substitution. Ignore bounds, associated definitions, indices and const
 arguments. Keep `gen.impl.const` and the ban on projections in heads.
-Apply `mod.coherence.orphan` unchanged.
+Apply `mod.coherence.orphan` unchanged. Include each implementation
+generated at a derive and each direct implementation generated for a
+closure at its fresh type, including a one-method trait. A template
+itself contributes no head. Reject overlap at the generating use.
+
+**`mod.method.clash`**. Apply the existing precedence at each receiver.
+Count a blanket method only where its trait is in scope and the premises
+hold. An accessible inherent method still wins. Two applicable distinct
+traits require qualification, even if one became applicable later.
 
 **`gen.any.no-impl`** (replace the derived trait exception). A trait value
 itself may receive a blanket implementation when its premises hold for
@@ -33,14 +45,30 @@ on repacking a destructured witness remain in force.
 
 ## Search
 
-**`core.check.impl.founded`** (addition to chapter 44). For a blanket
-implementation of `B<A..>` for `T`, a plain bound `T: C<D..>` that is
-not already below the head is allowed if the whole goal is not larger
-than the head, including the occurrence test. Enter an edge from `B` to
-`C` for each such bound, including those in a where clause. Use trait
-identities irrespective of arguments. The graph over the selected build
-must be acyclic, including self edges. Both checkers enforce this even for
-unused declarations. No other step gains this allowance.
+**`core.check.impl.founded`** and **`core.check.impl.founded.assoc`**
+(additions to chapter 44). Keep every step already below the head.
+For a blanket only, a plain bound or a projection in an associated
+definition (including an instantiated default) may also keep the very
+same receiver parameter and change the arguments arbitrarily. Keep the
+fixed parameter and non-nesting checks. Projected bounds still use the
+separate limits of chapter 99.
+
+In the selected graph, draw an edge from the implemented trait to the
+requested trait for every plain bound and definition step whose receiver
+is not strictly smaller by chapter 44, including ordinary implementations.
+Also draw edges to supertraits and trait where requirements, including
+those on `ModelOf<Self>`. Ignore arguments when identifying vertices.
+Mark each step needing the new allowance. Reject any cycle containing a
+marked edge, even without a use. Report the declaration closing the cycle
+in dependency order and show its path, including the marked step. Check
+again in Core for the requirements represented there.
+
+**`core.check.trait.acyclic`**. Independently reject a cycle of implementations
+supporting their own supertrait or trait where requirements. Follow all
+implementations in each requirement's evidence, including nested premises,
+by declaration identity across substitutions. Check at the declarations
+before using their laws. Retain the checks of chapters 99 and 138 for
+associated requirements carrying laws, logical definitions and constants.
 
 ## Evidence
 
