@@ -2387,3 +2387,18 @@ fn a_member_that_nothing_calls_may_need_several_permissions() {
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }
+
+#[test]
+fn large_payload_enum_compares_both_tag_and_payload() {
+    let variants = (0..200).map(|i| format!("V{i}(u32)")).collect::<Vec<_>>();
+    assert_source_returns_42(&format!(
+        "use std::logical::{{Equiv, PartialEquiv}};
+#[derive(PartialEq, Eq, Model(derive(PartialEquiv, Equiv)))]
+enum E {{ {} }}
+fn main() -> u32 {{
+    let (a, b, c, d) = (E::V7(1u32), E::V199(1u32), E::V199(1u32), E::V199(2u32));
+    if b == c && a != b && c != d {{ 42 }} else {{ 1 }}
+}}",
+        variants.join(", ")
+    ));
+}

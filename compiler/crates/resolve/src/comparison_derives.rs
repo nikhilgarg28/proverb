@@ -234,7 +234,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         let input = Declaration::new(decl, text);
         if !candidates.is_empty()
             && model.iter().any(|m| m.0 == "logic.partial_equiv")
-            && input.numbered()
+            && input.large_enum()
         {
             for (index, request) in candidates {
                 expanded.push(index);
