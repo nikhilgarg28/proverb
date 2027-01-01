@@ -6077,7 +6077,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               return r
         let sc : TyScope ← scope
         let abstractReceiver : Option Ty := match ← nameOf toks[0]! with
-          | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
+          | .loc d "generic" | .loc d "hidden" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
           | .selfType => match sc.selfTy with
             | some t@(.param _) | some t@(.assoc ..) => some t
             | _ => none
