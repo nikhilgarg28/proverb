@@ -1,0 +1,16 @@
+{
+  "question": "Does the sum of a reference and a number need the proof that the numbers need?",
+  "spec": [
+    "ops.deref.operand"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn next(r: &u32) -> u32 { r + 1 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

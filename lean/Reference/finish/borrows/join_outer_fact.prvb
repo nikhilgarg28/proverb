@@ -1,0 +1,14 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn d(n: N, c: bool, v: u32) needs(@(v === 3)) {
+    let mut n = n;
+    if c {
+        n.x = v;
+    } else {
+        n.x = v;
+    }
+    prove!(n.x === 3);
+}

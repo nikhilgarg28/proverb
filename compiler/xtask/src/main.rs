@@ -121,12 +121,30 @@ fn main() -> ExitCode {
                     eprintln!("error: `--pointer-bits` is 32 or 64, for the stage `types`");
                     std::process::exit(2);
                 }
+                // a file that lists changed files, one to a line
+                let changed =
+                    flag(&args, "--changed").map(|list| match std::fs::read_to_string(&list) {
+                        Ok(text) => text.lines().map(str::to_string).collect::<Vec<_>>(),
+                        Err(e) => {
+                            eprintln!("error: cannot read {list}: {e}");
+                            std::process::exit(2);
+                        }
+                    });
+                if args.iter().any(|a| a == "--changed")
+                    && (changed.is_none() || !["types", "resolve"].contains(&stage.as_str()))
+                {
+                    eprintln!(
+                        "error: `--changed` takes a file, for the stages `types` and `resolve`"
+                    );
+                    std::process::exit(2);
+                }
                 reference::compare(
                     &root,
                     stage,
                     flag(&args, "--only").as_deref(),
                     args.iter().any(|a| a == "--verbose"),
                     bits.map(|b| b.parse().expect("it is 32 or 64")),
+                    changed.as_deref(),
                 )
             }
             None => usage(),

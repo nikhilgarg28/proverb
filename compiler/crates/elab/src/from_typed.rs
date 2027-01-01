@@ -15139,7 +15139,13 @@ impl<'a> Body<'a> {
         };
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);
-            self.seg.flow.open.remove(&x);
+            // A by-value pattern may have opened a linear record while
+            // only copying fields. A whole move packs it again (values.open.close).
+            if let Some(fields) = self.seg.flow.open.remove(&x)
+                && all_there(&fields)
+            {
+                self.close(p, &fields);
+            }
             if self.exits.values().any(|e| e.place == x) {
                 self.used_up.insert(x, node);
             }
@@ -15175,9 +15181,14 @@ impl<'a> Body<'a> {
                 Part::Moved => return Ok(()),
             }
         }
-        open.insert(last.to_string(), Part::Moved);
+        let previous = open.insert(last.to_string(), Part::Moved);
         for p in unpacks {
             self.push(Frame::Unpack { p });
+        }
+        if let Some(Part::Open(fields)) = previous
+            && all_there(&fields)
+        {
+            self.close(p, &fields);
         }
         Ok(())
     }
@@ -15186,13 +15197,20 @@ impl<'a> Body<'a> {
     /// that is whole, recording them open, every field of `p` whole. A
     /// place the flow does not track is only unpacked.
     fn open_place(&mut self, p: &c::Place) {
+        for q in self.record_open(p) {
+            self.push(Frame::Unpack { p: q });
+        }
+    }
+
+    /// Return the places that changed from whole to open, outermost first.
+    /// The pattern chooses whether the last opening needs `destruct`.
+    fn record_open(&mut self, p: &c::Place) -> Vec<c::Place> {
         let mut fs = Vec::new();
         let x = field_path(p, &mut fs).map(str::to_string);
         let Some(x) =
             x.filter(|x| self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
         else {
-            self.push(Frame::Unpack { p: p.clone() });
-            return;
+            return vec![p.clone()];
         };
         let mut at = c::Place::Loc { x: x.clone() };
         let mut unpacks = Vec::new();
@@ -15216,9 +15234,7 @@ impl<'a> Body<'a> {
                 Part::Moved => break,
             }
         }
-        for q in unpacks {
-            self.push(Frame::Unpack { p: q });
-        }
+        unpacks
     }
 
     /// Take the enum apart and end its remaining payloads. A linear enum
@@ -15240,9 +15256,8 @@ impl<'a> Body<'a> {
     /// the value whole for the next arm. Now the value moves: a `case` by
     /// value at the variant the tree tested, every other variant refuted
     /// by that test, and the arm's names bound by value from the tested
-    /// variant's payload. A Copy name was already copied out, but still
-    /// moves the value, as it does in a match without a guard; the rest
-    /// of the payload drops when the arm ends.
+    /// variant's payload. Copy bindings have already read their values.
+    /// This commit is needed only when some arm consumes the value.
     fn commit_arm(
         &mut self,
         node: t::NodeId,
@@ -22445,6 +22460,38 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// In a linear enum with nonplain payloads, observing a Copy field
+    /// leaves the payload obligations in place (RFC 0223). For a linear
+    /// token made solely of plain data, by-value binding is itself the
+    /// explicit consumption of the token. Keep ordinary by-value cases
+    /// (including the ones introduced by `?`) unchanged.
+    fn retains_payload(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+            e.linear
+                && e.variants.iter().any(|(v, _)| {
+                    self.variant_tys(ty, v)
+                        .is_ok_and(|ts| ts.iter().any(|t| !t.is_logical() && !self.plain(t)))
+                })
+        })
+    }
+
+    /// A Copy binding observes the payload in place, unless a hidden
+    /// source type still requires a move.
+    fn binding_moves(&mut self, x: t::LocalId) -> bool {
+        let node = self.locals[x.0 as usize].node;
+        self.source_use(node).is_some_and(|u| u.by_move)
+            || !self.binder_ty(node, x).is_ok_and(|ty| self.copy(&ty))
+    }
+
+    fn pattern_moves(&mut self, pat: &t::Pat) -> bool {
+        pat_bindings(pat)
+            .into_iter()
+            .any(|(x, mode)| mode == t::BindMode::ByValue && self.binding_moves(x))
+    }
+
     /// [`Self::match_stating`] once the scrutinee is a place.
     fn match_held(
         &mut self,
@@ -22492,6 +22539,7 @@ impl<'a> Body<'a> {
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
+            && (!self.retains_payload(&ty) || arms.iter().any(|a| self.pattern_moves(&a.pat)))
             && let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, &name).is_some()
         {
@@ -22745,6 +22793,25 @@ impl<'a> Body<'a> {
                 } else {
                     (self.place(place)?, owned)
                 }
+            }
+            // An owned product field is itself a place. Moving it into
+            // a temporary here would lose any fields the pattern leaves.
+            K::Use {
+                mode: t::UseMode::Move,
+                place,
+            } if matches!(place.kind, K::Field { .. })
+                && (matches!(self.tys.d.ty(place.ty), t::Ty::Tuple(_))
+                    || matches!(self.tys.d.ty(place.ty), t::Ty::Adt { path, .. }
+                            if declared(&self.tys.env.adts.0, self.tys.d.path_of(*path)).is_some()))
+                && {
+                    let mut root = place.as_ref();
+                    while let K::Field { base, .. } = &root.kind {
+                        root = base;
+                    }
+                    matches!(root.kind, K::Local(x) if self.owned.contains_key(&self.names[x.0 as usize]))
+                } =>
+            {
+                (self.place(place)?, true)
             }
             K::Call { .. } if self.dependent_call(scrutinee) => {
                 match self.dependent_call_temp(scrutinee)? {
@@ -23779,6 +23846,7 @@ impl<'a> Body<'a> {
                 // every arm moves it (`values.match.move`), binding the whole
                 // payload; what no row reads is dropped as the arm ends.
                 let by_value = operand.is_some() && !is_bool;
+                let retain = by_value && self.retains_payload(&ty);
                 let mut plans = Vec::new();
                 for (v, n) in &ctors {
                     let binds: Vec<String> = if by_value {
@@ -23792,17 +23860,22 @@ impl<'a> Body<'a> {
                                 x: binds[i].clone(),
                             })
                             .is_ok_and(|sub| {
-                                // a row reads the payload where it binds a
-                                // part of it now, or a pattern still to be
-                                // tested inside it binds by value
+                                // Check for consuming bindings among both
+                                // current bindings and untested subpatterns.
                                 sub.iter().any(|r| {
-                                    r.binds
-                                        .iter()
-                                        .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
-                                        || r.cols.iter().any(|c| {
-                                            binds.iter().any(|b| mentions(&c.place, b))
-                                                && !pat_locals(c.pat).is_empty()
-                                        })
+                                    r.binds.iter().any(|c| {
+                                        binds.iter().any(|b| mentions(&c.1, b))
+                                            && (!retain
+                                                || (c.2 == Binding::Value
+                                                    && self.binding_moves(c.0)))
+                                    }) || r.cols.iter().any(|c| {
+                                        binds.iter().any(|b| mentions(&c.place, b))
+                                            && if retain {
+                                                self.pattern_moves(c.pat)
+                                            } else {
+                                                !pat_locals(c.pat).is_empty()
+                                            }
+                                    })
                                 })
                             });
                     plans.push((v, *n, binds, read));
@@ -24685,18 +24758,13 @@ impl<'a> Body<'a> {
     fn open_value(&mut self, node: t::NodeId, p: c::Place, ty: t::TyId) -> R<()> {
         let at = mem::replace(&mut self.at, node);
         if self.linear_struct(&ty) {
-            let c::Place::Loc { x } = &p else {
-                self.at = at;
-                return unsupported(
-                    node,
-                    "taking apart a `!Discard` struct inside another value",
-                );
-            };
-            // It is open now, every field whole.
-            if self.seg.flow.whole.remove(x) {
-                self.seg.flow.open.insert(x.clone(), Opened::new());
+            for q in self.record_open(&p) {
+                if q == p {
+                    self.push(Frame::Destruct { p: q });
+                } else {
+                    self.push(Frame::Unpack { p: q });
+                }
             }
-            self.push(Frame::Destruct { p });
         } else {
             self.open_place(&p);
         }
