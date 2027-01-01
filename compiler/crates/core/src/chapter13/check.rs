@@ -6279,7 +6279,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         let same = p
             .overlap_candidates(i)
-            .filter(|j| super::kernel::impls_overlap(j, i))
+            .filter(|j| super::overlap::impls_overlap(k, st, j, i))
             .count();
         if same != 1 {
             fail!(
@@ -6472,7 +6472,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
                 fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
             };
-            let want = mk::apps(st,interface,models.into_iter().chain(dicts));
+            let all = models.into_iter().chain(dicts).collect();
+            let want = super::kernel::apply_interface(st, interface, all);
 
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
@@ -11180,6 +11181,13 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    // The types that the body opens are in scope in all of it: two of one
+    // name would share their bounds.
+    let mut named = std::collections::BTreeSet::new();
+    if !k.scope.iter().all(|p| named.insert(p.name)) {
+        let shared = "two types that a body opens have one name";
+        return Err(CoreError::new(Rule::AnyOpen, shared).here());
+    }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
     let result = check_recorded(k, st, sig, body, filling);

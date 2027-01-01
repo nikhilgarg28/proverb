@@ -1,0 +1,18 @@
+//~ question: May a trait have implementations for the snapshots of two integer types?
+//~ spec: gen.impl.coherence, types.logical.snapshot
+
+#[derive(Phantom)]
+struct Tag<L: Logical> { _s: () }
+
+trait Named { logic fn id() -> Nat; }
+
+impl Named for Tag<Snap<u32>> { logic fn id() -> Nat { 1 } }
+impl Named for Tag<Snap<u64>> { logic fn id() -> Nat { 2 } }
+impl Named for Tag<Nat> { logic fn id() -> Nat { 3 } }
+
+// `T` is `u32` in the only pair that could meet, and `Snap<u32>` isn't `Snap<u64>`
+trait Pair<T> { logic fn id() -> Nat; }
+impl<T> Pair<T> for Tag<Snap<T>> { logic fn id() -> Nat { 1 } }
+impl Pair<u32> for Tag<Snap<u64>> { logic fn id() -> Nat { 2 } }
+
+fn main() {}

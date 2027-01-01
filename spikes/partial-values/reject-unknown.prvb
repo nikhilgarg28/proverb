@@ -1,0 +1,5 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use std::heap::Slot;
+fn f(s: Slot<u32>, v: Snap<u32>) -> u32 needs(filled: @(forall |v: Snap<u32>| reinterprets<Slot<u32>, u32>(Slot::Init(v), v))) { reinterpret(s, v) }
+fn main() {}
