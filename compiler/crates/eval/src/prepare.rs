@@ -80,6 +80,7 @@ pub(super) fn admit(
                                         addresses.push(*g)
                                     }
                                     Operand::SizeOf(t)
+                                    | Operand::OffsetOf(t, _)
                                     | Operand::AlignOf(t)
                                     | Operand::IsPointer(t) => {
                                         reach.types.insert(t.0);
@@ -88,7 +89,14 @@ pub(super) fn admit(
                                         return stuck("foreign function");
                                     }
                                     Operand::Address(s) => todo.push(*s),
-                                    _ => {}
+                                    Operand::Read(_)
+                                    | Operand::Function(_)
+                                    | Operand::ForeignFn(_)
+                                    | Operand::U32(_)
+                                    | Operand::Integer { .. }
+                                    | Operand::Bool(_)
+                                    | Operand::Char(_)
+                                    | Operand::Unit => {}
                                 }
                             }
                         }
@@ -112,7 +120,7 @@ pub(super) fn admit(
 /// form. Unreachable is a proof-checked terminator and fails if executed.
 fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
     let forbidden = match statement {
-        Stmt::Assign(_, v) => match v {
+        Stmt::Assign(dest, v) => match v {
             Value::Prim(_, _, a, b) if address(p, f, a) || address(p, f, b) => {
                 "address arithmetic or comparison"
             }
@@ -136,6 +144,17 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
             | Value::ArrayRepeat(_)
             | Value::Range(..)
             | Value::Len(..) => return Ok(()),
+            Value::SliceData(place) => {
+                if let Type::Slice(elem) = p.types[p.place_ty(f, place).0]
+                    && p.types[p.place_ty(f, dest).0] == Type::Pointer(elem)
+                {
+                    return Ok(());
+                }
+                "pointerCast"
+            }
+            Value::PointerAddress(_) => "pointerAddress",
+            Value::PointerTag(..) => "pointerTag",
+            Value::PointerClear(..) => "pointerClear",
             Value::StartThread(..) | Value::JoinThread(_) => "thread",
             Value::Load(_) => "load",
             Value::PointerCast(o, t) if same_pointer(p, f, o, *t) => return Ok(()),
@@ -197,7 +216,15 @@ fn address(p: &Program, f: &Function, o: &Operand) -> bool {
     match o {
         Operand::Address(_) | Operand::Function(_) | Operand::ForeignFn(_) => true,
         Operand::Read(place) => address_type(&p.types[p.place_ty(f, place).0]),
-        _ => false,
+        Operand::SizeOf(_)
+        | Operand::OffsetOf(..)
+        | Operand::AlignOf(_)
+        | Operand::IsPointer(_)
+        | Operand::U32(_)
+        | Operand::Integer { .. }
+        | Operand::Bool(_)
+        | Operand::Char(_)
+        | Operand::Unit => false,
     }
 }
 

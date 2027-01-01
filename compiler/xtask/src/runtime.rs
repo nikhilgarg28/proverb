@@ -320,6 +320,7 @@ fn aggregate_probe() -> Result<String, String> {
             linkage: Default::default(),
             untagged: false,
             tag: None,
+            tag_values: vec![],
             variants: vec![Variant {
                 name: "A".into(),
                 fields: vec![TypeId(1)],
@@ -414,6 +415,10 @@ fn compare_tree(
     let refused = matches!(
         lean,
         "stuck: pointerCast"
+            | "stuck: pointerAddress"
+            | "stuck: pointerTag"
+            | "stuck: pointerClear"
+            | "stuck: copyBytes"
             | "stuck: emptyPtr"
             | "stuck: tryAlloc"
             | "stuck: isNull"

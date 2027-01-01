@@ -6,10 +6,10 @@ stage uses the evaluator yet.
 
 ## Contract
 
-The proposed `trusted.evaluator` contract in draft RFC 0243 is the target
-for callers that accept a result as data.
+Callers that accept a result as data rely on the
+[`trusted.evaluator` contract](../../../design/TRUST.md) of RFC 0243.
 
-> If the compiler says that `f` returned some bytes, then the following
+> If the compiler says that `f` returned some bytes, the following
 > holds on every machine that the target allows, and for every placement
 > of statics and functions in memory. The program with all statics in place,
 > started at `f` with no permission but `&Abort`, has a run by the rules
@@ -32,7 +32,12 @@ part is allowed by the type.
 even in untaken branches. It rejects writable statics (including cells),
 atomic steps, allocation, foreign calls, address comparisons, conversions
 between addresses and numbers, and raw memory operations. Target layout
-queries are deterministic. Taking a function address, including in a
+queries include the offset of a field. A slice can give a pointer to
+its first element without changing the element type. Extracting an
+address as a number, tagging a pointer, clearing its bits and copying
+bytes between representations are refused.
+
+Taking a function address, including in a
 static, leaves its body out. A call through that address stops unless
 the target is already admitted.
 

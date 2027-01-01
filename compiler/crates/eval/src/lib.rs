@@ -10,7 +10,7 @@
 //! value, and a pointer is the index of a cell and a path into its value
 //! ([`Ref`]). There are no bytes and no addresses, so nothing a program
 //! does here can depend on a layout, apart from the constants `SizeOf`,
-//! `AlignOf` and `IsPointer`. Local storage charges are target independent.
+//! `OffsetOf`, `AlignOf` and `IsPointer`. Local storage charges are target independent.
 //!
 //! Only code erased for its exact types is run
 //! (`Specialization::AlwaysSpecialize`). The forms a shared generic body
@@ -568,6 +568,12 @@ impl<'p, 'h> Machine<'p, 'h> {
             Operand::Char(c) => (Val::Char(*c), Kind::Char),
             Operand::Unit => (Val::Unit, Kind::Other),
             Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t].size)), usize),
+            Operand::OffsetOf(t, field) => {
+                let Some(&offset) = self.layouts[t].fields.get(*field) else {
+                    return stuck("no such record field");
+                };
+                (Val::Int(offset.into()), usize)
+            }
             Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t].align)), usize),
             Operand::IsPointer(t) => (Val::Bool(self.p.is_pointer(*t)), Kind::Bool),
             Operand::Read(_) => unreachable!("a read is not a constant"),
@@ -951,6 +957,23 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 Ok(Val::Slice(Arc::new(base), first + lo, hi - lo))
             }
+            Value::SliceData(p) => {
+                let (r, t) = self.place(fr, p)?;
+                let (mut base, first, _, elem) = self.sequence(r, t)?;
+                if self.p.types[dest.0] != Type::Pointer(elem) {
+                    return stuck("pointerCast");
+                }
+                // An empty slice still has a data pointer, possibly one past
+                // the array. Form the path without reading the element.
+                if base.path.len() >= 256 {
+                    return Err(Stop::Over(Bound::Depth));
+                }
+                base.path.push(Step::Element(first));
+                Ok(Val::Ref(Arc::new(base)))
+            }
+            Value::PointerAddress(_) => stuck("pointerAddress"),
+            Value::PointerTag(..) => stuck("pointerTag"),
+            Value::PointerClear(..) => stuck("pointerClear"),
             Value::Len(p, _) => {
                 let (r, t) = self.place(fr, p)?;
                 Ok(Val::Int(self.sequence(r, t)?.2.into()))
@@ -1174,7 +1197,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             | Stmt::Wait(..)
             | Stmt::Wake { .. } => stuck("atomic"),
             Stmt::Start(_) | Stmt::End(_) => Ok(Flow::Normal),
-            Stmt::CopyBytes(..) => refused("copyBytes"),
+            Stmt::CopyBytes(..) => stuck("copyBytes"),
             Stmt::MoveBytes(..) => stuck("moveBytes"),
             Stmt::SetBytes(..) => stuck("setBytes"),
             Stmt::Free(_) => stuck("free"),

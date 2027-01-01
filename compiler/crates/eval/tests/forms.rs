@@ -296,6 +296,7 @@ fn a_static_variant_contains_an_array() {
         linkage: Default::default(),
         untagged: false,
         tag: None,
+        tag_values: vec![],
         variants: vec![Variant {
             name: "Pair".into(),
             fields: vec![TypeId(1)],
@@ -336,14 +337,26 @@ fn raw_memory_operations_are_refused_before_access() {
     let arg = Operand::U32(1);
     for (operation, name) in [
         (Value::TryAlloc(arg.clone(), arg.clone()), "tryAlloc"),
+        (Value::PointerAddress(arg.clone()), "pointerAddress"),
+        (Value::PointerTag(arg.clone(), arg.clone()), "pointerTag"),
+        (
+            Value::PointerClear(arg.clone(), arg.clone()),
+            "pointerClear",
+        ),
         (Value::NullPtr, "nullPtr"),
         (Value::EmptyPtr, "emptyPtr"),
         (Value::IsNull(arg.clone()), "isNull"),
     ] {
         let p = program(vec![], vec![0], vec![Stmt::Assign(local(0), operation)]);
+        assert!(matches!(proverb_eval::Prepared::new(&p, 0, |_| false),
+            Err(proverb_eval::Stop::Stuck(reason)) if reason.ends_with(name)));
         assert_eq!(run_main(&p, Budget::default()), format!("stuck: {name}"));
     }
     for (stmt, name) in [
+        (
+            Stmt::CopyBytes(arg.clone(), arg.clone(), arg.clone()),
+            "copyBytes",
+        ),
         (Stmt::Free(arg.clone()), "free"),
         (
             Stmt::MoveBytes(arg.clone(), arg.clone(), arg.clone()),
@@ -355,6 +368,8 @@ fn raw_memory_operations_are_refused_before_access() {
         ),
     ] {
         let p = program(vec![], vec![], vec![stmt]);
+        assert!(matches!(proverb_eval::Prepared::new(&p, 0, |_| false),
+            Err(proverb_eval::Stop::Stuck(reason)) if reason.ends_with(name)));
         assert_eq!(run_main(&p, Budget::default()), format!("stuck: {name}"));
     }
 }
@@ -584,6 +599,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
         linkage: Default::default(),
         untagged: false,
         tag: None,
+        tag_values: vec![],
         variants: vec![Variant {
             name: "A".into(),
             fields: vec![],
@@ -1034,4 +1050,79 @@ fn storing_a_callback_does_not_admit_its_body() {
             Err(Stop::Stuck("call outside the admitted code".into()))
         );
     }
+}
+
+#[test]
+fn offset_uses_the_target_layout_even_in_a_static() {
+    use proverb_erase::{Field, Static, Struct};
+    use proverb_target::{Endian, PointerWidth, Target};
+    let mut p = program(
+        vec![Type::Bool, Type::Pointer(TypeId(0)), Type::Struct(0)],
+        vec![],
+        vec![Stmt::Return(Operand::Read(Place::static_(0)))],
+    );
+    p.structs.push(Struct {
+        name: "Record".into(),
+        linkage: Default::default(),
+        copy: false,
+        discard: true,
+        has_erased_fields: false,
+        foreign: false,
+        align: None,
+        shared_writes: false,
+        fields: vec![
+            Field {
+                name: "flag".into(),
+                ty: TypeId(1),
+            },
+            Field {
+                name: "ptr".into(),
+                ty: TypeId(2),
+            },
+        ],
+    });
+    p.statics.push(Static {
+        name: "offset".into(),
+        ty: TypeId(0),
+        init: vec![Operand::OffsetOf(TypeId(3), 1)],
+        variants: vec![],
+    });
+    assert_eq!(run_main(&p, Budget::default()), "returns 8");
+    p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
+    assert_eq!(run_main(&p, Budget::default()), "returns 4");
+}
+
+#[test]
+fn slice_data_points_at_the_first_element_without_retyping_it() {
+    use proverb_eval::{NoHost, Prepared, Stop, Val};
+    let mut p = program(
+        vec![
+            Type::Array(TypeId(0), 2),
+            Type::Slice(TypeId(0)),
+            Type::Pointer(TypeId(0)),
+        ],
+        vec![1, 2, 3],
+        vec![
+            Stmt::Assign(
+                local(0),
+                Value::Array(vec![Operand::U32(7), Operand::U32(42)]),
+            ),
+            Stmt::Assign(
+                local(1),
+                Value::Range(local(0), Index::Literal(1), Index::Literal(2)),
+            ),
+            Stmt::Assign(local(2), Value::SliceData(local(1))),
+            Stmt::Return(Operand::Read(local(2).then(Proj::Deref))),
+        ],
+    );
+    let plan = Prepared::new(&p, 0, |_| false).unwrap();
+    assert_eq!(
+        plan.evaluate(vec![], Budget::default(), &mut NoHost).0,
+        Ok(Val::Int(42))
+    );
+    p.types[3] = Type::Pointer(TypeId(1));
+    assert!(
+        matches!(Prepared::new(&p, 0, |_| false), Err(Stop::Stuck(reason)) if reason.ends_with("pointerCast"))
+    );
+    assert_eq!(run_main(&p, Budget::default()), "stuck: pointerCast");
 }
