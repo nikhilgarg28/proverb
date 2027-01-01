@@ -1253,7 +1253,7 @@ values.open.borrowed	partly	Reference.Shared.valuesOpenBorrowed	Checks that muta
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
-values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole and moved arrivals, identical partial shapes at branch joins, and differing shapes of unborrowed plain locals.
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Ordinary joins align owned Drop fields recursively and retain siblings. Loop exits still require the existing whole-local rule.
 values.open.move	partly	Reference.Shared.valuesOpenMove	Moves of an owned record field preserve the remaining fields.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
 values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.

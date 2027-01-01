@@ -413,3 +413,120 @@ fn f(s: Holder) -> u32 {
         None,
     );
 }
+
+#[test]
+fn ordinary_field_joins() {
+    check(
+        "struct R { n: u32 }
+impl Drop for R { type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+struct HO { o: Option<R>, n: u32 }
+fn use_r(_r: R) -> u32 { 1u32 }
+fn a(s: HO) -> u32 { if let Some(r) = s.o { use_r(r) } else { 0u32 } }
+fn b(s: HO) -> u32 { match s.o { Some(r) => use_r(r), _ => 0u32 } }
+fn c(s: HO) -> u32 { if let Some(r) = s.o { let _n = use_r(r); } s.n }
+fn d(s: HO, c: bool) -> u32 { match s.o { Some(r) if c => use_r(r), _ => 0u32 } }
+fn e<X>(s: (Option<X>, u32), g: X) -> X { if let Some(t) = s.0 { t } else { g } }
+fn f(s: (Option<R>, u32)) -> u32 { if let Some(r) = s.0 { use_r(r) } else { s.1 } }
+fn g(s: (Option<R>, u32)) -> u32 { match s.0 { Some(r) => use_r(r), _ => s.1 } }
+fn h(s: (Option<R>, u32), c: bool) -> u32 { match s.0 { Some(r) if c => use_r(r), _ => s.1 } }
+fn i(s: (Option<R>, u32)) -> u32 { if let Some(r) = s.0 { let _n = use_r(r); } s.1 }
+struct S { a: R, b: R }
+struct Outer { s: S, n: u32 }
+fn take(_r: R) {}
+fn both(s: S, c: bool) { if c { take(s.a); } else { take(s.b); } }
+fn nested(x: Outer, c: bool) -> u32 { if c { take(x.s.a); } x.s.b.n }
+fn take_s(_s: S) {}
+fn subtree(x: Outer, c: bool) -> u32 { if c { take(x.s.a); } else { take_s(x.s); } x.n }",
+        None,
+    );
+}
+
+#[test]
+fn failed_linear_field_proofs() {
+    check(
+        "fn f<X: ?Discard>(s: (Option<X>, u32), g: X) -> X { if let Some(t) = s.0 { t } else { g } }",
+        Some("P0311"),
+    );
+    check(
+        "fn f<X: ?Discard>(s: (Option<X>, u32)) -> Option<X> { if let Some(t) = s.0 { Some(t) } else { None } }",
+        None,
+    );
+    check(
+        "fn f(s: (Option<Ticket>, u32)) { if let Some(t) = s.0 { eat(t); } }",
+        None,
+    );
+    check(
+        "fn f(s: (Option<Ticket>, u32), c: bool) { match s.0 { Some(t) if c => eat(t), _ => {} } }",
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn join_drops_follow_field_order_and_preserve_siblings() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); }
+}
+struct S { z: R, a: R }
+fn take(_r: R) {}
+fn branch(c: bool, p: (S, R)) {
+    if c { take(p.0.a); take(p.0.z); } else { let _inner = R { tag: 68i32 }; }
+    let _ = putchar(46i32);
+    take(p.1);
+}
+fn choose(c: bool, s: S) {
+    match c { true => take(s.z), false => take(s.a), }
+    let _ = putchar(46i32);
+}
+fn pair() -> S { S { z: R { tag: 65i32 }, a: R { tag: 66i32 } } }
+fn main() -> u32 {
+    branch(true, (pair(), R { tag: 67i32 }));
+    branch(false, (pair(), R { tag: 67i32 }));
+    choose(true, pair());
+    choose(false, pair());
+    0
+}"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"BA.CDAB.CAB.BA.", "{profile}");
+    }
+}
+
+#[test]
+fn field_joins_do_not_relax_loop_exits_or_borrowed_fields() {
+    for (body, code) in [
+        (
+            "fn f(s: S) -> u32 { loop { take(s.a); break; } s.b.n }",
+            "P0305",
+        ),
+        ("fn f(s: &mut S, c: bool) { if c { take(s.a); } }", "P0305"),
+        (
+            "fn f(s: S, c: bool) { if c { take(s.a); } take(s.a); }",
+            "P0310",
+        ),
+    ] {
+        check(
+            &format!(
+                "struct R {{ n: u32 }}
+impl Drop for R {{ type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}
+struct S {{ a: R, b: R }}
+fn take(_r: R) {{}}
+{body}"
+            ),
+            Some(code),
+        );
+    }
+}

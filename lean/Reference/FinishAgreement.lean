@@ -1208,7 +1208,7 @@ theorem cleanup_agrees [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w :
   | done =>
     cases plan
     exact continues core related
-  | endLocal =>
+  | unpack | clear | endLocal =>
     cases plan
   | dropField =>
     cases plan

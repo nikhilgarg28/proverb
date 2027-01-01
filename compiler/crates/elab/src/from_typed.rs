@@ -10993,7 +10993,7 @@ impl Types<'_> {
 struct Flow {
     /// Outer variants still possible after a test on an owned local.
     /// Absence means no restriction. Core must prove each excluded case.
-    variants: BTreeMap<String, BTreeSet<String>>,
+    variants: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -11457,7 +11457,7 @@ struct Body<'a> {
     /// For a join point, the locals that some paths to it move and others
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
-    doomed: BTreeMap<String, Vec<String>>,
+    doomed: BTreeMap<String, Vec<(String, Part)>>,
     /// The depth each match being lowered ends to: an arm reached on one
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
@@ -11691,8 +11691,8 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         written.extend(&flow.written);
     }
     let mut variants = BTreeMap::new();
-    for x in scope {
-        if !arrivals.is_empty() && arrivals.iter().all(|a| a.variants.contains_key(x)) {
+    for x in arrivals.first().into_iter().flat_map(|a| a.variants.keys()) {
+        if scope.contains(&x.0) && arrivals.iter().all(|a| a.variants.contains_key(x)) {
             variants.insert(
                 x.clone(),
                 arrivals
@@ -11804,6 +11804,15 @@ fn field_path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
         }
         _ => None,
     }
+}
+
+fn variant_key(p: &c::Place) -> Option<(String, Vec<String>)> {
+    let mut fields = vec![];
+    let x = field_path(p, &mut fields)?;
+    Some((
+        x.to_string(),
+        fields.into_iter().map(str::to_string).collect(),
+    ))
 }
 
 fn root(p: &c::Place) -> Option<&str> {
@@ -13763,7 +13772,7 @@ impl<'a> Body<'a> {
         let Some(x) = root(p).map(str::to_string) else {
             return;
         };
-        self.seg.flow.variants.remove(&x);
+        self.seg.flow.variants.retain(|(root, _), _| root != &x);
         self.changed(&Source::Place(x.clone()));
         // A place written while its local is whole is never one a sibling's
         // type mentions: Core refuses that write.
@@ -14282,7 +14291,7 @@ impl<'a> Body<'a> {
         let Some(c::Ty::Named { name, .. }) = self.owned.get(x) else {
             return false;
         };
-        let Some(vs) = flow.variants.get(x) else {
+        let Some(vs) = flow.variants.get(&(x.to_string(), vec![])) else {
             return false;
         };
         declared(&self.tys.env.adts.1, name).is_some_and(|e| {
@@ -15124,10 +15133,7 @@ impl<'a> Body<'a> {
         }
         // Replace transfers the old snapshot, including its tag proof.
         let old = self.temp(ty);
-        let previous = match &p {
-            c::Place::Loc { x } => self.seg.flow.variants.remove(x),
-            _ => None,
-        };
+        let previous = variant_key(&p).and_then(|key| self.seg.flow.variants.remove(&key));
         // The place changes too: a join after this lists it.
         self.wrote(&p);
         let owner = root(&p)
@@ -15139,7 +15145,7 @@ impl<'a> Body<'a> {
             c::RVal::Replace { p, o },
         );
         if let Some(vs) = previous {
-            self.seg.flow.variants.insert(old.clone(), vs);
+            self.seg.flow.variants.insert((old.clone(), vec![]), vs);
         }
         if let Some(x) = owner {
             self.record_local(&x);
@@ -15480,10 +15486,9 @@ impl<'a> Body<'a> {
         let mut arms = Vec::new();
         let mut children = Vec::new();
         let mut arrivals = Vec::new();
-        let possible = match &p {
-            c::Place::Loc { x } if !e.linear => base.variants.get(x),
-            _ => None,
-        };
+        let possible = variant_key(&p)
+            .filter(|_| !e.linear)
+            .and_then(|key| base.variants.get(&key));
         for (v, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
@@ -15616,6 +15621,14 @@ impl<'a> Body<'a> {
             return Ok(None);
         }
         if let Exit::Jump(j) = &exit {
+            // An arm's own locals end before the fields of outer locals.
+            if self
+                .doomed
+                .get(j)
+                .is_some_and(|xs| xs.iter().any(|(_, part)| matches!(part, Part::Open(_))))
+            {
+                self.end_to(depth)?;
+            }
             self.drop_doomed(j)?;
         }
         self.end_to(depth)?;
@@ -15686,14 +15699,157 @@ impl<'a> Body<'a> {
             .collect()
     }
 
-    /// Drop the locals doomed at `j` that this path has whole, each moved
-    /// to a temporary that the drop then ends, so that every path reaches
-    /// `j` with them moved-out.
+    /// At ordinary joins, a move of a product subsumes moves of its
+    /// fields. Otherwise keep the union of missing fields, recursively.
+    /// Loop exits still use doomed_at, which only handles whole locals.
+    fn join_ends(&self, scope: &[String], arrivals: &[Flow]) -> Vec<(String, Part)> {
+        fn include(target: &mut Opened, incoming: &Opened) {
+            for (f, part) in incoming {
+                match (target.get_mut(f), part) {
+                    (Some(Part::Open(a)), Part::Open(b)) => include(a, b),
+                    (Some(Part::Moved), _) => {}
+                    _ => {
+                        target.insert(f.clone(), part.clone());
+                    }
+                }
+            }
+        }
+        let mut ends = vec![];
+        for x in scope {
+            if !self.owned.get(x).is_some_and(|t| !self.plain(t))
+                && !(self.opaque_linear.contains_key(x)
+                    && arrivals.iter().any(|a| {
+                        self.empty_remainder(x, a)
+                            || a.variants
+                                .keys()
+                                .any(|(owner, fields)| owner == x && !fields.is_empty())
+                    }))
+            {
+                continue;
+            }
+            let mut missing = Opened::new();
+            let mut moved = false;
+            let mut present = false;
+            for a in arrivals {
+                if let Some(fields) = a.open.get(x) {
+                    include(&mut missing, fields);
+                    present = true;
+                } else if a.whole.contains(x) {
+                    present = true;
+                } else {
+                    moved = true;
+                }
+            }
+            if present && moved {
+                ends.push((x.clone(), Part::Moved));
+            } else if !all_there(&missing)
+                && arrivals.iter().any(|a| a.open.get(x) != Some(&missing))
+            {
+                ends.push((x.clone(), Part::Open(missing)));
+            }
+        }
+        ends
+    }
+
+    /// End only the parts that another path already moved. The map is
+    /// for lookup only. Field declaration order determines drop order.
+    fn end_join_fields(
+        &mut self,
+        p: c::Place,
+        ty: &c::Ty,
+        here: &Opened,
+        missing: &Opened,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let Some(target) = missing.get(&f) else {
+                continue;
+            };
+            let current = match here.get(&f) {
+                Some(Part::Moved) => continue,
+                Some(Part::Open(children)) => Some(children),
+                None => None,
+            };
+            let q = c::Place::Field {
+                p: Box::new(p.clone()),
+                f,
+            };
+            match target {
+                Part::Open(children) => {
+                    self.end_join_fields(q, &u, current.unwrap_or(&Opened::new()), children)?
+                }
+                Part::Moved => {
+                    // An opaque witness can specialize to a plain type.
+                    // It still requires the original shape unless a tag
+                    // proof rules out every payload that could hold it.
+                    let key = variant_key(&q).expect("owned field path");
+                    // No implicit drop for a declared linear field. Its
+                    // original mismatch remains visible to the join check.
+                    if self.linear(&u) {
+                        continue;
+                    }
+                    if self
+                        .opaque_linear
+                        .get(&key.0)
+                        .is_some_and(|paths| paths.iter().any(|path| path.starts_with(&key.1)))
+                    {
+                        let empty = match (&u, self.seg.flow.variants.get(&key)) {
+                            (c::Ty::Named { name, .. }, Some(vs)) => {
+                                declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+                                    !e.linear
+                                        && e.variants
+                                            .iter()
+                                            .all(|(v, ts)| !vs.contains(v) || ts.is_empty())
+                                })
+                            }
+                            _ => false,
+                        };
+                        if !empty {
+                            return Err(if self.linear_left(&key.0, &key.1) {
+                                self.unconsumed_linear()
+                            } else {
+                                self.inconsistent_move()
+                            });
+                        }
+                    }
+                    self.moved(self.at, &q)?;
+                    if let Some(parts) = current.filter(|parts| !all_there(parts)) {
+                        self.drop_open(q.clone(), &u, parts)?;
+                        self.push(Frame::Clear { p: q });
+                    } else {
+                        let variants = self.seg.flow.variants.remove(&key);
+                        let t = self.taken(q, u);
+                        if let Some(vs) = variants {
+                            self.seg.flow.variants.insert((t.clone(), vec![]), vs);
+                        }
+                        self.end(&t)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn drop_doomed(&mut self, j: &str) -> R<()> {
         let Some(xs) = self.doomed.get(j).cloned() else {
             return Ok(());
         };
-        self.drop_whole(&xs)
+        for (x, target) in xs.into_iter().rev() {
+            match target {
+                Part::Moved if self.seg.flow.open.contains_key(&x) => {
+                    self.drop_local(&x)?;
+                    self.push(Frame::Clear {
+                        p: c::Place::Loc { x },
+                    });
+                }
+                Part::Moved => self.drop_whole(&[x])?,
+                Part::Open(missing) => {
+                    let here = self.seg.flow.open.get(&x).cloned().unwrap_or_default();
+                    let ty = self.owned[&x].clone();
+                    self.end_join_fields(c::Place::Loc { x }, &ty, &here, &missing)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn drop_whole(&mut self, xs: &[String]) -> R<()> {
@@ -15715,8 +15871,8 @@ impl<'a> Body<'a> {
                     },
                 },
             );
-            if let Some(vs) = self.seg.flow.variants.remove(x) {
-                self.seg.flow.variants.insert(t.clone(), vs);
+            if let Some(vs) = self.seg.flow.variants.remove(&(x.clone(), vec![])) {
+                self.seg.flow.variants.insert((t.clone(), vec![]), vs);
             }
             self.seg.flow.whole.remove(x);
             self.end(&t)?;
@@ -15742,7 +15898,7 @@ impl<'a> Body<'a> {
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
         let (out, arrivals) = paths(self)?;
-        let doomed = self.doomed_at(scope, &arrivals);
+        let doomed = self.join_ends(scope, &arrivals);
         let stale = self.stale_at(j)?;
         if doomed.is_empty() && stale.is_empty() {
             return Ok((out, arrivals));
@@ -23961,15 +24117,14 @@ impl<'a> Body<'a> {
                 let is_bool = ty == c::Ty::Bool;
                 // A retained local can reach cleanup through the fallback
                 // join. Temporaries still follow ordinary by-value matching.
-                let tracked = match &col.place {
-                    c::Place::Loc { x }
-                        if !is_bool && !is_temp(x) && self.owned.contains_key(x) =>
-                    {
-                        !self.linear(&ty)
-                            && (self.linear_left(x, &[]) || self.needs_variant_proof(&ty))
-                    }
-                    _ => false,
-                };
+                let retained = variant_key(&col.place).filter(|(x, fields)| {
+                    !is_bool
+                        && !is_temp(x)
+                        && self.owned.contains_key(x)
+                        && !self.linear(&ty)
+                        && (self.linear_left(x, fields) || self.needs_variant_proof(&ty))
+                });
+                let tracked = retained.is_some();
                 let h = self.fresh(if tracked { common::REMAINING } else { "h" });
                 let mut outs = vec![];
                 let mut origins = vec![];
@@ -24071,10 +24226,7 @@ impl<'a> Body<'a> {
                             self.owned.insert(x.clone(), u);
                         }
                     }
-                    if tracked
-                        && !moving
-                        && let c::Place::Loc { x } = &col.place
-                    {
+                    if !moving && let Some(x) = &retained {
                         // A second test can exclude another variant but cannot
                         // bring back one excluded by the first test.
                         if flow.variants.get(x).is_some_and(|vs| !vs.contains(v)) {
