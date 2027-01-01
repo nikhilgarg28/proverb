@@ -15957,12 +15957,44 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// When an open shape changes, Core gives its remaining fields independent
+    /// fresh names. A proof about a sibling would no longer type-check on pack.
+    fn check_open_dependencies(&mut self, ty: &c::Ty, open: &Opened) -> R<()> {
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(d) = declared(&self.tys.env.adts.0, name)
+            && d.fields
+                .iter()
+                .enumerate()
+                .any(|(i, (_, u))| d.fields[..i].iter().any(|(f, _)| u.mentions(self.st, f)))
+        {
+            return unsupported(
+                self.at,
+                "joining a partly moved struct whose field type depends on another field",
+            );
+        }
+        if open.values().any(|p| matches!(p, Part::Open(_))) {
+            for (f, u) in self.fields_of(ty)? {
+                if let Some(Part::Open(inner)) = open.get(&f) {
+                    self.check_open_dependencies(&u, inner)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
+        for (x, fields) in &flow.open {
+            if self.seg.flow.open.get(x) != Some(fields)
+                && let Some(ty) = self.owned.get(x).cloned()
+            {
+                self.check_open_dependencies(&ty, fields)?;
+            }
+        }
         self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
