@@ -1442,7 +1442,12 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let ret = fcx.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
-    fcx.finish()
+    let mut result = fcx.finish();
+    if let Some(body) = &result.body {
+        let found = crate::readings::of_body(cx.reader.unrecorded(), sigs, f, body);
+        crate::readings::refuse(f, found, &mut result.diags);
+    }
+    result
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -7802,6 +7807,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // does (`ops.pat.modes`); a plain name still takes the value
             let mode = match pat {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
+                // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
+                Some(_) if !self.logic => {
+                    (init.and_then(|e| self.borrowed(e))).unwrap_or(Mode::Val)
+                }
                 _ => Mode::Val,
             };
             (ty, mode, diverges)
@@ -17723,26 +17732,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// How a scrutinee's value is held: a place reached through a local
-    /// held by `&` or `&mut` is matched in that mode, so a pattern drops
-    /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
+    /// How a scrutinee's value is held. A borrow is matched as one, so a
+    /// pattern binds its parts by borrows and drops nothing of it. Any other
+    /// place, also one behind a borrow, is taken apart by its value
+    /// (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
-        match scrut {
-            // the places of a tuple of borrows, which a pattern names
-            // (`values.alias.tuple`)
-            Some(s) if mode == Mode::Val && self.returned_borrows(s).is_some() => {
-                self.returned_borrows(s).unwrap_or(mode)
-            }
-            // the place that a step yields is no part of the local's
-            Some(s) if mode == Mode::Val && self.is_place(s) && self.steps_to(s).is_empty() => {
-                match self.root(s) {
-                    Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
-                        Mode::Val
-                    }
-                    root => root.map_or(Mode::Val, |(_, l)| l.mode),
-                }
-            }
-            _ => mode,
+        let Some(s) = scrut.filter(|_| mode == Mode::Val) else {
+            return mode;
+        };
+        // the places of a tuple of borrows, which a pattern names
+        // (`values.alias.tuple`)
+        if let Some(mode) = self.returned_borrows(s) {
+            return mode;
+        }
+        let dropped = (self.root(s))
+            .is_some_and(|(decl, l)| self.dropped_enum(decl, l.ty) && self.whole_local(s));
+        match self.borrowed(s) {
+            Some(mode) if !dropped => mode,
+            _ => Mode::Val,
         }
     }
 
