@@ -1,0 +1,19 @@
+{
+  "question": "May a function return a borrow of an array that it makes from a parameter?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn one<'a>(x: u32) -> Option<&'a [u32; 1]> { Some(&[x]) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not live long enough"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

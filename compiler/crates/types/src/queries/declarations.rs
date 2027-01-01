@@ -15,13 +15,19 @@ pub fn check_data(catalog: &Catalog, d: &DataDecl) -> Result<()> {
         bounds: d.bounds.clone(),
     };
     let mut env = Environment::new(catalog, &scope);
-    for b in &d.bounds {
-        env.application_well_formed(b)?;
-    }
-    for t in &d.fields {
-        env.well_formed(t)?;
-    }
-    Ok(())
+    d.bounds
+        .iter()
+        .try_for_each(|b| env.application_well_formed(b))
+}
+
+/// Check what a struct or enum holds, where its bounds are checked already.
+pub fn check_fields(catalog: &Catalog, d: &DataDecl) -> Result<()> {
+    let scope = Scope {
+        parameters: d.parameters.clone(),
+        bounds: d.bounds.clone(),
+    };
+    let mut env = Environment::new(catalog, &scope);
+    d.fields.iter().try_for_each(|t| env.well_formed(t))
 }
 
 pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
