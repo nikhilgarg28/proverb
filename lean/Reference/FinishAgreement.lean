@@ -1379,10 +1379,10 @@ inductive LiteralBindings (w : World) (result : Ty) : Tree → Prop
       LiteralBindings w result k → LiteralBindings w result (.call f x k)
 
 private def PlainClosed (w : World) (s : State T L) : Prop :=
-  ∀ e ∈ s.locals, w.cleanup e.2.ty = false ∧ e.2.content.hasAnyOpen = false
+  ∀ e ∈ s.locals, w.nonPlain e.2.ty = false ∧ e.2.content.hasAnyOpen = false
 
 private theorem PlainClosed.addWhole {s : State T L} {ty : Ty} (quiet : PlainClosed w s)
-    (plain : w.cleanup (ty.core : CTy T L) = false) (x : String) (value : T) :
+    (plain : w.nonPlain (ty.core : CTy T L) = false) (x : String) (value : T) :
     PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) := by
   intro e mem
   rcases List.mem_append.mp mem with old | added
@@ -1431,6 +1431,7 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
           rw [locals]
           simp
         have isPlain := (quiet _ present).1
+        unfold World.nonPlain at isPlain
         rw [needDrop] at isPlain
         cases isPlain
     case dropFields =>
@@ -1440,6 +1441,7 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
         rw [locals]
         simp
       have isPlain := (quiet _ present).1
+      unfold World.nonPlain at isPlain
       rw [needDrop] at isPlain
       cases isPlain
 
@@ -1472,7 +1474,7 @@ private theorem quietReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
 private theorem quietSavedReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (ty : Ty) (tmp : String) (fresh : core.fresh tmp) (quiet : PlainClosed w core)
-    (copy : w.copies (ty.core : CTy T L) = true) (plain : w.cleanup (ty.core : CTy T L) = false)
+    (copy : w.copies (ty.core : CTy T L) = true) (plain : w.nonPlain (ty.core : CTy T L) = false)
     (noHolds : core.holds = []) (noKnown : core.known = []) (noPayloads : core.payloads = [])
     (operand : OperandOk K (declarations K w) (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)
       op ty.core value (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)) :

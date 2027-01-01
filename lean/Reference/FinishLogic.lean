@@ -506,7 +506,7 @@ def oracle (w : World) : Oracle Term SortOf where
   implements _ _ := false
   proves _ _ _ _ := false
   copy := w.copies
-  plain t := !w.cleanup t
+  plain t := !w.nonPlain t
   droppable := w.cleanup
   dependedOn _ _ := false
   destructible _ _ := true

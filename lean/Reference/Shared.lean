@@ -359,6 +359,13 @@ mutual
     | t::ts => w.cleanup t || w.cleanupFields ts
 end
 
+-- A linear declaration has no cleanup glue. It still cannot be discarded
+-- as a plain value by either the executable checker or a certificate.
+def World.nonPlain (w : World) (ty : CTy T L) : Bool :=
+  w.cleanup ty || match ty with
+    | .named x [] [] [] => w.linearNames.contains x
+    | _ => false
+
 def World.glueSigs (w : World) : List (String × Header) :=
   let declared := w.records.map (fun (x,_) => (x,Ty.record x)) ++
     w.enums.map (fun (x,_) => (x,Ty.enumType x))
@@ -377,7 +384,7 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   implements _ _ := False
   proves _ _ _ _ := False
   copy t := w.copies t = true
-  plain t := w.cleanup t = false
+  plain t := w.nonPlain t = false
   droppable t := w.cleanup t = true
   merged _ _ := none
   sides _ := none

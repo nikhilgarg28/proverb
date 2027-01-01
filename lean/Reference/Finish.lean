@@ -1101,14 +1101,36 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.
   for q in p.header.needs do
     typeCheck "needs" ⟨.need q,p.world,env,true⟩ ["contract operand types"] rules
 
+-- The shared fragment can transfer a linear parameter intact after
+-- observations. Partial linear moves still need source-level tracking of
+-- the enclosing obligation. This guard only limits coverage. Ordinary
+-- typing, source selection and the Core checker still check every use.
+private def observesThenReturns (w : World) (x : String) (ty : Ty) : Tree → Bool
+  | .ret (.localVar y) => x == y
+  | .letPlace pat root k =>
+    root == x && (pat.boundTypes w ty).all (fun (y,t) => y != x && w.copyTy t) &&
+      observesThenReturns w x ty k
+  | .matchPlace pat root .done k =>
+    root == x && (pat.boundTypes w ty).all (fun (_,t) => w.copyTy t) &&
+      observesThenReturns w x ty k
+  | .matchEnum root arms k =>
+    root == x && arms.all (fun (pat,a) => pat.names.isEmpty && match a with
+      | .done => true
+      | _ => false) && observesThenReturns w x ty k
+  | _ => false
+
+private def intactTransfer (p : Input) (candidate : Tree) : Bool :=
+  match p.header.params with
+  | [(x,.val,ty)] => ty.inlineNames.any p.world.linearNames.contains &&
+    !p.world.copyTy ty && observesThenReturns p.world x ty candidate
+  | _ => false
+
 def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
   let reach := candidate.fold (reachNode p.world) "body"
   let env := p.header.params.map fun (x,_,t) => (x,t)
   Build.stage (reach.check true) fun () =>
     Build.stage (candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env) fun () =>
-      -- We check ignored parts above. General linear obligations still need
-      -- a Core declaration and cannot be silently treated as plain values.
-      if p.world.linearNames.isEmpty then pure ()
+      if p.world.linearNames.isEmpty || intactTransfer p candidate then pure ()
       else .blocked (atType "body" "types.class.discard") "linear obligations"
 
 namespace TypingCandidate

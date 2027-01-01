@@ -15132,7 +15132,13 @@ impl<'a> Body<'a> {
         };
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);
-            self.seg.flow.open.remove(&x);
+            // A by-value pattern may have opened a linear record while
+            // only copying fields. A whole move packs it again (values.open.close).
+            if let Some(fields) = self.seg.flow.open.remove(&x)
+                && all_there(&fields)
+            {
+                self.close(p, &fields);
+            }
             if self.exits.values().any(|e| e.place == x) {
                 self.used_up.insert(x, node);
             }
@@ -15168,9 +15174,14 @@ impl<'a> Body<'a> {
                 Part::Moved => return Ok(()),
             }
         }
-        open.insert(last.to_string(), Part::Moved);
+        let previous = open.insert(last.to_string(), Part::Moved);
         for p in unpacks {
             self.push(Frame::Unpack { p });
+        }
+        if let Some(Part::Open(fields)) = previous
+            && all_there(&fields)
+        {
+            self.close(p, &fields);
         }
         Ok(())
     }

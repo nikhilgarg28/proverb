@@ -107,3 +107,17 @@ fn a_nested_linear_record_opens_only_its_matched_fields() {
         Some("P0311"),
     );
 }
+
+#[test]
+fn copying_a_field_allows_returning_the_whole_linear_record() {
+    check(
+        "#[derive(!Discard)] struct Envelope { n: u32, t: Ticket }
+fn f(p: Envelope) -> Envelope { let Envelope { n: _n, .. } = p; p }",
+        None,
+    );
+    check(
+        "#[derive(!Discard)] struct Envelope { n: u32, t: Ticket }
+fn f(p: (Envelope, u32)) -> Envelope { let (Envelope { n: _n, .. }, _) = p; p.0 }",
+        None,
+    );
+}
