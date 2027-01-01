@@ -1,5 +1,5 @@
 {
-  "question": "An untracked generated/build.rs would run automatically on a repeat build. Can it join?",
+  "question": "An untracked demo/build.rs would run automatically on a repeat build. Can it join?",
   "spec": [
     "rustout.inputs"
   ],

@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** [RFC 0248](../rfcs/0248-readable-rust.md) (draft), issue [readable-rust-output](../../issues/readable-rust-output.md)
 - **Audit:** Separate invocations are still an open choice.
+- **Superseded by:** [One Rust crate per Proverb crate](rust-keeps-crate-boundaries.md)

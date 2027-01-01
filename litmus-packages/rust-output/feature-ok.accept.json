@@ -10,6 +10,6 @@
     "app/src/lib.prvb": "use rust::leaf::value;\nuse rust::prelude::Rust;\npub fn get() -> u32 needs(&Rust) { value() }\n",
     "leaf/Cargo.toml": "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition=\"2024\"\n[features]\nextra=[]\n",
     "leaf/src/lib.rs": "pub fn value() -> u32 { 1 }\n",
-    "app/dev-dependencies.txt": "generated = { path = \".\", features = [\"unwinding-tests\"] }\n"
+    "app/dev-dependencies.txt": "demo = { path = \".\", features = [\"unwinding-tests\"] }\n"
   }
 }

@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0248 (draft), issue [readable-rust-output](../../issues/readable-rust-output.md)
 - **Audit:** Nikhil asked at 20:45Z about deduplication. The draft tries one implementation with thin re-exports. Splitting a separate dependency out is open.
+- **Superseded by:** [One Rust crate per Proverb crate](rust-keeps-crate-boundaries.md)
