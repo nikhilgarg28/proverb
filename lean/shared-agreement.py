@@ -593,10 +593,12 @@ BORROW_GAPS = {
 }
 
 
-# A move through & and an absent Deref implementation are distinct failures.
+# Distinguish a move through &, a missing Deref implementation and a non-boolean condition.
 STAR_REJECTIONS = {
     "star_shared.prvb": "values.modes.meaning",
     "star_plain.prvb": "ops.deref.star",
+    "star_if_plain.prvb": "ops.deref.star",
+    "star_if_type.prvb": "types.primitive",
 }
 
 
