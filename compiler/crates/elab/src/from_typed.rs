@@ -9635,6 +9635,13 @@ impl Types<'_> {
             {
                 None
             }
+            // A descriptor join has an ordinary checked implementation.
+            // Its marker only selects the compile-time representation.
+            Some(item)
+                if item == "macros.fragments.joined" && f.body.is_some() && !f.attrs.trusted =>
+            {
+                None
+            }
             // the target's layout constants (`mach.value`)
             Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
                 mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })

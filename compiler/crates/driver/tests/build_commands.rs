@@ -8150,7 +8150,8 @@ fn chapter13_checks_the_implementation_of_a_derived_relation() {
     );
     let missing = w.run(&args);
     assert!(
-        !missing.status.success() && text(&missing).contains("deriving `Untouched`"),
+        !missing.status.success()
+            && text(&missing).contains("error[P0271]: Untouched cannot be derived for `Pair`"),
         "{}",
         text(&missing)
     );
@@ -8926,7 +8927,11 @@ fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
         format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
     );
     let (cold, lazy) = failing_reports(&w, &["--jit", "--verify-incremental"]);
-    assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
+    assert!(
+        lazy.iter().any(|row| row["code"] == 42),
+        "{lazy:?} {}",
+        text(&cold)
+    );
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
@@ -13678,7 +13683,9 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
         (
             "impl-termination/derive-field-without.reject",
             false,
-            Some("P0300"),
+            // The checked Clone producer identifies the unmet field
+            // requirement. P0300 meant the compiler lacked a producer.
+            Some("P0271"),
         ),
         ("trust-roots/import-lists-abort.accept", false, None),
         (

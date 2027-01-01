@@ -10907,7 +10907,17 @@ pub fn emit_std_named(
     checked: &crate::Checked,
     threads: usize,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, threads, None, |file| {
+    emit_std_named_using(resolved, checked, threads, None)
+}
+
+/// Export a source library with the same checked macro backend as the client.
+pub fn emit_std_named_using(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    threads: usize,
+    prepare: Option<macro_code::Prepare>,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
+    emit_where(resolved, checked, threads, prepare, |file| {
         resolved.world.beside_std(file)
     })
 }

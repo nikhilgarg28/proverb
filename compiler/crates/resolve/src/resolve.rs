@@ -1799,6 +1799,19 @@ impl<'w> R<'w> {
         }
         self.w
             .prelude_name(text, self.type_namespace)
+            // Foundation's macro descriptors use the builtin existential
+            // binders even when a replacement std omits its any module.
+            // Do not add either name to the client's prelude.
+            .or_else(|| {
+                if self.type_namespace
+                    && self.w.foundation == Some(self.w.module(self.f.module).package)
+                    && (text == names::ANY.0 || text == names::SOME.0)
+                {
+                    names::find_in(BUILTIN, names::ANY.1, text).map(|i| Def::Builtin(i as u16))
+                } else {
+                    None
+                }
+            })
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports

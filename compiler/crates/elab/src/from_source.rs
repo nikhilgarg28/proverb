@@ -314,7 +314,12 @@ fn std_trees(
     threads: usize,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut std = vec![];
-    for (_, path, tree) in typed_out::emit_std_named(resolved, checked, threads) {
+    for (_, path, tree) in typed_out::emit_std_named_using(
+        resolved,
+        checked,
+        threads,
+        Some(crate::macro_code::prepare),
+    ) {
         std.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             declaration: None,

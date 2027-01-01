@@ -1790,6 +1790,24 @@ impl<'a> Emit<'a> {
             && let Some(tag) =
                 proverb_resolve::lang_attr(file.parsed.tree.node(sig.node), &file.text)
         {
+            // Foundation implements the same checked join used by the
+            // standard operators. It must also work without std::ops.
+            if tag == "macros.fragments.joined" && world.is_lang(id, "macros.fragments") {
+                let args: Vec<_> = n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|args| args.children())
+                    .filter(|arg| !arg.is_token())
+                    .collect();
+                let [rhs] = args.as_slice() else {
+                    return unsupported(n, "expected one fragment sequence");
+                };
+                run.repetition.get_or_init(|| n.index());
+                let ty = self.handle(n)?;
+                let left = self.value(receiver)?;
+                let right = self.value(*rhs)?;
+                return Ok(Some(self.fragments(n, ty, APPEND, vec![left, right]).kind));
+            }
             let op = match tag.as_str() {
                 "macros.variant.bind" if world.is_lang(id, "macros.variant") => {
                     Some(NameOp::BindVariant)

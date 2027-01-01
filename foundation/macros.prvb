@@ -118,7 +118,7 @@ impl<T: Copy> ConstArray<T> {
                 None => break,
                 Some(x) => {
                     if select.keep(x) { out = out.append(x); }
-                    i = i.wrapping_add(1usize);
+                    if i < self.len() { i += 1usize; }
                 }
             }
         }
@@ -274,6 +274,7 @@ impl FragmentOrder {
 
 impl<K: Copy> Fragments<K> {
     /// Preserve the sequence order when implementing concatenation in std.
+    #[attr(Lang { item: "macros.fragments.joined" })]
     pub fn joined(self, rhs: Self) -> (r: Self)
         gives(@(widen(model!(r)) === model!(self) + model!(rhs)))
     {

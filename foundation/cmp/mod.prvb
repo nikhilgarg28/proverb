@@ -126,7 +126,8 @@ macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
                 let mut xs: Elems = ``;
                 for x in a.fields {
                     let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = x.require();
-                    xs += `snap!($t),`;
+                    let elem: Elems = `snap!($t),`;
+                    xs = xs.joined(elem);
                 }
                 let lhs: Expr<Snap<S>> = `$v($xs)`;
                 let mut rhs: Arms = ``;
@@ -135,7 +136,8 @@ macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
                     let mut ys: Elems = ``;
                     for y in b.fields {
                         let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = y.require();
-                        ys += `snap!($t),`;
+                        let elem: Elems = `snap!($t),`;
+                        ys = ys.joined(elem);
                     }
                     let rhs_value: Expr<Snap<S>> = `$w($ys)`;
                     // Use both match identities while the payload bindings
@@ -167,7 +169,7 @@ macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
                                 }
                                 None => {}
                             }
-                            i = i.wrapping_add(1usize);
+                            if i < a.fields.len() { i += 1usize; }
                         }
                         let yes: Arms = `$(b.pat) => {
                             $steps;
