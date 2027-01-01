@@ -202,7 +202,10 @@ def elemArg (f : File) (n : Nat) : Except String (String × String) := do
   return (← simplePath f (← node f e 0),← simplePath f (← node f e 1))
 
 def armParts (f : File) (e : Nat) : Except String (String × Nat × Option Nat) := do
-  let c ← simplePath f (← node f e 0)
+  -- Written stars are checked against parameter modes by writtenDeref.
+  -- The branch reads the same boolean place as a direct parameter read.
+  let cond ← unparen f (← node f e 0)
+  let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
   let yes ← node f e 1
   let no := (f.nodes e)[2]?
   unless f.kind yes == "Block" && no.all (fun x => f.kind x == "Block") do
