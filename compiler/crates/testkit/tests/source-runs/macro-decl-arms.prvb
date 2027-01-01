@@ -1,0 +1,50 @@
+//~ exit 43
+use std::macros::{Decl, Enum, Impl, Generics, Arms, Var, Expr};
+
+trait HasData { fn has_data(&self) -> bool; }
+derive HasData using attach;
+
+fn arms<S>(e: Enum<S>) -> Arms {
+    let mut out: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        if b.fields.is_empty() { out += `$(b.pat) => false,`; }
+        else { out += `$(b.pat) => true,`; }
+    }
+    out
+}
+
+macro fn attach<S>(d: Decl<S>) -> Impl<S: HasData> {
+    let mut gens: Generics = ``;
+    for p in d.generics { gens = `$gens $(p.name),`; }
+    let me: Var<S> = Var::receiver();
+    let body: Expr<bool> = match d.as_enum() {
+        Some(e) => {
+            let cases = arms(e);
+            `match $me { $cases }`
+        },
+        None => match d.as_struct() {
+            Some(s) => {
+                let present = !s.fields.is_empty();
+                `$present`
+            },
+            None => `false`,
+        },
+    };
+    `impl<$gens> HasData for S { fn has_data(&$me) -> bool { $body } }`
+}
+
+#[derive(HasData)]
+struct Empty {}
+#[derive(HasData)]
+struct Record<T> { inner: T }
+#[derive(HasData)]
+enum Choice<T> { NoneHere, Direct(T), More(Option<T>, bool) }
+fn main() -> u32 {
+    let a = Empty {};
+    let b = Record { inner: true };
+    let c: Choice<u32> = Choice::NoneHere;
+    let d = Choice::Direct(1u32);
+    let e = Choice::More(Some(2u32), false);
+    if !a.has_data() && b.has_data() && !c.has_data() && d.has_data() && e.has_data() { 43u32 } else { 0u32 }
+}

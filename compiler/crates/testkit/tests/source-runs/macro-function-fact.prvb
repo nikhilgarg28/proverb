@@ -1,0 +1,12 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn checked(name: Name) -> Fn {
+    `fn $name(x: u32) -> u32 needs(@(x === 43u32)) {
+        prove!(x === 43u32);
+        x
+    }`
+}
+checked!("answer");
+
+fn main() -> u32 { answer(43u32) }

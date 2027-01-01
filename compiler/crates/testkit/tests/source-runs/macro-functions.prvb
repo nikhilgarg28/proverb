@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Fn, Items, Name, concat};
+
+fn main() -> u32 {
+    read_id(answer())
+}
+
+macro fn value(n: Name) -> Fn {
+    `fn $n() -> u32 { 43u32 }`
+}
+
+macro fn readers(n: Name) -> Items {
+    `struct $(concat(n, "_key")) {}
+    fn $(concat(n, "_id"))(value: u32) -> u32 {
+        value
+    }`
+}
+
+value!("answer");
+readers!("read");

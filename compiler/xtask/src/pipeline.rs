@@ -76,15 +76,19 @@ fn elaborate_source(
                 return (s.stage, s.why);
             }
             // The source the typed trees refused, for the census.
-            let at = proverb_types::typed_out::emit_all(&resolved, &checked)
-                .into_iter()
-                .find_map(|(file, tree)| tree.err().map(|e| (file, e)))
-                .map(|(file, e)| {
-                    let f = &resolved.world.files[file as usize];
-                    let text = f.parsed.tree.node(e.node).text(&f.text);
-                    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    text.chars().take(60).collect::<String>()
-                });
+            let at = proverb_types::typed_out::emit_all_using(
+                &resolved,
+                &checked,
+                Some(proverb_elab::macro_code::prepare),
+            )
+            .into_iter()
+            .find_map(|(file, tree)| tree.err().map(|e| (file, e)))
+            .map(|(file, e)| {
+                let f = &resolved.world.files[file as usize];
+                let text = f.parsed.tree.node(e.node).text(&f.text);
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                text.chars().take(60).collect::<String>()
+            });
             match at {
                 Some(text) if std::env::var_os("PIPELINE_VERBOSE").is_some() => {
                     (s.stage, format!("{} (at `{text}`)", s.why))

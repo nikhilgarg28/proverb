@@ -1,0 +1,25 @@
+//~ exit 43
+use std::macros::{Items, Name, Fn, Field, Fields, Variant, Variants, Struct, Enum, concat};
+
+pub macro fn declare(n: Name) -> Items {
+    let zero: Fields = ``;
+    let slot: Field = `pub key: u32`;
+    let fields: Fields = `$zero $slot pub info: (u32, bool)`;
+    let data: Variant = `Data(u32, bool),`;
+    let choices: Variants = `Empty, $data`;
+    let record: Struct = `pub struct $n { $fields }`;
+    let state: Enum = `pub enum $(concat(n, "State")) { $choices }`;
+    let id: Fn = `pub fn $(concat(n, "Id"))(n: u32) -> u32 { n }`;
+    let pair: Items = `$record $state`;
+    `$pair $id`
+}
+
+declare!("Packet");
+
+fn main() -> u32 {
+    let p = Packet { key: 43u32, info: (1u32, true) };
+    match PacketState::Data(PacketId(p.key), p.info.1) {
+        PacketState::Data(n, ok) => if ok { n } else { 0u32 },
+        PacketState::Empty => 1u32,
+    }
+}

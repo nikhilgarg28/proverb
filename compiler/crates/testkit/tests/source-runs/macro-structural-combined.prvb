@@ -1,0 +1,29 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural, Clone)]
+enum Tag<T> { First, Last(T), Third(T, bool) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural, Clone)]
+enum Group { Item(Tag<u32>), Other(Tag<bool>, bool) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural, Clone)]
+struct Envelope { value: Group, other: Tag<u32> }
+logic fn client(a: Snap<Envelope>, b: Snap<Envelope>,
+    h: @(<Envelope as Model>::model(a) == <Envelope as Model>::model(b))
+) -> @(a === b) { Envelope::identical(a, b, h) }
+fn packet(n: u32, early: bool, late: bool, flag: bool, final_value: u32) -> Envelope {
+    Envelope { value: Group::Other(Tag::Third(early, late), flag),
+        other: Tag::Third(if flag { n } else { final_value }, true) }
+}
+fn main() -> u32 {
+    let a = packet(43u32, false, true, true, 43u32);
+    let b = a.clone();
+    let c = packet(43u32, true, true, true, 43u32);
+    let d = packet(43u32, false, false, true, 43u32);
+    let e = packet(43u32, false, true, false, 43u32);
+    let f = packet(7u32, false, true, true, 43u32);
+    let g = Envelope { value: Group::Item(Tag::First), other: Tag::Third(43u32, true) };
+    let h = Envelope { value: Group::Other(Tag::Last(false), true), other: Tag::Third(43u32, true) };
+    if a == b && a != c && a != d && a != e && a != f && a != g && g != a && a != h && h == h {
+        match b.other { Tag::Third(n, _) => n, _ => 0u32 }
+    } else { 0u32 }
+}

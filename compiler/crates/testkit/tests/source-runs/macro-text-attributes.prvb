@@ -1,0 +1,28 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, Name, concat};
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Rename { to: Static<str> }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Options { prefixes: [Static<str>; 2] }
+
+macro fn getters<S>(s: Struct<S>, options: Options) -> Impl<S> {
+    let mut gs: Items = ``;
+    let first = Name::of(&options.prefixes[0].get());
+    let second = Name::of(&options.prefixes[1].get());
+    for f in s.fields {
+        let name = f.attrs.get<Rename>().map(|r| Name::of(&r.to.get())).unwrap_or(f.name);
+        gs += `fn $(concat(first, name))(&self) -> &$(f.ty) { &self.$f }`;
+        gs += `fn $(concat(second, name))(&self) -> &$(f.ty) { &self.$f }`;
+    }
+    `impl S { $gs }`
+}
+
+#[derive(getters(prefixes = ["get_", "read_"]))]
+struct User { #[attr(Rename { to: "id" })] user_id: u32, score: u32 }
+
+fn main() -> u32 {
+    let u = User { user_id: 43u32, score: 4u32 };
+    if u.get_score() == 4u32 { u.read_id() } else { 1u32 }
+}

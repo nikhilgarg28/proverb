@@ -1,0 +1,33 @@
+//~ exit 43
+use std::macros::{Expr, Name};
+
+fn spelled(e: Expr<bool>) -> bool {
+    let n = Name::of(e.source);
+    e.source == "(!//猫\n        false)" && n == "(!//猫\n        false)"
+}
+
+macro fn read(e: Expr<bool>) -> Expr<u32> {
+    if spelled(e) { `1u32` } else { `2u32` }
+}
+
+macro fn opaque(e: Expr<bool>) -> Expr<u32> {
+    let t = e;
+    `if $t { 8u32 } else { 32u32 }`
+}
+
+fn main() -> u32 {
+    let a = read!((!//猫
+        false));
+    let b = read!( // outside
+        (!//猫
+        false) );
+    let c = read!((!//狗
+        false));
+    let d = read!(!//猫
+        false);
+    if a == 1u32 && b == a && c == 2u32 && d == c {
+        a | c | opaque!(true) | opaque!(false)
+    } else {
+        0u32
+    }
+}

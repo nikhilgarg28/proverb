@@ -1,0 +1,31 @@
+//~ exit 43
+use std::macros::{Field, Fields, Struct, concat};
+
+fn slots<S>(s: Struct<S>) -> Fields {
+    let mut fields: Fields = ``;
+    for f in s.fields {
+        let slot: Field = `$(concat("slot_", f.name)): Option<$(f.ty)>,`;
+        fields += slot;
+    }
+    fields
+}
+
+fn record<S>(s: Struct<S>, fields: Fields) -> Struct {
+    `struct $(concat(s.name, "View")) { active: bool, $fields }`
+}
+
+macro fn mirror<S>(s: Struct<S>) -> Struct { record(s, slots(s)) }
+
+fn read(a: PairView) -> u32 {
+    if a.active { match a.slot_x { Some(v) => v, None => 0u32 } } else { 1u32 }
+}
+
+#[derive(mirror)]
+struct Pair { x: u32, y: bool }
+#[derive(mirror)]
+struct Empty {}
+
+fn main() -> u32 {
+    let e = EmptyView { active: true };
+    read(PairView { active: e.active, slot_x: Some(43u32), slot_y: Some(false) })
+}

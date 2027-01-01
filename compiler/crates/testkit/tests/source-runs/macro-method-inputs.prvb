@@ -1,0 +1,32 @@
+//~ exit 43
+use std::macros::{Items, Struct, concat};
+
+pub macro fn carrier<S>(s: Struct<S>) -> Items {
+    let b: Struct = `pub struct $(concat(s.name, "Carrier")) { pub value: u32 }`;
+    let mut methods: Items = ``;
+    for f in s.fields {
+        methods += `pub fn $(concat("with_", f.name))(self, v: Option<$(f.ty)>) -> (Self, Option<$(f.ty)>) {
+            (self, v)
+        }`;
+    }
+    `$b impl $(b.ty) { $methods }`
+}
+
+#[derive(carrier)] struct A { n: u32, nested: (u32, bool) }
+#[derive(carrier)] struct B { n: bool }
+#[derive(carrier)] struct Empty {}
+
+fn main() -> u32 {
+    let a = ACarrier { value: 43u32 };
+    let (a, _) = a.with_nested(Some((1u32, false)));
+    let (b, flag) = (BCarrier { value: 2u32 }).with_n(Some(true));
+    let v = a.value;
+    let (a, result) = a.with_n(Some(v));
+    match flag {
+        Some(true) => match result {
+            Some(n) => n,
+            None => b.value,
+        },
+        _ => a.value,
+    }
+}

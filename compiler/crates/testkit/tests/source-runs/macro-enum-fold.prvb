@@ -1,0 +1,102 @@
+//~ exit 43
+
+use std::logical::{ModelOf, PartialEquiv};
+
+logic fn first_differs(r: bool, p: Prop, q: Prop, h: @(r <==> p), no: @(!(r === true))) -> @(
+    false <==> p && q
+) {
+    _
+}
+
+logic fn last_agrees(
+    r: bool,
+    s: bool,
+    p: Prop,
+    q: Prop,
+    h: @(r <==> p),
+    yes: @(r),
+    k: @(s <==> q),
+) -> @(s <==> p && q) {
+    _
+}
+
+fn extend<A: ?Discard + PartialEq>(
+    p: Prop, first: bool, h: @(first <==> p), a: &A, b: &A,
+) -> (r: bool) gives(@(r <==> p && a == b)) {
+    if same: first {
+        let last # k = a.eq(&b);
+        let decided = last_agrees(first, last, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same, k);
+        return last # (decided);
+    } else {
+        let decided = first_differs(first, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same);
+        return false # (decided);
+    }
+}
+
+use std::macros::{Enum, Impl, Arms, Stmts, Var, Expr};
+
+macro fn eq_impl<S: ?Discard>(e: Enum<S>) -> Impl<S: PartialEq> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut cases: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants {
+            let b = w.bind();
+            if v.name == w.name {
+                let mut i = 0usize;
+                let ok: Var<bool> = Var::new("ok");
+                let pr: Var<Any> = Var::new("proof");
+                let prefix: Var<Prop> = Var::new("prefix");
+                let mut steps: Stmts = `let $ok = true;`;
+                for x in a.fields {
+                    match b.fields.get(i) {
+                        Some(y) => {
+                            let left: Some<|T: ?Discard + PartialEq| -> Expr<T>> = x.require();
+                            if i == 0usize {
+                                steps = `
+                                    let $ok # k = $left.eq(&$y);
+                                    let $pr = k;
+                                    let $prefix: Prop = $left == $y;
+                                `;
+                            } else {
+                                let step: Stmts = `
+                                    let $ok # k = extend($prefix, $ok, $pr, &$left, &$y);
+                                    let $pr = k;
+                                    let $prefix: Prop = $prefix && $left == $y;
+                                `;
+                                steps = `$steps $step`;
+                            }
+                        }
+                        None => {}
+                    }
+                    i = i.wrapping_add(1usize);
+                }
+                let yes: Arms = `$(b.pat) => {
+                    $steps;
+                    $ok # (prove!($ok <==> $me == $other))
+                },`;
+                rhs = `$rhs $yes`;
+            } else {
+                let no: Arms = `$(b.pat) => false # (prove!(false <==> $me == $other)),`;
+                rhs = `$rhs $no`;
+            }
+        }
+        let sub: Expr<bool> = `match &$other { $rhs }`;
+        let arm: Arms = `$(a.pat) => $sub,`;
+        cases = `$cases $arm`;
+    }
+    `impl PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            match &$me { $cases }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv)), eq_impl)]
+enum Tag { First(u32, bool), Last }
+fn main() -> u32 {
+    let a = Tag::First(5u32, true);
+    let b = Tag::Last;
+    if a == a && !(a == Tag::First(6u32, true)) && !(a == Tag::First(5u32, false)) && !(a == b) && b == b { 43u32 } else { 0u32 }
+}

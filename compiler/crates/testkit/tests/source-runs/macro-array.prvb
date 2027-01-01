@@ -1,0 +1,45 @@
+//~ exit 43
+use std::macros::ConstArray;
+use std::macros::Expr;
+
+macro fn pick<T>(fallback: Expr<T>, index: usize, ..xs: ConstArray<Expr<T>>) -> Expr<T> {
+    if xs.is_empty() {
+        fallback
+    } else {
+        match xs.get(index) {
+            Some(e) => e,
+            None => fallback,
+        }
+    }
+}
+
+macro fn last<T>(fallback: Expr<T>, ..xs: ConstArray<Expr<T>>) -> Expr<T> {
+    let ys = xs.rev();
+    match ys.get(0usize) {
+        Some(e) => e,
+        None => fallback,
+    }
+}
+
+fn size<U>(items: ConstArray<Expr<U>>) -> usize {
+    items.len()
+}
+
+macro fn count(..xs: ConstArray<Expr<u32>>) -> Expr<usize> {
+    `$(size(xs))`
+}
+
+fn main() -> u32 {
+    let mut used = false;
+    let a = pick!(1u32, 1usize);
+    let b = pick!(2u32, 1usize, { used = true; 4u32 });
+    let c = pick!(0u32, 1usize, { used = true; 4u32 }, 8u32);
+    let d = pick!({ used = true; 4u32 }, 1usize, 16u32, 32u32);
+    let ok = pick!(false, 0usize, true, false);
+    let n = count!(a, { used = true; 0u32 }, b);
+    if ok && last!(false, false, true) && last!(true) && !used && n == 3usize && count!() == 0usize {
+        a | b | c | d
+    } else {
+        0u32
+    }
+}

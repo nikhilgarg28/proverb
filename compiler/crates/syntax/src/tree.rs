@@ -793,7 +793,8 @@ impl Tree {
         let bytes = change.bytes.moved(by)?;
         let (item, _) = target.function_at(bytes.old.start)?;
         let block = item.child(Kind::Block)?;
-        if item.kind() != Kind::FnItem
+        if !matches!(item.kind(), Kind::FnItem | Kind::MacroItem)
+            || item.kind() != old.function_at(change.bytes.old.start)?.0.kind()
             || block.span() != bytes.old
             || item.end_index() != block.end_index()
         {
@@ -881,7 +882,9 @@ impl Tree {
         let edited = self.elems.edited();
         let base = edited.map_or(start, |m| m.base_index(start));
         let original = rows[base as usize];
-        if original.kind != Kind::FnItem {
+        if !matches!(original.kind, Kind::FnItem | Kind::MacroItem)
+            || original.kind != elems.first()?.kind
+        {
             return None;
         }
         let mut regions = edited.map(|m| m.regions.clone()).unwrap_or_default();
@@ -1030,7 +1033,7 @@ impl Tree {
             for item in base.root().children() {
                 starts.push(item.index);
                 parents.push(ParentRange::new(item.index, 0));
-                if item.kind() == Kind::FnItem {
+                if matches!(item.kind(), Kind::FnItem | Kind::MacroItem) {
                     functions.push((item.index, None));
                 } else {
                     let members = item.members();
@@ -1084,13 +1087,13 @@ impl Tree {
         }
     }
 
-    /// Where each top-level function and direct method starts, in order.
+    /// Start offsets of functions, expression macros and direct methods, in order.
     pub fn function_starts(&self) -> impl Iterator<Item = u32> {
         let functions = self.directory().functions.iter();
         functions.map(|&(base, _)| self.element(self.packed(base)).start)
     }
 
-    /// Find a top-level function or direct method in source order.
+    /// Find a top-level function, expression macro or direct method in source order.
     pub fn function_at(&self, byte: u32) -> Option<(Node<'_>, Option<[u32; 2]>)> {
         let functions = &self.directory().functions;
         let i =
@@ -1307,8 +1310,19 @@ impl Tree {
         self.append_all(&[(suffix, offset)]);
     }
 
+    /// Generated module functions and methods are independently editable
+    /// through their templates. Reserve a stride per declaration when
+    /// the file uses addresses and the generated batch fits.
+    pub fn append_generated(&mut self, suffix: &Tree, offset: u32) {
+        self.append(&[(suffix, offset)], true);
+    }
+
     /// Append several parses in one copy of the module's elements.
     pub fn append_all(&mut self, suffixes: &[(&Tree, u32)]) {
+        self.append(suffixes, false);
+    }
+
+    fn append(&mut self, suffixes: &[(&Tree, u32)], separate: bool) {
         let len = self.len();
         let added = suffixes
             .iter()
@@ -1329,10 +1343,37 @@ impl Tree {
             {
                 of.resize(tail, last);
             }
-            for start in (len as u32..end).step_by(STRIDE as usize) {
-                of.push(starts.len() as u32);
-                first.push(of.len() as u32 - 1);
+            // A change inside the first generated body must not
+            // renumber later declarations. Use a compact tail when
+            // independent slots would exhaust the address space.
+            let layout = if separate {
+                suffixes[0].0.directory().slots(suffixes[0].0.base_len())
+            } else {
+                None
+            };
+            let begin = of.len();
+            let mut reserve = |start: u32, limit: u32| {
+                first.push(of.len() as u32);
+                let count = (limit - start).div_ceil(STRIDE);
+                of.resize(of.len() + count as usize, starts.len() as u32);
                 starts.push(start);
+            };
+            if let Some(layout) = layout.filter(|layout| {
+                layout.starts.first() == Some(&1)
+                    && begin + layout.starts.len() + added / STRIDE as usize <= STRIDES as usize
+            }) {
+                let mut next = layout
+                    .starts
+                    .iter()
+                    .map(|&at| len as u32 + at - 1)
+                    .peekable();
+                while let Some(start) = next.next() {
+                    reserve(start, next.peek().copied().unwrap_or(end));
+                }
+            } else {
+                for start in (len as u32..end).step_by(STRIDE as usize) {
+                    reserve(start, end.min(start.saturating_add(STRIDE)));
+                }
             }
             assert!(of.len() <= STRIDES as usize, "module too large");
             let numbers = Arc::new(Numbers { first, of });
@@ -1873,6 +1914,37 @@ mod tests {
             assert_eq!(f.declaration_limit(), g.index());
             assert!(f.subtree().map(|n| n.index()).eq(f.index()..f.end_index()));
             assert_eq!(*last.get_or_insert(g.index()), g.index());
+        }
+    }
+
+    #[test]
+    fn generated_siblings_keep_addresses_when_a_method_grows() {
+        let written = "struct Builder {}";
+        let mut base = parse_module(written).tree;
+        base.address_functions();
+        let old = base.root().declarations().next().unwrap().index();
+        let mut last = None;
+        for body in ["1u32", "let n = 43u32; n", "2u32"] {
+            let source = format!(
+                "impl Builder {{ fn a() -> u32 {{ {body} }} fn b() -> u32 {{ 3u32 }} }} fn c() {{}}"
+            );
+            let suffix = parse_module(&source).tree;
+            let mut tree = base.clone();
+            tree.append_generated(&suffix, written.len() as u32);
+            let text = format!("{written}{source}");
+            assert_eq!(tree.dump(&text), parse_module(&text).tree.dump(&text));
+            assert_eq!(tree.root().declarations().next().unwrap().index(), old);
+            let before = tree
+                .function_at(text.find("fn b").unwrap() as u32)
+                .unwrap()
+                .0
+                .index();
+            let after = tree
+                .function_at(text.find("fn c").unwrap() as u32)
+                .unwrap()
+                .0
+                .index();
+            assert_eq!(*last.get_or_insert((before, after)), (before, after));
         }
     }
 

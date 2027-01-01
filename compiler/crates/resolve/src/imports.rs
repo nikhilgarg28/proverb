@@ -563,10 +563,51 @@ fn block_candidates(
     );
 }
 
+/// Template syntax is selected before name resolution by the written
+/// result type (RFC 0016, macro.template). Other types of the same name can
+/// be renamed as usual. Shared by module, block and fixture imports.
+pub(crate) fn renamed_expression(world: &World, def: Def, name: &str) -> bool {
+    let Def::Item(id) = def else {
+        return false;
+    };
+    let declared = world.item(id).name.as_str();
+    if name == declared {
+        return false;
+    }
+    let tag = match declared {
+        "Expr" => "macros.expr",
+        "Type" => "macros.type",
+        "Pat" => "macros.pat",
+        "Struct" => "macros.struct",
+        "Field" => "macros.field",
+        "Variant" => "macros.variant",
+        "Trait" => "macros.trait",
+        "Fn" => "macros.fn",
+        "Enum" => "macros.enum",
+        "Impl" => "macros.impl",
+        _ => {
+            return crate::package::fragment_alias_tag(declared)
+                .is_some_and(|tag| world.is_lang(id, tag));
+        }
+    };
+    world.is_lang(id, tag)
+}
+
+pub(crate) fn expression_alias_error(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::BAD_IMPORT,
+        "a template category is not renamed in an import",
+        span,
+        "the written type tells the parser how to read the template",
+    )
+    .help("Keep the original name from `std::macros`.")
+}
+
 enum ImportError {
     Missing(Span),
     Ambiguous(Span),
     Export(Span),
+    RenamedExpression(Span),
 }
 
 type Imports<'s> = [Option<Imported<'s>>; 2];
@@ -1074,6 +1115,11 @@ impl ImportIndex {
                     && !selected.any(|b| b.audience.covers(world, leaf.audience))
                 {
                     return Err(ImportError::Export(leaf.span()));
+                }
+                if let Some(alias) = leaf.alias
+                    && renamed_expression(world, first.def, name)
+                {
+                    return Err(ImportError::RenamedExpression(alias.span()));
                 }
                 result.imports[usize::from(ty)] = Some(Imported {
                     name,
@@ -1829,6 +1875,7 @@ impl ImportError {
     fn diagnostic(self, world: &World, leaf: &Leaf<'_>) -> Diagnostic {
         let source = &world.file(leaf.file).text;
         match self {
+            Self::RenamedExpression(span) => expression_alias_error(span),
             Self::Missing(span) => Diagnostic::new(
                 codes::BAD_IMPORT,
                 format!(

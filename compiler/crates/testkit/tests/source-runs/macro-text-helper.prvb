@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, Name, concat};
+
+const STEM: Static<str> = "look";
+const PREFIX: Static<str> = STEM;
+
+fn label(text: Static<str>) -> Name { Name::of(&text.get()) }
+
+macro fn access<S>(s: Struct<S>) -> Impl<S> {
+    let prefix = concat(label(PREFIX), label("_"));
+    let mut methods: Items = ``;
+    for f in s.fields {
+        methods += `fn $(concat(prefix, f.name))(&self) -> &$(f.ty) { &self.$f }`;
+    }
+    `impl S { $methods }`
+}
+
+#[derive(access)]
+struct Entry { id: u32 }
+
+fn main() -> u32 {
+    let entry = Entry { id: 43u32 };
+    entry.look_id()
+}

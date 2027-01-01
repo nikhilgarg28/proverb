@@ -255,11 +255,23 @@ pub(crate) fn may_implement(
 
 /// Manifest crates use normalized type heads so an alias cannot give an
 /// implementation ownership of a foreign declaration.
-fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
-    let owning_crate = reader.package(imp.file);
+fn orphan(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    index: usize,
+    imp: &ImplSig,
+    trait_id: ItemId,
+) -> Option<Diagnostic> {
+    // The derive places the implementation beside the receiver. The
+    // template may be private to a separate dependency.
+    let site = sigs
+        .generated_impl(ImplId(index as u32))
+        .and_then(|key| sigs.generated_source(&key))
+        .map_or(imp.file, |origin| reader.item(origin.subject).file);
+    let owning_crate = reader.package(site);
     let trait_item = reader.item(trait_id);
     let package = |id| reader.package(reader.item(id).file);
-    if !reader.organized(imp.file) || owning_crate == package(trait_id) {
+    if !reader.organized(site) || owning_crate == package(trait_id) {
         return None;
     }
 
@@ -408,7 +420,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 .help("implement the trait for an explicit receiver type, such as `Wrapper<T>`"),
             ));
         }
-        if let Some(error) = orphan(reader, sigs, imp, *trait_id) {
+        if let Some(error) = orphan(reader, sigs, index, imp, *trait_id) {
             out.push((imp.file, error));
             continue;
         }
@@ -424,7 +436,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         };
         // a done implementation's overlaps are with done ones, found then
         let earlier = |of: ItemId| {
-            let group = groups.get(&of).filter(|_| !sigs.done(imp.file))?;
+            let group = groups
+                .get(&of)
+                .filter(|_| sigs.pending.is_some() || index >= sigs.done_impls)?;
             group
                 .candidates(&parts[0])
                 .find(|(_, ps)| overlap(ps, &parts))
@@ -472,7 +486,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 d.note("a `using` block enters a scope for a key of its own, or for the one its block has begun")
                     .help("remove one of the two implementations")
             };
-            out.push((imp.file, d));
+            out.push(sigs.impl_diagnostic(reader, index, (imp.file, d)));
         }
         let group = groups.entry(*trait_id).or_default();
         let at = group.heads.len();

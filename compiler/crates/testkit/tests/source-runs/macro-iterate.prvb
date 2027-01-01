@@ -1,0 +1,41 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+
+macro fn merge_bits(..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let mut out: Expr<u32> = `0u32`;
+    for x in xs {
+        out = `$out | $x`;
+    }
+    out
+}
+
+macro fn last(other: Expr<u32>, ..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    for x in xs.rev() {
+        return x;
+    }
+    other
+}
+
+macro fn bits(seed: u32, ..xs: ConstArray<u32>) -> Expr<u32> {
+    let mut value = seed;
+    for x in xs {
+        value = value | x;
+    }
+    `$value`
+}
+
+fn main() -> u32 {
+    let mut ran = false;
+    let mut ordered = false;
+    let mut skipped = false;
+    let a = merge_bits!({ ran = !ran; 1u32 }, { ordered = ran; 2u32 });
+    let b = merge_bits!(32u32, 32u32);
+    let c = merge_bits!();
+    let d = last!(0u32, { skipped = true; 0u32 }, 8u32);
+    let e = bits!(32u32, 8u32, 0u32);
+    if !ran || !ordered || skipped || c != 0u32 || d != 8u32 || e != 40u32 {
+        0u32
+    } else {
+        a | b | d | e
+    }
+}

@@ -1,0 +1,41 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+pub trait VisitPair {
+    fn visit(&self, other: &Self) -> u32;
+}
+
+fn visit_fields<A: ?Discard + ?Send, B: ?Discard + ?Send>(_a: &A, _b: &A, _c: &B, _d: &B) -> u32 {
+    43u32
+}
+
+derive VisitPair using pair;
+
+macro fn pair<S>(s: Struct<S>) -> Impl<S: VisitPair> {
+    for x in s.fields {
+        if x.name == "first" {
+            for y in s.fields {
+                if y.name == "second" {
+                    return `impl VisitPair for S {
+                        fn visit(&self, other: &Self) -> u32 {
+                            visit_fields(&self.$x, &other.$x, &self.$y, &other.$y)
+                        }
+                    }`;
+                }
+            }
+        }
+    }
+    `impl VisitPair for S { fn visit(&self, _other: &Self) -> u32 { 0u32 } }`
+}
+
+#[derive(VisitPair)]
+struct P { second: bool, first: u32 }
+#[derive(VisitPair)]
+struct Q { first: bool }
+
+fn main() -> u32 {
+    let a = P { second: false, first: 1u32 };
+    let b = P { second: true, first: 2u32 };
+    let q = Q { first: true };
+    if q.visit(&q) == 0u32 { a.visit(&b) } else { 0u32 }
+}

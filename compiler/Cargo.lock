@@ -1014,6 +1014,8 @@ dependencies = [
  "num-traits",
  "postcard",
  "proverb-core",
+ "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-store",
  "proverb-syntax",
@@ -1037,6 +1039,15 @@ dependencies = [
  "proverb-work",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-codegen",
+ "proverb-erase",
+ "proverb-target",
 ]
 
 [[package]]
@@ -1695,6 +1706,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-fmt",
  "proverb-resolve",
  "proverb-std",
@@ -1703,6 +1715,7 @@ dependencies = [
  "proverb-sysroot",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "serde",
  "serde_json",

@@ -12,6 +12,13 @@ snapshot. Its second field describes the first field at the selected width. -/
 def UnsignedCertificate (width : Nat) :=
   PSigma fun value : Nat => value ≤ IntegerModel.pow2 width - 1
 
+/-- Equality of the data determines a snapshot with a proof-valued
+second field. Transport works for any bound, including signed ranges. -/
+theorem sameCertificate {α : Type} {fits : α → Prop} (x y : PSigma fits)
+    (h : x.fst = y.fst) : x = y :=
+  Eq.rec (motive := fun v _ => ∀ p : fits v, x = ⟨v, p⟩)
+    (fun _ => rfl) h y.snd
+
 def toCertificate (s : Unsigned width) : UnsignedCertificate width :=
   ⟨s.val, Nat.le_sub_one_of_lt s.isLt⟩
 

@@ -1,0 +1,26 @@
+//~ exit 43
+use std::macros::Pat;
+
+macro fn yes() -> Pat<bool> {
+    `true`
+}
+
+macro fn no() -> Pat<bool> {
+    let p: Pat<bool> = `false`;
+    p
+}
+
+fn choose(x: bool) -> u32 {
+    match x {
+        yes!() => 40u32,
+        no!() => 3u32,
+    }
+}
+
+fn main() -> u32 {
+    if choose(true) == 40u32 {
+        choose(true) | choose(false)
+    } else {
+        0u32
+    }
+}

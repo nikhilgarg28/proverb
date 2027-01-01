@@ -1,0 +1,10 @@
+//~ exit 43
+use std::macros::{Struct, Items};
+macro fn width<S>(s: Struct<S>) -> Items {
+    let n = s.fields.len();
+    let left: Items = `const FIRST: usize = $n;`;
+    let right: Items = `const OTHER: usize = $(n.wrapping_add(41usize));`;
+    left + right
+}
+fn main() -> u32 { if FIRST == 2usize && OTHER == 43usize { 43u32 } else { 0u32 } }
+#[derive(width)] struct A { x: u32, y: bool }

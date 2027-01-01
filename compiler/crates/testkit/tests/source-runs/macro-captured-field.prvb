@@ -1,0 +1,28 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, Name, concat};
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Rename { to: u32 }
+
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    let mut gs: Items = ``;
+    for f in s.fields {
+        let n = f.attrs.get<Rename>()
+            .map([f] |r| if r.to == 1u32 { Name::of("id") } else { f.name })
+            .unwrap_or(f.name);
+        gs += `fn $(concat("get_", n))(&self) -> &$(f.ty) { &self.$f }`;
+    }
+    `impl S { $gs }`
+}
+
+#[derive(getters)]
+struct User {
+    #[attr(Rename { to: 1u32 })] user_id: u64,
+    #[attr(Rename { to: 0u32 })] score: u32,
+    active: bool,
+}
+
+fn main() -> u32 {
+    let u = User { user_id: 4u64, score: 43u32, active: true };
+    if u.get_id() == 4u64 && u.get_active() == true { u.get_score() } else { 0u32 }
+}

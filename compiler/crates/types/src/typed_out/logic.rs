@@ -14,6 +14,16 @@ use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 
+/// Resolved target of the implicit integer-to-natural call. A private
+/// program needs the same declaration and proof obligation as a full one.
+pub(super) fn nat_conversion(
+    resolved: &super::Resolved,
+    sigs: &super::Sigs,
+) -> Option<super::FnId> {
+    let item = resolved.world.lang_item("int.to_nat")?;
+    sigs.fn_of_item.get(&item).copied()
+}
+
 /// What follows `by` (`logic.prove.strategy`).
 pub(super) enum Evidence {
     Proof(Box<t::Expr>),
@@ -624,10 +634,7 @@ impl<'a> Emit<'a> {
     /// proof of `0 <= e` is a hole for search to fill
     /// (issues/narrowing-conversions.md).
     pub(super) fn convert_to_nat(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
-        let world = &self.resolved.world;
-        let function = world
-            .lang_item("int.to_nat")
-            .and_then(|item| self.sigs.fn_of_item.get(&item).copied())
+        let function = nat_conversion(self.resolved, self.sigs)
             .expect("the type checker converts only when std declares `to_nat`");
         let item = self.path(fn_path(self.resolved, self.sigs, function));
         let ty = self.intern(t::Ty::Nat);
@@ -715,6 +722,51 @@ impl<'a> Emit<'a> {
 
     fn term_as_written(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
+            // A variable denotes a place, even inside a proposition.
+            // Apply the same model conversion as for a written local.
+            K::Splice
+                if self.variable_splice(n)
+                    || self.splice_of(n, "macros.payload")
+                    || self.witnessed_splice(n) =>
+            {
+                return self.read(n);
+            }
+            K::Splice
+                if self.splice_of(n, "macros.expr")
+                    && let Some(form @ super::macro_code::Form::Quote(_)) = self.form
+                    && self.body.exprs.get(&n.index()).is_some_and(|&ty| {
+                        matches!(
+                            self.view.kind(ty),
+                            Kind::Prop | Kind::Proof | Kind::Std(crate::ty::Std::Snap, _)
+                        ) || matches!(self.view.kind(ty), Kind::Associated(tr, ..) if Some(tr) == self.sigs.model_trait)
+                    }) =>
+            {
+                return self.staged(n, form, false);
+            }
+            K::Splice if self.form.is_none() => {
+                let Some(code) = Self::template_code(n) else {
+                    return unsupported(n, "an empty logical splice");
+                };
+                if let Some(Def::Local(l)) = self.def_of_path(code)
+                    && matches!(
+                        l.kind,
+                        proverb_resolve::LocalKind::Param | proverb_resolve::LocalKind::SelfValue
+                    )
+                    && self
+                        .node(l.decl)
+                        .parent()
+                        .and_then(|n| n.parent())
+                        .and_then(|n| n.parent())
+                        .is_some_and(|n| n.kind() == K::Splice)
+                {
+                    return self.term(code);
+                }
+                let e = self.term(code)?;
+                if !matches!(e.kind, t::ExprKind::Local(_)) || e.role != t::Role::Prop {
+                    return unsupported(n, "a logical splice other than a proposition parameter");
+                }
+                return Ok(e);
+            }
             K::ParenExpr | K::ModelExpr => {
                 let Some(inner) = n.children().find(|c| !c.is_token()) else {
                     return unsupported(n, "empty parentheses");
@@ -1036,6 +1088,25 @@ impl<'a> Emit<'a> {
         })
     }
 
+    // In binder position a variable splice supplies a local, never
+    // a variant pattern. Its type comes from this binder's annotation.
+    fn logical_variable(&mut self, p: Node<'a>) -> R<Option<(t::LocalId, t::TyId)>> {
+        let Some(pat) = p
+            .child(K::MacroPat)
+            .filter(|p| p.child(K::Splice).is_some())
+        else {
+            return Ok(None);
+        };
+        let Some(&raw) = self.body.pats.get(&pat.index()) else {
+            return unsupported(pat, "an untyped variable binder");
+        };
+        let ty = self.ty(pat, raw)?;
+        let t::PatKind::Bind { local, .. } = self.variable_pattern(pat, ty)? else {
+            return unsupported(pat, "expected a variable binder");
+        };
+        Ok(Some((local, ty)))
+    }
+
     /// `|x: A, ..| e` in logic (`logic.fn.closure`): its parameters are
     /// locals, with their types.
     fn lambda(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -1046,6 +1117,10 @@ impl<'a> Emit<'a> {
             .flat_map(|ps| ps.children())
             .filter(|c| c.kind() == K::ClosureParam)
         {
+            if let Some(param) = self.logical_variable(p)? {
+                params.push(param);
+                continue;
+            }
             let Some(name) = p.child(K::IdentPat).and_then(|i| i.child(K::Ident)) else {
                 return unsupported(p, "a parameter of a logical closure that is not a name");
             };
@@ -1302,6 +1377,19 @@ impl<'a> Emit<'a> {
                 "`unfold!` of something other than a call of a logic function",
             );
         };
+        // The generic quote does not select a body. Placement must
+        // resolve this member, check permission and record the body
+        // dependency before elaboration opens it.
+        if c.kind() == K::BinExpr && matches!(self.form, Some(super::macro_code::Form::Quote(_))) {
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: call.ty,
+                role: call.role,
+                kind: t::ExprKind::Unfold {
+                    call: Box::new(call),
+                },
+            });
+        }
         // A trait call still names the interface in the term. Its
         // equation and body dependency belong to the selected method.
         let opened = if let Some(site) = self.body.calls.get(&c.index())
@@ -1599,16 +1687,30 @@ impl<'a> Emit<'a> {
                 });
             }
         }
-        let was = std::mem::replace(&mut self.logic, false);
-        let e = self.expr(n);
-        self.logic = was;
-        let mut e = e?;
-        // A local is read at its declared type, which keeps what the
-        // compact type forgets, such as an indexed member's index terms
-        // (`x: Self::Inside<{k}>`).
-        if let t::ExprKind::Local(id) = e.kind {
-            e.ty = self.locals[id.0 as usize].ty;
-        }
+        let mut e = if self.variable_splice(n)
+            || self.splice_of(n, "macros.payload")
+            || self.witnessed_splice(n)
+        {
+            // Model the bound local. A computed expression cannot supply
+            // a local here and fails the existing place check at placement.
+            let staged = self.staged(n, self.form.unwrap(), false)?;
+            match staged.kind {
+                t::ExprKind::Use { place, .. } => *place,
+                _ => staged,
+            }
+        } else {
+            let was = std::mem::replace(&mut self.logic, false);
+            let e = self.expr(n);
+            self.logic = was;
+            let mut e = e?;
+            // A local is read at its declared type, which keeps what the
+            // compact type forgets, such as an indexed member's index terms
+            // (`x: Self::Inside<{k}>`).
+            if let t::ExprKind::Local(id) = e.kind {
+                e.ty = self.locals[id.0 as usize].ty;
+            }
+            e
+        };
         // The checked expression may already have normalized an
         // associated type. The model and its operand must both use
         // the source projection when reading the public proposition.
@@ -2397,6 +2499,10 @@ impl<'a> Emit<'a> {
             .flat_map(|ps| ps.children())
             .filter(|c| c.kind() == K::ClosureParam)
         {
+            if let Some((local, _)) = self.logical_variable(p)? {
+                binders.push(local);
+                continue;
+            }
             let Some(name) = p.child(K::IdentPat).and_then(|i| i.child(K::Ident)) else {
                 return unsupported(p, "a quantifier binder that is not a name");
             };

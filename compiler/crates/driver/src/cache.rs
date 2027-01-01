@@ -122,7 +122,7 @@ impl TargetCache {
     pub(crate) fn component_key(&self, options: &Options, consumer: &str) -> Option<Digest> {
         self.database()?;
         let mut hash = blake3::Hasher::new();
-        hash.update(b"checked-components-v10");
+        hash.update(b"checked-components-v21");
         hash.update(&self.configuration_context);
         encode(
             &mut hash,

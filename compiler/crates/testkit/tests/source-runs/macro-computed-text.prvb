@@ -1,0 +1,29 @@
+//~ exit 43
+use std::macros::{Expr, Impl, Name, Struct, concat};
+
+fn bytes(s: &str) -> usize { s.len() }
+fn decorated(arg: Expr<bool>) -> Name { concat("é:", Name::of(arg.source)) }
+
+macro fn widths(arg: Expr<bool>) -> Expr<usize> {
+    let text = decorated(arg);
+    let once: Expr<usize> = `bytes(&$text)`;
+    `$once.wrapping_add(bytes(&$text))`
+}
+
+macro fn label<S: ?Discard>(s: Struct<S>) -> Impl<S> {
+    `impl S { fn label() -> &str { $(concat(s.name, "!")) } }`
+}
+
+#[derive(label)]
+struct Pin { n: u32 }
+#[derive(label)]
+struct Longer { n: u32 }
+
+fn main() -> u32 {
+    let n = 17u32;
+    if widths!(n > 0u32) != 22usize { return 1u32; }
+    if widths!(n>0u32) != 18usize { return 2u32; }
+    if bytes(&Pin::label()) != 4usize { return 3u32; }
+    if bytes(&Longer::label()) != 7usize { return 4u32; }
+    43u32
+}

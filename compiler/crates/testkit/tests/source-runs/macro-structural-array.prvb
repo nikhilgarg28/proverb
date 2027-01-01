@@ -1,0 +1,9 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Sample { rows: [[u32; 2]; 3], flags: [u8; 0] }
+logic fn client(a: Snap<Sample>, b: Snap<Sample>,
+    h: @(<Sample as Model>::model(a) == <Sample as Model>::model(b))
+) -> @(a === b) { Sample::identical(a, b, h) }
+fn main() -> u32 { 43 }

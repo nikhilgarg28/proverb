@@ -1,0 +1,45 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl};
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+derive Faithful using attach;
+macro fn attach<S: DerivedModel>(s: Struct<S>) -> Impl<S: Faithful> {
+    let mut empty = true;
+    for _field in s.fields {
+        empty = false;
+    }
+    if empty {
+        `impl Faithful for S {
+            logic fn separate(a: Snap<Self>, b: Snap<Self>,
+                h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+            ) -> @(a === b) {
+                _
+            }
+        }`
+    } else {
+        `impl Faithful for S {
+            logic fn separate(a: Snap<Self>, b: Snap<Self>,
+                h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+            ) -> @(a === b) {
+                _
+            }
+        }`
+    }
+}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Faithful)]
+struct Record {}
+fn main() -> u32 { 43 }
+logic fn recover<T: Faithful>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) {
+    T::separate(a, b, h)
+}
+logic fn client(a: Snap<Record>, b: Snap<Record>,
+    h: @(<Record as Model>::model(a) == <Record as Model>::model(b))
+) -> @(a === b) {
+    recover<Record>(a, b, h)
+}

@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Type};
+
+macro fn sample<S>(s: Struct<S>) -> Impl<S> {
+    let t: Type = s.fields.get(0usize).map(|f| f.ty).unwrap_or(s.ty);
+    let _u: Type = s.fields.get(1usize).map([t] |_f| t).unwrap_or(s.ty);
+    `impl S { fn code() -> u32 { 43u32 } }`
+}
+
+#[derive(sample)]
+struct NoneHere {}
+#[derive(sample)]
+struct Pair { size: u32, used: bool }
+
+fn main() -> u32 {
+    if NoneHere::code() == 43u32 { Pair::code() } else { 1u32 }
+}

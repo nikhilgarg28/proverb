@@ -1,0 +1,23 @@
+//~ exit 43
+use std::macros::{Items, Name, concat};
+
+fn unpack(data: PacketState) -> u32 {
+    match data {
+        PacketState::Data(n, ok) => if ok { n } else { 1u32 },
+        PacketState::Empty => 0u32,
+    }
+}
+
+macro fn declare(n: Name) -> Items {
+    `struct $n { key: u32, info: (u32, bool) }
+    struct $(concat(n, "Pair"))(u32, bool);
+    enum $(concat(n, "State")) { Empty, Data(u32, bool) }`
+}
+
+declare!("Packet");
+
+fn main() -> u32 {
+    let p = Packet { key: 43u32, info: (1u32, true) };
+    let pair = PacketPair(p.key, p.info.1);
+    unpack(PacketState::Data(pair.0, pair.1))
+}

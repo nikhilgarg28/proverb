@@ -69,7 +69,10 @@ fn reparse_region<'a>(
     let span = item.span();
     let body_node = item.child(Kind::Block)?;
     let body = body_node.span();
-    if item.kind() != Kind::FnItem || body.start as usize >= first || body.end != span.end {
+    if !matches!(item.kind(), Kind::FnItem | Kind::MacroItem)
+        || body.start as usize >= first
+        || body.end != span.end
+    {
         return None;
     }
     let shift = |n: u32| u32::try_from(i64::from(n) + delta).ok();
@@ -86,7 +89,7 @@ fn reparse_region<'a>(
     let replacement = children.next()?;
     if !new.diags.is_empty()
         || children.next().is_some()
-        || replacement.kind() != Kind::FnItem
+        || replacement.kind() != item.kind()
         || replacement.span().start != 0
         || replacement.child(Kind::Block)?.span().end as usize != fragment.len()
     {
@@ -440,6 +443,32 @@ mod tests {
             patch.encode_clean().unwrap(),
             parse_direct_captures(&next).encode_clean().unwrap()
         );
+    }
+
+    #[test]
+    fn edits_reparse_templates_in_the_locals_written_category() {
+        let text = "macro fn f() -> Expr<u32> {
+            let mut v: Stmts = Stmts::new();
+            v += `let item = 12u32;`;
+            `{ $v 43u32 }`
+        }
+        fn untouched() {}";
+        let old = parse_direct_captures(text);
+        assert!(old.diags.is_empty());
+        for next in [
+            text.replace("12u32", "123u32"),
+            text.replace("v +=", "v ="),
+            text.replace("Stmts = Stmts::new()", "Expr<u32> = `0u32`")
+                .replace("v += `let item = 12u32;`", "v = `12u32`"),
+        ] {
+            let patch = reparse_module(text, &old, &next).unwrap();
+            assert_eq!(
+                patch.encode_clean().unwrap(),
+                parse_direct_captures(&next).encode_clean().unwrap()
+            );
+        }
+        let wrong = text.replace("let item = 12u32;", "12u32");
+        assert!(reparse_module(text, &old, &wrong).is_none());
     }
 
     #[test]

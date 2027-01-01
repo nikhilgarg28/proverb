@@ -78,7 +78,7 @@ impl<'e> Types<'e> {
                 help: "Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.".into(),
             }),
             internal: false,
-            file: None,
+            origin: None,
         })
     }
 

@@ -3234,7 +3234,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
     let decls = [f];
     let err = elab_program(&env(&decls), &decls).expect_err("unsupported");
     assert_eq!(err.node, node);
-    assert_eq!(err.file, Some(decls[0].file));
+    assert_eq!(err.origin.as_ref().map(|o| o.file), Some(decls[0].file));
     assert_eq!(
         err.to_string(),
         "the compiler does not support an index into this type yet"
@@ -4188,6 +4188,7 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
         wheres: vec![],
         supers: vec![],
         families: BTreeMap::new(),
+        reader_laws: BTreeMap::new(),
         index_at: Default::default(),
         projections: Default::default(),
         assocs: vec![],

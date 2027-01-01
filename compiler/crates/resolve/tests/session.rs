@@ -582,6 +582,66 @@ fn items(resolved: &Resolved) -> Vec<(String, u32)> {
 }
 
 #[test]
+fn function_generator_tracks_an_added_target_across_renumbering() {
+    let mut package = Crate::new("generator-target");
+    let initial = r#"use std::macros::{Fn, Name};
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+fn seed() -> u32 { 1u32 }
+forward!("copy", seed);
+fn call() -> u32 { copy() }
+"#;
+    let added = initial.replace(", seed);", ", other);") + "fn other() -> u32 { 7u32 }\n";
+    for (text, target) in [
+        (initial, "seed"),
+        (added.as_str(), "other"),
+        (initial, "seed"),
+    ] {
+        let (resolved, _) = package.resolve(&[("lib.prvb", text)]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let names = resolved.dump();
+        // Both the written path and the generated call name this declaration.
+        let binding = format!("{target} = function root::{target}");
+        assert_eq!(names.matches(&binding).count(), 2, "{names}");
+    }
+}
+
+#[test]
+fn fixed_macro_binding_follows_edits_and_recovers() {
+    let mut package = Crate::new("macro-binding");
+    let source = "struct Expr<T> {}\n\
+        macro fn id(e: Expr<u32>) -> Expr<u32> { `$e` }\n\
+        fn caller(x: u32) -> u32 { id!(x) }\n\
+        fn leaf() -> u32 { 0u32 }\n";
+    for (old, new, name) in [
+        ("0u32", "123u32", "leaf"),
+        ("id!(x)", "id!(1u32)", "caller"),
+    ] {
+        let (start, _) = package.resolve(&[("lib.prvb", source)]);
+        assert_eq!(start.errors(), 0, "{}", start.render());
+        let before = start.body_revision().unwrap().clone();
+        drop(start);
+        let changed = source.replace(old, new);
+        let (resolved, followed) = package.resolve(&[("lib.prvb", &changed)]);
+        assert!(followed, "{name}");
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let revision = resolved.body_revision().unwrap();
+        let bodies = revision.changes_since(&before).unwrap();
+        assert_eq!(shown(&resolved, bodies), [name]);
+    }
+    for (old, new) in [("$e", "$missing"), ("id!(x)", "id!(missing)")] {
+        let bad = source.replace(old, new);
+        let (invalid, _) = package.resolve(&[("lib.prvb", &bad)]);
+        assert_eq!(invalid.errors(), 1, "{}", invalid.render());
+        assert!(invalid.render().contains("missing"));
+        drop(invalid);
+        let (restored, _) = package.resolve(&[("lib.prvb", source)]);
+        assert_eq!(restored.errors(), 0, "{}", restored.render());
+    }
+}
+
+#[test]
 fn an_edit_to_declarations_tells_which_ones_it_changed() {
     let mut package = Crate::new("declarations");
     let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];

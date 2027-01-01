@@ -71,12 +71,16 @@ impl<'a> Rounds<'a> {
 
     fn resolve(&mut self, inputs: &Inputs) -> Arc<Resolved> {
         let start = Instant::now();
-        let (std, threads) = (&self.prefix.resolved, self.live.threads);
-        let (resolved, reused) = (self.live.resolution).resolve(std, inputs.clone(), threads);
+        let (resolved, reused) = super::super::resolve_live_client(
+            self.live.resolution,
+            inputs.clone(),
+            self.prefix,
+            self.live.threads,
+        );
         self.spent += start.elapsed();
         self.reused &= reused;
         if resolved.errors() == 0 {
-            (self.live.bodies).advance(&resolved, threads, callbacks::is_generated);
+            (self.live.bodies).advance(&resolved, self.live.threads, callbacks::is_generated);
         }
         resolved
     }

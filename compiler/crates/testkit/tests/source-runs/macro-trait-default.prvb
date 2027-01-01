@@ -1,0 +1,39 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+pub trait Gate {}
+
+pub trait Decide: Gate {
+    fn same(&self, other: &Self, a: u32, b: u32) -> (r: bool) gives(@(r <==> a == b));
+
+    fn different(&self, other: &Self, a: u32, b: u32) -> (r: bool) gives(@(r <==> !(a == b))) {
+        !self.same(&other, a, b)
+    }
+}
+
+fn same_value(x: u32, y: u32) -> (r: bool) gives(@(r <==> x == y)) { x == y }
+
+derive Decide using attach;
+
+macro fn attach<S>(s: Struct<S>) -> Impl<S: Decide> {
+    `impl Decide for S {
+        fn same(&self, _other: &Self, x: u32, y: u32) -> (r: bool) gives(@(r <==> x == y)) {
+            let result # (h) = same_value(x, y);
+            return result # (h);
+        }
+    }`
+}
+
+#[derive(Decide)]
+struct Row {}
+impl Gate for Row {}
+
+fn main() -> u32 {
+    let first = Row {};
+    let second = Row {};
+    if first.same(&second, 2u32, 2u32) && first.different(&second, 2u32, 4u32) {
+        43u32
+    } else {
+        0u32
+    }
+}

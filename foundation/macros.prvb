@@ -1,0 +1,286 @@
+// Opaque code handles used by derives in the package that owns the
+// comparison traits. The public library re-exports these declarations.
+// std supplies the operator traits for fragment sequences.
+
+use foundation::logical::{Model, Sum, Widen, widen};
+use foundation::proof::Goal;
+use foundation::option::Option;
+
+// Private index for Expr and Expr<Any>. The source type at a call
+// belongs to the argument. No value of this marker is constructed.
+#[attr(Lang { item: "macros.any" })]
+struct OpaqueIndex {}
+
+/// Code for an expression of type `T`. An omitted index hides that type.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.expr" })]
+pub struct Expr<T: ?Discard> {}
+
+/// A struct declaration supplied to a declaring macro.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.struct" })]
+pub struct Struct<S: ?Discard> {}
+
+/// One named struct field.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.field" })]
+pub struct Field {}
+
+/// A compile-time value with a hidden type. Only the checked guest
+/// constructs this handle. Its payload never has a runtime layout.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.some" })]
+pub struct Some<Payload: ?Discard> {}
+
+/// A field of `S` whose type `T` is known within a requirement.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.field_of" })]
+pub struct FieldOf<S: ?Discard, T: ?Discard> {}
+
+/// Code for an inherent implementation on the subject type.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.impl" })]
+pub struct Impl<S: ?Discard> {}
+
+/// Text computed while building code. A string literal can supply a name.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.name" })]
+pub struct Name {}
+
+impl Name {
+    /// Use the exact spelling of an expression argument as a name.
+    #[attr(Lang { item: "macros.name.of" })]
+    pub fn of(text: &str) -> Name;
+}
+
+/// A binding shared between templates. Its name is only for display.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.var" })]
+pub struct Var<T: ?Discard> {}
+
+impl<T: ?Discard> Var<T> {
+    /// Create a fresh binding, even if the same name was used before.
+    #[attr(Lang { item: "macros.var.new" })]
+    pub fn new(name: Name) -> Var<T>;
+
+    /// Bind the receiver of a method in a declaring template.
+    #[attr(Lang { item: "macros.var.receiver" })]
+    pub fn receiver() -> Var<T>;
+}
+
+/// An ordered collection of inputs or values computed by a macro.
+/// This sequence is immutable and exists only while building code.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.const_array" })]
+pub struct ConstArray<T> {}
+
+impl<T> ConstArray<T> {
+    /// The number of elements.
+    #[attr(Lang { item: "macros.const_array.len" })]
+    pub fn len(&self) -> usize;
+
+    /// Whether the sequence is empty.
+    #[attr(Lang { item: "macros.const_array.is_empty" })]
+    pub fn is_empty(&self) -> bool;
+
+    /// The same arguments in reverse order.
+    #[attr(Lang { item: "macros.const_array.rev" })]
+    pub fn rev(&self) -> Self;
+
+    /// The code at index `i`, or `None` past the end.
+    #[attr(Lang { item: "macros.const_array.get" })]
+    pub fn get(&self, i: usize) -> Option<T>;
+}
+
+/// A function applied independently to each input.
+pub trait Select<T> {
+    fn keep(self, value: T) -> bool;
+}
+
+impl<T: Copy> ConstArray<T> {
+    // These private operations take values so the evaluator needs no
+    // borrowed places. Only a fresh output receives additional elements.
+    #[attr(Lang { item: "macros.const_array.blank" })]
+    fn blank(self) -> Self;
+
+    #[attr(Lang { item: "macros.const_array.append" })]
+    fn append(self, value: T) -> Self;
+
+    #[attr(Lang { item: "macros.const_array.at" })]
+    fn at(self, i: usize) -> Option<T>;
+
+    /// Retain the selected elements in their original order.
+    pub fn filter<F: Select<T> + Copy>(self, select: F) -> Self {
+        let mut out = self.blank();
+        let mut i = 0usize;
+        loop {
+            match self.at(i) {
+                None => break,
+                Some(x) => {
+                    if select.keep(x) { out = out.append(x); }
+                    i = i.wrapping_add(1usize);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A sequence of checked statements, including their separators.
+/// Each placement has its own local bindings.
+#[attr(Lang { item: "macros.stmts" })]
+pub type Stmts = Fragments<()>;
+
+/// An enum declaration supplied to a declaring macro.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.enum" })]
+pub struct Enum<S: ?Discard> {}
+
+/// A struct or enum declaration supplied to a declaring macro.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.decl" })]
+pub struct Decl<S: ?Discard> {}
+
+impl<S: ?Discard> Decl<S> {
+    /// View this declaration as a record, preserving its subject.
+    #[attr(Lang { item: "macros.decl.as_struct" })]
+    pub fn as_struct(self) -> Option<Struct<S>>;
+
+    /// View this declaration as an enum, preserving its subject.
+    #[attr(Lang { item: "macros.decl.as_enum" })]
+    pub fn as_enum(self) -> Option<Enum<S>>;
+}
+
+/// One enum variant.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.variant" })]
+pub struct Variant {}
+
+impl Variant {
+    /// Allocate a fresh pattern and references to its payload bindings.
+    #[attr(Lang { item: "macros.variant.bind" })]
+    pub fn bind(self) -> VariantBinding;
+}
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.binding" })]
+pub struct VariantBinding {}
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.pattern" })]
+pub struct VariantPattern {}
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.payload" })]
+pub struct VariantPayload {}
+
+/// An ordered sequence of enum variants.
+#[attr(Lang { item: "macros.variants" })]
+pub type Variants = Fragments<Variant>;
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.elem" })]
+pub struct Elem {}
+
+/// Elements of an array or tuple.
+#[attr(Lang { item: "macros.elems" })]
+pub type Elems = Fragments<Elem>;
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.arm" })]
+pub struct Arm {}
+
+/// Arms of a match expression.
+#[attr(Lang { item: "macros.arms" })]
+pub type Arms = Fragments<Arm>;
+
+/// One generic parameter of a declaration.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.generic" })]
+pub struct Generic {}
+
+/// Generic parameters or arguments in source order.
+#[attr(Lang { item: "macros.generics" })]
+pub type Generics = Fragments<Generic>;
+
+/// A sequence indexed by a category. The index distinguishes lists,
+/// even empty ones. It is a tag, not a bound on the individual entries.
+/// In particular, the items tag is Fn, and Items can also hold types.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.fragments" })]
+pub struct Fragments<K: Copy> {
+    pieces: Entries,
+}
+
+impl<K: Copy> Fragments<K> {
+    /// An empty sequence, just like a template with no entries.
+    #[attr(Lang { item: "macros.fragments.new" })]
+    pub fn new() -> Self;
+}
+
+// Each entry is an opaque fragment identity. The private evaluator
+// keeps code handles. The list below exists only in the logical model.
+#[derive(Logical, Copy)]
+enum Entries {
+    Nil,
+    Cons(Nat, Entries),
+}
+
+logic fn append(a: Entries, b: Entries) -> Entries {
+    match a {
+        Entries::Nil => b,
+        Entries::Cons(x, rest) => Entries::Cons(x, append(rest, b)),
+    }
+}
+
+/// The order of a fragment sequence, used only by operator contracts.
+#[derive(Logical)]
+pub struct FragmentOrder {
+    pieces: Entries,
+}
+
+impl<K: Copy> Model for Fragments<K> {
+    type M = FragmentOrder;
+
+    logic fn model(s: Snap<Self>) -> FragmentOrder {
+        FragmentOrder { pieces: s.pieces }
+    }
+}
+
+impl Sum<FragmentOrder> for FragmentOrder {
+    type Output = FragmentOrder;
+
+    logic fn sum(a: Self, b: Self) -> Self {
+        widen<FragmentOrder, FragmentOrder>(FragmentOrder { pieces: append(a.pieces, b.pieces) })
+    }
+}
+
+impl Widen<FragmentOrder> for FragmentOrder {
+    logic fn widen(a: Self) -> Self {
+        a
+    }
+}
+
+impl FragmentOrder {
+    logic fn joined(a: Self, b: Self) -> @(
+        a + b
+            === widen<FragmentOrder, FragmentOrder>(
+                FragmentOrder { pieces: append(a.pieces, b.pieces) },
+            )
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(FragmentOrder::sum)).check()
+    }
+}
+
+impl<K: Copy> Fragments<K> {
+    /// Preserve the sequence order when implementing concatenation in std.
+    pub fn joined(self, rhs: Self) -> (r: Self)
+        gives(@(widen(model!(r)) === model!(self) + model!(rhs)))
+    {
+        let p: Fragments<K> = Fragments { pieces: append(self.pieces, rhs.pieces) };
+        let fact = FragmentOrder::joined(model!(self), model!(rhs));
+        let h = prove!(widen(model!(p)) === model!(self) + model!(rhs))
+            by |g: Goal| g.open(names!(Fragments::model)).check();
+        p # (h)
+    }
+}

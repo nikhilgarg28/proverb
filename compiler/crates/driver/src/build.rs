@@ -273,9 +273,12 @@ pub(crate) fn chapter13_rejection(
             "Supply complete checked Core, including all proof terms.",
         );
     }
-    let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
-        loaded.files.get(index as usize).map(|file| file.source())
-    });
+    let result = proverb_elab::diagnostics::rejection_with_derives(
+        e,
+        &source.origins.to_vec(),
+        &loaded.files,
+        &source.derive_sites,
+    );
     match result {
         Ok((file, diagnostic)) => {
             let at = file as usize;
@@ -624,7 +627,7 @@ fn chapter13_report(
         .iter()
         .enumerate()
         .flat_map(|(input, file)| {
-            let (tree, text) = file.source();
+            let (tree, text) = (&file.parsed.tree, &file.text);
             tree.all()
                 .filter(|n| n.kind() == proverb_syntax::Kind::StructItem)
                 .filter_map(move |n| {

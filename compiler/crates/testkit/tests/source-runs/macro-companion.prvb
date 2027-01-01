@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Items, Struct, concat};
+
+pub macro fn companion<S>(s: Struct<S>) -> Items {
+    let b: Struct = `pub struct $(concat(s.name, "Builder")) {
+        $for f in s.fields { pub $(f.name): Option<$(f.ty)>, }
+    }`;
+    let mut methods: Items = ``;
+    for f in s.fields {
+        methods += `pub fn $(concat("check_", f.name))(n: u32) -> u32 { n }`;
+    }
+    `impl $(b.ty) {
+        $methods
+        pub fn value() -> u32 { 43u32 }
+    } $b`
+}
+
+fn run() -> u32 {
+    PairBuilder::check_x(PairBuilder::check_y(EmptyBuilder::value()))
+}
+
+#[derive(companion)] struct Pair { x: u32, y: bool }
+#[derive(companion)] struct Empty {}
+
+fn main() -> u32 {
+    run()
+}

@@ -26,6 +26,9 @@ pub(crate) struct Snapshot {
     pub sites: Arc<Vec<(FileId, u32)>>,
     /// The job of each declaration.
     pub positions: Arc<FastMap<(FileId, u32), usize>>,
+    /// A declaration template can give several jobs the same source
+    /// position. Job numbers here are local to this immutable snapshot.
+    pub generated_positions: Option<Arc<FastMap<Job, usize>>>,
     /// What each job read, but for a function whose resident export tells.
     pub reads: Pages<Option<Arc<[Key]>>>,
     /// The functions whose bodies another job read.
@@ -33,7 +36,11 @@ pub(crate) struct Snapshot {
     pub reports: Reports,
     pub exposures: Arc<exposure::Index>,
     pub trees: Pages<SharedExport>,
+    /// Reuse the template lookup directly on a body edit.
+    pub templates: crate::templates::Templates,
+    pub template_users: crate::templates::Users,
     pub calls: Pages<Vec<(u32, FnId)>>,
+    pub declaring: crate::declaring_calls::Closure,
     pub revisions: Pages<Option<replay::Revision>>,
     pub incremental: Incremental,
     pub functions: usize,

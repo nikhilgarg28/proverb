@@ -186,6 +186,7 @@ pub struct Stop {
     /// `"typed trees"` or `"elaboration"`.
     pub stage: &'static str,
     pub why: String,
+    pub declaration: Option<Box<str>>,
     /// A source error at a particular node.
     pub diagnostic: Option<(crate::from_typed::SourceError, proverb_typed::NodeId)>,
     /// A compiler bug, not a form left for later (P0907).
@@ -230,7 +231,11 @@ fn own_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
-    collect_trees(typed_out::emit_all(resolved, checked))
+    collect_trees(typed_out::emit_all_using(
+        resolved,
+        checked,
+        Some(crate::macro_code::prepare),
+    ))
 }
 
 fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Result<Vec<T>, Stop> {
@@ -255,6 +260,21 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                     SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),
                     "This type could be a permission. Add a Copy bound if only copyable values are needed.",
                 ),
+                Some(SourceProblem::MissingDerive) => (
+                    proverb_types::codes::MACRO_STAGE.0,
+                    SourceMessage::Text(why.what.clone().into()),
+                    "Implement the trait directly or register a derive macro in the trait's package.",
+                ),
+                Some(SourceProblem::MacroMove) => (
+                    proverb_types::codes::MACRO_STAGE.0,
+                    SourceMessage::Text(why.what.clone().into()),
+                    "Require Copy or move the value only once.",
+                ),
+                Some(SourceProblem::MacroExpansion) => (
+                    proverb_types::codes::MACRO_UNSUPPORTED.0,
+                    SourceMessage::Text(why.what.clone().into()),
+                    "Check the macro's definition and the code supplied at this use.",
+                ),
                 Some(SourceProblem::MissingRecordIndices) => (
                     proverb_types::codes::WRONG_COUNT.0,
                     SourceMessage::Plain("this record type requires logical indices"),
@@ -268,6 +288,7 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
             };
             Stop {
                 stage: "typed trees",
+                declaration: None,
                 diagnostic: Some((
                     SourceError {
                         file,
@@ -296,6 +317,7 @@ fn std_trees(
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked, threads) {
         std.push(tree.map_err(|why| Stop {
             stage: "typed trees",
+            declaration: None,
             why: format!("the standard library's `{path}`: {}", why.what),
             diagnostic: None,
             internal: false,
@@ -305,13 +327,14 @@ fn std_trees(
     Ok(std)
 }
 
-fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
+pub(crate) fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     Stop {
         stage: "elaboration",
         why: e.to_string(),
         diagnostic: e.diagnostic.map(|d| (d, e.node)),
         internal: e.internal,
-        at: e.file.map(|file| (file, e.node)),
+        at: e.origin.as_ref().map(|o| (o.file, e.node)),
+        declaration: e.origin.and_then(|o| o.declaration),
     }
 }
 
@@ -383,7 +406,7 @@ fn checked_library(
         &std,
         c::prelude(),
         threads,
-        Some(&checked.sigs.identities),
+        Some(&checked.sigs.export_identities()),
         None,
     )
     .map_err(|e| {
@@ -450,6 +473,7 @@ pub fn chapter13_override(
     env.freeze();
     let internal = |why: String| Stop {
         stage: "elaboration",
+        declaration: None,
         why,
         diagnostic: None,
         internal: true,
@@ -461,7 +485,7 @@ pub fn chapter13_override(
     let (mut linked, client, _) = elaborate_client(
         st,
         own,
-        Some(&checked.sigs.identities),
+        Some(&checked.sigs.export_identities()),
         &env,
         c::kernel::Base {
             program: &exported,
@@ -535,7 +559,7 @@ pub fn chapter13_program_after(
     let (program, origins, _) = elaborate_client(
         st,
         own_trees(resolved, checked)?,
-        Some(&checked.sigs.identities),
+        Some(&checked.sigs.export_identities()),
         std_env,
         library.into(),
         1,
@@ -599,8 +623,12 @@ pub fn chapter13_revision<'b>(
     }
     let version = checked.export_version();
     let (checked, replay) = checked.consume(cache.as_deref_mut());
-    let identities = checked.sigs.identities.clone();
-    let own = collect_trees(typed_out::into_shared(resolved, checked))?;
+    let identities = checked.sigs.export_identities();
+    let own = collect_trees(typed_out::into_shared_using(
+        resolved,
+        checked,
+        Some(crate::macro_code::prepare),
+    ))?;
     let (mut program, mut origins, logic) = elaborate_client(
         st,
         own,
@@ -652,8 +680,12 @@ fn assert_replaced(
     output: &Revised,
 ) {
     let (checked, _) = checked.consume(None);
-    let identities = checked.sigs.identities.clone();
-    let Ok(own) = collect_trees(typed_out::into_shared(resolved, checked)) else {
+    let identities = checked.sigs.export_identities();
+    let Ok(own) = collect_trees(typed_out::into_shared_using(
+        resolved,
+        checked,
+        Some(crate::macro_code::prepare),
+    )) else {
         unreachable!("every declaration was exported");
     };
     let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
@@ -681,7 +713,7 @@ fn assert_replaced(
 fn elaborate_client(
     st: &mut Store,
     own: Vec<impl crate::from_typed::Tree>,
-    identities: Option<&proverb_types::identity::Identities>,
+    identities: Option<&proverb_types::items::ExportIdentities>,
     std_env: &Env,
     library: c::kernel::Base<'_>,
     threads: usize,
@@ -1203,7 +1235,7 @@ mod tests {
         env: &Env,
         own: &[proverb_typed::TypedDecl],
         threads: usize,
-        ids: Option<&proverb_types::identity::Identities>,
+        ids: Option<&proverb_types::items::ExportIdentities>,
         cache: Option<crate::from_typed::Replay<'_>>,
     ) -> (c::Program, Vec<FnOrigins>) {
         let made = after_with_workers(st, env, own, c::prelude(), threads, ids, cache);
@@ -1232,11 +1264,9 @@ mod tests {
             }
             let env = Env::empty(width).source(&own).with(st, &own);
             let depth = st.lineage().len();
-            let ids = &checked.sigs.identities;
+            let ids = &checked.sigs.export_identities();
             let last = own.last().unwrap();
-            let key = ids
-                .of(proverb_resolve::FileId(last.file), last.node.0)
-                .unwrap();
+            let key = ids.of(last).unwrap();
             let actual = elaborated(st, &env, &own, 3, Some(ids), Some((&mut cache).into()));
             assert_eq!(cache.counts(), (own.len() - misses, misses));
             assert_eq!(actual.1.last().unwrap().identity, Some(key));
@@ -1291,7 +1321,8 @@ mod tests {
             assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let ids = Some(checked.sigs.identities.as_ref());
+            let exports = checked.sigs.export_identities();
+            let ids = Some(&exports);
             let live = elaborated(st, &env, &own, 3, ids, Some((&mut cache).into()));
             let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
@@ -1358,7 +1389,8 @@ mod tests {
             let checked = proverb_types::check_with_locals(&resolved, workers);
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let ids = Some(checked.sigs.identities.as_ref());
+            let exports = checked.sigs.export_identities();
+            let ids = Some(&exports);
             let live = elaborated(st, &env, &own, workers, ids, Some((&mut cache).into()));
             let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
@@ -2183,6 +2215,35 @@ impl Test for S {
     fn read(&mut self) -> (n: ResultValue) gives(@(unfold!(Self::pred(n.value)))) { ResultValue { value: 7 } }
 }
  "#;
+
+    #[test]
+    fn parallel_check_includes_the_method_and_its_contract_adapter() {
+        use crate::from_typed::FactSearch;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(RESTATED));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let own = own_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::empty(64).source(&own).with(&mut st, &own);
+        let (mut p, origins, _) = after_with_workers(
+            &mut st,
+            &env,
+            &own,
+            c::prelude(),
+            1,
+            Some(&checked.sigs.export_identities()),
+            None,
+        )
+        .unwrap();
+        let method = origins.iter().find(|o| o.contract.is_some()).unwrap();
+        assert!(method.identity.is_some());
+        assert_eq!(p.bodies.len(), 2);
+        let mut control = p.clone();
+        c::check::check_and_fill(&mut st, &mut control, &FactSearch, None, 1).unwrap();
+        let mut checker = c::check::FillingSession::new(FactSearch, None);
+        assert_eq!(checker.check_and_fill(&mut st, &mut p, 2).unwrap(), 0);
+        assert_eq!(p, control);
+    }
 
     #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {

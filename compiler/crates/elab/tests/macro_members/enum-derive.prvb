@@ -1,0 +1,116 @@
+use foundation::macros::{Generics, Decl, Arms, Expr};
+macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
+    match subject.as_struct() {
+        Some(record) => { return attach_record(record); }
+        None => {}
+    }
+    let mut gens: Generics = ``;
+    for param in subject.generics {
+        gens = `$gens $(param.name): PartialEq,`;
+    }
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut cases: Arms = ``;
+    match subject.as_enum() {
+        None => {}
+        Some(e) => {
+            for v in e.variants {
+                let a = v.bind();
+                let mut rhs: Arms = ``;
+                for w in e.variants {
+                    let b = w.bind();
+                    if v.name == w.name {
+                        let mut i = 0usize;
+                        let ok: Var<bool> = Var::new("ok");
+                        let pr: Var<Any> = Var::new("proof");
+                        let prefix: Var<Prop> = Var::new("prefix");
+                        let mut steps: Stmts = `let $ok = true;`;
+                        for x in a.fields {
+                            match b.fields.get(i) {
+                                Some(y) => {
+                                    let left: Some<|T: ?Discard + PartialEq| -> Expr<T>> = x.require();
+                                    if i == 0usize {
+                                        steps = `
+                                            let $ok # k = $left.eq(&$y);
+                                            let $pr = k;
+                                            let $prefix: Prop = $left == $y;
+                                        `;
+                                    } else {
+                                        let step: Stmts = `
+                                            let $ok # k = compare_next($prefix, $ok, $pr, &$left, &$y);
+                                            let $pr = k;
+                                            let $prefix: Prop = $prefix && $left == $y;
+                                        `;
+                                        steps = `$steps $step`;
+                                    }
+                                }
+                                None => {}
+                            }
+                            i = i.wrapping_add(1usize);
+                        }
+                        let yes: Arms = `$(b.pat) => {
+                            $steps;
+                            $ok # (prove!($ok <==> $me == $other))
+                        },`;
+                        rhs = `$rhs $yes`;
+                    } else {
+                        let no: Arms = `$(b.pat) => false # (prove!(false <==> $me == $other)),`;
+                        rhs = `$rhs $no`;
+                    }
+                }
+                let sub: Expr<bool> = `match &$other { $rhs }`;
+                let arm: Arms = `$(a.pat) => $sub,`;
+                cases = `$cases $arm`;
+            }
+        }
+    }
+    `impl<$gens> PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            match &$me { $cases }
+        }
+    }`
+}
+
+fn attach_record<S: ?Discard>(s: Struct<S>) -> Impl<S: PartialEq> {
+    let mut gens: Generics = ``;
+    for param in s.generics {
+        gens = `$gens $(param.name): PartialEq,`;
+    }
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let v: Var<bool> = Var::new("value");
+    let p: Var<Any> = Var::new("proof");
+    let prefix: Var<Prop> = Var::new("prefix");
+    let mut steps: Stmts = `
+        let $v = true;
+        let $p = same_nil();
+    `;
+    // The first relation starts the prefix. A leading true conjunct
+    // would change the proposition for every nonempty product.
+    let mut first = true;
+    for field in s.fields {
+        let x: Some<|T: ?Discard + PartialEq| -> FieldOf<S, T>> = retain(checked<S>(field));
+        if first {
+            let begin: Stmts = `
+                let $v # k = $me.$x.eq(&$other.$x);
+                let $p = k;
+                let $prefix: Prop = $me.$x == $other.$x;
+            `;
+            steps = begin;
+            first = false;
+        } else {
+            let step: Stmts = `
+                let $v # k = compare_next($prefix, $v, $p, &$me.$x, &$other.$x);
+                let $p = k;
+                let $prefix: Prop = $prefix && $me.$x == $other.$x;
+            `;
+            steps = `$steps $step`;
+        }
+    }
+    `impl<$gens> PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            $steps;
+            $v # ($p)
+        }
+    }`
+}

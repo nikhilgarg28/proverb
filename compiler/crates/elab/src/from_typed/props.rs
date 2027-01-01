@@ -724,7 +724,7 @@ impl<'a> Types<'a> {
         let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
         super::Unsupported {
             node,
-            file: None,
+            origin: None,
             construct: "a proof of another proposition".into(),
             diagnostic: Some(super::SourceError {
                 file: self.d.file,

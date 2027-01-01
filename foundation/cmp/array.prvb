@@ -1,0 +1,145 @@
+// Array equality uses the element's PartialEq, even for types without reflexivity.
+use foundation::cmp::{PartialEq, Eq};
+use foundation::logical::{
+    ModelOf,
+    PartialEquiv,
+    project,
+    trans,
+    project_read,
+    project_length,
+    List,
+    length,
+    drop_list,
+    drop_next,
+    drop_length,
+    read_at,
+    subst,
+    sym,
+};
+
+logic fn heads<T: PartialEquiv + Copy>(x: T, y: T, a: List<T>, b: List<T>) -> @(
+    (List::Cons(x, a) == List::Cons(y, b)) <==> (x == y && a == b)
+) {
+    _
+}
+
+logic fn nil<T: PartialEquiv + Copy>() -> @(
+    <List<T> as PartialEquiv>::equiv(List::Nil, List::Nil)
+) {
+    let t: @(true === true) = _;
+    t
+}
+
+logic fn empty<T: Logical + Copy>(a: List<T>, h: @(length(a) === 0)) -> @(a === List::Nil) {
+    match a {
+        List::Nil => _,
+        List::Cons(_x, xs) => {
+            let pos: @(length(a) === length(xs) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn done<T: PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    l: @(length(a) === 0),
+    r: @(length(b) === 0),
+) -> @(a == b) {
+    let z = empty(a, l);
+    let w = empty(b, r);
+    let k = nil<T>();
+    subst(sym(z), |u: List<T>| u == b, subst(sym(w), |v: List<T>| List::Nil == v, k))
+}
+
+logic fn suffix_step<T: PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    i: Nat,
+    l: @(i < length(a)),
+    r: @(i < length(b)),
+) -> @(
+    (drop_list(i, a) == drop_list(i, b))
+        <==> (read_at(a, i, l) == read_at(b, i, r) && drop_list(i + 1, a) == drop_list(i + 1, b))
+) {
+    let x = drop_next(a, i)(l);
+    let y = drop_next(b, i)(r);
+    let h = heads(read_at(a, i, l), read_at(b, i, r), drop_list(i + 1, a), drop_list(i + 1, b));
+    let m = read_at(a, i, l);
+    let n = read_at(b, i, r);
+    let p = drop_list(i + 1, a);
+    let q = drop_list(i + 1, b);
+    let j = subst(sym(y), |v: List<T>| (List::Cons(m, p) == v) <==> (m == n && p == q), h);
+    subst(sym(x), |u: List<T>| (u == drop_list(i, b)) <==> (m == n && p == q), j)
+}
+
+impl<T: ?Discard + PartialEq, const N: usize> PartialEq for [T; N] {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let sa: List<Snap<T>> = self.element_snapshots();
+        let sb: List<Snap<T>> = other.element_snapshots();
+        let mut i = 0usize;
+        let mut within: @(i <= self.len()) = _;
+        let xs: List<ModelOf<T>> = project(sa, |v: Snap<T>| <T as Model>::model(v));
+        let ys: List<ModelOf<T>> = project(sb, |v: Snap<T>| <T as Model>::model(v));
+        let al: @(length(sa) === self.len()) = self.snapshot_size();
+        let bl: @(length(sb) === other.len()) = other.snapshot_size();
+        let ax = project_length(sa, |v: Snap<T>| <T as Model>::model(v));
+        let bys = project_length(sb, |v: Snap<T>| <T as Model>::model(v));
+        let xa: @(length(xs) === self.len()) = trans(ax, al);
+        let yb: @(length(ys) === other.len()) = trans(bys, bl);
+        // Each equal pair leaves only the two suffixes to compare.
+        let mut same: @((self == other) <==> (drop_list(i, xs) == drop_list(i, ys))) = _;
+        while i < self.len() {
+            let live: @(i < other.len()) = _;
+            let lx: @(i < length(xs)) = subst(sym(xa), |k: Nat| i < k, _);
+            let ly: @(i < length(ys)) = subst(sym(yb), |k: Nat| i < k, live);
+            let take = suffix_step(xs, ys, model!(i), lx, ly);
+            let left = project_read(sa, |v: Snap<T>| <T as Model>::model(v), model!(i))(_, lx);
+            let right = project_read(sb, |v: Snap<T>| <T as Model>::model(v), model!(i))(_, ly);
+            let av = &self.project_element(i);
+            let bv = &other.project_element(i);
+            let head_a: @(read_at(xs, i, lx) === av) = left;
+            let head_b: @(read_at(ys, i, ly) === bv) = right;
+            let equal = av == bv;
+            if equal {
+                let yes: @(av == bv) = _;
+                let matched: @(read_at(xs, i, lx) == read_at(ys, i, ly)) =
+                    subst(
+                        sym(head_a),
+                        |u: ModelOf<T>| u == read_at(ys, i, ly),
+                        subst(sym(head_b), |v: ModelOf<T>| av == v, yes),
+                    );
+                let next: @(
+                    (self == other) <==> (drop_list(i + 1, xs) == drop_list(i + 1, ys))
+                ) = _;
+                i += 1;
+                within = _;
+                same = next;
+            } else {
+                let no: @(!(av == bv)) =
+                    |_h| {
+                        let _yes = prove!(equal);
+                        _
+                    };
+                let different: @(!(read_at(xs, i, lx) == read_at(ys, i, ly))) =
+                    subst(
+                        sym(head_a),
+                        |u: ModelOf<T>| !(u == read_at(ys, i, ly)),
+                        subst(sym(head_b), |v: ModelOf<T>| !(av == v), no),
+                    );
+                let neq: @(!(self == other)) =
+                    |_h| {
+                        let first: @(read_at(xs, i, lx) == read_at(ys, i, ly)) = _;
+                        different(first)
+                    };
+                return false;
+            }
+        }
+        let l = drop_length(xs, model!(i))(_);
+        let r = drop_length(ys, model!(i))(_);
+        let last = done(drop_list(model!(i), xs), drop_list(model!(i), ys), _, _);
+        true
+    }
+}
+
+impl<T: ?Discard + Eq, const N: usize> Eq for [T; N] {}

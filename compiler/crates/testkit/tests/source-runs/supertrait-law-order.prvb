@@ -1,0 +1,22 @@
+//~ exit 43
+use std::logical::{ModelOf, PartialEquiv};
+
+// Parent depends on a where bound. Child needs Parent's dictionary
+// when its law is elaborated, regardless of source order.
+trait Child: Parent {
+    logic fn same(x: ModelOf<Self>) -> @(Self::read(x) === Self::read(x));
+}
+
+trait Parent: Eq where ModelOf<Self>: PartialEquiv {
+    logic fn read(x: ModelOf<Self>) -> ModelOf<Self>;
+}
+
+impl Parent for u32 {
+    logic fn read(x: Nat) -> Nat { x }
+}
+
+impl Child for u32 {
+    logic fn same(x: Nat) -> @(Self::read(x) === Self::read(x)) { _ }
+}
+
+fn main() -> u32 { 43 }

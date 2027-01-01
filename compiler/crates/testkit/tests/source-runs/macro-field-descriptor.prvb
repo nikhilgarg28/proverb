@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+macro fn lens<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        fn total(&self) -> usize {
+            let mut n = 0usize;
+            $for f in s.fields {
+                let seen = &self.$f;
+                n = n.wrapping_add(1usize);
+            }
+            n
+        }
+    }`
+}
+#[derive(lens)] struct Row { x: u32, y: bool }
+#[derive(lens)] struct Empty {}
+fn main() -> u32 {
+    let a = Row { x: 1u32, y: false };
+    let b = Empty {};
+    if a.total() == 2usize && b.total() == 0usize { 43u32 } else { 7u32 }
+}

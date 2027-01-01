@@ -55,12 +55,15 @@ in a module import starts a dependency path. It cannot follow an existing
 prefix. An alias applies to one entry in an explicit module import.
 
 ```
-file        = shebang? frontmatter? item*
-item        = attr* vis? ( use | import | function | trait | impl | const | static | module
+file        = shebang? frontmatter? module-item*
+module-item = item | name `!` `(` list(expr) `)` `;`
+item        = attr* vis? ( use | import | function | macro | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
+            | `#` `[` `attr` `(` expr `)` `]`   -- on a named field
             | `#` `[` tokens `]`
-derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
+derive-entry = `!`? type (`(` list(derive-arg) `)`)?
+derive-arg   = name (`=` expr | `(` list(derive-entry) `)`)?
 
 -- Explicit modules. An impl mod has no visibility.
 module      = (`spec` | `impl`)? `mod` name (`;` | `{` (item | `..`)* `}`)
@@ -78,7 +81,9 @@ import      = `import` name string `{` (item | `..`)* `}`   -- either mode
 function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
+macro       = `macro` function                -- `macro` is a word only before `fn`
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
+            | attr* (`&` `mut`? splice | `mut`? splice (`:` type)?) -- quoted parameters
                                          -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
@@ -226,13 +231,53 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
+            | name `!` `(` list(expr) `)`               -- a use of a macro
+            | template | splice
             | format
 captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+template    = `` ` `` template-code `` ` ``
+template-code = expr                  -- Expr
+              | type                  -- Type
+              | pattern               -- Pat
+              | stmt*                 -- Stmts
+              | impl                  -- Impl
+              | item*                 -- method sequence inside an Impl producer
+              | item | splice         -- Fn, Struct, Enum
+              | (item | splice)*      -- Items
+              | (token | splice | template)*  -- no category supplied
+splice      = `$` name | `$` `(` expr `)`       -- only inside a template
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+A backquote opens a template, and the next backquote that is not inside
+a splice's parentheses closes it; so a template holds another only inside
+a splice. What a template holds is read from the type written where it
+stands, by that type's name (`macro.template`). `$` is a token only
+inside a template. A name before `!` that is not a form of chapter 20 is
+the name of a macro.
+
+In a quoted parameter list, a splice without a type occupies the receiver
+slot. With a colon it names a typed parameter. This applies only inside
+the parentheses. A reference such as `&$me` borrows the receiver.
+
+Inside a template a function may have a name splice. A splice directly
+after its name stands for the whole signature, including the parameter
+list and any return type. In that form the block follows immediately.
+The block can contain statement fills, including `$for` with a nested
+`$match`. Which declaration a splice can read is checked during expansion.
+
+An `Elems` template holds comma-separated expressions. Inside a quote,
+a `$for` can supply elements of an array, tuple or `Elems` template. Its
+braces delimit another element list. Both positions of `[value; count]`
+require single expressions.
+
+Inside a quoted implementation, a splice can supply a sequence of
+members. A `$for` fill also supplies members. Its braces delimit an
+item list. In a function returning `Impl<S>` a separate quote beginning
+with a declaration, or an empty quote, can build an `Items` value.
 
 The built-in forms of chapter 20 and what each takes between its
 parentheses:
@@ -286,6 +331,7 @@ parenthesized proof such as `by (compute)` are ordinary expressions.
 8. **A string does not span lines.**
 9. **Attributes** can also precede expressions in explicit modules.
    Derives have their own grammar. Configuration selection follows parsing.
+10. **Macro declarations** are module items. A block or template cannot declare a macro.
 10. **`..` in a list of declarations, fields or contracts** stands for
     "others that do not matter here". Later stages check where
     an elision is permitted.
@@ -371,10 +417,91 @@ import c "list.h" {
 }
 ```
 
+### Expression templates
+
+```proverb
+macro fn twice(x: Expr<u32>) -> Expr<u32> {
+    `$x + $(x)`
+}
+
+fn example() -> u32 {
+    twice!(1u32)
+}
+```
+
+### Macro arguments, types, patterns and registration
+
+```proverb
+derive Label using make;
+
+fn read(x: int_type!(), y: bool) -> u32 {
+    match y {
+        yes!() => report!(x, flag = true),
+        _ => 0u32,
+    }
+}
+```
+
+### Generated functions
+
+```proverb
+macro fn traced(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        note($(f.name));
+        $f($(f.arguments))
+    }`
+}
+
+traced!("traced_add", add);
+
+macro fn by_mode(n: Name, f: Fn) -> Fn {
+    `fn $n $(f.signature) {
+        $for p in f.params {
+            $match p.mode {
+                Mode::Ref => {
+                    note();
+                },
+            }
+        }
+        $f($(f.arguments))
+    }`
+}
+```
+
+### Method parameters in templates
+
+```proverb
+macro fn attach<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    `impl S {
+        fn eq(&$me, $other: &Self) -> bool {
+            $me == $other
+        }
+    }`
+}
+```
+
+### Computed method lists
+
+```proverb
+macro fn accessors<S>(s: Struct<S>) -> Impl<S> {
+    let mut methods: Items = ``;
+    for f in s.fields {
+        methods += `fn $(concat("get_", f.name))(&self) -> &$(f.ty) {
+            &self.$f
+        }`;
+    }
+    `impl S {
+        $methods
+    }`
+}
+```
+
 ### Data and signatures
 
 ```proverb
-#[derive(Clone, Model(derive(Eq)))]
+#[derive(Clone, Model(derive(Eq)), table(slots = width(1, 2), enabled = true))]
 pub struct Pair<T>(pub T, T);
 
 struct Buffer<T, const N: usize = 4> {

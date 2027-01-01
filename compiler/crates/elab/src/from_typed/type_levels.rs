@@ -882,7 +882,7 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
         "Keep the record beside the value, or use a declaration that accepts types of any level.";
     Err(super::Unsupported {
         node,
-        file: Some(d.file),
+        origin: Some(super::ErrorOrigin::at(d.file)),
         construct: "a type argument".into(),
         internal: false,
         diagnostic: Some(super::SourceError {

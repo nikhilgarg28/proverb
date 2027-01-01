@@ -118,6 +118,9 @@ pub(crate) fn prefetch(
 /// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
+    /// Work performed before the next export while validating the
+    /// output of a declaring macro against a reordered subject.
+    pub(crate) member_work: Option<Box<crate::templates::Counts>>,
     pub(crate) snapshot: Option<crate::Snapshot>,
     /// What the snapshot still lacks of the next revision.
     pub(crate) unchecked: Option<crate::advance::Unchecked>,
@@ -155,6 +158,7 @@ pub struct ResidentBodies {
 /// contents and dependency answers are deliberately outside this record.
 #[derive(Clone)]
 pub(crate) struct Declarations {
+    pub backend: Option<&'static crate::MacroBackend>,
     pub positions: std::sync::Arc<crate::revise::PositionIndex>,
     pub source: proverb_resolve::BodyRevision,
     pub epoch: proverb_resolve::DeclarationEpoch,
@@ -173,6 +177,8 @@ pub(crate) struct Export {
     pub end: crate::typed_out::SignatureEnd,
     locals: Vec<(Span, String, String)>,
     callees: Vec<(u32, FnId)>,
+    generated_read: Option<u32>,
+    dispatch: crate::declaring_calls::Dispatch,
     pub exposure: Vec<crate::exposure::Use>,
     /// What the export read, beside what the check did.
     pub reads: Vec<crate::keys::Key>,
@@ -199,6 +205,8 @@ impl Export {
             end,
             locals: result.locals.clone(),
             callees: result.callees.clone(),
+            generated_read: result.generated_read,
+            dispatch: result.dispatch.clone(),
             exposure: result.exposure.clone(),
             diags: result.diags.clone(),
         }
@@ -210,11 +218,19 @@ impl Export {
         checked.chain(self.reads.iter().map(|key| (key, false)))
     }
 
+    pub(crate) fn calls_template(&self, sigs: &crate::Sigs) -> bool {
+        self.callees
+            .iter()
+            .any(|(_, id)| sigs.is_template(id.0 as usize))
+    }
+
     pub fn summary(&self) -> FnResult {
         FnResult {
             hidden: None,
             locals: self.locals.clone(),
             callees: self.callees.clone(),
+            generated_read: self.generated_read,
+            dispatch: self.dispatch.clone(),
             exposure: self.exposure.clone(),
             diags: self.diags.clone(),
             logical: None,
@@ -226,6 +242,8 @@ impl Export {
         self.locals == fresh.locals
             && self.exposure == fresh.exposure
             && self.diags == fresh.diags
+            && self.generated_read == fresh.generated_read
+            && self.dispatch == fresh.dispatch
             && same_calls(&self.callees, &fresh.callees)
     }
 }
@@ -396,7 +414,8 @@ impl ResidentBodies {
         let at = (signature.file, signature.node);
         let ids = current.identities();
         let old = self.exports.get(index)?.as_ref()?;
-        if old.at != at || old.entry.slot != ids.of(at.0, at.1)? {
+        let slot = current.function_identity(FnId(index as u32), at)?;
+        if old.at != at || old.entry.slot != slot {
             return None;
         }
         let file = resolved.world.file(at.0);
@@ -663,8 +682,9 @@ fn project(
     dependencies: &mut Vec<ItemId>,
     skipped: &mut Vec<(u32, u32, u32)>,
     names: Names<'_>,
+    template: bool,
 ) {
-    let anchor = if node.kind() == Kind::FnItem {
+    let anchor = if !template && node.kind() == Kind::FnItem {
         node.index()
     } else {
         anchor
@@ -684,7 +704,9 @@ fn project(
         }
     } else {
         for child in node.children() {
-            if node.kind() == Kind::FnItem && child.kind() == Kind::Block {
+            // A quoted function has no independent job until placed.
+            // Keep its body and helper reads in the template revision.
+            if !template && node.kind() == Kind::FnItem && child.kind() == Kind::Block {
                 skipped.push((child.index(), child.end_index(), node.index()));
                 continue;
             }
@@ -697,6 +719,7 @@ fn project(
                 dependencies,
                 skipped,
                 names,
+                template,
             );
         }
         semantic.update(&[1]);
@@ -740,9 +763,51 @@ struct Header {
     bodies: Vec<(u32, u32, u32)>,
 }
 
+/// The ordinary portable key includes the entire quote. For a live
+/// body edit only, compare the signatures and bindings of the template,
+/// retaining the positions of all placed methods. Compute this once per
+/// used template, independent of its number of receivers.
+pub(crate) fn trait_template_header(r: &Resolved, entry: ItemId) -> Revision {
+    let item = r.world.item(entry);
+    let file = r.world.file(item.file);
+    let decl = file.parsed.tree.node(item.node);
+    let uses = &r.files[item.file.0 as usize].uses;
+    let mut uses = HeaderUses(uses_in(uses, item.node, decl.end_index()));
+    let mut hash = Hasher::new();
+    let mut skipped = Vec::new();
+    project(
+        decl,
+        &file.text,
+        &mut uses,
+        item.node,
+        &mut hash,
+        &mut Vec::new(),
+        &mut skipped,
+        Names::Numbers,
+        false,
+    );
+    for (start, _, method) in skipped {
+        write(&mut hash, &(start, method));
+    }
+    finish(hash)
+}
+
 impl Header {
-    fn of(file: &File, decl: Node<'_>, uses: &mut HeaderUses<'_>, names: Names<'_>) -> Self {
+    fn of(
+        world: &World,
+        id: FileId,
+        decl: Node<'_>,
+        uses: &mut HeaderUses<'_>,
+        names: Names<'_>,
+    ) -> Self {
+        let file = world.file(id);
         let mut hash = Hasher::new();
+        // A constant read records the declaration header, not a function
+        // body. Its origin affects macro admission even if the spelled
+        // initializer is unchanged, including through written aliases.
+        if decl.kind() == Kind::ConstItem && world.module_output(id, decl.span()) {
+            hash.update(b"module-output-constant-v1");
+        }
         let (mut named, mut bodies) = (Vec::new(), Vec::new());
         project(
             decl,
@@ -753,6 +818,7 @@ impl Header {
             &mut named,
             &mut bodies,
             names,
+            decl.kind() == Kind::MacroItem,
         );
         limit_bodies(file, &mut bodies);
         Self {
@@ -985,6 +1051,15 @@ fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
 /// Whether every function of a declaration at the root of a file, or of its
 /// members, has a body that declares nothing.
 fn stands_alone(decl: Node<'_>) -> bool {
+    if decl.kind() == Kind::MacroItem {
+        // A quoted declaration has no separate check or entry in the
+        // caller's namespace. Its complete text is in the template key.
+        return decl.declarations().all(|nested| {
+            std::iter::successors(nested.parent(), |n| n.parent())
+                .take_while(|n| n.index() != decl.index())
+                .any(|n| n.kind() == Kind::TemplateExpr)
+        });
+    }
     let empty = |of: Node<'_>| of.declarations().next().is_none();
     match decl.members() {
         Some(members) => members.declarations().all(empty),
@@ -1033,7 +1108,7 @@ impl Revisions {
             }
             let mut uses = HeaderUses(&resolved.files[index].uses);
             (file.parsed.tree.root().children())
-                .map(|decl| Header::of(file, decl, &mut uses, by_identity))
+                .map(|decl| Header::of(world, FileId(index as u32), decl, &mut uses, by_identity))
                 .collect()
         });
         let mut layout = Hasher::new();
@@ -1132,6 +1207,7 @@ impl Revisions {
                     &mut shared_headers,
                     &mut Vec::new(),
                     Names::Numbers,
+                    false,
                 );
                 let key = finish(header);
                 environment.update(&key);
@@ -1211,7 +1287,8 @@ impl Revisions {
             let uses = &resolved.files[id.0 as usize].uses;
             let headers = read.map(|decl| {
                 let uses = uses_in(uses, decl.index(), decl.declaration_limit());
-                stands_alone(decl).then(|| Header::of(file, decl, &mut HeaderUses(uses), names))
+                stands_alone(decl)
+                    .then(|| Header::of(world, id, decl, &mut HeaderUses(uses), names))
             });
             headers.collect::<Option<Vec<_>>>()
         });
@@ -1399,9 +1476,12 @@ impl Revisions {
         for (_, item) in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
-        for (_, (file, node)) in sigs.fns.locations() {
+        for (id, (file, node)) in sigs.fns.locations() {
             hash.update(&file.0.to_le_bytes());
             hash.update(&node.to_le_bytes());
+            if let Some(key) = sigs.generated_fn(id) {
+                hash.update(&key);
+            }
         }
         hash.update(&(sigs.fns.len() as u64).to_le_bytes());
         for d in sigs.impls.iter() {
@@ -1474,6 +1554,11 @@ impl Revisions {
         hash.update(&(u64::from(decl.end_index() - decl.index()) * 14).to_le_bytes());
         if decl.index() == 0 && file.parsed.tree.addressed() {
             hash.update(b"addressed-functions-v1");
+        }
+        // A generated function can have the exact spelling and resolutions
+        // of a written one, but its implicit contracts require exact facts.
+        if decl.kind() == Kind::FnItem && world.module_output(file_id, decl.span()) {
+            hash.update(b"module-output-contract-v1");
         }
         for node in decl.subtree() {
             let index = node.index();
@@ -1855,14 +1940,20 @@ pub(crate) fn encode_body(
         let f = sigs.fns.get(id.0 as usize)?;
         naming
             .borrow_mut()
-            .name(identities.of(f.file, f.node))
+            .name(
+                sigs.generated_fn(id)
+                    .or_else(|| identities.of(f.file, f.node)),
+            )
             .map(FnId)
     };
     let impl_name = |id: ImplId| {
         let d = sigs.impls.get(id.0 as usize)?;
         naming
             .borrow_mut()
-            .name(identities.of(d.file, d.node))
+            .name(
+                sigs.generated_impl(id)
+                    .or_else(|| identities.of(d.file, d.node)),
+            )
             .map(ImplId)
     };
     arena.map_items(
@@ -1970,10 +2061,11 @@ pub(crate) fn decode_body(
     world: &World,
     identities: &Identities,
     current: &crate::keys::Current<'_>,
-    file: FileId,
+    signature: &crate::FnSig,
     decl: Node<'_>,
     portable: CheckedBody,
 ) -> Option<FnResult> {
+    let file = signature.file;
     let CheckedBody {
         exposure,
         names,
@@ -2010,8 +2102,14 @@ pub(crate) fn decode_body(
     // every name must still be declared, as the same kind of declaration
     let place = |k: u32| identities.locate(names.get(k as usize)?);
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
-    let mut fn_of = |id: FnId| current.function_at(place(id.0)?);
-    let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
+    let mut fn_of = |id: FnId| {
+        sigs.generated_function_at(names.get(id.0 as usize)?)
+            .or_else(|| current.function_at(place(id.0)?))
+    };
+    let impl_of = |id: ImplId| {
+        sigs.generated_impl_at(names.get(id.0 as usize)?)
+            .or_else(|| current.impl_at(place(id.0)?))
+    };
     let node = |relative| {
         decl.index()
             .checked_add(relative)
@@ -2196,7 +2294,37 @@ pub(crate) fn decode_body(
             (span.end <= decl.span().end).then_some((span, name, ty))
         })
         .collect::<Option<_>>()?;
-    let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
+    let dispatch = if !sigs.declaring_methods.is_empty() || !sigs.declaring_helpers().is_empty() {
+        crate::declaring_calls::Dispatch::collect(
+            sigs,
+            signature,
+            calls
+                .iter()
+                .map(|(&n, c)| (n, c.function, c.impls.as_deref())),
+        )
+    } else {
+        Default::default()
+    };
+    let generated_read = crate::declaring_calls::first_read(
+        world,
+        sigs,
+        file,
+        &into,
+        calls
+            .iter()
+            .map(|(&node, c)| (node, c.function, c.arguments.first().copied())),
+    )
+    .or_else(|| {
+        crate::declaring_calls::evidence_read(world, sigs, signature, &implementations, &dispatch)
+    });
+    let producer = decl
+        .child(proverb_syntax::Kind::Block)
+        .and_then(|block| sigs.method_dependency(signature, block));
+    let callees = calls
+        .iter()
+        .map(|(&node, c)| (node, c.function))
+        .chain(producer)
+        .collect();
     let body = Some(Body {
         local: into.into_local(),
         exprs,
@@ -2230,6 +2358,8 @@ pub(crate) fn decode_body(
     Some(FnResult {
         exposure,
         callees,
+        generated_read,
+        dispatch,
         hidden,
         body,
         locals: summaries,

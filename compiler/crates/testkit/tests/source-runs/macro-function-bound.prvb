@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+pub trait Read { fn read(&self) -> u32; }
+pub fn score<T: Read>(x: &T) -> u32 { x.read() }
+
+struct Counter { n: u32 }
+impl Read for Counter {
+    fn read(&self) -> u32 { self.n }
+}
+
+forward!("fresh", score);
+fn main() -> u32 { let counter = Counter { n: 43u32 }; fresh(&counter) }

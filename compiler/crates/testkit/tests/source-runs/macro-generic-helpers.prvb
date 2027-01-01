@@ -1,0 +1,31 @@
+//~ exit 43
+// Generic functions that build code (RFC 0016, `macro.fn`, B8): a run
+// records the type arguments each template is built with, so a template
+// that writes its type parameter is placed at the type the run chose,
+// including a type a function wrote with its own type parameters.
+use std::macros::Expr;
+
+fn keep<T>(e: Expr<T>) -> Expr<T> {
+    `{ let x: T = $e; x }`
+}
+
+fn some<T>(e: Expr<T>) -> Expr<Option<T>> {
+    `Some($e)`
+}
+
+fn both<T>(e: Expr<T>) -> Expr<Option<T>> {
+    keep(some(keep(e)))
+}
+
+macro fn wrap<T>(e: Expr<T>) -> Expr<Option<T>> {
+    both(e)
+}
+
+fn main() -> u32 {
+    let a: Option<u32> = wrap!(43u32);
+    let b: Option<bool> = wrap!(true);
+    match (a, b) {
+        (Some(n), Some(true)) => n,
+        _ => 1u32,
+    }
+}

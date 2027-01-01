@@ -1,0 +1,37 @@
+//~ exit 43
+use std::macros::{Field, Fields, Items, Struct, concat};
+
+pub fn exchange<T: ?Discard + ?Send>(place: &mut T, value: T) -> T {
+    let old = place;
+    place = value;
+    old
+}
+
+pub macro fn builder<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    let mut setters: Items = ``;
+    for f in s.fields {
+        let slot: Field = `pub $(concat("slot_", f.name)): Option<$(f.ty)>,`;
+        fields += slot;
+        setters += `pub fn $(concat("with_", f.name))(self, v: $(f.ty)) -> (Self, Option<$(f.ty)>) {
+            let mut next = self;
+            let old = exchange(&mut next.$slot, Some(v));
+            (next, old)
+        }`;
+    }
+    let b: Struct = `pub struct $(concat(s.name, "Builder")) { $fields }`;
+    `$b impl $(b.ty) { $setters }`
+}
+
+#[derive(builder)] struct Row { id: u32, active: bool }
+#[derive(builder)] struct Empty {}
+
+fn main() -> u32 {
+    let b = RowBuilder { slot_id: Some(7u32), slot_active: None };
+    let (b, old) = b.with_id(43u32);
+    let (b, previous) = b.with_active(true);
+    match (old, previous, b.slot_id, b.slot_active) {
+        (Some(7u32), None, Some(n), Some(true)) => n,
+        _ => 0u32,
+    }
+}

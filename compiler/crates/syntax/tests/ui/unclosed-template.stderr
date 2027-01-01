@@ -1,0 +1,7 @@
+error[P0002]: this template is not closed
+ --> unclosed-template.prvb:2:5
+  |
+2 |     `$x
+  |     ^ the template opens here
+help: close it with a backquote
+

@@ -1,0 +1,38 @@
+//~ exit 43
+use std::logical::PartialEquiv;
+use std::macros::{Enum, Impl, Arms, Var, Expr};
+
+macro fn eq_impl<S: ?Discard>(e: Enum<S>) -> Impl<S: PartialEq> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut cases: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants {
+            let b = w.bind();
+            if v.name == w.name {
+                let yes: Arms = `$(b.pat) => true # (prove!(true <==> $me == $other)),`;
+                rhs = `$rhs $yes`;
+            } else {
+                let no: Arms = `$(b.pat) => false # (prove!(false <==> $me == $other)),`;
+                rhs = `$rhs $no`;
+            }
+        }
+        let sub: Expr<bool> = `match &$other { $rhs }`;
+        let arm: Arms = `$(a.pat) => $sub,`;
+        cases = `$cases $arm`;
+    }
+    `impl PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            match &$me { $cases }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv)), eq_impl)]
+enum Tag { First, Last }
+fn main() -> u32 {
+    let a = Tag::First;
+    let b = Tag::Last;
+    if a == a && !(a == b) && b == b { 43u32 } else { 0u32 }
+}

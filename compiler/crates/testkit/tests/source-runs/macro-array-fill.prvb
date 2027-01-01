@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Expr, ConstArray};
+
+macro fn pairs(..xs: ConstArray<Expr<u32>>) -> Expr<[u32; 6]> {
+    `{
+        let mask = 32u32;
+        [0u32, $for a in xs.rev() { mask | $a, $a, } 1u32]
+    }`
+}
+
+fn main() -> u32 {
+    let values = pairs!(3u32, 11u32);
+    if values[0] == 0u32 && values[2] == 11u32 && values[3] == 35u32
+        && values[4] == 3u32 && values[5] == 1u32 {
+        values[1]
+    } else { 0u32 }
+}

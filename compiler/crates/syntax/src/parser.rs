@@ -81,6 +81,15 @@ pub(crate) struct P<'a> {
     pub(crate) had_let: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
+    /// what the written result of the function being read says its
+    /// templates hold
+    pub(crate) macro_result: Option<crate::macros::Category>,
+    /// A method in a template may have a runtime result type, while
+    /// its body still contains initializer splices.
+    pub(crate) in_quote: bool,
+    pub(crate) macro_locals: crate::macros::Locals<'a>,
+    /// Only an initial `$if` can fill a statement without an else.
+    pub(crate) statement_fill: bool,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
     pub(crate) unclosed: Vec<u32>,
@@ -125,11 +134,12 @@ fn bracket_pairs(toks: &[Tok]) -> Vec<u32> {
     let mut open: Vec<usize> = Vec::new();
     for (i, t) in toks.iter().enumerate() {
         match t.kind {
-            Kind::LParen | Kind::LBracket | Kind::LBrace => open.push(i),
-            Kind::RParen | Kind::RBracket | Kind::RBrace => {
+            Kind::LParen | Kind::LBracket | Kind::LBrace | Kind::TemplateOpen => open.push(i),
+            Kind::RParen | Kind::RBracket | Kind::RBrace | Kind::TemplateClose => {
                 let opener = match t.kind {
                     Kind::RParen => Kind::LParen,
                     Kind::RBracket => Kind::LBracket,
+                    Kind::TemplateClose => Kind::TemplateOpen,
                     _ => Kind::LBrace,
                 };
                 // a closer pairs with the nearest open bracket of its kind;
@@ -172,6 +182,10 @@ impl<'a> P<'a> {
             link: false,
             had_let: false,
             trouble: 0,
+            macro_result: None,
+            in_quote: false,
+            macro_locals: Default::default(),
+            statement_fill: false,
         }
     }
 
@@ -271,6 +285,16 @@ impl<'a> P<'a> {
         }
         self.events.push(Event::Close);
         Closed(m.0)
+    }
+
+    pub(crate) fn is_splice(&self, c: Closed) -> bool {
+        matches!(
+            self.events[c.0],
+            Event::Open {
+                kind: Kind::Splice,
+                ..
+            }
+        )
     }
 
     /// Forget a node that was started and has nothing in it.

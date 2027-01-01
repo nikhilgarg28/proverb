@@ -1,0 +1,29 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr, Stmts, Var};
+
+fn declare(v: Var<u32>, x: Expr<u32>) -> Stmts {
+    `let $v = $x;`
+}
+
+macro fn collect(start: Expr<u32>, ..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let v: Var<u32> = Var::new("entry");
+    let begin = declare(v, start);
+    let check: Stmts = `let _ = $v;`;
+    let both = begin + check;
+    `{
+        $both
+        let mut total = 0u32;
+        $for x in xs {
+            let $v = $x;
+            total = total | $v;
+        }
+        total | $v
+    }`
+}
+
+fn main() -> u32 {
+    let entry = 32u32;
+    let a = collect!(entry, 8u32, 1u32);
+    let b = collect!(2u32);
+    if a == 41u32 && b == 2u32 { a | b } else { 0u32 }
+}

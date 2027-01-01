@@ -1,0 +1,29 @@
+//~ exit 43
+use std::macros::{Struct, Field, Items, Fields, concat};
+
+macro fn builder<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    let mut setters: Items = ``;
+    for f in s.fields.rev() {
+        let slot: Field = `$(concat("saved_", f.name)): Option<$(f.ty)>,`;
+        fields += slot;
+        setters += `fn $(concat("with_", f.name))(self, v: $(f.ty)) -> Self {
+            let mut next = self;
+            next.$slot = Some(v);
+            next
+        }`;
+    }
+    let b: Struct = `struct $(concat(s.name, "Builder")) { $fields }`;
+    `impl $(b.ty) { $setters } $b`
+}
+
+#[derive(builder)]
+struct P { n: u32, ok: bool }
+fn main() -> u32 {
+    let start = PBuilder { saved_n: None, saved_ok: None };
+    let result = start.with_ok(true).with_n(43u32);
+    match result.saved_ok {
+        Some(true) => match result.saved_n { Some(n) => n, None => 1u32 },
+        _ => 2u32,
+    }
+}

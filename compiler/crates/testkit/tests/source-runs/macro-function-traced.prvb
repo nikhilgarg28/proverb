@@ -1,0 +1,16 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+fn note(_name: &str) {}
+
+macro fn traced(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        note($(f.name));
+        $f($(f.arguments))
+    }`
+}
+
+fn add(x: u32, y: u32) -> u32 { x.wrapping_add(y) }
+traced!("traced_add", add);
+
+fn main() -> u32 { traced_add(add(20u32, 21u32), 2u32) }

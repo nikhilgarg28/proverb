@@ -132,7 +132,25 @@ fn std_coverage_is_as_recorded() {
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut operators = Vec::new();
     for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked, 1) {
+        if let Ok(decl) = &tree
+            && decl.module == "std::macros"
+            && let proverb_typed::DeclKind::Fn(f) | proverb_typed::DeclKind::LogicFn(f) = &decl.kind
+        {
+            assert!(
+                f.body.is_some(),
+                "a compiler hook escaped into Core: {name}"
+            );
+            let member = name.rsplit("::").next().unwrap();
+            if matches!(member, "add" | "add_assign" | "add_ok" | "add_assign_ok") {
+                // The two proofs now live in the operator bodies.
+                if matches!(member, "add" | "add_assign") {
+                    assert_eq!(f.gives.len(), 2, "operator lost a guarantee: {name}");
+                }
+                operators.push(member.to_owned());
+            }
+        }
         match tree {
             Ok(_) => trees += 1,
             Err(why) => {
@@ -152,6 +170,8 @@ fn std_coverage_is_as_recorded() {
     for (what, n) in by_count {
         out += &format!("{n}: {what}\n");
     }
+    operators.sort();
+    assert_eq!(operators, ["add", "add_assign", "add_assign_ok", "add_ok"]);
     let recorded = here().join("tests/typed/std-coverage.txt");
     if std::env::var_os("BLESS").is_some() {
         fs::write(&recorded, &out).unwrap();

@@ -1,0 +1,22 @@
+//~ exit 43
+use std::logical::PartialEquiv;
+use std::macros::{Impl, Struct};
+macro fn attach<S>(s: Struct<S>) -> Impl<S: PartialEq> {
+    `impl PartialEq for S {
+        fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+            let h = same_nil();
+            return true # (h);
+        }
+    }`
+}
+
+#[derive(Model(derive(PartialEquiv)), attach)]
+struct Empty {}
+
+fn main() -> u32 {
+    let first = Empty {};
+    let second = Empty {};
+    if first == second && !first.ne(&second) { 43u32 } else { 0u32 }
+}
+
+logic fn same_nil() -> @(true <==> true) { _ }

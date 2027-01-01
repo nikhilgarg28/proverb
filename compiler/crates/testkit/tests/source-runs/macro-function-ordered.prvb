@@ -1,0 +1,32 @@
+//~ exit 43
+use std::macros::{Fn, Name, Mode};
+
+fn note(_mode: &str) {}
+
+macro fn by_mode(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        $for p in f.params {
+            $match p.mode {
+                Mode::Value => { note("value"); },
+                Mode::Ref => { note("ref"); },
+                Mode::RefMut => { note("mut"); }
+            }
+        }
+        $f($(f.arguments))
+    }`
+}
+
+fn write(x: &mut u32, y: &u32, z: u32) { x = y | z; }
+fn read(z: u32, y: &u32, x: &mut u32) -> u32 { x | y | z }
+fn seed() -> u32 { 41u32 }
+
+by_mode!("observed_write", write);
+by_mode!("observed_read", read);
+by_mode!("observed_seed", seed);
+
+fn main() -> u32 {
+    let mut a = 0u32;
+    let b = observed_seed();
+    observed_write(&mut a, &b, 2u32);
+    observed_read(0u32, &b, &mut a)
+}

@@ -1,0 +1,15 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+fn identity<T>(value: T) -> T { value }
+fn tagged<Marker, T>(value: T) -> T { value }
+forward!("same", identity);
+forward!("tag", tagged);
+
+fn main() -> u32 {
+    if same(true) { tag<bool, u32>(same(43u32)) } else { 0u32 }
+}

@@ -1,0 +1,26 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Elems};
+use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Rename { to: u32 }
+
+fn width(n: usize) -> usize { n.wrapping_add(1usize) }
+macro fn keys<S>(s: Struct<S>) -> Impl<S> {
+    let mut ks: Elems = ``;
+    for f in s.fields {
+        let k = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(0u32);
+        ks += `$k,`;
+    }
+    let len = width(s.fields.len());
+    ks += `43u32,`;
+    `impl S { fn keys() -> [u32; $len] { [$ks] } }`
+}
+
+#[derive(keys)]
+struct User { #[attr(Rename { to: 1u32 })] user_id: u64, name: u32 }
+
+fn published() -> [u32; 3] { User::keys() }
+
+fn main() -> u32 {
+    let keys = published();
+    if keys[0] == 1u32 && keys[1] == 0u32 { keys[2] } else { 0u32 }
+}

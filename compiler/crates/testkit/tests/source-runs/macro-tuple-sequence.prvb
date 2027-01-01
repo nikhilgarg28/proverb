@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Expr, Var, Elems, ConstArray};
+
+macro fn digits(..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let out: Var<u32> = Var::new("out");
+    let mut entries: Elems = ``;
+    for x in xs {
+        entries += `{ $out = $out.wrapping_mul(10u32).wrapping_add($x); false }, $x,`;
+    }
+    `{ let mut $out = 0u32; let all = ($entries); let _saved = all; $out }`
+}
+
+fn main() -> u32 {
+    if digits!() == 0u32 && digits!(3u32, 4u32) == 34u32 {
+        digits!(4u32, 3u32)
+    } else { 1u32 }
+}

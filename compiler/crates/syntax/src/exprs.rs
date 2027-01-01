@@ -128,6 +128,7 @@ impl P<'_> {
             Lt,
         ]) || (self.explicit_modules
             && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
+            || self.at_any(&[TemplateOpen, Dollar])
     }
 
     /// An expression that is complete at its closing brace when it starts a
@@ -142,7 +143,7 @@ impl P<'_> {
 
     /// An expression in the head of `if`, `while`, `for`, `match` or
     /// `using`, where a `{` opens the body.
-    fn head_expr(&mut self) {
+    pub(crate) fn head_expr(&mut self) {
         let before = std::mem::replace(&mut self.no_struct, true);
         self.expr();
         self.no_struct = before;
@@ -150,7 +151,7 @@ impl P<'_> {
 
     /// The condition of `if` or `while`: links joined by `&&`, each a
     /// Boolean expression or `let p = e` (`ops.match.if-let`).
-    fn condition(&mut self) {
+    pub(crate) fn condition(&mut self) {
         let before = std::mem::replace(&mut self.no_struct, true);
         self.link = true;
         self.expr();
@@ -208,6 +209,7 @@ impl P<'_> {
         let mut ranged = self.at_any(&[DotDot, DotDotEq]).then(|| self.op_span(1));
         // a `let` link stands at the top of a condition, or after `&&` there
         let link = std::mem::replace(&mut self.link, false);
+        let first = self.pos;
         let mut has_let = self.at(Let);
         let mut lhs = if has_let {
             self.let_link(link)
@@ -282,9 +284,20 @@ impl P<'_> {
             }
             ranged = None;
             let plain_assign = op.class == Class::Assign && self.at(Eq);
+            let outer = self.macro_result;
+            if op.class == Class::Assign
+                && self.macro_locals.mark() != 0
+                && self.pos == first + 1
+                && self.tok_before().kind == Ident
+                && self.at_any(&[Eq, PlusEq])
+            {
+                let local = self.text_at(self.tok_before().span());
+                self.macro_result = self.macro_locals.get(local).or(outer);
+            }
             self.bump_n(op.tokens);
             self.link = link && and;
             let rhs = self.expr_bp(op.right);
+            self.macro_result = outer;
             has_let |= and && self.had_let;
             if op.class == Class::Assign {
                 // `x = e by p` proves `e`; `x += e by p` proves the `+=`
@@ -611,6 +624,9 @@ impl P<'_> {
                     } else if self.at(Int) {
                         self.bump();
                         (m, FieldExpr)
+                    } else if self.at(Dollar) {
+                        self.splice();
+                        (m, FieldExpr)
                     } else {
                         self.expected("the name of a field or method after `.`");
                         (m, FieldExpr)
@@ -739,6 +755,14 @@ impl P<'_> {
                 return Some(self.format_literal());
             }
             Ident if self.nth(1) == Bang => self.bang_form(),
+            TemplateOpen => {
+                self.abandon(m);
+                return Some(self.template());
+            }
+            Dollar => {
+                self.abandon(m);
+                return Some(self.splice());
+            }
             ColonColon if self.explicit_modules && self.nth(1) == Ident => {
                 self.bump();
                 return Some(self.path_expr(m));
@@ -761,13 +785,17 @@ impl P<'_> {
                     self.expr();
                     kind = NamedCond;
                 } else if !self.at(RParen) {
-                    self.expr();
-                    kind = if self.at(Comma) { TupleExpr } else { ParenExpr };
-                    while self.eat(Comma) {
+                    let mut run = self.element_entry();
+                    kind = if run || self.at(Comma) {
+                        TupleExpr
+                    } else {
+                        ParenExpr
+                    };
+                    while self.eat(Comma) || run {
                         if !self.at_expr_start() {
                             break;
                         }
-                        self.expr();
+                        run = self.element_entry();
                     }
                 }
                 if !self.eat(RParen) {
@@ -797,16 +825,16 @@ impl P<'_> {
                 let no_struct = self.enter_brackets();
                 let mut kind = ArrayExpr;
                 if !self.at(RBracket) {
-                    self.expr();
-                    if self.eat(Semi) {
+                    let mut run = self.element_entry();
+                    if !run && self.eat(Semi) {
                         self.expr();
                         kind = RepeatExpr;
                     } else {
-                        while self.eat(Comma) {
+                        while self.eat(Comma) || run {
                             if !self.at_expr_start() {
                                 break;
                             }
-                            self.expr();
+                            run = self.element_entry();
                         }
                     }
                 }
@@ -825,13 +853,7 @@ impl P<'_> {
                 IfExpr
             }
             Match => {
-                self.bump();
-                self.head_expr();
-                if self.at(LBrace) {
-                    self.match_arms();
-                } else {
-                    self.expected("`{` and the arms of the match");
-                }
+                self.match_expr(false);
                 MatchExpr
             }
             While => {
@@ -1112,15 +1134,63 @@ impl P<'_> {
         }
     }
 
-    fn match_arms(&mut self) {
+    /// A whole-expression `$match` has an ordinary scrutinee, patterns
+    /// and guards. Only the values produced by its arms are templates.
+    pub(crate) fn match_expr(&mut self, filling: bool) {
+        self.bump();
+        self.head_expr();
+        if !self.at(LBrace) {
+            self.expected("`{` and the arms of the match");
+            return;
+        }
         let open = self.tok(0);
         self.bump();
         let no_struct = self.enter_brackets();
+        self.match_entries(open, filling);
+        self.leave_brackets(no_struct);
+    }
+
+    // A hole followed by an arrow or a guard supplies a pattern. A
+    // whole arm sequence includes its own separators. Look past the
+    // operand without parsing it twice, even for nested calls.
+    fn arm_sequence_hole(&mut self) -> bool {
+        use crate::parser::{GenericTables, NO_PAIR};
+        let next = match self.nth(1) {
+            Ident => self.nth(2),
+            LParen => {
+                let toks = self.toks;
+                let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+                let close = tables.pairs[self.pos + 1];
+                if close == NO_PAIR {
+                    return false;
+                }
+                toks[close as usize + 1].kind
+            }
+            _ => return false,
+        };
+        !matches!(next, If | FatArrow | Arrow | Pipe | At | DotDot | DotDotEq)
+    }
+
+    pub(crate) fn match_entries(&mut self, open: Tok, filling: bool) {
+        let template = open.kind == TemplateOpen;
+        let end = if template { TemplateClose } else { RBrace };
         loop {
-            if self.eat(RBrace) {
+            if self.at(end) {
+                if !template {
+                    self.bump();
+                }
                 break;
             }
+            if self.in_quote && !filling && self.at(Dollar) && self.arm_sequence_hole() {
+                self.splice();
+                continue;
+            }
             if !self.at_pat_start() && !self.at_attribute() {
+                if template {
+                    self.expected("a match arm in this template");
+                    self.skip_until(|p| p.at(TemplateClose));
+                    break;
+                }
                 if self.at(Eof) || self.at_any(ITEM_START) {
                     self.unclosed(open, "the match");
                     break;
@@ -1156,31 +1226,38 @@ impl P<'_> {
                 });
                 self.bump();
                 block_like = self.at(LBrace);
-                self.expr();
+                if filling {
+                    self.fill_value();
+                } else {
+                    self.expr();
+                }
                 // the arm is whole but for the arrow: nothing to pass over
                 if self.trouble == trouble + 1 {
                     self.trouble = trouble;
                 }
                 self.close(m, MatchArm);
-                if !self.eat(Comma) && !self.at(RBrace) && !block_like && self.at_pat_start() {
+                if !self.eat(Comma) && !self.at(end) && !block_like && self.at_pat_start() {
                     self.expect_after(Comma, "after the arm");
                 }
                 continue;
             }
             if self.expect(FatArrow, "`=>` and the arm's value") {
                 block_like = self.at(LBrace);
-                self.expr();
+                if filling {
+                    self.fill_value();
+                } else {
+                    self.expr();
+                }
             }
             self.close(m, MatchArm);
             if self.trouble > trouble {
                 // the rest of a broken arm says nothing new
-                self.skip_until(|p| p.at(Comma));
+                self.skip_until(|p| p.at(Comma) || p.at(end));
             }
-            if !self.eat(Comma) && !self.at(RBrace) && !block_like && self.at_pat_start() {
+            if !self.eat(Comma) && !self.at(end) && !block_like && self.at_pat_start() {
                 self.expect_after(Comma, "after the arm");
             }
         }
-        self.leave_brackets(no_struct);
     }
 
     /// An entry of a capture list (`syntax.capture.entry`): a mode, and
@@ -1330,25 +1407,13 @@ impl P<'_> {
             && self.at(LBrace)
             && (self.nth(1) == RBrace
                 || (self.nth(1) == Hash && self.nth(2) == LBracket)
+                || (self.in_quote && self.nth(1) == Dollar)
                 || (self.nth(1) == Ident && matches!(self.nth(2), Colon | Comma | RBrace)));
         if !fields {
             return path;
         }
         let m = self.open_before(path);
-        self.list_here(
-            RBrace,
-            "the fields",
-            |p| p.at(Ident) || p.at_attribute(),
-            |p| {
-                let m = p.open();
-                p.attributes();
-                p.expect(Ident, "the field name");
-                if p.eat(Colon) {
-                    p.expr();
-                }
-                p.close(m, FieldInit);
-            },
-        );
+        self.data_list(FieldInit);
         self.close(m, StructExpr)
     }
 
@@ -1522,6 +1587,7 @@ impl P<'_> {
 
     /// `{ statements }`, with the current token the `{`.
     pub(crate) fn block(&mut self) -> Closed {
+        let mark = self.macro_locals.mark();
         let m = self.open();
         let open = self.tok(0);
         self.bump();
@@ -1570,7 +1636,26 @@ impl P<'_> {
             }
         }
         self.leave_brackets(no_struct);
+        self.macro_locals.restore(mark);
         self.close(m, Block)
+    }
+
+    // A statement quote has the same local scope as a block. Keep the
+    // backquotes on TemplateExpr. No synthetic tokens or source offsets.
+    pub(crate) fn statement_template(&mut self) {
+        let mark = self.macro_locals.mark();
+        let body = self.open();
+        while !self.at_any(&[TemplateClose, Eof]) {
+            let before = self.pos;
+            self.stmt();
+            if self.pos == before {
+                self.expected("a statement in the template");
+                self.skip_until(|p| p.at(TemplateClose));
+                break;
+            }
+        }
+        self.macro_locals.restore(mark);
+        self.close(body, Block);
     }
 
     /// `rewrite t => u by p;`, a statement Proverb no longer has
@@ -1652,7 +1737,7 @@ impl P<'_> {
             return;
         }
         if self.at_item_in_block() || self.attribute_precedes_item() {
-            self.item();
+            self.item(false);
             return;
         }
         let m = self.open();
@@ -1665,18 +1750,61 @@ impl P<'_> {
         if named.is_some() {
             self.bump_n(2);
         }
+        // A quote followed by a semicolon is a discarded expression.
+        // It cannot inherit the function's result category. Skip paired
+        // tokens on recovery so a nested splice cannot end it early.
+        if self.macro_result.is_some() && self.at(TemplateOpen) {
+            use crate::parser::{GenericTables, NO_PAIR};
+            let tables = self
+                .generic
+                .get_or_insert_with(|| GenericTables::new(self.toks));
+            let end = tables.pairs[self.pos];
+            if end != NO_PAIR && self.toks[end as usize + 1].kind == Semi {
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "a template here needs a written type",
+                        p.tok(0).span(),
+                        "a discarded expression has no expected template type",
+                    )
+                    .help("bind the template with a typed `let`")
+                });
+                self.bump_n(end as usize + 2 - self.pos);
+                self.close(m, Error);
+                return;
+            }
+        }
         match self.nth(0) {
             Let => {
                 self.bump();
-                self.pat_top();
+                let start = self.pos;
+                // The lexer emits Dollar only directly inside a template.
+                // The splice is an expression of the macro and binds no
+                // source name in either the template or the caller.
+                if self.at(Dollar) || (self.at(Mut) && self.nth(1) == Dollar) {
+                    let pat = self.open();
+                    self.eat(Mut);
+                    self.splice();
+                    self.close(pat, IdentPat);
+                } else {
+                    self.pat_top();
+                }
+                let end = self.pos;
                 if self.eat(Hash) {
                     self.entry_names();
                 }
+                let mut category = None;
                 if self.eat(Colon) {
+                    category = self.written_result();
                     self.ty();
                 }
                 if self.eat(Eq) {
+                    // A typed local supplies the category while reading
+                    // its initializer, even in a helper returning a tuple.
+                    let outer = self.macro_result;
+                    self.macro_result = category.or(outer);
                     self.expr();
+                    self.macro_result = outer;
                     // `let p = e else { .. };` (`ops.match.let-else`)
                     if self.at(Else) {
                         if self.pos > 0 && self.tok_before().kind == RBrace {
@@ -1714,6 +1842,16 @@ impl P<'_> {
                         .help("remove the name")
                     });
                 }
+                // A shadowing binding is in scope after the initializer
+                // and the optional diverging else block.
+                if category.is_some() || self.macro_locals.mark() != 0 {
+                    let i = start + usize::from(self.toks[start].kind == Mut);
+                    if i + 1 == end && self.toks[i].kind == Ident {
+                        let t = self.toks[i];
+                        self.macro_locals
+                            .bind(&self.text[t.start as usize..t.end as usize], category);
+                    }
+                }
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);
             }
@@ -1721,6 +1859,43 @@ impl P<'_> {
                 self.old_rewrite();
                 self.eat(Semi);
                 self.close(m, Error);
+            }
+            Dollar if self.in_quote && matches!(self.nth(1), If | Match) => {
+                // In a block a fill can also lead a larger expression.
+                // Only the standalone fill ends at its closing brace.
+                self.statement_fill = self.nth(1) == If;
+                let root = self.expr_bp(0);
+                self.statement_fill = false;
+                if !self.eat(Semi) && !self.at(RBrace) && !root.is_some_and(|c| self.is_splice(c)) {
+                    self.end_of_stmt("after a statement");
+                }
+                self.close(m, ExprStmt);
+            }
+            // A repetition fills a list of statements. Its body is a
+            // template, and the loop header runs when building code.
+            Dollar if self.in_quote && self.nth(1) == For => {
+                let splice = self.open();
+                let fill = self.open();
+                self.bump_n(2);
+                self.pat_top();
+                self.expect(In, "`in` and what to go through");
+                self.head_expr();
+                let branch = self.open();
+                self.body("the statements to repeat");
+                self.close(branch, TemplateExpr);
+                self.close(fill, ForExpr);
+                self.close(splice, Splice);
+                self.close(m, ExprStmt);
+            }
+            // A sequence owns its separators. A splice at the start of
+            // a larger expression still obeys the ordinary statement rule.
+            // Check the splice's actual category after name resolution.
+            Dollar if self.in_quote => {
+                let expr = self.expr_bp(0);
+                if !self.eat(Semi) && !self.at(RBrace) && !expr.is_some_and(|c| self.is_splice(c)) {
+                    self.end_of_stmt("after a statement");
+                }
+                self.close(m, ExprStmt);
             }
             _ if self.at_expr_start() => {
                 let block_like = self.at_block_like();

@@ -135,7 +135,18 @@ impl P<'_> {
     pub(crate) fn bang_form(&mut self) -> Kind {
         let name = self.text_of(0);
         let form = form(name);
-        self.bump_n(2);
+        if form.is_none() {
+            // not a form of chapter 20: the name of a macro
+            // (`macro.use.call`), a path the later stages resolve
+            let path = self.open();
+            let seg = self.open();
+            self.bump();
+            self.close(seg, PathSeg);
+            self.close(path, PathExpr);
+            self.bump();
+        } else {
+            self.bump_n(2);
+        }
         let (kind, arguments) = match form {
             Some(f) => (f.kind, f.arguments),
             None => (BangExpr, exprs(0, usize::MAX, "")),
@@ -196,7 +207,14 @@ impl P<'_> {
                 let mut count = 0;
                 self.list_here(RParen, "the arguments", P::at_expr_start, |p| {
                     count += 1;
-                    p.expr();
+                    if kind == BangExpr && p.at(Ident) && p.nth(1) == Eq {
+                        let option = p.open();
+                        p.bump_n(2);
+                        p.expr();
+                        p.close(option, MacroOption);
+                    } else {
+                        p.expr();
+                    }
                 });
                 if (count < min || count > max) && !self.errors_since(&start) {
                     let span = Span::new(open.start, self.tok_before().end);

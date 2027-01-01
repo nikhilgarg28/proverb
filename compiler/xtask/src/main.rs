@@ -11,6 +11,8 @@ mod fixture;
 mod frames;
 mod instances;
 mod lean_erase;
+#[cfg(test)]
+mod macro_tests;
 mod messages;
 mod package_matrix;
 mod parse_reference;

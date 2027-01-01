@@ -278,7 +278,10 @@ impl Last {
                     |id| image_symbol(ir, id),
                     &mut kept.changes.data,
                 );
-                true
+                // A check can remove the entry and a later edit can put it
+                // back under the same name. The entry has no caller to
+                // rediscover its slot. Retire this image when its root goes.
+                symbols.functions.ids.contains_key(&self.entry)
             }
             Err(Unsupported::Function(id)) => !patch.functions.contains(id),
             Err(Unsupported::Data(id)) => !patch.statics.contains(id),
