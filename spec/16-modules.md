@@ -279,7 +279,7 @@ replacements are syntax under builtin.syntax. `model` is removed; `snap` and
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
 | `Copy`, `Discard`, `Drop`, `Logical`, `Closed`, `Phantom` | `std::marker` |
-| `PartialEq`, `Eq`, `Structural`, `PartialOrd`, `Ord` | `std::cmp` |
+| `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
 | `Debug` | `std::fmt` |

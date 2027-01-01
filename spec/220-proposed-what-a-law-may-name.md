@@ -1,7 +1,7 @@
 # 220. Proposed: what a law may name (RFC 0220)
 
 **This chapter is from [RFC 0220](../design/rfcs/0220-what-a-law-may-name.md), which Nikhil
-accepted on 2026-12-31.**
+accepted on 2026-12-31. It is not built on main yet.**
 
 ## A trait's interface
 
