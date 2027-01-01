@@ -7190,8 +7190,6 @@ fn mem_op_ok(
             && unit
             && matches!(ps.as_slice(), [(Mode::Shr, g)] if phantom(g));
     }
-    // Owned casts change the records only. The recast also transfers the
-    // permission recording the carve. Neither may touch a runtime value.
     // The claim of a run goes in and comes back with its new stake. The
     // Corp and its stake type have no run-time part.
     if op == M::Convert {
@@ -7199,9 +7197,10 @@ fn mem_op_ok(
             && !sig.c_abi
             && tps.len() == 4
             && matches!(ps.as_slice(), [(Mode::Val, h)] if phantom(h))
-            && matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } }
-                if matches!(elems.as_slice(), [h] if phantom(h)));
+            && matches!(&sig.ret, FnResult::Owned { ty } if phantom(ty));
     }
+    // Owned casts change the records only. The recast also transfers the
+    // permission recording the carve. Neither may touch a runtime value.
     if matches!(op, M::CoerceCells | M::Recast) {
         return sig.erased
             && !sig.c_abi
