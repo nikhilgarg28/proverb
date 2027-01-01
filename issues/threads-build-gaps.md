@@ -30,7 +30,7 @@ Found beside it:
 6. A bound `T: Closed` on the parameter of an `impl` makes every question about
    that trait unanswerable (P0200 for `<W<T> as Trait>::Output`). The bound on
    the function that needs it works, and std does that.
-7. `#[derive(!Send)]` is accepted and does nothing. It should be an error that
+7. `#[derive(!Send)]` was accepted and did nothing. Now it is P0339, which
    names `?Send` and `OneThread`.
 8. A local that only an implicit `needs` or a proof search uses gets the
    warning W0003, "never used".

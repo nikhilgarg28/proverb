@@ -1,0 +1,19 @@
+{
+  "question": "May a value with a borrow be given to code that keeps it for good?",
+  "spec": [
+    "refs.alive.trait"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\nfn keep<T: Show + Closed>(x: T) {}\n\nfn f(n: u32) { keep(View { n: &n }); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Closed`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
