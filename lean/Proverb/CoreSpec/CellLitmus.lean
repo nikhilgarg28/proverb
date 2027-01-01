@@ -236,6 +236,13 @@ def loggedDatum (n : Int) : Datum := .fields [.const (.int 1 32 false false), .w
 def logStatic : StaticDecl := { name := "LOG", ty := beside, init := loggedDatum 7, shared := true }
 def logSig : Sg := { params := [("r", .shr, permission)], ret := .places [(false, beside)], intrinsic := some (.mem (.sharedStatic "LOG")) }
 
+/-- `struct LocalCell { c: Content<u32>, only: OneThread }`, which has no `Send`. -/
+def localTy : Ty := .named "LocalCell" [] [] []
+def localDecls : List StructDecl := [
+  { name := "OneThread", fields := [], plain := true, copy := true },
+  { name := "LocalCell", fields := [("c", content u32), ("only", .named "OneThread" [] [] [])], plain := true }]
+def localDatum : Datum := .fields [.within "cell" (.fields [.const (.int 7 32 false false)]), .fields []]
+
 def withRight (s : S) : S := let_ "r" permission (.struct permission [] []) s
 def endRight (s : S) : S := let_ "d" unit (call "drop" [permission] [.val (.move (loc "r"))]) s
 def atLog (s : S) : S := .holdCall "l" { callee := .fn "log" } [.shr (loc "r")] [] [] [] s
@@ -252,33 +259,59 @@ def sharedRun : S :=
 def sharedMoved : S :=
   withRight <| atLog <| let_ "x" beside (.use (.move (loc "l"))) <| .release "l" [] <| endRight <| .ret (GenericRunLitmus.int 0 32 false) []
 
+/-- `trait Where { fn at(r: &Permission) -> &Logged }`, whose member for `u32`
+is `log`, and a function that asks any `X: Where` for the place. -/
+def whereTrait : TraitDecl :=
+  { name := "Where", interface := .lam (.sort 1) boolTy, members := [("at", { logSig with intrinsic := none })] }
+def whereImpl : Impl :=
+  { name := "where_u32", ty := u32, trait := "Where", witness := star, members := [("at", "log")] }
+def tagOf (t : Ty) (e : Ev) : S :=
+  .holdCall "l" { callee := .member "Where" [t] "at", evidence := [e] } [.shr (loc "r")] [] [] [] <|
+  let_ "t" u32 (.use (.copy (.field (loc "l") "tag"))) <| .release "l" [] <| .ret (.copy (loc "t")) []
+def tagSig : Sg :=
+  { typeParams := [{ name := "X", bounds := ["Where"] }], params := [("r", .shr, permission)], ret := .owned u32 }
+def sharedByMember : S :=
+  withRight <| .holdCall "l" { callee := .member "Where" [u32] "at", evidence := [.impl "where_u32" [] [] []] } [.shr (loc "r")] [] [] [] <|
+  let_ "u" unit (call "put_in" [] [.shr (loc "l"), u32c 9]) <| .release "l" [] <|
+  let_ "t" u32 (.call { callee := .fn "tag_of", types := [u32], evidence := [.impl "where_u32" [] [] []] } [.shr (loc "r")] [] [] []) <|
+  endRight <| let_ "sum" u32 (call "add32" [] [p_ "t", u32c 9]) <| .ret (.copy (loc "sum")) []
+
 def zero32 : S := .ret (GenericRunLitmus.int 0 32 false) []
 
 /-- Name, the static, what gives its place, a body, and what the check says. -/
-def sharedCases : List (String × StaticDecl × Sg × S × String) := [
-  ("a shared static written behind its borrow", logStatic, logSig, sharedRun, "ok"),
-  ("a shared static moved out", logStatic, logSig, sharedMoved, "core.check.hold"),
-  ("a shared static read by its name", logStatic, logSig,
+def sharedCases : List (String × List StaticDecl × Sg × S × String) := [
+  ("a shared static written behind its borrow", [logStatic], logSig, sharedRun, "ok"),
+  ("a shared static whose place a trait's member gives", [logStatic], logSig, sharedByMember, "ok"),
+  ("a shared static moved out", [logStatic], logSig, sharedMoved, "core.check.hold"),
+  ("a shared static read by its name", [logStatic], logSig,
     let_ "x" u32 (.use (.copy (.field (.stat "LOG") "tag"))) <| .ret (.copy (loc "x")) [], "core.check.static"),
-  ("the address of a shared static", logStatic, logSig,
+  ("the address of a shared static", [logStatic], logSig,
     let_ "x" (.static beside) (.use (.staticAddr (.stat "LOG"))) zero32, "core.check.static"),
-  ("a cell in a static that is not shared", { logStatic with shared := false }, { logSig with intrinsic := none }, zero32, "core.check.static"),
-  ("a shared static that is mutable too", { logStatic with mutable := true }, logSig, zero32, "core.check.static-mut"),
+  ("a cell in a static that is not shared", [{ logStatic with shared := false }], { logSig with intrinsic := none }, zero32, "core.check.static"),
+  ("a shared static that is mutable too", [{ logStatic with mutable := true }], logSig, zero32, "core.check.static-mut"),
   ("a cell filled outside its module",
-    { logStatic with init := .fields [.const (.int 1 32 false false), .fields [.const (.int 7 32 false false)]] }, logSig, zero32, "core.check.static"),
+    [{ logStatic with init := .fields [.const (.int 1 32 false false), .fields [.const (.int 7 32 false false)]] }], logSig, zero32, "core.check.static"),
   ("a cell filled with two values",
-    { logStatic with init := .fields [.const (.int 1 32 false false), .within "cell" (.fields [.const (.int 7 32 false false), .const (.int 7 32 false false)])] },
+    [{ logStatic with init := .fields [.const (.int 1 32 false false), .within "cell" (.fields [.const (.int 7 32 false false), .const (.int 7 32 false false)])] }],
     logSig, zero32, "core.check.static"),
-  ("the place of a static that is not shared", { logStatic with ty := u32, init := .const (.int 7 32 false false), shared := false },
+  ("the place of a static that is not shared", [{ logStatic with ty := u32, init := .const (.int 7 32 false false), shared := false }],
     { logSig with ret := .places [(false, u32)] }, zero32, "core.check.prim"),
-  ("the place of a shared static at another type", logStatic, { logSig with ret := .places [(false, u32)] }, zero32, "core.check.prim"),
-  ("the place of a shared static to write", logStatic, { logSig with ret := .places [(true, beside)] }, zero32, "core.check.prim"),
-  ("the place of a shared static with a promise", logStatic, { logSig with gives := [("h", .ty (c "True"))] }, zero32, "core.check.prim"),
-  ("the place of a shared static for a value", logStatic, { logSig with params := [("n", .val, u32)] }, zero32, "core.check.prim")]
+  ("the place of a shared static at another type", [logStatic], { logSig with ret := .places [(false, u32)] }, zero32, "core.check.prim"),
+  ("the place of a shared static to write", [logStatic], { logSig with ret := .places [(true, beside)] }, zero32, "core.check.prim"),
+  ("the place of a shared static with a promise", [logStatic], { logSig with gives := [("h", .ty (c "True"))] }, zero32, "core.check.prim"),
+  ("the place of a shared static for a value", [logStatic], { logSig with params := [("n", .val, u32)] }, zero32, "core.check.prim"),
+  ("a shared static without a cell", [{ logStatic with ty := u32, init := .const (.int 7 32 false false) }],
+    { logSig with ret := .places [(false, u32)] }, zero32, "core.check.static"),
+  ("a shared static that must stay on one thread", [{ logStatic with ty := localTy, init := localDatum }], { logSig with ret := .places [(false, localTy)] }, zero32, "core.check.static"),
+  ("a shared and a plain static of one name", [logStatic, { name := "LOG", ty := u32, init := .const (.int 7 32 false false) }], logSig, zero32, "core.syntax.decls"),
+  ("a plain and a shared static of one name", [{ name := "LOG", ty := u32, init := .const (.int 7 32 false false) }, logStatic], logSig, zero32, "core.syntax.decls")]
 
-def sharedProgram (base : Program) (d : StaticDecl) (sig : Sg) (body : S) : Program :=
+def sharedProgram (base : Program) (ds : List StaticDecl) (sig : Sg) (body : S) : Program :=
   let P := runProgram base u32 body
-  { P with fns := ("log", sig) :: P.fns, statics := d :: P.statics }
+  { P with
+    fns := ("log", sig) :: ("tag_of", tagSig) :: P.fns, bodies := ("tag_of", tagOf (.param "X") (.bound (.param "X") 0 [])) :: P.bodies
+    traits := P.traits ++ [whereTrait], impls := P.impls ++ [whereImpl]
+    structs := P.structs ++ localDecls, oneThread := some "OneThread", statics := ds ++ P.statics }
 
 /-- A signature that is not the operation's. -/
 def shapes : List (String × Sg) := [

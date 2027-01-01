@@ -22,6 +22,13 @@ struct Content<T: ?Discard> {  }
 struct Beside { tag: u32, c: Content<u32> }
 
 #[plain]
+#[copy]
+struct OneThread {  }
+
+#[plain]
+struct LocalCell { c: Content<u32>, only: OneThread }
+
+#[plain]
 enum GOpt<T> { None, Some(T) }
 
 trait Val {
@@ -54,6 +61,11 @@ trait Put {
 trait Visit {
     interface := fun _: Sort 1 => Bool;
     fn go<U: Put>(t: &U) -> (result: val ());
+}
+
+trait Where {
+    interface := fun _: Sort 1 => Bool;
+    fn at(r: &Permission) -> (result: &Beside);
 }
 
 impl Val for u8 {
@@ -106,10 +118,23 @@ impl Visit for u8 {
     go = visit;
 }
 
+impl Where for u32 {
+    witness := Bool.true;
+    at = log;
+}
+
 static shared LOG: Beside = (1u32, cell{(7u32)});
 
 #[intrinsic(shared_static LOG)]
 fn log(r: &Permission) -> (result: &Beside);
+
+fn tag_of<X: Where>(r: &Permission) -> (result: val u32) {
+    hold l = Where<X>::at(&r);
+    var t: u32;
+    t := copy l.tag;
+    release l;
+    return (copy t)
+}
 
 #[intrinsic(add wrapping)]
 fn add32(a: u32, b: u32) -> (result: val u32);

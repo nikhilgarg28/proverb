@@ -463,8 +463,8 @@ def main (args : List String) : IO UInt32 := do
           | .error _ => false) do
       IO.println s!"FAIL {name}"
       bad := bad + 1
-  for ((n, d, sig, body, want)) in CellLitmus.sharedCases do
-    let R := CellLitmus.sharedProgram base d sig body
+  for ((n, ds, sig, body, want)) in CellLitmus.sharedCases do
+    let R := CellLitmus.sharedProgram base ds sig body
     let got := match R.check with
       | .ok _ => "ok"
       | .error e => e.rule
