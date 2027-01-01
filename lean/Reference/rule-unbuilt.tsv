@@ -18,6 +18,11 @@ core.check.join.release	0227	The build comes in steps, and none has finished thi
 core.check.run	0243	
 core.check.static.made	0243	
 core.syntax.static.made	0243	
+cpack.final	0253	C publication and final link validation remain unbuilt.
+cpack.form	0253	C publication and final link validation remain unbuilt.
+cpack.providers	0253	C publication and final link validation remain unbuilt.
+cpack.recipe	0253	C publication and final link validation remain unbuilt.
+cpack.sources	0253	C publication and final link validation remain unbuilt.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
 fn.accessor	0227	The build comes in steps, and none has finished this rule.

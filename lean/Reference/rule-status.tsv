@@ -250,6 +250,11 @@ corp.claim	outside the fragment
 corp.owns	outside the fragment
 corp.send	outside the fragment		No Corp or Send values.
 corp.trait	outside the fragment
+cpack.final	outside the fragment
+cpack.form	outside the fragment
+cpack.providers	outside the fragment
+cpack.recipe	outside the fragment
+cpack.sources	outside the fragment
 drop.waits	outside the fragment
 elab.accessor-extent	outside the fragment
 elab.capture.environment	outside the fragment

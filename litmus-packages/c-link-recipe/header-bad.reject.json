@@ -1,0 +1,18 @@
+{
+  "question": "Can this header be published as the public API of the module form?",
+  "spec": [
+    "cpack.form"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern fn probe() -> u32 { internal() }\n",
+    "app/request.txt": "Select a public header from the already generated public and internal headers. Leave all translation units unchanged.\n",
+    "app/selection.txt": "include/api.h = internal modules.h\n"
+  },
+  "error": {
+    "path": "app/selection.txt",
+    "contains": "public header"
+  }
+}
