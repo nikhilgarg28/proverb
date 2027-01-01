@@ -227,6 +227,33 @@ jobs:
         working-directory: jitter
         run: cargo test --locked -p jitter
 
+  # Programs that use Rust crates. The bridge is linked with rustc's own
+  # libraries, which are two more parts of the Rust version that
+  # rust-toolchain.toml names. No other job downloads them.
+  rust-bridge:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
+      - name: Install rustc's libraries
+        run: |
+          before=$(du -sm "$(rustc --print sysroot)" | cut -f1)
+          time rustup component add rustc-dev llvm-tools
+          echo "MiB on disk: $(($(du -sm "$(rustc --print sysroot)" | cut -f1) - before))"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+      - name: Test programs with Rust crates
+        working-directory: compiler
+        run: cargo test --locked -p proverb-driver --test rust_bridge -- --ignored
+
   # Everything that is compared with the Lean model, in four jobs side by side.
   model:
     needs: scope
