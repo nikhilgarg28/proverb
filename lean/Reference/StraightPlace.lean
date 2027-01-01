@@ -5,50 +5,64 @@ need not be initialized. Their identities stay outside the selected value. -/
 namespace Reference.Straight
 open Proverb.CoreSpec Owned
 
-private abbrev Fields := List (String × Stored)
+/-- The same accounting works for named fields and numbered blocks. -/
+def storedIds {ι : Type} : List (ι × Stored) → List Identity
+  | [] => []
+  | (_,v)::vs => v.ids ++ storedIds vs
 
-private def replaceField (fs : Fields) (f : String) (v : Stored) : Fields :=
+theorem fieldIds_eq (fs : List (String × Stored)) : storedIds fs = fieldIds fs := by
+  induction fs with
+  | nil => rfl
+  | cons h _ ih => cases h; simp [storedIds,fieldIds,ih]
+
+section
+variable {ι : Type} [BEq ι] [LawfulBEq ι]
+
+def updateEntry (fs : List (ι × Stored)) (f : ι) (v : Stored) : List (ι × Stored) :=
   fs.map fun (k,x) => (k, if k == f then v else x)
 
-private theorem unchanged (fs : Fields) (f : String) (v : Stored)
-    (absent : f ∉ fs.map Prod.fst) : replaceField fs f v = fs := by
+private theorem unchanged (fs : List (ι × Stored)) (f : ι) (v : Stored)
+    (absent : f ∉ fs.map Prod.fst) : updateEntry fs f v = fs := by
   induction fs with
   | nil => rfl
   | cons h fs ih =>
     obtain ⟨k,x⟩ := h
     simp at absent
-    simp [replaceField, Ne.symm absent.1] at ih ⊢
+    simp [updateEntry, Ne.symm absent.1] at ih ⊢
     exact ih absent.2
 
-private theorem fieldSplit {fs : Fields} {f : String} {v : Stored}
+theorem splitEntry {fs : List (ι × Stored)} {f : ι} {v : Stored}
     (unique : (fs.map Prod.fst).Nodup) (found : fs.lookup f = some v) :
-    replaceField fs f v = fs ∧ ∃ outside, ∀ x,
-      (fieldIds (replaceField fs f x)).Perm (outside ++ x.ids) := by
+    updateEntry fs f v = fs ∧ ∃ outside, ∀ x,
+      (storedIds (updateEntry fs f x)).Perm (outside ++ x.ids) := by
   induction fs with
   | nil => contradiction
   | cons h fs ih =>
     obtain ⟨k,y⟩ := h
     simp only [List.map_cons, List.nodup_cons] at unique
+    classical
     by_cases same : f = k
     · subst k
       simp at found
       subst y
-      have update (x : Stored) : replaceField ((f,v)::fs) f x = (f,x)::fs := by
+      have update (x : Stored) : updateEntry ((f,v)::fs) f x = (f,x)::fs := by
         have h := unchanged fs f x unique.1
-        simp [replaceField] at h ⊢
+        simp [updateEntry] at h ⊢
         exact h
-      refine ⟨update _,fieldIds fs,fun x => ?_⟩
-      rw [update, fieldIds]
+      refine ⟨update _,storedIds fs,fun x => ?_⟩
+      rw [update, storedIds]
       exact List.perm_append_comm
     · have ne : (f == k) = false := by simp [same]
       simp [List.lookup, ne] at found
       obtain ⟨back,others,split⟩ := ih unique.2 found
       have update (x : Stored) :
-          replaceField ((k,y)::fs) f x = (k,y)::replaceField fs f x := by
-        simp [replaceField, Ne.symm same]
+          updateEntry ((k,y)::fs) f x = (k,y)::updateEntry fs f x := by
+        simp [updateEntry, Ne.symm same]
       refine ⟨by rw [update,back],y.ids ++ others, fun x => ?_⟩
-      rw [update,fieldIds,List.append_assoc]
+      rw [update,storedIds,List.append_assoc]
       exact (split x).append_left _
+
+end
 
 /-- Replacing the selected value affects only its identities. The
 operation law covers both read and write, including tombstone creation. -/
@@ -89,8 +103,9 @@ variable {root v : Stored} {path : List String}
 theorem Focus.field (p : Parent) {fs : List (String × Stored)} {f : String}
     (unique : (fs.map Prod.fst).Nodup) (found : fs.lookup f = some root)
     (focus : Focus root path v) : Nonempty (Focus (p.wrap fs) (f::path) v) := by
-  obtain ⟨back,others,split⟩ := fieldSplit unique found
-  refine ⟨⟨fun x => p.wrap (replaceField fs f (focus.put x)), ?_,
+  obtain ⟨back,others,split⟩ := splitEntry unique found
+  simp only [fieldIds_eq] at split
+  refine ⟨⟨fun x => p.wrap (updateEntry fs f (focus.put x)), ?_,
     p.ids ++ others ++ focus.outside, ?_, ?_⟩⟩
   · rw [focus.back, back]
   · intro x
@@ -98,7 +113,7 @@ theorem Focus.field (p : Parent) {fs : List (String × Stored)} {f : String}
     exact ((split _).trans ((focus.ids x).append_left _)).append_left _
   · intro α s dropping op a x ok
     have child := focus.alter_ok s dropping op ok
-    cases p <;> simp [Parent.wrap,alter,Stored.available,found,child,replaceField] <;> rfl
+    cases p <;> simp [Parent.wrap,alter,Stored.available,found,child,updateEntry] <;> rfl
 
 theorem Focus.move (focus : Focus root path v) (s : Slot) (how : Gone)
     (atPath : s.path = path) (whole : v.whole s (how == .dropped) = .ok ()) :
