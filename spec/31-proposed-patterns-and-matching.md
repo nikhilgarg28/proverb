@@ -89,6 +89,15 @@ type under `_` or `..` (`types.class.discard`). This applies even when
 the ignored part would stay in its original place under
 [ops.pat.let-place](#patterns). Matched by `&` or `&mut`, it may.
 
+When a pattern fails, an owned enum local or field may end implicitly
+if the enum itself is not marked `!Discard` and every still possible
+variant has only discardable fields. Drop the active variant as usual.
+This applies to a fallback arm, `if let`, `let … else` and `while let`.
+Exclude an outer variant only when the failed test rules it out. A
+refutable subpattern, a guard or a later link that could have failed
+leaves it possible. At a merge include the possibilities from each path.
+A new value assigned to the place has its own obligations.
+
 ```
 let Pair { a, .. } = pair;                              // reject: ops.pat.linear (pair.b is linear)
 ```
