@@ -1,1 +1,3 @@
-fn f(x: &mut u32) -> u32 { *x }
+fn f(x: &mut u32) -> u32 {
+    *x
+}

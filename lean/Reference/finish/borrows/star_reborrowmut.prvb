@@ -1,3 +1,7 @@
-fn g(a: &mut u32) { *a = 3; }
+fn g(a: &mut u32) {
+    *a = 3;
+}
 
-fn f(x: &mut u32) { g(&mut *x); }
+fn f(x: &mut u32) {
+    g(&mut *x);
+}

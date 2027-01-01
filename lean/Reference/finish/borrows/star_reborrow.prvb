@@ -1,3 +1,7 @@
-fn g(a: &u32) -> u32 { *a }
+fn g(a: &u32) -> u32 {
+    *a
+}
 
-fn f(x: &mut u32) -> u32 { g(&*x) }
+fn f(x: &mut u32) -> u32 {
+    g(&*x)
+}

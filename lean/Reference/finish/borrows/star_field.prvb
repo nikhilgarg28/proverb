@@ -1,3 +1,7 @@
-struct S { n: u32 }
+struct S {
+    n: u32,
+}
 
-fn f(x: &S) -> u32 { (*x).n }
+fn f(x: &S) -> u32 {
+    (*x).n
+}
