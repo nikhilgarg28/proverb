@@ -1,0 +1,12 @@
+{
+  "question": "Which target snapshot can describe every image of this padded source?",
+  "spec": [
+    "reprchange.image"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::reinterpret;\n\n#[repr(C)]\nstruct Local { kind: u8, id: u32 }\n#[repr(C)]\nstruct Wire { kind: u8, id: u32 }\n\nfn change(x: Local) -> Wire {\n    let y: Snap<Wire> = Wire { kind: snap!(x).kind, id: snap!(x).id };\n    reinterpret(x, y)\n}\n\nfn main() {}\n"
+  }
+}

@@ -11,6 +11,24 @@ allocator/origin-alias-in-parens.reject.prvb: P0290
 allocator/origin-alias-of-inline.reject.prvb: P0290
 allocator/origin-associated-const.reject.prvb: P0290
 allocator/origin-from-logic-fn.reject.prvb: P0290
+bytes-class/align-parameter-padding.reject.prvb: P0341
+bytes-class/bool-field-any-bytes.reject.prvb: P0341
+bytes-class/drop.reject.prvb: P0341
+bytes-class/enum-payload-into.reject.prvb: P0341
+bytes-class/generic-aligned.reject.prvb: P0341
+bytes-class/generic-padding.reject.prvb: P0341
+bytes-class/generic-without-bound.reject.prvb: P0341
+bytes-class/padding-into.reject.prvb: P0341
+bytes-class/payload-proof.reject.prvb: P0341
+bytes-class/pointer-field.reject.prvb: P0341
+bytes-class/proof-field.reject.prvb: P0341
+bytes-class/without-derive.reject.prvb: P0225
+bytes-class/without-repr.reject.prvb: P0341
+bytes-class/written-by-hand.reject.prvb: P0225 P0225 P0223
+cell-views/bytes-as-an-argument.reject.prvb: P0225
+cell-views/bytes-derived.reject.prvb: P0341 P0341 P0341
+coerce/same-type-lifetime.reject.prvb: P0225
+coerce/text-by-value.reject.prvb: P0263
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/elided-gives.reject.prvb: P0221
 conservative-extern/elided-needs.reject.prvb: P0221
@@ -33,6 +51,7 @@ fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
+fn-contract/inferred-from-a-later-block.reject.prvb: P0201
 fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
@@ -41,6 +60,7 @@ fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-3.reject.prvb: P0334 P0334
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
 fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
+fn-contract/result-index-not-from-scope.reject.prvb: P0201
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
@@ -122,6 +142,18 @@ gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
 gen-trait/supertrait-type-from-its-impl.reject.prvb: P0200
 impl-evidence/logical-head-growing-bound.reject.prvb: P0236
 impl-evidence/missing-implementation.reject.prvb: P0225
+layout-repr/align-by-own-size.reject.prvb: P0296
+layout-repr/align-no-bytes.reject.prvb: P0296
+layout-repr/align-not-a-power.reject.prvb: P0296
+layout-repr/align-too-large.reject.prvb: P0296
+layout-repr/enum-parameter-without-c.reject.prvb: P0296
+layout-repr/enum-payload-without-c.reject.prvb: P0296
+layout-repr/enum-without-variants.reject.prvb: P0296
+layout-repr/offset-of-a-proof.reject.prvb: P0329
+layout-repr/offset-without-repr.reject.prvb: P0329
+layout-repr/on-extern-struct.reject.prvb: P0296
+layout-repr/transparent-two-fields.reject.prvb: P0296
+layout-repr/transparent-two-parameters.reject.prvb: P0296
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
 life-alive/lifetime-arguments-binders-variant-4.reject.prvb: P0200
 life-alive/lifetime-opaque-type-variant-2.reject.prvb: P0200
@@ -381,6 +413,11 @@ static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
+transmute/align-to-bool.reject.prvb: P0225
+transmute/target-not-fixed.reject.prvb: P0201
+transmute/view-as-bytes-text.reject.prvb: P0263
+transmute/view-mut-bool.reject.prvb: P0225
+transmute/zeroed-present-pointer.reject.prvb: P0341
 trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206

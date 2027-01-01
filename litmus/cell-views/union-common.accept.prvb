@@ -1,0 +1,17 @@
+//~ question: Is a field beside a cell common to the variants of a union?
+//~ spec: cell.bytes, layout.repr.common
+
+use std::cell::PrimitiveCell;
+
+#[repr(C)]
+struct Entry { hits: PrimitiveCell<u32>, key: u32 }
+
+#[repr(C)]
+#[derive(!Discard)]
+union Slot { Used(Entry), Free(Entry) }
+
+fn key(s: &Slot) -> u32 {
+    s.common(4)
+}
+
+fn main() {}

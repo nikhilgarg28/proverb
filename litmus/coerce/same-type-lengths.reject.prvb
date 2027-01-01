@@ -1,0 +1,11 @@
+//~ question: Are arrays of two lengths one type?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::typeid;
+
+fn same() -> @(typeid<[u8; 4]>() === typeid<[u8; 8]>()) {
+    _ //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}

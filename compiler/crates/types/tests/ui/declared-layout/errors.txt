@@ -1,0 +1,55 @@
+error[P0342]: two variants have the tag 1
+ --> app/main.prvb:2:29
+  |
+2 | enum Repeat { A = 1, B = 0, C }
+  |                   - the first variant with this tag
+  |                             ^ `C` has the tag 1, as `A` has
+help: give the second variant a different tag
+
+error[P0342]: this tag does not fit `i8`
+ --> app/main.prvb:5:26
+  |
+5 | enum Overflow { A = 127, B }
+  |                          ^ 128 is not an `i8`
+help: choose a tag from -128 to 127
+
+error[P0296]: `x` and `y` may both have bytes
+ --> app/main.prvb:7:8
+  |
+7 | #[repr(transparent)]
+  |        ^^^^^^^^^^^ a transparent struct has at most one field with bytes
+8 | struct Pair<T, U> { x: T, y: U }
+  |                     - the first field
+  |                           - another field
+help: use `#[repr(C)]` to keep both fields in declaration order
+
+error[P0329]: `h` has no known offset
+  --> app/main.prvb:15:23
+   |
+15 | fn first() -> usize { offset_of!(Even, h) }
+   |                       ^^^^^^^^^^^^^^^^^^^ the field has no bytes
+help: choose a visible field with bytes in a struct with a fixed layout
+
+error[P0329]: `count` has no known offset
+  --> app/main.prvb:16:24
+   |
+16 | fn second() -> usize { offset_of!(Row, count) }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^ the struct does not have a fixed layout
+help: choose a visible field with bytes in a struct with a fixed layout
+
+warning[W0002]: the parameter `path` is never used
+  --> app/main.prvb:21:9
+   |
+21 | fn take(path: Path) {}
+   |         ^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+21 | fn take(_path: Path) {}
+
+error[P0263]: `Path` is unsized
+  --> app/main.prvb:21:15
+   |
+21 | fn take(path: Path) {}
+   |               ^^^^ the size of this value is known only through a borrow
+help: use `&Path` or `&mut Path` to borrow it
+

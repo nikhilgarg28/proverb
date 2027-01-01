@@ -1,0 +1,25 @@
+use foundation::mem::{FromBytes, IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(IntoBytes)]
+struct Gap { a: u8, b: u32 }
+
+#[repr(C)]
+#[derive(FromBytes)]
+struct Flags { on: bool }
+
+struct Seal { key: () }
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Secret { n: u32, key: Seal }
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Unchecked { n: u32, h: @(n > 0) }
+
+struct UnusedTest {
+    n: u32,
+    #[check(n > 0)]
+    h: @(n > 0),
+}
