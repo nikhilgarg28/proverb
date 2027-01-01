@@ -283,6 +283,10 @@ pub struct Env {
     decided_by: LayeredMap<String, String>,
     #[serde(default)]
     element_projections: LayeredSet<String>,
+    /// The accessors that yield a tuple of places (`fn.accessor.one`): a
+    /// call of one holds a tuple whose components are the places.
+    #[serde(default)]
+    pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
     /// Each static, by path.
@@ -675,6 +679,7 @@ impl Env {
         self.accessors.freeze();
         self.decidable.freeze();
         self.element_projections.freeze();
+        self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
@@ -1568,6 +1573,7 @@ impl Env {
             decidable: LayeredSet::new(),
             decided_by: LayeredMap::new(),
             element_projections: LayeredSet::new(),
+            tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
@@ -2573,6 +2579,9 @@ impl Env {
             if projection::element(f) {
                 self.element_projections.insert(path.to_string());
             }
+        }
+        if f.ret_mode != t::Mode::Val && !f.ret_places.is_empty() {
+            self.tuple_accessors.insert(path.to_string());
         }
         if !f.gives.is_empty() || !f.logical_results.is_empty() {
             let release = f.gives.iter().filter(|g| g.at_release).count();
@@ -13163,8 +13172,19 @@ impl<'a> Body<'a> {
         if gives.release != 0 {
             self.release_counts.insert(x.clone(), gives.release);
         }
-        if gives.places() > 1 {
-            self.tuples.insert(x.clone(), gives.places());
+        // A result of two or more places is a tuple of places to name. A
+        // tuple accessor may also yield one place beside values, as in
+        // `-> (x: &mut u32, n: u32)`, so it is named too.
+        let places = gives.places();
+        if places > 1
+            || (places == 1
+                && self
+                    .tys
+                    .env
+                    .tuple_accessors
+                    .contains(self.tys.path(callee.item).as_str()))
+        {
+            self.tuples.insert(x.clone(), places);
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
@@ -13284,7 +13304,10 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        if let Some(parts) = self.yielded_parts(&p) {
+        // Only a whole tuple of places is assigned component by component; a
+        // single place held beside values is written as itself.
+        let whole = matches!(ty, c::Ty::Tuple { .. });
+        if let Some(parts) = self.yielded_parts(&p).filter(|_| whole) {
             self.assign_components(e, place, parts, o)?;
         } else if matches!(p, c::Place::Loc { .. }) && self.plain(&ty) {
             self.push(Frame::Clear { p: p.clone() });
@@ -18030,7 +18053,8 @@ impl<'a> Body<'a> {
             }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
-                if let Some(parts) = self.yielded_parts(&p) {
+                let whole = matches!(self.ty(place)?, c::Ty::Tuple { .. });
+                if let Some(parts) = self.yielded_parts(&p).filter(|_| whole) {
                     let o = self.operand(value)?;
                     if self.ended() {
                         return Ok(());

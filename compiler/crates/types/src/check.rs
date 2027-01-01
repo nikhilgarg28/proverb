@@ -18095,7 +18095,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("is a member, and only a function declared on its own gives an address here")
         } else if ext && decl.child(K::Gives).is_some() {
             Some("has a `gives`, and an `extern fn` pointer has none")
-        } else if f.accessor() {
+        } else if f.ret_mode != Mode::Val {
+            Some("returns a place, not a value")
+        } else if f.has_borrowed_gives() {
             Some("returns a borrowed place")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
             Some("has a logical or const parameter, which a pointer cannot leave open")

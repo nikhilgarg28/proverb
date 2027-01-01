@@ -1,0 +1,7 @@
+struct Pair { a: u32, b: u32 }
+fn one(p: &mut Pair) -> (x: &mut u32) { p.a }
+fn main() {
+    let mut p = Pair { a: 1, b: 2 };
+    let x = &mut one(&mut p);
+    x = 5;
+}

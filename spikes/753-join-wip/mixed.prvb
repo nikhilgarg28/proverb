@@ -1,0 +1,9 @@
+struct Pair { a: u32, b: u32 }
+fn mixed(p: &mut Pair) -> (x: &mut u32, n: u32) { (p.a, p.b) }
+fn main() {
+    let mut p = Pair { a: 1, b: 2 };
+    let (x, n) = &mut mixed(&mut p);
+    x = 7;
+    let y = x;
+    let k = n;
+}

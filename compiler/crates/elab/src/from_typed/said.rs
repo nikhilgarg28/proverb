@@ -107,6 +107,7 @@ said! {
         drop_fns,
         accessors,
         element_projections,
+        tuple_accessors,
         unreachable_fns,
         logic_decls,
         restated,
