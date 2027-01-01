@@ -1,6 +1,7 @@
 # RFC 0148: `Deref` and `x.*`
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded by:** RFC 0229
 - **Issue:** issues/deref.md
 - **Supersedes:** none
 

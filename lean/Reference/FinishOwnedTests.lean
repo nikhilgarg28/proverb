@@ -108,7 +108,7 @@ witness loopField from fixture% "finish/places/review_l2.accept.prvb"
     expect none
 witness partialStore from fixture% "finish/places/review_a1.accept.prvb"
     expect none
-#guard verdict (fixture% "finish/places/review_r1.accept.prvb") == some (.gap "assignment through a borrow")
+#guard verdict (fixture% "finish/places/review_r1.accept.prvb") == none
 #guard verdict (fixture% "finish/places/review_immutable.reject.prvb") == some (.reject "values.local")
 
 def ownedCases : List Case :=

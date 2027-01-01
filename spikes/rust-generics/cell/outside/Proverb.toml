@@ -1,0 +1,5 @@
+[package]
+name = "outside"
+
+[native.t]
+link = "t"

@@ -3,6 +3,21 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### More Rust functions cross (RFC 0232, accepted)
+
+- 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).
+- A struct with an array or a 128-bit integer is a handle, as before.
+
+### Partial moves at branches and exits (RFC 0237, accepted)
+
+- At a branch, loop exit or `try` exit, a path that still owns a field
+  consumed on another path drops it before the merge. Remaining siblings
+  stay available. Linear fields still require explicit use (`values.open.join`).
+- Core checks the common shape at each exit. Entry and back edges retain
+  the loop head rule (`core.check.join`, `core.check.loop`).
+
 ## 2026-12-31
 
 ### Implementations' heads are compared as types are
@@ -26,6 +41,23 @@ only the current rules; the history lives here.
   or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
   program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
 
+### Equal integers have equal snapshots (RFC 0225, accepted)
+
+- `_` proves `snap!(a) === snap!(b)` where two integers, or two `char`s, are known to be equal as numbers (`types.logical.snapshot.int`,
+  `logic.hole.fact`). For a type that declares its own model it still doesn't.
+
+### Rust crates in a Proverb program (RFC 0228, accepted)
+
+- A package lists Rust crates in a table `rust` of its dependencies, and names their items with `use rust::regex::Regex;` (`rust.package`,
+  `rust.names`). Cargo chooses the versions once for the program, and `Proverb.lock` keeps them (`rust.resolve`).
+- The compiler makes the bridge, and rustc checks the lifetimes that Proverb is told (`rust.references.checked`). Each release of Proverb uses one
+  version of Rust (`rust.toolchain`).
+- Each call into Rust needs `&Rust`, all roots but `Suspend`, unless the Rust function states what it needs (`rust.rights`, `rust.rights.stated`).
+- A call into Rust may stop its thread without `&mut Suspend`, as an exception to `suspend.foreign` (`rust.waits`). Async functions need it (`rust.async`).
+- Building a program may run build scripts and macros of its Rust crates.
+- A Rust function is left out if its types imply something about lifetimes that no argument shows (`rust.references.checked`), or if Rust could keep a
+  borrow of a value that is copied at the call (`rust.references.copied`). A value that isn't `Send` in Rust stays on its thread (`rust.threads.stay`).
+
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
 
 - The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
@@ -42,6 +74,13 @@ only the current rules; the history lives here.
 - The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
 - A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
 - The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
+### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
+
+- `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
+  static. The core has a form of array value for a repeated variant without fields (`core.check.array.variant`).
+- Proof search knows that each element of `[v; N]` is `v`, at an index and a length that are not known
+  (`logic.index.list.repeated`).
 
 ## 2026-12-30
 

@@ -564,9 +564,9 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     assert!(t["emit"].is_null());
     assert!(t["artifact"].is_null());
     assert!(!w.0.join("target").exists());
-    for artifact in ["c", "header"] {
+    for (artifact, output) in [("c", "lib.c"), ("c", "lib-c"), ("header", "header")] {
         success(
-            w.command(&["build", "main.prvb", "--emit", artifact, "-o", artifact])
+            w.command(&["build", "main.prvb", "--emit", artifact, "-o", output])
                 .env("CC", "/no/such/compiler")
                 .output()
                 .unwrap(),
@@ -574,8 +574,14 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     }
     let header = fs::read_to_string(w.0.join("header")).unwrap();
     assert!(header.contains("answer"));
-    let source = fs::read_to_string(w.0.join("c")).unwrap();
+    let source = fs::read_to_string(w.0.join("lib.c")).unwrap();
     assert!(!source.contains("int main("));
+    for source in fs::read_dir(w.0.join("lib-c")).unwrap() {
+        let path = source.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "c") {
+            assert!(!fs::read_to_string(path).unwrap().contains("int main("));
+        }
+    }
     for backend in backends() {
         success(w.run(&[
             "build",
@@ -7793,7 +7799,7 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    assert!(c.contains(" pv_arg0 = s->r;"), "{c}");
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
@@ -18104,4 +18110,278 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+#[test]
+fn readable_c_modules_keep_exports_in_their_source_module() {
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "pub mod helpers;\npub extern fn readable_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    w.write(
+        "src/helpers.prvb",
+        "/// The input survives this call.\n\
+         pub fn identity(value: u32) -> (answer: u32) gives(@(answer === value)) { value }\n\
+         pub extern fn readable_value(value: u32) -> u32 { identity(value) }\n",
+    );
+    let emit = [
+        "build",
+        ".",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "bundle",
+    ];
+    success(w.run(&emit));
+    let path = w.0.join("bundle");
+    let module = path.join("module_readable_helpers.c");
+    let source = fs::read_to_string(&module).unwrap();
+    assert!(source.contains("The input survives this call."), "{source}");
+    assert!(source.contains("Gives: answer === value"), "{source}");
+    assert!(source.contains("readable_value("), "{source}");
+    assert!(!path.join("exports.c").exists());
+    success(w.run(&emit));
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+    let other = Workspace::new();
+    fs::create_dir(other.0.join("src")).unwrap();
+    other.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    other.write("src/lib.prvb", "pub mod helpers;\npub extern fn other_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    other.write(
+        "src/helpers.prvb",
+        "pub fn readable_value(value: u32) -> u32 { value.wrapping_add(1) }\n",
+    );
+    success(other.run(&emit));
+    w.write("caller.c", "#include <stdint.h>\nuint32_t readable_root(uint32_t);\nuint32_t other_root(uint32_t);\nint main(void) { return readable_root(41) != 41 || other_root(41) != 42; }\n");
+    let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    cc.current_dir(&w.0).args(proverb_backend_c::COMPILER_FLAGS);
+    for bundle in [path, other.0.join("bundle")] {
+        for entry in fs::read_dir(bundle).unwrap() {
+            let entry = entry.unwrap().path();
+            if entry.extension().is_some_and(|ext| ext == "c") {
+                cc.arg(entry);
+            }
+        }
+    }
+    success(cc.args(["caller.c", "-o", "caller"]).output().unwrap());
+    success(Command::new(w.0.join("caller")).output().unwrap());
+    w.write("bundle/notes.txt", "keep these notes");
+    let refused = w.run(&emit);
+    assert!(
+        !refused.status.success() && text(&refused).contains("contains other files"),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+#[test]
+fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn b(n: u32) -> bool {
+    let mut i = n;
+    let mut go = true;
+    while go { i = i.wrapping_mul(3u32); go = i != 0u32; }
+    true
+}
+
+fn main() -> u32 { if b(1u32) { 7 } else { 8 } }
+",
+    );
+    let mut build = w.command(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "-o",
+        "app",
+    ]);
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|v| v.status.success())
+    {
+        build.env("CC", "clang");
+    }
+    success(build.output().unwrap());
+
+    let mut child = Command::new(w.0.join("app")).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(500) {
+        assert_eq!(child.try_wait().unwrap(), None, "the loop returned");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // Check the portable C contract even on a compiler that happens to
+    // leave the loop alone when its condition is not constant.
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let source = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(
+        source.contains("while (true) {"),
+        "missing constant loop condition"
+    );
+    assert!(!source.contains("while (go) {"), "variable loop condition");
+}
+
+#[test]
+fn c_uses_the_receiver_name_for_primitive_impl_methods() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { 7u32.wrapping_mul(3u32) }\n",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(c.contains("_u32_wrapping_mul("), "{c}");
+    assert!(!c.contains("_impl_"), "{c}");
+}
+
+/// `type Part: Source<Item = Self::Item>` holds of every implementation, so a
+/// bound by the trait brings it (`gen.assoc`): also at a trait's required
+/// member, as in `Serialize::serialize<S: Serializer>`.
+#[test]
+fn what_an_associated_types_bound_fixes_holds_in_generic_code() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    let serializer = r#"
+trait SStruct: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; fn field(&mut self, n: u32) -> Result<(), Self::Error>; fn end(self) -> Result<Self::Ok, Self::Error>; }
+trait Serializer: ?Send { type Ok: ?Discard + ?Send; type Error: ?Discard + ?Send; type Struct: SStruct<Ok = Self::Ok, Error = Self::Error> + ?Send;
+  fn strukt(self, len: usize) -> Result<Self::Struct, Self::Error>; }
+trait Serialize { fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error>; }
+struct P { x: u32, y: u32 }
+impl Serialize for P {
+  fn serialize<S: Serializer + ?Send>(&self, s: S) -> Result<S::Ok, S::Error> {
+    match s.strukt(2) {
+      Ok(t) => { let mut t = t;
+        match t.field(self.x) { Ok(_) => {} Err(e) => { return Err(e); } }
+        match t.field(self.y) { Ok(_) => {} Err(e) => { return Err(e); } }
+        t.end() }
+      Err(e) => Err(e),
+    }
+  }
+}
+fn twice<S: Serializer + ?Send>(p: &P, s: S) -> Result<S::Ok, S::Error> { p.serialize(s) }
+struct Sum { n: u32 }
+struct Part { n: u32 }
+impl SStruct for Part { type Ok = u32; type Error = u8; fn field(&mut self, n: u32) -> Result<(), u8> { self.n = self.n.wrapping_add(n); Ok(()) } fn end(self) -> Result<u32, u8> { Ok(self.n) } }
+impl Serializer for Sum { type Ok = u32; type Error = u8; type Struct = Part;
+  fn strukt(self, len: usize) -> Result<Part, u8> { Ok(Part { n: self.n }) } }
+fn main() -> u32 { let p = P { x: 4, y: 5 }; match twice(&p, Sum { n: 1 }) { Ok(10) => 0, Ok(n) => n, Err(_) => 99 } }
+"#;
+    let others = r#"
+trait Source { type Item; fn next(&mut self) -> Self::Item; }
+trait Whole { type Item; type Part: Source<Item = Self::Item>; fn start(&self) -> Self::Part; }
+trait Node { type Item; type Child: Node<Item = Self::Item>; fn item(&self) -> Self::Item; fn child(&self) -> Self::Child; }
+struct Count { n: u32 }
+struct From { n: u32 }
+impl Source for Count { type Item = u32; fn next(&mut self) -> u32 { self.n = self.n.wrapping_add(1); self.n } }
+impl Whole for From { type Item = u32; type Part = Count; fn start(&self) -> Count { Count { n: self.n } } }
+impl Node for From { type Item = u32; type Child = From; fn item(&self) -> u32 { self.n } fn child(&self) -> From { From { n: self.n.wrapping_add(1) } } }
+fn second<W: Whole>(w: &W) -> W::Item { let mut p = w.start(); let _ = p.next(); p.next() }
+struct Both<W: Whole> { w: W }
+impl<W: Whole> Both<W> { fn first(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+fn below<N: Node>(n: &N) -> N::Item { n.child().item() }
+fn main() -> u32 {
+    let f = From { n: 3 };
+    if second(&f) != 5 { return 1; }
+    let b = Both { w: From { n: 7 } };
+    if b.first() != 8 { return 2; }
+    if below(&f) != 4 { return 5; }
+    0
+}
+"#;
+    // `Ok` has a bound that fixes something in both traits, and is one type
+    let drops = r#"
+pub type Rust = std::perm::Abort;
+trait SStruct: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), Self::Error> needs(&Rust);
+    fn end(self) -> Result<Self::Ok, Self::Error> needs(&Rust);
+}
+trait Serializer: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    type Struct: ?Discard + ?Send + Lose + SStruct<Ok = Self::Ok, Error = Self::Error>;
+    fn int(self, x: u32) -> Result<Self::Ok, Self::Error> needs(&Rust);
+    fn structure(self, name: Static<str>, n: usize) -> Result<Self::Struct, Self::Error> needs(&Rust);
+}
+trait Ser: ?Send {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust);
+}
+impl Ser for u32 { fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) { s.int(self) } }
+struct Point { x: u32, y: u32 }
+impl Ser for Point {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {
+        let mut st = s.structure("Point", 2)?;
+        st.field("x", &self.x)?;
+        st.field("y", &self.y)?;
+        st.end()
+    }
+}
+pub struct POk { at: u32 } pub struct PErr { at: u32 } pub struct PSt { at: u32 } pub struct PS { at: u32 }
+impl Drop for POk { type Needs = Rust; DROP }
+impl Drop for PErr { type Needs = Rust; DROP }
+impl Drop for PSt { type Needs = Rust; DROP }
+impl Drop for PS { type Needs = Rust; DROP }
+impl SStruct for PSt { type Ok = POk; type Error = PErr;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), PErr> needs(&Rust) { self.at = self.at.wrapping_add(1); Ok(()) }
+    fn end(self) -> Result<POk, PErr> needs(&Rust) { let n = self.at; Ok(POk { at: n }) } }
+impl Serializer for PS { type Ok = POk; type Error = PErr; type Struct = PSt;
+    fn int(self, x: u32) -> Result<POk, PErr> needs(&Rust) { Ok(POk { at: x }) }
+    fn structure(self, name: Static<str>, n: usize) -> Result<PSt, PErr> needs(&Rust) { Ok(PSt { at: 40 }) } }
+fn go() -> u32 needs(&Rust) {
+    match (Point { x: 1, y: 2 }).ser(PS { at: 0 }) { Ok(a) => a.at, Err(_) => 1 }
+}
+fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
+"#;
+    let drops = drops
+        .replace("Lose", "Drop<Needs = Rust, NeedsMut = (), Gives = ()>")
+        .replace("DROP", "type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}");
+    for source in [serializer, others, &drops] {
+        w.write("src/main.prvb", source);
+        for backend in backends() {
+            let output = w.run(&["run", "--backend", backend]);
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+        }
+    }
+    w.write(
+        "src/main.prvb",
+        serializer.replace(
+            "type Error = u8; type Struct = Part;",
+            "type Error = u16; type Struct = Part;",
+        ),
+    );
+    let log = text(&w.run(&["check"]));
+    assert!(
+        log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
+        "{log}"
+    );
 }

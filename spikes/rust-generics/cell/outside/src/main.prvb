@@ -1,0 +1,7 @@
+mod bridge;
+use self::bridge::RCell;
+fn main() -> u32 {
+    let c = RCell::new(1);
+    let _look = &c.b;
+    0
+}

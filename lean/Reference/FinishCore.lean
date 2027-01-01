@@ -22,9 +22,19 @@ theorem checkSplit {site arms k} {j : JoinSummary T L}
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
+private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
+    List (String × L) :=
+  shaped.flatMap fun (x,c) =>
+    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+
+-- Lowering may introduce extra logical names, including the result
+-- of a discarded call. Enter the source shape in the actual Core context.
+private def shapedEntry (K : Logic T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
+  {j.entry with logic := s.logic ++ listedTypes K s j.listed ++ shapedTypes K j.shaped}
+
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped j.entry)
-    (body : Checks K D h J j.entry k)
+    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped (shapedEntry K S j))
+    (body : Checks K D h J (shapedEntry K S j) k)
     (rest : Checks K D h (("$join" ++ site,
       { listed := j.listed
         params := []
@@ -167,11 +177,11 @@ macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.copy (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
-      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
+      rfl ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl)
-      (fun h => nomatch h) rfl (fragmentValue _ _ _) rfl ⟨by emptyMem,rfl,trivial⟩ (by ownedWrite)
+      (fun h => nomatch h) rfl (fragmentValue _ _ _) rfl ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩ (by ownedWrite)
   | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
-      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
+      rfl ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
 
 omit [DecidableEq T] in
 theorem wholeClosed (y : T) : (Content.whole y : Content T L).hasAnyOpen = false := by simp [Content.hasAnyOpen]
@@ -220,8 +230,8 @@ macro "checkReturn" : tactic => `(tactic| (
     | exact ⟨_, _, _, _, rfl, rfl, Or.inr (Or.inl ⟨rfl, _, rfl⟩)⟩
     | cases drops
   · rfl
-  · exact JumpArgsOk.nil
-  · emptyMem))
+  · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
+  · exact fun _ _ h => nomatch h))
 
 theorem freshElement {S2 p rp ty x P t args ps σ σ2 ws used held l}
     (hp : PlaceOk K D S p rp ty (.whole t)) (hw : S.canWrite K rp)
@@ -258,13 +268,34 @@ theorem freshCall {S2 S3 S3' S4 f args largs us fs σ σ1 σ' ws used R} {binds 
       (S4.close (closedBinds fs.closed binds fs.gives)) :=
   .call pass a b ret written results fresh post
 
+macro "borrowPlace" : tactic => `(tactic| first
+  | exact PlaceOk.loc rfl
+  | exact PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl
+  | exact PlaceOk.openField (PlaceOk.loc rfl) rfl)
+
+macro "borrowArg" : tactic => `(tactic| first
+  | (apply freshElement
+     · borrowPlace
+     · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
+     · rfl
+     · exact .part fun _ _ _ h => nomatch h
+     · freshId)
+  | (apply ArgsOk.shr
+     · borrowPlace
+     · emptyMem
+     · rfl)
+  | (apply ArgsOk.val
+     · opProof
+     · first | exact OperandUses.const | exact OperandUses.copy (PlaceOk.loc rfl) | exact OperandUses.move (PlaceOk.loc rfl)
+     · rfl))
+
 macro "callProof" : tactic => `(tactic| (
   apply freshCall
   · apply Passes.intro
     · rfl
     · exact monomorphicCall _ trivial trivial
     · exact ⟨by emptyMem, by emptyMem⟩
-    · emptyMem
+    · exact fun _ _ h => nomatch h
     · intro h; cases h
     · first
       | (apply ArgsOk.val
@@ -278,9 +309,17 @@ macro "callProof" : tactic => `(tactic| (
          · rfl
          · exact ArgsOk.nil)
       | (oneElement; oneElement; exact ArgsOk.nil)
-    · exact LArgsOk.nil
+      | (borrowArg; exact ArgsOk.nil)
+      | (borrowArg; borrowArg; exact ArgsOk.nil)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
+      | exact ApartAll.nil
+      | exact ApartAll.cons (ApartFrom.shared rfl rfl ApartFrom.nil) (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.paths rfl (.fields (by decide) (by decide))) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.roots (by decide)) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
       | (apply ApartAll.cons
          · apply ApartFrom.proved
            · exact fun h => nomatch h.1
@@ -296,6 +335,9 @@ macro "callProof" : tactic => `(tactic| (
   · rfl
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.part arrayThrough,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
+                      Replace.part (.field rfl rfl (fun h => nomatch h) .nil),rfl⟩)
+                  | (apply WritesAll.cons; ownedWrite)
   · exact GivesOk.nil
   · freshId
   · repeat' first | exact GivesOk.nil | (apply GivesOk.cons; freshId)))
@@ -341,11 +383,6 @@ macro "enterProof" : tactic => `(tactic| (
       | exact ⟨Or.inr (by decideCore), by decideCore⟩
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   all_goals rfl))
-
-private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
-    List (String × L) :=
-  shaped.flatMap fun (x,c) =>
-    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
 
 private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
     (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst).Nodup)
@@ -489,7 +526,7 @@ elab "rhsProof" : tactic => withMainContext do
         · ownedPlace
         · rfl
         · rfl
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · rfl
         · ownedWrite))
     | head => throwError "no right-hand-side proof for {head}"
@@ -522,10 +559,7 @@ open Lean Meta in
 private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : MetaM Expr := do
   let field (name : Name) := do
     let value ← instantiateMVars (← mkAppM name #[summary])
-    if name != ``JoinSummary.entry then return ← normalizeCoreData value
-    let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
-      | throwError "cannot reduce the join entry state"
-    return value
+    normalizeCoreData value
   let listed ← field ``JoinSummary.listed
   let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
   let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty
@@ -644,7 +678,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
-        · exact ⟨by emptyMem,rfl,trivial⟩
+        · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
         · ownedWrite))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
@@ -654,7 +688,7 @@ elab "coreBodyProof" : tactic => withMainContext do
     | some ``Stmt.assign => `(tactic| (
         apply Checks.assign
         · ownedPlace
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · rfl
         · rhsProof
         · rfl
@@ -666,7 +700,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · ownedWrite))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"
