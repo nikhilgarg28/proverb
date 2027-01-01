@@ -497,7 +497,7 @@ macro_rules
     | exact JoinContent.whole
     | exact JoinContent.opened rfl (by joinedContentProof)
     | exact JoinFields.nil
-    | exact JoinFields.moved (by joinedContentProof)
+    | exact JoinFields.moved (Or.inl rfl) (by joinedContentProof)
     | exact JoinFields.keep (Or.inl ⟨rfl, rfl⟩) (by joinedContentProof) (by joinedContentProof))
 
 macro "arriveProof" : tactic => `(tactic| (

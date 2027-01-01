@@ -367,9 +367,11 @@ inductive JoinFields (S base : State Tm LT) :
     List (String × CTy Tm LT) → List (String × CTy Tm LT × Content Tm LT) →
     List (String × CTy Tm LT × Content Tm LT) → Prop
   | nil {fs gs} : JoinFields S base fs gs [] [] []
-  | moved {fs gs f U A ds xs ys} :
+  | moved {fs gs f U A B ds xs ys} :
+      (initFieldType K gs U = some B ∨ (initFieldType K gs U = none ∧
+        (B = U ∨ (A = B ∧ ∀ x ∈ jumpNames S, x ∉ jumpNames base → ¬ tyMentions K A x)))) →
       JoinFields S base fs gs ds xs ys →
-      JoinFields S base fs gs ((f,U)::ds) ((f,A,.moved)::xs) ((f,U,.moved)::ys)
+      JoinFields S base fs gs ((f,U)::ds) ((f,A,.moved)::xs) ((f,B,.moved)::ys)
   | forget {fs gs f U P F t ds xs ys} :
       JoinFields S base fs gs ds xs ys →
       JoinFields S base fs gs ((f,U)::ds) ((f,.logical P F,.whole t)::xs) ((f,U,.moved)::ys)

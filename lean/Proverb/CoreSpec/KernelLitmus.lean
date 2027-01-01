@@ -2496,6 +2496,23 @@ def keepCases : List TraitCase := [
   { name := "a variable defined as a value of another type", sig := keepSig,
     body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
 
+/-- Both arms consume the permission. Refill it at the resulting
+sibling and pack, so a bare declaration with a free n cannot work. -/
+def refillPermission : TraitCase :=
+  let key (n : KTm) : Ty := .named "Permit" [] [n] []
+  let record : Ty := .named "Record" [] [] []
+  let p := Place.field (loc "r") "p"
+  let arm : S := .clear p (.jump "j" [])
+  let body : S := .assign p (.struct (key (v "r.n")) [("_seal", .const .unit)] [])
+    (.pack (loc "r") [] (.ret (.move (loc "r")) []))
+  { name := "partial type refill permission", expect := "ok"
+    structs := [{name := "Permit", indices := [("k", .ty boolTy)], plain := true,
+                 phantom := true, sealed := some "perm", fields := [("_seal", .tuple [])]},
+                {name := "Record", plain := true, fields := [("n", .bool), ("p", key (v "n"))]}]
+    sig := {params := [("c", .val, .bool), ("r", .val, record)], module := some "perm", ret := .owned record}
+    body := .unpack (loc "r") (.join "j" [] [] body
+      (.case (.copy (loc "c")) "h" [("true", none, arm), ("false", none, arm)])) }
+
 /-- On the true arm, h proves m = true. On the false arm the field
 holds true and its proof is reflexivity. Neither the field nor its
 proof may be identified with the true arm's at the join. -/
@@ -2546,7 +2563,7 @@ def partialTypeCases (rev : Bool) : List TraitCase :=
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := partialTypeCases false ++ partialTypeCases true ++ [
+def joinCases : List TraitCase := [refillPermission] ++ partialTypeCases false ++ partialTypeCases true ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),

@@ -3299,13 +3299,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "different fields at a partial join"
         );
         for (i, (_, decl)) in declared.iter().enumerate() {
-            if matches!(out[i].2, Content::Moved) {
-                out[i].1 = decl.clone();
-                continue;
-            }
-            let selected = if rows
-                .iter()
-                .all(|(fs, _)| self.at_contents(decl, fs).as_ref() == Some(&fs[i].1))
+            // A moved field needs a destination type for a later refill.
+            // It supplies no value, so there is no incoming evidence to check.
+            let moved = matches!(out[i].2, Content::Moved);
+            let selected = if moved
+                || rows
+                    .iter()
+                    .all(|(fs, _)| self.at_contents(decl, fs).as_ref() == Some(&fs[i].1))
             {
                 self.at_contents(decl, out)
             } else {
@@ -3321,10 +3321,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         .any(|x| fs[i].1.mentions(self.st, x))
             }) {
                 // The same (possibly stale) type is valid in the base scope.
-            } else if matches!(out[i].2, Content::Whole(_))
-                && rows
-                    .iter()
-                    .all(|(fs, _)| matches!(&fs[i].1, Ty::Logical { .. }))
+            } else if moved
+                || matches!(out[i].2, Content::Whole(_))
+                    && rows
+                        .iter()
+                        .all(|(fs, _)| matches!(&fs[i].1, Ty::Logical { .. }))
             {
                 out[i].1 = decl.clone();
                 out[i].2 = Content::Moved;

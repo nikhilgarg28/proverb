@@ -1203,26 +1203,23 @@ partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
   let mut out := gs
   for ((f, U), i) in ds.zipIdx do
     let (_, A, c) ← gs[i]?
-    if c == .moved then
+    let actual ← inputs.mapM fun (fs, names) => do
+      let (_, B, d) ← fs[i]?
+      pure (fs, names, B, d)
+    let current := c == .moved || actual.all fun (fs, _, B, _) => initFieldType K fs U == some B
+    let selected := if current then initFieldType K out U else none
+    let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
+    match selected <|> (if common then some A else none) with
+    | some B =>
+      let d ← match c with
+        | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
+        | _ => pure c
+      out := out.set i (f, B, d)
+    | none =>
+      guard (c == .moved || actual.all fun
+        | (_, _, .logical .., .whole _) => true
+        | _ => false)
       out := out.set i (f, U, .moved)
-    else
-      let actual ← inputs.mapM fun (fs, names) => do
-        let (_, B, d) ← fs[i]?
-        pure (fs, names, B, d)
-      let current := actual.all fun (fs, _, B, _) => initFieldType K fs U == some B
-      let selected := if current then initFieldType K out U else none
-      let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
-      match selected <|> (if common then some A else none) with
-      | some B =>
-        let d ← match c with
-          | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
-          | _ => pure c
-        out := out.set i (f, B, d)
-      | none =>
-        guard (actual.all fun
-          | (_, _, .logical .., .whole _) => true
-          | _ => false)
-        out := out.set i (f, U, .moved)
   return .opened out ob
 
 def leafName (x : String) (p : List String) := x ++ "." ++ ".".intercalate p
