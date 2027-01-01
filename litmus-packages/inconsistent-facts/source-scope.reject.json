@@ -1,0 +1,16 @@
+{
+  "question": "Can a written hole finish an unrelated goal from a conflicting fact and its denial?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "logic fn unrelated(p: Prop, q: Prop, yes: @(p), no: @(!p)) -> @(q) { _ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

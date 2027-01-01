@@ -20,16 +20,33 @@ Consuming `with_definition` admits one new definition without rechecking the
 prefix. Certificates keep their old declaration snapshot; extension cannot
 retroactively change what an existing certificate proves.
 
-Terms use de Bruijn binders and concrete universe levels. The current vocabulary
+Terms use de Bruijn binders. Universe levels in a term are numerals,
+parameters of the enclosing declaration, successors or maxima (RFC 0159).
+A parameter stands for a positive `Sort` level. A declaration with
+`levelParams` equal to two, for example, may use parameters 0 and 1.
+The kernel checks the declaration once with both parameters open. At a use,
+the constant supplies exactly two levels, and the kernel substitutes them
+in its type and, when unfolding, its body. A proof request has its own scope.
+
+In the term store a concrete level occupies one word. A symbolic level
+refers to a list containing a lower bound and sorted parameter-offset pairs.
+The list retains only the largest offset for each parameter. Since parameters
+are positive, `max(1, p)` and `p` have the same normal form. Copying a term
+between stores translates these references, including references in constant
+arguments. The stored format version occupies a previously unused header word.
+
+The current vocabulary
 contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
 constructors and recursors, mathematical Int constructors, their represented operations, propositional
 constructors/eliminators, natural order, dependent pairs and equality transport.
 A request may also admit inductive types (RFC 0031), before its definitions:
-a type in `Type` with parameters and no indices, whose constructors' fields
-are strictly positive. Admission adds the type, its constructors and the
-recursor `T.rec` (one universe parameter, the motive's), of Lean 4's shape,
-with iota reduction. Mutual and nested types are refused. A single-constructor
+the kernel checks strict positivity and compares each data field's level
+with the result level for all values of the parameters. A constructor takes
+the same levels as its type. A data recursor takes those followed by the
+motive level, which can be zero. The Lean bridge moves that last argument
+to the front for Lean's recursor. For example, `List.rec` at levels `[2, 1]`
+eliminates a list of large values into an ordinary type. A single-constructor
 non-recursive type (a structure) is admitted without Lean's structure eta and
 projections, so this kernel accepts fewer conversions on it than Lean's.
 The bit operations (`Nat.land`, `Nat.lor`, `Nat.xor`) compute on numerals
@@ -122,9 +139,9 @@ annotations. For proof-valued definitions, elaboration builds that equation
 only for declarations that source might explicitly open. Other proof-valued
 bodies are admitted directly as ordinary checked opaque definitions. Explicit
 source unfolding expressions return the pointwise equality as an ordinary proof.
-Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
+Standard equality helpers and proof strategies use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
 
-For equality of record snapshots, an explicit rewrite can change the
+For equality of record snapshots, replacing along an equation can change the
 proposition stored in a neighboring proof field. Elaboration generalizes
 the affected visible proof fields, checks reflexivity in the rewritten
 telescope, and uses `Eq.rec` to recover the original goal. The original
@@ -141,8 +158,7 @@ every present runtime body must still prove its declared guarantee. Pure logical
 bodies cannot use that scheduling to justify a cycle. Generic implementation certificates instantiate their own checked model/evidence arguments.
 The legacy `Term`/`Search` path remains a
 separate scaffold, and its successes are not certificates from this kernel.
-General user inductives, universe parameters and integer logical operations
-remain outside this vocabulary. Structural/measured source recursion requires
+Structural/measured source recursion requires
 checked elaboration into eliminators, not a self-assumed logical constant.
 
 
@@ -249,10 +265,9 @@ Enum arms are exhaustive by resolved variant identity; explicit variants with
 simple payload bindings and a final wildcard are represented. Constructors
 preserve actual tags, payload models and nominal origin. Generic constructors
 require explicit enum type arguments and checked class evidence. Each arm has
-its own checked condition/constructor equation; branch facts and rewrite
-scopes end at the block. Explicitly returned proofs can escape. Runtime callers
-use ordinary unfolding equations and explicit rewrites to connect logical
-selection to actual runtime branches. Runtime type parameters enter pure logic
+its own checked condition/constructor equation; branch facts end at the block.
+Explicitly returned proofs can escape. Runtime callers use ordinary unfolding
+equations to connect logical selection to actual runtime branches. Runtime type parameters enter pure logic
 through abstract model parameters, including transitive model requirements of
 logical helpers; this does not make a runtime value a logical value or waive
 Copy/Discard evidence.
@@ -319,8 +334,7 @@ reuse the entry value for a new comparison. Existing runtime type/ownership
 checks still apply. Signed and other-width comparison certificates remain work.
 
 Natural strict-order weakening is an ordinary proof built with Nat.le.rec,
-rechecked by both kernels. It can be used after a declared implication and before
-or after an explicit equation rewrite. Search filters use only incompatible fixed
+rechecked by both kernels. It can be used after a declared implication. Search filters use only incompatible fixed
 constructor heads; they never require syntactic equality of arguments or levels.
 The comparison-certificate generator independently varies operation, type,
 operands, overwrite order, returned result, call continuation and proof validity.
@@ -386,13 +400,13 @@ Neither adapter adds an axiom or makes a certificate from unchecked inference.
 
 Mixed proof-valued blocks execute their runtime prefix before checking the final
 value. Only an explicitly exported proof survives the initializer's lexical
-scope; anonymous facts and rewrites do not. Pure logical blocks keep their own
+scope; anonymous facts do not. Pure logical blocks keep their own
 logical evaluator. Conditional proof values may run a runtime prefix in each
 arm, return early, nest, or update a kept proof. A branch join admits the named
 result only from all continuing predecessors. Coverage maps every explicit value
 leaf to exactly one source boundary; omitted, duplicate or misdirected exports
 reject even if their result is unused. New joined bindings retain their recorded
-lexical owner, while anonymous facts and rewrites still end with their blocks.
+lexical owner, while anonymous facts still end with their blocks.
 Proof-valued alias tails without frontend metadata, further condition-fact forms
 and divergence propagation from let initializers retain the gaps tracked in
 `issues/generic-proof-completion.md`.
@@ -440,7 +454,7 @@ substitute the declaration's actual type arguments. The source declaration's
 visibility applies at every projection, including through aliases and returned
 models. This metadata carries neither values nor proof facts; all generated
 projections still check against their actual model types. Unfolding an observer
-produces an ordinary equality usable by the existing rewrite helpers.
+produces an ordinary equality.
 Indexed/associated/recursive models, custom `Model` implementations,
 general logical carrier values and mutable/projected charter effects remain
 explicit integration work. Model-returning trait members and arbitrary

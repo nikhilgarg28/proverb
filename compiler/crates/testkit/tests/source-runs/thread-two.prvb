@@ -1,0 +1,29 @@
+//~ exit 42
+// Two threads each square a number, and the results come back by `join`.
+use std::thread::{Current, Job, ThreadId, spawn};
+
+struct Square {
+    x: u32,
+}
+
+impl Job for Square {
+    type Output = u32;
+
+    fn run<t: ThreadId>(self) -> u32 needs(&Current<t>, &mut Suspend) {
+        self.x.wrapping_mul(self.x)
+    }
+}
+
+fn both(a: u32, b: u32) -> u32 needs(&Spawn, &mut Suspend) {
+    match spawn(Square { x: a }) {
+        Ok(first) => match spawn(Square { x: b }) {
+            Ok(second) => first.join().wrapping_add(second.join()),
+            Err(job) => first.join().wrapping_add(job.x),
+        },
+        Err(job) => job.x,
+    }
+}
+
+fn main() -> u32 needs(Spawn, &mut Suspend) {
+    both(3, 4).wrapping_add(17)
+}

@@ -1,0 +1,484 @@
+import Reference.Cst
+import Reference.FinishLogic
+
+/-! Adapter from the compiler's concrete syntax JSON to the shared fragment.
+Every node consumed below comes from the compiler tree. Text is inspected
+only for a token's spelling. Unsupported constructs carry a reason. -/
+namespace Reference.Shared.JsonInput
+open Lean Proverb.CoreSpec
+
+abbrev File := Reference.SFile
+abbrev Lengths := List (String × Nat)
+
+def _root_.Option.require (value : Option α) (why : String) : Except String α :=
+  match value with
+  | some a => .ok a
+  | none => .error why
+
+def child (f : File) (n : Nat) (kind : String) : Except String Nat :=
+  (f.child n kind).require s!"expected {kind} in {f.kind n}"
+
+def node (f : File) (n ix : Nat) : Except String Nat :=
+  ((f.nodes n)[ix]?).require s!"missing child {ix} of {f.kind n}"
+
+def ident (f : File) (n : Nat) : Except String String :=
+  (fun i => f.text i) <$> child f n "Ident"
+
+def fieldName (f : File) (n : Nat) : Except String String :=
+  if let some token := f.child n "Int" then pure (f.text token) else ident f n
+
+def simplePath (f : File) (n : Nat) : Except String String := do
+  let #[seg] := f.nodes n | throw s!"qualified or generic {f.kind n}"
+  unless f.kind seg == "PathSeg" && (f.nodes seg).isEmpty do throw "unsupported path segment"
+  ident f seg
+
+def primitive (name : String) : Option Ty := do
+  if name == "usize" then return Ty.word
+  if name == "isize" then return .int 64 true true
+  if name == "bool" then return .bool
+  let sign ← name.toList.head?
+  unless sign == 'i' || sign == 'u' do none
+  let bits ← (name.drop 1).toString.toNat?
+  unless [8,16,32,64,128].contains bits do none
+  return .int bits (sign == 'i')
+
+def literalNat (text : String) : Except String Nat :=
+  (text.replace "_" "").toNat?.require "nondecimal integer"
+
+def lengthAtom (f : File) (cs : Lengths) (n : Nat) : Except String Nat := do
+  match f.kind n with
+  | "Lit" => literalNat (f.text (← child f n "Int"))
+  | "PathExpr" =>
+    let x ← simplePath f n
+    (cs.lookup x).require "unresolved array length"
+  | _ => throw "nonconstant array length"
+
+def lengthDecl (f : File) (n : Nat) : Except String (String × Nat) := do
+  let x ← ident f n
+  let t ← node f n 0
+  unless f.kind t == "PathType" && (← simplePath f t) == "usize" do
+    throw "constant type outside fragment"
+  let e ← node f n 1
+  let len ← if f.kind e == "BinExpr" && f.has e "Plus" then do
+    pure ((← lengthAtom f [] (← node f e 0)) + (← lengthAtom f [] (← node f e 1)))
+  else lengthAtom f [] e
+  unless len < 2^64 do throw "array length overflows usize"
+  return (x,len)
+
+partial def ty (f : File) (cs : Lengths) (n : Nat) : Except String Ty := do
+  match f.kind n with
+  | "PathType" =>
+    let seg ← node f n 0
+    if (ident f seg).toOption == some "Merged" then throw "gap: Merged"
+    let x ← simplePath f n
+    let isEnum := (f.nodes 0).any fun item =>
+      f.kind item == "EnumItem" && (ident f item).toOption == some x
+    return (primitive x).getD (if isEnum then .enumType x else .record x)
+  | "TupleType" =>
+    if (f.nodes n).isEmpty then return .unit
+    return .tuple (← (f.nodes n).mapM (ty f cs)).toList
+  | "ArrayType" => return .array (← ty f cs (← node f n 0)) (← lengthAtom f cs (← node f n 1))
+  | k => throw s!"unsupported type {k}"
+
+def parameter (f : File) (cs : Lengths) (n : Nat) : Except String (String × Mode × Ty) := do
+  unless f.kind n == "Param" do throw "non-value parameter"
+  let x ← ident f n
+  let t ← node f n 0
+  if f.kind t != "RefType" then return (x,.val,← ty f cs t)
+  return (x,if f.has t "Mut" then .mut else .shr,← ty f cs (← node f t 0))
+
+def integer (s : String) (neg : Bool) : Except String Atom := do
+  let digits := s.takeWhile (fun c => c.isDigit || c == '_')
+  let v ← literalNat digits.toString
+  let suffix := (s.drop digits.toString.length).toString
+  let explicit ← if suffix.isEmpty then pure none else some <$> (primitive suffix).require "integer suffix"
+  return .integer v neg explicit
+
+def callParts (f : File) (e : Nat) : Except String (String × Array Nat) := do
+  let fn ← simplePath f (← node f e 0)
+  let args ← child f e "Args"
+  return (fn,f.nodes args)
+
+def variantPath (f : File) (n : Nat) : Option (String × String) := do
+  let #[ty,tag] := f.nodes n | none
+  guard (f.kind n == "PathExpr" && #[ty,tag].all fun i =>
+    f.kind i == "PathSeg" && (f.nodes i).isEmpty)
+  return (← (ident f ty).toOption,← (ident f tag).toOption)
+
+private partial def assignmentPlace (f : File) (n : Nat) :
+    Except String (String × List String) := do
+  if f.kind n == "FieldExpr" then
+    let (root, path) ← assignmentPlace f (← node f n 0)
+    return (root, path ++ [← fieldName f n])
+  return (← simplePath f n, [])
+
+partial def atom (f : File) (n : Nat) : Except String Atom := do
+  match f.kind n with
+  | "PathExpr" =>
+    if let some (ty,tag) := variantPath f n then return .variant ty tag []
+    return .localVar (← simplePath f n)
+  | "Lit" =>
+    if let some k := f.child n "Int" then integer (f.text k) false
+    else if f.has n "True" then pure (.bool true)
+    else if f.has n "False" then pure (.bool false)
+    else throw "unsupported literal"
+  | "PrefixExpr" =>
+    unless f.has n "Minus" do throw "unsupported prefix expression"
+    let e ← node f n 0
+    integer (f.text (← child f e "Int")) true
+  | "FieldExpr" =>
+    let (x,path) ← assignmentPlace f n
+    return match path with | [field] => .field x field | _ => .nested x path
+  | "CallExpr" =>
+    if let some (ty,tag) := variantPath f (← node f n 0) then
+      let args := f.nodes (← child f n "Args")
+      return .variant ty tag (← args.mapM (atom f)).toList
+    let (name,args) ← callParts f n
+    let #[arg] := args | throw "call arity outside fragment"
+    match ← atom f arg with
+    | .localVar x => return .applied name x
+    | value => return .callValue name value
+  | "ParenExpr" => atom f (← node f n 0)
+  | "TupleExpr" =>
+    unless (f.nodes n).isEmpty do throw "nonempty tuple expression"
+    return .unit
+  | "StructExpr" =>
+    let name ← simplePath f (← node f n 0)
+    let fields ← ((f.nodes n).drop 1).mapM fun part => do
+      unless f.kind part == "FieldInit" do throw "record initializer outside fragment"
+      let field ← ident f part
+      let v ← if f.has part "Colon" then atom f (← node f part 0) else pure (.localVar field)
+      return (field,v)
+    return .record name fields.toList
+  | "IndexExpr" =>
+    let idx ← node f n 1
+    return .element (← simplePath f (← node f n 0)) (← lengthAtom f [] idx)
+  | k => throw s!"unsupported expression {k}"
+
+def elemArg (f : File) (n : Nat) : Except String (String × String) := do
+  unless f.kind n == "RefExpr" && f.has n "Mut" do throw "non-mutable argument in element pair"
+  let e ← node f n 0
+  unless f.kind e == "IndexExpr" do throw "non-element argument in element pair"
+  return (← simplePath f (← node f e 0),← simplePath f (← node f e 1))
+
+def armParts (f : File) (e : Nat) : Except String (String × Nat × Option Nat) := do
+  let c ← simplePath f (← node f e 0)
+  let yes ← node f e 1
+  let no := (f.nodes e)[2]?
+  unless f.kind yes == "Block" && no.all (fun x => f.kind x == "Block") do
+    throw "else-if or non-block arm"
+  return (c,yes,no)
+
+def tailAtom (f : File) (b : Nat) : Option Atom := do
+  let #[stmt] := f.nodes b | none
+  if f.kind stmt != "ExprStmt" || f.has stmt "Semi" then none
+  else (node f stmt 0 >>= atom f).toOption
+
+-- The CST distinguishes a written semicolon, an expression in tail
+-- position and a control-flow statement with its own braces.
+private def simpleBinder (f : File) (n : Nat) : Except String (Option String) := do
+  match f.kind n with
+  | "WildPat" => pure none
+  | "IdentPat" =>
+    if f.has n "Mut" then throw "mutable pattern binding outside fragment"
+    some <$> ident f n
+  | _ => throw "nested pattern outside fragment"
+
+private def letPlacePattern (f : File) (n : Nat) : Except String LetPlacePattern := do
+  match f.kind n with
+  | "WildPat" => pure .wildcard
+  | "TuplePat" => return .tuple (← (f.nodes n).toList.mapM (simpleBinder f))
+  | "StructPat" =>
+    let mut fields := []
+    let mut rest := false
+    for part in f.nodes n do
+      match f.kind part with
+      | "FieldPat" =>
+        let field ← ident f part
+        let b ← if f.has part "Colon" then node f part 0 >>= simpleBinder f else pure (some field)
+        fields := (field,b)::fields
+      | "RestPat" => rest := true
+      | _ => throw "qualified record pattern outside fragment"
+    return .record (← ident f n) fields.reverse rest
+  | _ => throw "pattern outside owned-place fragment"
+
+private def enumPattern (f : File) (n : Nat) : Except String EnumPattern := do
+  unless ["TupleStructPat","PathPat"].contains (f.kind n) do throw "match pattern outside enum fragment"
+  let #[typeName,variant] := (f.children n).filter (fun m => f.kind m == "Ident")
+    | throw "qualified enum variant outside fragment"
+  return ⟨f.text typeName,f.text variant,← (f.nodes n).toList.mapM (simpleBinder f)⟩
+
+private def patternRoot (f : File) (n : Nat) : Except String (String × (Tree → Tree)) := do
+  match ← atom f n with
+  | .localVar x => return (x,id)
+  | .field .. | .nested .. => throw "pattern on field place"
+  | value =>
+    let x := "$temporary." ++ toString n
+    return (x,fun body => .bind x value body)
+
+partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
+  statements f cs r outer (f.nodes n).toList
+where
+  statements (f : File) (cs : Lengths) (r : Ty) (outer : Bool) : List Nat → Except String Tree
+    | [] => pure (if outer then .implicitReturn else .done)
+    | st :: rest => do
+      let next := fun _ : Unit => statements f cs r outer rest
+      match f.kind st with
+      | "LetStmt" =>
+        let ns := (f.nodes st).drop 1
+        if f.has st "WildPat" && !f.has st "Colon" then
+          if let some e := ns[0]? then
+            if f.kind e == "IfExpr" then
+              let (c,l,some r') ← armParts f e | throw "discarded conditional without else"
+              let (some a,some b) := (tailAtom f l,tailAtom f r')
+                | throw "discarded conditional arms outside fragment"
+              return .valueIf c a b true (← next ())
+        let pattern ← node f st 0
+        if ["WildPat","TuplePat","StructPat"].contains (f.kind pattern) then
+          unless !f.has st "Colon" && f.has st "Eq" do throw "annotated or deferred pattern"
+          let value ← ns.back?.require "missing pattern initializer"
+          let (root,wrap) ← patternRoot f value
+          return wrap (.letPlace (← letPlacePattern f pattern) root (← next ()))
+        let pat ← child f st "IdentPat"
+        let x ← ident f pat
+        let annotated := f.has st "Colon"
+        let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
+        if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
+        let v ← ns.back?.require "missing initializer"
+        let a ← atom f v
+        return .bind x (annotation.elim a (.annotated a)) (← next ()) (f.has pat "Mut")
+      | "ExprStmt" =>
+        let e ← node f st 0
+        match f.kind e with
+        | "LoopExpr" =>
+          let b ← block f cs r false (← child f e "Block")
+          return .loop b (← next ())
+        | "MatchExpr" =>
+          let (root,wrap) ← patternRoot f (← node f e 0)
+          let arms := (f.nodes e).drop 1
+          if let #[arm] := arms then
+            let pat ← node f arm 0
+            if ["StructPat","TuplePat","WildPat"].contains (f.kind pat) then
+              unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded place match"
+              let b ← node f arm 1
+              let body ← if f.kind b == "Block" then block f cs r false b
+                else pure (.statement (← atom f b) .done)
+              return wrap (.matchPlace (← letPlacePattern f pat) root body (← next ()))
+          let returns := outer && rest.isEmpty && !f.has st "Semi" && r != .unit
+          let arms ← arms.toList.mapM fun arm => do
+            unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded or unknown match arm"
+            let pattern ← enumPattern f (← node f arm 0)
+            let b ← node f arm 1
+            let body ← if f.kind b == "Block" then block f cs r returns b
+              else if returns then pure (.ret (← atom f b))
+              else pure (.statement (← atom f b) .done)
+            return (pattern,body)
+          if returns then return wrap (.matchEnum root arms .done)
+          return wrap (.matchEnum root arms (← next ()))
+        | "IfExpr" =>
+          let (c,l,rhs) ← armParts f e
+          -- A final unit statement retains its source join before the
+          -- implicit return. A result-producing if returns from its arms.
+          if outer && rest.isEmpty && !f.has st "Semi" && r != .unit then
+            let yes ← block f cs r true l
+            let no ← rhs.mapM (block f cs r true)
+            return .tailIf c yes (no.getD .implicitReturn)
+          if let some b := rhs then
+            if let (some x,some y) := (tailAtom f l,tailAtom f b) then
+              return .valueIf c x y (f.has st "Semi") (← next ())
+          let yes ← block f cs r false l
+          let no ← rhs.mapM (block f cs r false)
+          return .branch c yes (no.getD .done) (← next ())
+        | "AssignExpr" =>
+          unless f.has e "Eq" && f.has st "Semi" do throw "assignment outside statement fragment"
+          let (x,fields) ← assignmentPlace f (← node f e 0)
+          return .assign x (← atom f (← node f e 1)) (← next ()) fields
+        | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
+          let transfer ← if f.kind e == "ReturnExpr" then do
+            let value ← (f.nodes e)[0]?.mapM (atom f)
+            pure (.ret (value.getD .unit))
+          else do
+            unless (f.nodes e).isEmpty && (f.children e).size == 1 do throw "label or value on transfer"
+            pure (.transfer (if f.kind e == "BreakExpr" then .leave else .again))
+          if rest.isEmpty then return transfer
+          return .afterTerminal transfer (← next ())
+        | "CallExpr" =>
+          if (variantPath f (← node f e 0)).isSome then
+            let a ← atom f e
+            if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
+            return .statement a (← next ())
+          let (name,args) ← callParts f e
+          if let #[a,b] := args then
+            let (x,i) ← elemArg f a
+            let (y,j) ← elemArg f b
+            unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
+            return .elements name x i j (← next ())
+          let #[arg] := args | throw "call arity outside fragment"
+          let arg ← atom f arg
+          if rest.isEmpty && !f.has st "Semi" then
+            unless outer do throw "call in a value-producing statement arm"
+            return .ret (match arg with | .localVar x => .applied name x | _ => .callValue name arg)
+          match arg with
+          | .localVar x => return .call name x (← next ())
+          | value => return .statement (.callValue name value) (← next ())
+        | _ =>
+          let v ← atom f e
+          if rest.isEmpty && !f.has st "Semi" then
+            if outer then return .ret v
+            let .unit := v | throw "value-producing statement arm"
+          return .statement v (← next ())
+      | k => throw s!"unsupported statement {k}"
+
+def need (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
+  let proof ← child f n "ProofType"
+  let e ← node f proof 0
+  let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
+  unless f.kind b == "BinExpr" do throw "noncomparison requirement"
+  let x ← simplePath f (← node f b 0)
+  let y ← node f b 1
+  if f.has b "NeEq" then return .apart x (← simplePath f y)
+  unless f.has b "Lt" do throw "non-bound requirement"
+  if f.kind y == "PathExpr" then
+    let name ← simplePath f y
+    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
+  match lengthAtom f cs y with
+  | .ok len => return .bound x len
+  | .error _ => return .lt x (← simplePath f y)
+
+def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header × Tree) := do
+  let parts := f.nodes item
+  if f.has item "Extern" then throw "extern function"
+  unless (f.children item).all (fun i =>
+      !f.isToken i || ["Fn","Ident","Arrow"].contains (f.kind i)) do
+    throw "function modifier outside fragment"
+  unless parts.all (fun n => ["Params","Ret","Needs","Block"].contains (f.kind n)) do
+    throw "function declaration outside fragment"
+  let name ← ident f item
+  let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
+  let result ← (f.child item "Ret").mapM (fun n => node f n 0 >>= ty f cs)
+  let r := result.getD .unit
+  let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs params)
+  let body ← block f cs r true (← child f item "Block")
+  return (name,{params,result := r,needs := (requires.getD #[]).toList},body)
+
+def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
+  match ((f.nodes n).filter (f.kind · == "Bounds")).toList with
+  | [] => return (false,false)
+  | [a] =>
+    let #[b] := f.nodes a | throw "aggregate attribute outside fragment"
+    let t ← node f b 0
+    unless f.kind b == "Bound" &&
+        (f.children a).toList.map (f.kind ·) ==
+          ["Hash","LBracket","Ident","LParen","Bound","RParen","RBracket"] do
+      throw "aggregate attribute outside fragment"
+    match ← simplePath f t, f.has b "Bang" with
+    | "Copy",false => return (true,false)
+    | "Discard",true => return (false,true)
+    | _,_ => throw "aggregate attribute outside fragment"
+  | _ => throw "aggregate attribute outside fragment"
+
+def convert (f : File) : Except String (List Input) := do
+  unless f.kind 0 == "File" do throw "invalid compiler tree root"
+  let items := f.nodes 0
+  let cs ← (items.filter (f.kind · == "ConstItem")).mapM (lengthDecl f)
+  let cs := cs.toList
+  unless uniqueNames (cs.map Prod.fst) do throw "duplicate constant name"
+  let mut w : World := {}
+  let mut rest : List (String × Header × Tree) := []
+  for n in items do
+    match f.kind n with
+    | "ConstItem" => pure ()
+    | "UseItem" =>
+      let parts := f.useParts n
+      let path := parts.segs.toList.map (f.text ·)
+      unless path == ["std","mem","swap"] && parts.alias.isNone && parts.list.isNone &&
+          !f.has n "Vis" do throw "import outside fragment"
+      let u := Ty.int 32 false
+      let sig : Header := {params := [("a",.mut,u),("b",.mut,u)], finalEquals := [("a","b"),("b","a")]}
+      w := {w with functions := ("swap",sig)::w.functions}
+    | "StructItem" =>
+      let name ← ident f n
+      let ns := f.nodes n
+      unless ns.all (fun x => ["Bounds","FieldList"].contains (f.kind x)) &&
+          !f.isPermRecord n && !f.has n "Logical" do
+        throw "record declaration outside fragment"
+      let (copy,linear) ← classes f n
+      if linear then w := {w with linearNames := name::w.linearNames}
+      let fl ← child f n "FieldList"
+      let fields ← (f.nodes fl).mapM fun fld => do
+        unless f.kind fld == "Field" && (f.nodes fld).size == 1 do throw "record field outside fragment"
+        return (← ident f fld,← ty f cs (← node f fld 0))
+      w := {w with records := (name,{fields := fields.toList,copy})::w.records}
+    | "EnumItem" =>
+      let name ← ident f n
+      unless (f.nodes n).all (fun item => ["Bounds","VariantList"].contains (f.kind item)) &&
+          !f.has n "Logical" do throw "enum declaration outside fragment"
+      let (copy,linear) ← classes f n
+      if linear then w := {w with linearNames := name::w.linearNames}
+      let variants ← (f.nodes (← child f n "VariantList")).mapM fun item => do
+        let tag ← ident f item
+        let fields ← match f.nodes item with
+          | #[] => pure #[]
+          | #[payload] => do
+            unless f.kind payload == "TupleType" do throw "enum payload outside fragment"
+            (f.nodes payload).mapM (ty f cs)
+          | _ => throw "enum payload outside fragment"
+        return (tag,fields.toList)
+      w := {w with enums := (name,{variants := variants.toList,copy})::w.enums}
+    | "ImplItem" =>
+      let #[trait,forTy,body] := f.nodes n | throw "implementation outside fragment"
+      unless f.kind body == "ItemList" && !f.has n "Unsafe" do
+        throw "implementation outside fragment"
+      unless (← simplePath f trait) == "Drop" do throw "non-Drop implementation"
+      let name ← simplePath f forTy
+      unless (w.records.lookup name).isSome do throw "Drop before record declaration"
+      let members := f.nodes body
+      let associated := members.filter (f.kind · == "TypeItem")
+      let names ← associated.mapM (ident f)
+      unless names.size == 3 && ["Needs","NeedsMut","Gives"].all names.contains do
+        throw "Drop associated types outside fragment"
+      for item in associated do
+        let t ← node f item 0
+        unless f.kind t == "TupleType" && (f.nodes t).isEmpty do
+          throw "gap: non-unit Drop Needs, NeedsMut or Gives"
+      let #[method] := members.filter (f.kind · != "TypeItem") | throw "multiple Drop methods"
+      unless (← ident f method) == "drop" && f.kind method == "FnItem" do throw "non-drop method"
+      unless (f.nodes method).all (fun x => ["Params","Needs","Gives","Block"].contains (f.kind x)) &&
+          !f.has method "Extern" do throw "Drop method signature outside fragment"
+      let params ← child f method "Params"
+      let #[selfParam] := f.nodes params | throw "Drop method parameters"
+      unless f.kind selfParam == "SelfParam" && f.has selfParam "Mut" do throw "Drop receiver"
+      let #[shared,mutable] := f.nodes (← child f method "Needs") | throw "Drop needs outside fragment"
+      let #[output] := f.nodes (← child f method "Gives") | throw "Drop gives outside fragment"
+      let shr ← node f shared 0
+      let mutRef ← node f mutable 0
+      unless f.kind shr == "RefType" && f.kind mutRef == "RefType" &&
+          !f.has shr "Mut" && f.has mutRef "Mut" &&
+          (← simplePath f (← node f shr 0)) == "Needs" &&
+          (← simplePath f (← node f mutRef 0)) == "NeedsMut" &&
+          (← simplePath f (← node f output 0)) == "Gives" do
+        throw "Drop contracts outside fragment"
+      unless !(w.hasDrop (T := Unit) (L := Unit) (.named name [] [] [])) do
+        throw "duplicate Drop implementation"
+      let b ← block f cs .unit true (← child f method "Block")
+      w := {w with records := w.records.map fun (x,d) => (x,{d with drop := d.drop || x == name})}
+      rest := ("$method." ++ name,{params := [("self",.mut,.record name)],dropDef := true},b)::rest
+    | "FnItem" => rest := (← fn f cs n)::rest
+    | k => throw s!"unsupported item {k}"
+  if rest.isEmpty then throw "no function bodies"
+  w := {w with functions := rest.map (fun (x,h,_) => (x,h)) ++ w.functions}
+  return rest.reverse.map fun (_,h,b) =>
+    ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
+
+def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
+  let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"
+  let files ← (← pkg.getObjVal? "files").getArr?
+  unless files.size == 1 do throw "multiple source files or no source"
+  if (← files[0]!.getObjValAs? Nat "syntaxErrors") != 0 then throw "compiler syntax error"
+  let p ← Reference.packageOfJson kinds tokens pkg
+  let #[f] := p.files | throw "multiple source files or no source"
+  if f.block.isSome then throw "split module"
+  if f.elems.any (fun e => e.kind == "Error") then throw "compiler syntax error"
+  convert f
+
+end Reference.Shared.JsonInput

@@ -8,6 +8,7 @@ use super::{
     t,
 };
 use c::TmTree as Term;
+use proverb_core::chapter13::List;
 use std::sync::Arc;
 
 pub(super) fn name(path: &str) -> String {
@@ -449,8 +450,8 @@ pub(super) fn written(
     Ok(Some(Opening {
         call,
         body,
-        ty: Some(Term::Sort { u: 0 }),
-        level: 1,
+        ty: Some(Term::Sort { u: 0.into() }),
+        level: 1.into(),
         proof,
     }))
 }
@@ -478,7 +479,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
-                level: step.level,
+                level: step.level.clone(),
                 proof: up(&step.proof),
             };
             step.open(&arg)
@@ -506,8 +507,35 @@ pub(super) fn logical(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Adapter {
     pub sig: c::FnSig,
-    pub body: c::Stmt,
+    pub body: c::SharedBody,
     pub origins: super::ContractOrigins,
+}
+
+/// The call of `path` at its own type and logical parameters, as a function
+/// with the same parameters makes it.
+pub(super) fn own_call(st: &mut super::Store, path: &str, sig: &c::FnSig) -> c::Target {
+    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
+    c::Target {
+        callee: c::Callee::Fn { g: path.into() },
+        types: sig
+            .type_params
+            .iter()
+            .map(|p| c::Ty::Param { name: p.name })
+            .collect(),
+        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        // each bound by itself (`core.check.evidence`)
+        evidence: sig
+            .type_params
+            .iter()
+            .flat_map(|p| {
+                (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                    recv: c::Ty::Param { name: p.name },
+                    k,
+                    via: List::new(),
+                })
+            })
+            .collect(),
+    }
 }
 
 /// The concrete function keeps its contract. Only trait dispatch goes
@@ -683,32 +711,7 @@ pub(super) fn runtime(
     if let [i] = released_steps[..] {
         statements.push(Some(i));
     }
-    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
-    let target = c::Target {
-        callee: c::Callee::Fn { g: path.into() },
-        types: sig
-            .type_params
-            .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
-            .collect(),
-        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
-        // each bound by itself (`core.check.evidence`)
-        evidence: sig
-            .type_params
-            .iter()
-            .flat_map(|p| {
-                (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                    recv: c::Ty::Param {
-                        name: p.name.clone(),
-                    },
-                    k,
-                    via: vec![],
-                })
-            })
-            .collect(),
-    };
+    let target = own_call(st, path, sig);
     // Several places are bound together, as a tuple of them.
     let yielded = match &sig.ret {
         c::FnResult::Places { components } if components.len() > 1 => (0..components.len())
@@ -762,11 +765,12 @@ pub(super) fn runtime(
             }),
         },
     };
+    let name = name(path);
     Ok(Adapter {
         sig: contract,
-        body,
+        body: c::SharedBody::new(name.clone(), &body),
         origins: super::ContractOrigins {
-            name: name(path),
+            name,
             gives: f
                 .gives
                 .iter()

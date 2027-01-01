@@ -4,10 +4,12 @@
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
+    c_call::Convention,
     native_layout::{Layout, align},
+    wait,
 };
 use proverb_erase::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 /// On every function. `probe-stack` makes a function with a frame of a page or
 /// more touch each page of it in order, so that a stack overflow always faults
 /// on the guard page and never lands beyond it.
@@ -18,20 +20,76 @@ struct Val {
     ty: TypeId,
     v: String,
 }
+/// On the machine this runs on.
+fn wait_call(step: wait::Step) -> wait::Call {
+    let host = Convention::host().expect("a platform that this backend knows");
+    wait::call(host, step)
+}
+/// The types of its parameters.
+fn wait_parameters(call: &wait::Call) -> String {
+    if call.variadic {
+        return "i64, ...".into();
+    }
+    let ty = |arg: &wait::Arg| match arg {
+        wait::Arg::At => "ptr",
+        wait::Arg::Old | wait::Arg::Number(_) => "i64",
+    };
+    call.args.iter().map(ty).collect::<Vec<_>>().join(", ")
+}
+/// Declare what waits and wakes call.
+pub(crate) fn declare_waits(ir: &mut String) {
+    let steps = [wait::Step::Wait, wait::Step::Wake { all: true }];
+    let mut calls = steps.map(wait_call).to_vec();
+    calls.dedup_by_key(|call| call.function);
+    for call in calls {
+        let parameters = wait_parameters(&call);
+        ir.push_str(&format!("declare void @{}({parameters})\n", call.function));
+    }
+}
 struct Lower<'a> {
+    prepared: &'a Prepared<'a>,
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
     /// Whether to tell LLVM that borrowed slices can be read in full.
     readable: bool,
+    /// A release build: only then may a match trust a tag that checked
+    /// code alone can have written.
+    release: bool,
     abi: Abi,
     allocas: String,
     body: String,
     next: usize,
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
+    /// The locals with a `Start` anywhere in this function. An `End`
+    /// without a `Start` (a binding that is not a `var`, or any local
+    /// in a shared body) must not get a `lifetime.end`: the local may
+    /// be written again in the next round of a loop, and a dead object
+    /// must not be written.
+    started: HashSet<LocalId>,
 }
+/// The local a lent argument comes from: a `move` of a whole local, and
+/// nothing else. A field, an element, a payload, a static or a value behind
+/// a pointer is copied by the caller instead.
+fn lend_local(a: &Arg) -> Option<LocalId> {
+    match a {
+        Arg::Moved(p) => p.as_local(),
+        _ => None,
+    }
+}
+
+/// Whether an argument reads or lends a place that lies in the whole local
+/// `dest`: its root is that local, however deep the place goes.
+fn lies_in(a: &Arg, dest: LocalId) -> bool {
+    let place = match a {
+        Arg::Value(Operand::Read(p)) | Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => p,
+        _ => return false,
+    };
+    matches!(place.root, Root::Local(l) if l == dest)
+}
+
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -78,6 +136,24 @@ impl Lower<'_> {
             least.max(8)
         ));
         n
+    }
+    /// The slot and size of a local whose lifetime LLVM may be told about:
+    /// in a release build only, for a local larger than a register that
+    /// lives in a slot this function made and that has a `Start` in this
+    /// function. A parameter, an incoming `%aN` and `%a0`, the result
+    /// address, live elsewhere; an `End` with no `Start` is suppressed
+    /// rather than paired with a `Start` that never comes.
+    fn lifetime(&self, l: LocalId) -> Option<(String, u32)> {
+        if !self.release || !self.started.contains(&l) || self.f.params.iter().any(|a| a.local == l)
+        {
+            return None;
+        }
+        let size = self.layouts[self.f.locals[l.0].ty.0].size;
+        if size <= self.p.pointer_bits() / 8 {
+            return None;
+        }
+        let ptr = &self.locals[l.0];
+        ptr.starts_with("%v").then(|| (ptr.clone(), size))
     }
     fn offset(&mut self, p: &str, n: u32) -> String {
         if n == 0 {
@@ -151,11 +227,7 @@ impl Lower<'_> {
         }
     }
     fn abort(&mut self, message: usize) {
-        let err = self.expr("load ptr, ptr @stderr");
-        self.ins(format!(
-            "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
-        ));
-        self.ins("call void @abort()");
+        self.ins(format!("call void @pv_abort(ptr @pv_message{message})"));
         self.ins("unreachable");
     }
     fn require(&mut self, condition: &str, message: usize) {
@@ -221,10 +293,46 @@ impl Lower<'_> {
             t,
         )
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// Whether a match on the enum of type `ty` may trust its tag, so that
+    /// the arm for no variant is LLVM's `unreachable` with no range check
+    /// in front. Only a release build trusts a tag, and only when checked
+    /// code alone can have written it:
+    ///
+    /// | Enum | Who can write its tag | In a `match` |
+    /// |---|---|---|
+    /// | An `extern enum` (`Enum::tag` is set, or its linkage is not internal) | C, in an argument, a result, a field, or memory that it was lent | Checked, as today |
+    /// | Any other | Only checked code | Trusted |
+    ///
+    /// An enum stored as a pointer, or without a tag, is read as today and
+    /// stays checked. In doubt an enum is checked.
+    fn trusted_tag(&self, ty: TypeId) -> bool {
+        if !self.release {
+            return false;
+        }
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            return false;
+        };
+        let e = &self.p.enums[e];
+        e.tag.is_none()
+            && e.linkage.is_internal()
+            && !e.untagged
+            && self.layouts[ty.0].null.is_none()
+    }
+    /// The type of the tag that the enum of type `ty` stores, and its
+    /// alignment.
+    fn tag(&self, ty: TypeId) -> (u32, u32) {
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        let bits = self.p.tag_bits(e);
+        (bits, self.layouts[ty.0].align.min(bits / 8))
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: &str, ty: TypeId) -> String {
         let Some(null) = self.layouts[ty.0].null else {
-            return self.expr(format!("load i32, ptr {ptr}, align 4"));
+            let (bits, align) = self.tag(ty);
+            return self.expr(format!("load i{bits}, ptr {ptr}, align {align}"));
         };
         let pointer = self.expr(format!("load ptr, ptr {ptr}, align 1"));
         let is_null = self.expr(format!("icmp eq ptr {pointer}, null"));
@@ -270,6 +378,8 @@ impl Lower<'_> {
                     self.offset(&base, self.layouts[ty.0].fields[i]),
                     self.p.project(ty, proj).unwrap(),
                 ),
+                // the first field of the struct that the enum is in C
+                Proj::Tag => (base, self.p.project(ty, proj).unwrap()),
                 Proj::Payload { variant, field } => (
                     self.offset(&base, self.layouts[ty.0].variants[variant][field]),
                     self.p.project(ty, proj).unwrap(),
@@ -324,6 +434,7 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
             },
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {
@@ -331,12 +442,17 @@ impl Lower<'_> {
                     v: format!("@pv_f{id}"),
                 }
             }
+            Operand::ForeignFn(id) => Val {
+                ty: self.type_id(Type::ForeignFn),
+                v: format!("@{}", self.prepared.foreign_symbol(id)),
+            },
         }
     }
     fn args(&mut self, args: &[Arg]) -> Vec<Val> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (v, ty) = self.place(p);
                     Val { ty, v }
@@ -354,6 +470,24 @@ impl Lower<'_> {
                 self.expr(format!("load i64, ptr {p}, align 8"))
             })
             .collect()
+    }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
+        let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
+        let elements = self.not_null(slice.ty, &elements);
+        [elements, self.length(&slice.v, slice.ty)]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: &str) -> String {
+        let Type::Slice(element) = self.p.types[slice.0] else {
+            unreachable!()
+        };
+        let null = self.expr(format!("icmp eq ptr {elements}, null"));
+        self.expr(format!(
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
+            self.layouts[element.0].align
+        ))
     }
     /// The words of a small value, each read whole. Every byte that means
     /// nothing is zero or left unwritten, never part of a `poison` number,
@@ -393,14 +527,64 @@ impl Lower<'_> {
             }
         }
     }
-    fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
-        let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
+    /// The C function `name`, which the function `id` is or calls. C takes and
+    /// gives the part of a value that it sees.
+    fn foreign_call(&mut self, id: usize, name: &str, args: Vec<Val>) -> Val {
+        let f = &self.p.functions[id];
+        let args = args
+            .into_iter()
+            .zip(f.c_params())
+            .map(|(arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let abi = Abi::function(self.p, self.layouts, id, true);
+        let (path, seen) = self.p.c_value(f.result);
+        let value = self.call(name, &abi, seen, &args, &[], None);
+        if path.is_empty() {
+            return value;
+        }
+        let ptr = self.stack(f.result);
+        self.store(&ptr, &value);
+        self.load(&ptr, f.result)
+    }
+    fn call(
+        &mut self,
+        name: &str,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Val],
+        lends: &[Option<LocalId>],
+        dest: Option<&str>,
+    ) -> Val {
+        let out = dest
+            .map(str::to_string)
+            .or_else(|| matches!(abi.result, Pass::Pointer).then(|| self.stack(result)));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
-        for (v, pass) in values.iter().zip(&abi.args) {
+        let mut lent = vec![];
+        for (i, (v, pass)) in values.iter().zip(&abi.args).enumerate() {
             match pass {
                 Pass::Void => (),
-                Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
-                Pass::Stack(_) => {
+                Pass::Pointer => {
+                    // A lent argument keeps its bytes where they lie: the
+                    // callee owns the address and may write there. Anything
+                    // else is copied into a temporary first, so that the
+                    // callee's writes never reach the caller's place. The
+                    // same local is lent once per call.
+                    if let Some(l) = lends.get(i).copied().flatten()
+                        && !lent.contains(&l)
+                    {
+                        lent.push(l);
+                        args.push(v.v.clone());
+                    } else {
+                        let ptr = self.stack(v.ty);
+                        self.store(&ptr, v);
+                        args.push(ptr);
+                    }
+                }
+                Pass::Scalar(_) => args.push(v.v.clone()),
+                Pass::Stack(_) | Pass::Copy => {
                     // A field may be only four-byte aligned. The SysV byval
                     // pointer promises an eight-byte-aligned copy, not extra
                     // alignment on the source field.
@@ -412,8 +596,12 @@ impl Lower<'_> {
                     args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
                     args.push(self.length(&v.v, v.ty));
                 }
+                Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Words(words) => args.extend(self.words(v, words)),
-                Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
+                Pass::Chunks { count, skipped } => {
+                    args.extend(vec!["undef".into(); *skipped]);
+                    args.extend(self.chunks(v, *count));
+                }
             }
         }
         let args = abi
@@ -429,7 +617,13 @@ impl Lower<'_> {
             out.unwrap_or_else(|| "null".into())
         } else {
             let returned = self.expr(call);
-            if let Pass::Words(words) = &abi.result {
+            if matches!(abi.result, Pass::ForeignSlice) {
+                let ptr = self.stack(result);
+                let elements = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 0"));
+                let len = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 1"));
+                self.foreign_slice(&ptr, result, &elements, &len);
+                ptr
+            } else if let Pass::Words(words) = &abi.result {
                 let ptr = self.stack(result);
                 let values = match &words[..] {
                     [_] => vec![returned],
@@ -442,7 +636,7 @@ impl Lower<'_> {
                 };
                 self.store_words(&ptr, words, &values);
                 ptr
-            } else if let Pass::Chunks(n) = abi.result {
+            } else if let Pass::Chunks { count: n, .. } = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -460,11 +654,21 @@ impl Lower<'_> {
         };
         Val { ty: result, v }
     }
+    /// What C sees of a value (`Program::c_value`), which starts at the
+    /// value's address.
+    fn as_c(&mut self, v: Val) -> Val {
+        match self.p.c_value(v.ty) {
+            (path, seen) if !path.is_empty() => self.load(&v.v, seen),
+            _ => v,
+        }
+    }
     fn return_(&mut self, v: Val) {
         match self.abi.result.clone() {
             Pass::Void => self.ins("ret void"),
             Pass::Pointer => {
-                self.store("%a0", &v);
+                if v.v != "%a0" {
+                    self.store("%a0", &v);
+                }
                 self.ins("ret void");
             }
             Pass::Scalar(t) => self.ins(format!("ret {t} {}", v.v)),
@@ -484,7 +688,7 @@ impl Lower<'_> {
                 };
                 self.ins(format!("ret {all} {result}"));
             }
-            Pass::Chunks(n) => {
+            Pass::Chunks { count: n, .. } => {
                 let chunks = self.chunks(&v, n);
                 if n == 1 {
                     self.ins(format!("ret i64 {}", chunks[0]));
@@ -500,8 +704,45 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
+            Pass::ForeignSlice => {
+                let [elements, len] = self.foreign_parts(&v);
+                let a = self.expr(format!(
+                    "insertvalue {{ ptr, i64 }} zeroinitializer, ptr {elements}, 0"
+                ));
+                let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
+                self.ins(format!("ret {{ ptr, i64 }} {b}"));
+            }
+            Pass::Stack(_) | Pass::Copy | Pass::Slice(_) => unreachable!(),
         }
+    }
+    /// A call, with its result written to `dest` when that is a whole
+    /// local and no argument lies in it, so that the caller need not copy
+    /// it there afterwards. Returns whether the result went there.
+    fn call_value(&mut self, v: &Value, dest: Option<(LocalId, String)>) -> Option<(Val, bool)> {
+        let (name, abi, result, args) = match v {
+            Value::Call(id, args) => (
+                format!("@pv_f{id}"),
+                Abi::function(self.p, self.layouts, *id, false),
+                self.p.functions[*id].result,
+                args,
+            ),
+            Value::CallPtr(o, args) => {
+                let p = self.operand(o);
+                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
+                    unreachable!()
+                };
+                (p.v, Abi::pointer(self.p, self.layouts, ps, *t), *t, args)
+            }
+            _ => return None,
+        };
+        let direct = dest.as_ref().is_some_and(|(l, _)| {
+            matches!(abi.result, Pass::Pointer) && !args.iter().any(|a| lies_in(a, *l))
+        });
+        let dest = direct.then(|| dest.as_ref().unwrap().1.clone());
+        let values = self.args(args);
+        let lends: Vec<_> = args.iter().map(lend_local).collect();
+        let value = self.call(&name, &abi, result, &values, &lends, dest.as_deref());
+        Some((value, direct))
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
@@ -519,7 +760,8 @@ impl Lower<'_> {
                 let align = self.operand(align).v;
                 let top = self.expr("load i64, ptr @pv_slot_top, align 8");
                 // Aligned by its address, whatever the base is aligned to.
-                let base = "ptrtoint (ptr @pv_slot_base to i64)";
+                let region = self.expr("load ptr, ptr @pv_slot_base, align 8");
+                let base = self.expr(format!("ptrtoint ptr {region} to i64"));
                 let top = self.expr(format!("add i64 {top}, {base}"));
                 let mask = self.expr(format!("sub i64 0, {align}"));
                 let bump = self.expr(format!("add i64 {top}, {align}"));
@@ -537,7 +779,7 @@ impl Lower<'_> {
                 self.ins(format!("store i64 {end}, ptr @pv_slot_top, align 8"));
                 Val {
                     ty: expected,
-                    v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
+                    v: self.expr(format!("getelementptr i8, ptr {region}, i64 {at}")),
                 }
             }
             Value::IsNull(o) => {
@@ -571,6 +813,20 @@ impl Lower<'_> {
                     v: self.expr(format!("phi ptr [{p}, %{alloc}], [null, %{fail}]")),
                 }
             }
+            Value::StartThread(run, arg) => {
+                let (run, arg) = (self.operand(run).v, self.operand(arg).v);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr @pv_thread_start(ptr {run}, ptr {arg})")),
+                }
+            }
+            Value::JoinThread(thread) => {
+                let thread = self.operand(thread).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr @pv_thread_join(ptr {thread})")),
+                }
+            }
             Value::EmptyPtr => Val {
                 ty: expected,
                 v: self.no_bytes(),
@@ -582,7 +838,7 @@ impl Lower<'_> {
             Value::SlotMark => Val {
                 // the host's `usize`: this backend builds for the host
                 ty: self.type_id(self.p.usize_type()),
-                v: self.expr("load i64, ptr @pv_slot_top, align 8"),
+                v: self.expr("call i64 @pv_slot_mark()"),
             },
             Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;
@@ -606,26 +862,7 @@ impl Lower<'_> {
                 };
                 self.load(&p.v, t)
             }
-            Value::Call(id, args) => {
-                let values = self.args(args);
-                let abi = Abi::function(self.p, self.layouts, *id, false);
-                self.call(
-                    &format!("@pv_f{id}"),
-                    &abi,
-                    self.p.functions[*id].result,
-                    &values,
-                )
-            }
-            Value::CallPtr(o, args) => {
-                let p = self.operand(o);
-                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
-                    unreachable!()
-                };
-                let t = *t;
-                let abi = Abi::new(self.p, self.layouts, ps, t, false);
-                let args = self.args(args);
-                self.call(&p.v, &abi, t, &args)
-            }
+            Value::Call(..) | Value::CallPtr(..) => self.call_value(v, None).expect("a call").0,
             Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a);
                 let b = self.operand(b);
@@ -644,6 +881,22 @@ impl Lower<'_> {
                             _ => ("mul", 2),
                         };
                         match mode {
+                            // LLVM's own check of this product calls
+                            // `__muloti4` on ARM, which GCC's library lacks.
+                            Overflow::Checked | Overflow::Flag
+                                if inst == "mul"
+                                    && ty == "i128"
+                                    && signed
+                                    && !cfg!(target_arch = "x86_64") =>
+                            {
+                                let [a, b] = [&a.v, &b.v]
+                                    .map(|v| self.expr(format!("sext i128 {v} to i256")));
+                                let product = self.expr(format!("mul nsw i256 {a}, {b}"));
+                                let value = self.expr(format!("trunc i256 {product} to i128"));
+                                let back = self.expr(format!("sext i128 {value} to i256"));
+                                let fits = self.expr(format!("icmp eq i256 {product}, {back}"));
+                                self.overflow(*mode, value, &fits, error)
+                            }
                             Overflow::Checked | Overflow::Flag => {
                                 let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
                                 let overflow =
@@ -887,11 +1140,12 @@ impl Lower<'_> {
                 self.zero(&ptr, self.layouts[expected.0].size);
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
-                if let Value::Enum(e, tag, _) = v
+                if let Value::Enum(e, variant, _) = v
                     && !self.p.enums[*e].untagged
                     && self.layouts[expected.0].null.is_none()
                 {
-                    self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
+                    let (bits, align) = self.tag(expected);
+                    self.ins(format!("store i{bits} {variant}, ptr {ptr}, align {align}"));
                 }
                 for (i, o) in os.iter().enumerate() {
                     let x = self.operand(o);
@@ -949,6 +1203,111 @@ impl Lower<'_> {
             }
         }
     }
+    /// The type of an atomic step's value, and its alignment.
+    fn atomic_type(&self, ty: TypeId) -> (String, u32) {
+        let t = scalar(self.p, ty).expect("an atomic step's value is one scalar");
+        (t, self.layouts[ty.0].align)
+    }
+    /// After a step that found a value of the type `t` and is no acquire, keep
+    /// every later store after it (`mach.thread`). An x86-64 processor does no
+    /// later store before a read, so a fence for the compiler alone is enough.
+    /// It takes no value, unlike inline assembly would, so a count can still go
+    /// up with `lock inc` and test the flags. An ARM processor may do the store
+    /// first, unless it comes after a branch on what was read. LLVM would drop
+    /// a branch of its own that goes on at the same place either way.
+    fn read_first(&mut self, orders: &[Order], found: &str, t: &str) {
+        if !(orders.iter()).any(|o| matches!(o, Order::Relaxed | Order::Release)) {
+            return;
+        }
+        if cfg!(target_arch = "x86_64") {
+            self.ins("fence syncscope(\"singlethread\") acquire");
+            return;
+        }
+        let word = match t {
+            "i64" => found.to_string(),
+            "ptr" => self.expr(format!("ptrtoint ptr {found} to i64")),
+            _ => self.expr(format!("zext {t} {found} to i64")),
+        };
+        self.ins(format!(
+            "call void asm sideeffect \"cbnz $0, 1f\\0A1:\", \"r,~{{memory}}\"(i64 {word})"
+        ));
+    }
+    /// Store the value that an atomic step found.
+    fn store_old(&mut self, old: Option<Place>, ty: TypeId, found: String) {
+        if let Some(old) = old {
+            let (to, _) = self.place(&old);
+            self.store(&to, &Val { ty, v: found });
+        }
+    }
+    /// Whether a call's result would go straight to a destination local:
+    /// a large result, and no argument lying in it.
+    fn direct_result(&mut self, v: &Value, dest: LocalId) -> bool {
+        let (abi, args) = match v {
+            Value::Call(id, args) => (Abi::function(self.p, self.layouts, *id, false), args),
+            Value::CallPtr(o, args) => {
+                let p = self.operand(o);
+                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
+                    return false;
+                };
+                (Abi::pointer(self.p, self.layouts, ps, *t), args)
+            }
+            _ => return false,
+        };
+        matches!(abi.result, Pass::Pointer) && !args.iter().any(|a| lies_in(a, dest))
+    }
+    /// Lower `p = f(..)` followed by `return p` when `f` gives a large
+    /// result: the call writes it straight to the result address. Returns
+    /// whether the pair was lowered this way.
+    fn return_call(&mut self, first: StmtId, second: StmtId) -> bool {
+        let (Stmt::Assign(p, v), Stmt::Return(o)) =
+            (&self.f.statements[first.0], &self.f.statements[second.0])
+        else {
+            return false;
+        };
+        let Some(dest) = p.as_local() else {
+            return false;
+        };
+        let Operand::Read(returned) = o else {
+            return false;
+        };
+        if returned.root != p.root || !returned.path.is_empty() {
+            return false;
+        }
+        if !self.direct_result(v, dest) {
+            return false;
+        }
+        let Some((_, direct)) = self.call_value(v, Some((dest, "%a0".into()))) else {
+            return false;
+        };
+        debug_assert!(direct);
+        self.return_(Val {
+            ty: self.p.place_ty(self.f, p),
+            v: "%a0".into(),
+        });
+        true
+    }
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).v;
+        let old = old.map(|old| {
+            let old = self.operand(old).v;
+            self.expr(format!("zext i32 {old} to i64"))
+        });
+        let call = wait_call(step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => format!("ptr {at}"),
+                wait::Arg::Old => format!("i64 {}", old.as_ref().expect("a wait names the value")),
+                wait::Arg::Number(n) => format!("i64 {n}"),
+            })
+            .collect();
+        self.ins(format!(
+            "call void ({}) @{}({})",
+            wait_parameters(&call),
+            call.function,
+            args.join(", ")
+        ));
+    }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
@@ -956,6 +1315,8 @@ impl Lower<'_> {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));
             }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, &at, Some(&old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all }, &at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
@@ -977,6 +1338,82 @@ impl Lower<'_> {
                     "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
                 ));
             }
+            Stmt::Fence(order) => self.ins(format!("fence {}", llvm_order(order))),
+            Stmt::Atomic {
+                op,
+                order,
+                old,
+                at,
+                value,
+            } => {
+                let value = value.map(|v| self.operand(&v).v);
+                let (ptr, ty) = self.place(&at);
+                let (t, align) = self.atomic_type(ty);
+                let to = llvm_order(order);
+                let Some(value) = value else {
+                    let found =
+                        self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
+                    self.read_first(&[order], &found, &t);
+                    self.store_old(old, ty, found);
+                    return true;
+                };
+                let signed = matches!(self.p.types[ty.0], Type::Integer { signed: true, .. });
+                let rmw = match op {
+                    AtomicOp::Store => {
+                        self.ins(format!(
+                            "store atomic {t} {value}, ptr {ptr} {to}, align {align}"
+                        ));
+                        return true;
+                    }
+                    AtomicOp::Swap => "xchg",
+                    AtomicOp::Add => "add",
+                    AtomicOp::Sub => "sub",
+                    AtomicOp::And => "and",
+                    AtomicOp::Or => "or",
+                    AtomicOp::Xor => "xor",
+                    AtomicOp::Min if signed => "min",
+                    AtomicOp::Min => "umin",
+                    AtomicOp::Max if signed => "max",
+                    AtomicOp::Max => "umax",
+                    AtomicOp::Load | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                        unreachable!("a step with a value it doesn't take")
+                    }
+                };
+                let found = self.expr(format!(
+                    "atomicrmw {rmw} ptr {ptr}, {t} {value} {to}, align {align}"
+                ));
+                self.read_first(&[order], &found, &t);
+                self.store_old(old, ty, found);
+            }
+            Stmt::CompareExchange {
+                order,
+                failed,
+                done,
+                old,
+                at,
+                expected,
+                new,
+            } => {
+                let expected = self.operand(&expected).v;
+                let new = self.operand(&new).v;
+                let (ptr, ty) = self.place(&at);
+                let (t, align) = self.atomic_type(ty);
+                let pair = self.expr(format!(
+                    "cmpxchg ptr {ptr}, {t} {expected}, {t} {new} {} {}, align {align}",
+                    llvm_order(order),
+                    llvm_order(failed)
+                ));
+                let found = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 0"));
+                let same = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 1"));
+                self.read_first(&[order, failed], &found, &t);
+                let (to, bool) = self.place(&done);
+                let same = Val {
+                    ty: bool,
+                    v: self.expr(format!("zext i1 {same} to i8")),
+                };
+                self.store(&to, &same);
+                self.store_old(Some(old), ty, found);
+            }
             Stmt::SetBytes(dst, b, n) => {
                 let dst = self.operand(&dst).v;
                 let b = self.operand(&b).v;
@@ -986,17 +1423,37 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
-                for s in ss {
-                    if !self.stmt(s) {
+                let mut i = 0;
+                while i < ss.len() {
+                    // `p = f(..); return p`: the call writes the result
+                    // straight to the result address, and the return has
+                    // nothing left to copy.
+                    if let Some(next) = ss.get(i + 1).copied()
+                        && self.return_call(ss[i], next)
+                    {
                         return false;
                     }
+                    if !self.stmt(ss[i]) {
+                        return false;
+                    }
+                    i += 1;
                 }
             }
             Stmt::Assign(p, v) => {
-                let (_, t) = self.place(&p);
-                let v = self.value(&v, t);
-                let (ptr, _) = self.place(&p);
-                self.store(&ptr, &v);
+                let dest = p.as_local().map(|d| (d, self.place(&p).0));
+                if let Some((dest, ptr)) = dest
+                    && let Some((value, direct)) = self.call_value(&v, Some((dest, ptr)))
+                {
+                    if !direct {
+                        let (ptr, _) = self.place(&p);
+                        self.store(&ptr, &value);
+                    }
+                } else {
+                    let (_, t) = self.place(&p);
+                    let v = self.value(&v, t);
+                    let (ptr, _) = self.place(&p);
+                    self.store(&ptr, &v);
+                }
             }
             Stmt::If(o, a, b) => {
                 let o = self.operand(&o);
@@ -1040,23 +1497,32 @@ impl Lower<'_> {
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
+                let (bits, _) = self.tag(ty);
                 let cases = arms
                     .iter()
                     .zip(&blocks)
-                    .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
+                    .map(|(a, b)| format!("i{bits} {}, label %{b}", a.variant))
                     .collect::<Vec<_>>()
                     .join(" ");
                 // The tag is checked apart from the choice of an arm, so an
                 // arm proved impossible leaves no test behind.
                 let (dispatch, never) = (self.id(), self.id());
-                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
-                self.ins(format!(
-                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
-                ));
-                self.label(&invalid);
-                self.abort(6);
-                self.label(&dispatch);
-                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                if self.trusted_tag(ty) {
+                    // Checked code alone wrote the tag, so it names a
+                    // variant: no range check, and no variant is
+                    // `unreachable` without a branch in front.
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                } else {
+                    // a `u8` holds 256 variants, and `i8` has no such constant
+                    let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
+                    self.ins(format!(
+                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                    ));
+                    self.label(&invalid);
+                    self.abort(6);
+                    self.label(&dispatch);
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                }
                 self.label(&never);
                 self.ins("unreachable");
                 let mut falls = false;
@@ -1133,7 +1599,20 @@ impl Lower<'_> {
                 self.abort(4);
                 return false;
             }
-            Stmt::End(_) => (),
+            Stmt::Start(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.start.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
+            Stmt::End(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.end.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
             Stmt::Assert(o) => {
                 let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
@@ -1169,6 +1648,25 @@ impl Lower<'_> {
             let ptr = self.stack(l.ty);
             self.locals.push(ptr);
         }
+        // A local that every `return` returns, and that is not a
+        // parameter, lives at the result address from the start: its
+        // writes are the result, and the return has nothing to copy.
+        if matches!(self.abi.result, Pass::Pointer) && !self.abi.foreign {
+            let mut returned = vec![];
+            for s in &self.f.statements {
+                if let Stmt::Return(Operand::Read(p)) = s
+                    && let Some(l) = p.as_local()
+                    && !returned.contains(&l)
+                {
+                    returned.push(l);
+                }
+            }
+            if let [l] = returned.as_slice()
+                && !self.f.params.iter().any(|a| a.local == *l)
+            {
+                self.locals[l.0] = "%a0".into();
+            }
+        }
         let mut next = usize::from(matches!(self.abi.result, Pass::Pointer));
         for (a, pass) in self.f.params.iter().zip(self.abi.args.clone()) {
             if matches!(pass, Pass::Void) {
@@ -1185,6 +1683,11 @@ impl Lower<'_> {
                     next += 1;
                     self.ins(format!("store i64 %a{next}, ptr {len}, align 8"));
                     ptr
+                } else if matches!(pass, Pass::ForeignSlice) {
+                    let (elements, len) = (format!("%a{next}"), format!("%a{}", next + 1));
+                    self.foreign_slice(&ptr, ty, &elements, &len);
+                    next += 1;
+                    ptr
                 } else {
                     format!("%a{next}")
                 };
@@ -1198,7 +1701,20 @@ impl Lower<'_> {
                 continue;
             }
             match pass {
-                Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => {
+                Pass::Pointer if !self.abi.foreign => {
+                    // The caller lent the bytes at this address, or made a
+                    // copy for the callee: either way they are at `%a{next}`,
+                    // and the callee owns them there.
+                    self.locals[a.local.0] = format!("%a{next}");
+                    next += 1;
+                }
+                Pass::Scalar(_) | Pass::Pointer | Pass::Copy | Pass::Stack(_) => {
+                    // what C sees of a value starts at the value's address
+                    let ty = if self.abi.foreign {
+                        self.p.c_value(ty).1
+                    } else {
+                        ty
+                    };
                     self.store(
                         &ptr,
                         &Val {
@@ -1215,16 +1731,31 @@ impl Lower<'_> {
                     self.store_words(&ptr, &words, &values);
                     next += words.len();
                 }
-                Pass::Chunks(n) => {
+                Pass::Chunks { count: n, skipped } => {
+                    next += skipped;
                     for i in 0..n {
                         let p = self.offset(&ptr, i as u32 * 8);
                         self.ins(format!("store i64 %a{}, ptr {p}, align 8", next + i));
                     }
                     next += n;
                 }
-                Pass::Void | Pass::Slice(_) => unreachable!(),
+                Pass::Void | Pass::Slice(_) | Pass::ForeignSlice => unreachable!(),
             }
         }
+    }
+    /// The slice that C passes as an address and a length. C may
+    /// pass null for an empty one (`foreign.borrow.empty`), and no Proverb
+    /// pointer is null. The code after this relies on [`length_end`], so a
+    /// longer one stops here.
+    fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
+        if let Some(end) = length_end(self.p, self.layouts, ty) {
+            let fits = self.expr(format!("icmp ult i64 {len}, {end}"));
+            self.require(&fits, 15);
+        }
+        let elements = self.not_null(ty, elements);
+        self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
+        let place = self.offset(slice, 8);
+        self.ins(format!("store i64 {len}, ptr {place}, align 8"));
     }
     /// Tells LLVM that every element of a borrowed slice can be read, so that
     /// it may load several elements before a loop knows it needs them all.
@@ -1268,6 +1799,7 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     readable: bool,
+    release: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1276,17 +1808,27 @@ pub(crate) fn function(
         return Ok(String::new());
     }
     let make = |foreign| Lower {
+        prepared,
         p,
         type_ids,
         layouts,
         f,
         readable,
+        release,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),
         next: 0,
         locals: vec![],
         loops: HashMap::new(),
+        started: f
+            .statements
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Start(l) => Some(*l),
+                _ => None,
+            })
+            .collect(),
     };
     let mut l = make(false);
     l.setup();
@@ -1294,6 +1836,11 @@ pub(crate) fn function(
         if l.stmt(body) {
             l.abort(7);
         }
+    } else if f.through().is_some() {
+        let mut args = l.arguments();
+        let address = args.remove(0);
+        let v = l.foreign_call(id, &address.v, args);
+        l.return_(v);
     } else {
         let args = l.arguments();
         let v = match &prepared.options().bindings[&f.name] {
@@ -1316,11 +1863,14 @@ pub(crate) fn function(
             Binding::ReadU32 | Binding::TakeU32 => l.load(&args[0].v, f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let small = l.expr(format!("icmp ult i64 {}, 8", args[0].v));
+                let align = l.expr(format!("select i1 {small}, i64 8, i64 {}", args[0].v));
                 let zero = l.expr(format!("icmp eq i64 {}, 0", args[1].v));
                 let n = l.expr(format!("select i1 {zero}, i64 1, i64 {}", args[1].v));
-                let mask = l.expr(format!("sub i64 {}, 1", args[0].v));
+                let mask = l.expr(format!("sub i64 {align}, 1"));
                 let pair = l.expr(format!(
                     "call {{ i64, i1 }} @llvm.uadd.with.overflow.i64(i64 {n}, i64 {mask})"
                 ));
@@ -1330,10 +1880,7 @@ pub(crate) fn function(
                 let sum = l.expr(format!("extractvalue {{ i64, i1 }} {pair}, 0"));
                 let keep = l.expr(format!("xor i64 {mask}, -1"));
                 let size = l.expr(format!("and i64 {sum}, {keep}"));
-                let ptr = l.expr(format!(
-                    "call ptr @aligned_alloc(i64 {}, i64 {size})",
-                    args[0].v
-                ));
+                let ptr = l.expr(format!("call ptr @aligned_alloc(i64 {align}, i64 {size})"));
                 let ok = l.expr(format!("icmp ne ptr {ptr}, null"));
                 l.require(&ok, 5);
                 Val {
@@ -1348,29 +1895,7 @@ pub(crate) fn function(
                     v: "null".into(),
                 }
             }
-            Binding::External(s) => {
-                // What C sees of a value starts at the value's address.
-                let args = args
-                    .iter()
-                    .zip(&f.params)
-                    .map(|(arg, param)| match p.c_value(arg.ty) {
-                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
-                            l.load(&arg.v, seen)
-                        }
-                        _ => arg.clone(),
-                    })
-                    .collect::<Vec<_>>();
-                let abi = Abi::function(p, layouts, id, true);
-                let (path, seen) = p.c_value(f.result);
-                let value = l.call(&format!("@{s}"), &abi, seen, &args);
-                if path.is_empty() {
-                    value
-                } else {
-                    let ptr = l.stack(f.result);
-                    l.store(&ptr, &value);
-                    l.load(&ptr, f.result)
-                }
-            }
+            Binding::External(s) => l.foreign_call(id, &format!("@{s}"), args),
         };
         l.return_(v);
     }
@@ -1384,7 +1909,10 @@ pub(crate) fn function(
             &Abi::function(p, layouts, id, false),
             f.result,
             &args,
+            &[],
+            None,
         );
+        let v = l.as_c(v);
         l.return_(v);
         let (name, linkage) = match &f.linkage {
             Linkage::Export(n) => (format!("@{n}"), ""),
@@ -1393,4 +1921,14 @@ pub(crate) fn function(
         text.push_str(&l.finish(&name, linkage));
     }
     Ok(text)
+}
+
+fn llvm_order(order: Order) -> &'static str {
+    match order {
+        Order::Relaxed => "monotonic",
+        Order::Acquire => "acquire",
+        Order::Release => "release",
+        Order::AcqRel => "acq_rel",
+        Order::SeqCst => "seq_cst",
+    }
 }

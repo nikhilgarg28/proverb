@@ -11,7 +11,6 @@ use crate::identity::{Identities, Identity};
 use crate::record::Dep;
 use crate::replay::{Place, Revision, Revisions};
 use crate::{FnId, ImplId, Sigs};
-use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::Node;
 use serde::{Deserialize, Serialize};
@@ -97,6 +96,27 @@ impl LocationIndex {
     }
 }
 
+/// One revision for each number below a bound, worked out when it is asked
+/// for. An edit asks for a few of all the items of a program, so they are in
+/// parts that are made on their own.
+struct Answers(Vec<OnceLock<Box<AnswerPart>>>);
+
+const PART: usize = 256;
+type AnswerPart = [OnceLock<Revision>; PART];
+
+impl Answers {
+    fn below(bound: usize) -> Self {
+        let parts = 0..bound.div_ceil(PART);
+        Self(parts.map(|_| OnceLock::new()).collect())
+    }
+
+    fn get(&self, at: u32, answer: impl FnOnce() -> Revision) -> Revision {
+        let at = at as usize;
+        let part = || Box::new([const { OnceLock::new() }; PART]);
+        *self.0[at / PART].get_or_init(part)[at % PART].get_or_init(answer)
+    }
+}
+
 /// The revisions of this build, worked out once for each key asked for.
 pub struct Current<'a> {
     resolved: &'a Resolved,
@@ -104,10 +124,10 @@ pub struct Current<'a> {
     sigs: &'a Sigs,
     impl_equalities: bool,
     locations: Arc<LocationIndex>,
-    files: Vec<OnceLock<Revision>>,
-    imports: Vec<OnceLock<Revision>>,
-    impls_of: OnceLock<Vec<OnceLock<Revision>>>,
-    impls_of_trait: OnceLock<Vec<OnceLock<Revision>>>,
+    files: Answers,
+    imports: Answers,
+    impls_of: Answers,
+    impls_of_trait: Answers,
     derived: [OnceLock<Revision>; 6],
     whole: OnceLock<Revision>,
 }
@@ -124,16 +144,14 @@ fn list_revision(
     keys: &[Key],
     mut answer: impl FnMut(&Key) -> Option<Revision>,
 ) -> Option<Revision> {
-    let mut hash = Hasher::new();
-    hash.update(b"typed dependencies v2");
-    // Postcard enum tag (at most five bytes) and at most one identity.
-    // If a future variant outgrows this buffer, skip caching it.
-    let mut bytes = [0; 5 + size_of::<Identity>()];
+    // Hashed in one piece, which is much faster than key by key.
+    let mut bytes = Vec::with_capacity(32 + keys.len() * 2 * (1 + size_of::<Identity>()));
+    bytes.extend_from_slice(b"typed dependencies v2");
     for key in keys {
-        hash.update(postcard::to_slice(key, &mut bytes).ok()?);
-        hash.update(&answer(key)?);
+        bytes = postcard::to_extend(key, bytes).ok()?;
+        bytes.extend_from_slice(&answer(key)?);
     }
-    Some(*hash.finalize().as_bytes())
+    Some(*blake3::hash(&bytes).as_bytes())
 }
 
 #[test]
@@ -171,14 +189,10 @@ impl<'a> Current<'a> {
             sigs,
             impl_equalities,
             locations,
-            files: (0..resolved.world.files.len())
-                .map(|_| OnceLock::new())
-                .collect(),
-            imports: (0..resolved.world.files.len())
-                .map(|_| OnceLock::new())
-                .collect(),
-            impls_of: OnceLock::new(),
-            impls_of_trait: OnceLock::new(),
+            files: Answers::below(resolved.world.files.len()),
+            imports: Answers::below(resolved.world.files.len()),
+            impls_of: Answers::below(resolved.world.items.len()),
+            impls_of_trait: Answers::below(resolved.world.items.len()),
             derived,
             whole: OnceLock::new(),
         }
@@ -270,7 +284,7 @@ impl<'a> Current<'a> {
     /// (an implementation or trait, for a member) is always a key.
     pub fn keys(&self, deps: &[Dep], file: FileId, decl: Node<'_>) -> Option<Vec<Key>> {
         let own = decl.index()..decl.end_index();
-        let mut keys = Vec::with_capacity(deps.len() + 1);
+        let mut keys: Vec<Key> = Vec::with_capacity(deps.len() + 1);
         for &dep in deps {
             if let Dep::At(at, node) = dep
                 && at == file
@@ -278,7 +292,11 @@ impl<'a> Current<'a> {
             {
                 continue;
             }
-            keys.push(self.key(dep)?);
+            // reads of one declaration's nodes follow each other
+            let key = self.key(dep)?;
+            if keys.last() != Some(&key) {
+                keys.push(key);
+            }
         }
         match self.revisions.place(file, decl.index())? {
             Place::Unit(unit) if self.revisions.units.root[unit as usize] != decl.index() => {
@@ -407,12 +425,6 @@ impl<'a> Current<'a> {
         list_revision(keys, |key| self.revision(key))
     }
 
-    fn impl_slots(&self) -> Vec<OnceLock<Revision>> {
-        (0..self.resolved.world.items.len())
-            .map(|_| OnceLock::new())
-            .collect()
-    }
-
     pub fn revision(&self, key: &Key) -> Option<Revision> {
         let identities = self.identities();
         match key {
@@ -423,34 +435,19 @@ impl<'a> Current<'a> {
             }
             Key::ImplsOf(identity) => {
                 let id = identities.item_of(identity)?;
-                Some(
-                    *self.impls_of.get_or_init(|| self.impl_slots())[id.0 as usize].get_or_init(
-                        || {
-                            self.implementations(
-                                self.sigs.impls_of.unrecorded().get(&id).map(|v| &v[..]),
-                            )
-                        },
-                    ),
-                )
+                let of = self.sigs.impls_of.unrecorded();
+                let answer = || self.implementations(of.get(&id).map(|v| &v[..]));
+                Some(self.impls_of.get(id.0, answer))
             }
             Key::ImplsOfTrait(identity) => {
                 let id = identities.item_of(identity)?;
-                Some(
-                    *self.impls_of_trait.get_or_init(|| self.impl_slots())[id.0 as usize]
-                        .get_or_init(|| {
-                            self.implementations(
-                                self.sigs
-                                    .impls_of_trait
-                                    .unrecorded()
-                                    .get(&id)
-                                    .map(|v| &v[..]),
-                            )
-                        }),
-                )
+                let of = self.sigs.impls_of_trait.unrecorded();
+                let answer = || self.implementations(of.get(&id).map(|v| &v[..]));
+                Some(self.impls_of_trait.get(id.0, answer))
             }
             Key::File(identity) => {
                 let file = identities.file_of(identity)?;
-                Some(*self.files[file.0 as usize].get_or_init(|| self.file(file)))
+                Some(self.files.get(file.0, || self.file(file)))
             }
             Key::Std => Some(self.revisions.std),
             Key::Body(identity) => {
@@ -460,7 +457,7 @@ impl<'a> Current<'a> {
             }
             Key::Imports(identity) => {
                 let file = identities.file_of(identity)?;
-                Some(*self.imports[file.0 as usize].get_or_init(|| self.imports(file)))
+                Some(self.imports.get(file.0, || self.imports(file)))
             }
             Key::Derived(set) => {
                 let cell = self.derived.get(*set as usize)?;

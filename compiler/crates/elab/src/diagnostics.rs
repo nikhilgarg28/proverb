@@ -2,7 +2,8 @@
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, Why};
-use proverb_syntax::{Code, Diagnostic, Kind, Node, Span, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, SourceText, Span, Tree};
+use proverb_typed::Mode;
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -49,11 +50,27 @@ impl Failure {
     }
 }
 
-fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
+/// Where an error at `at` is shown: a declaration's attributes are not a part
+/// of what is wrong with it.
+fn place(at: Node<'_>) -> Span {
+    let span = at.span();
+    let mut parts = at.children().skip_while(|n| n.kind() == Kind::Attr);
+    match (at.child(Kind::Attr), parts.next()) {
+        (Some(_), Some(first)) => Span::new(first.span().start, span.end),
+        _ => span,
+    }
+}
+
+fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceText) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    let mut span = at.span();
+    // a decider that a declaration asks for is asked for by its attribute
+    let asks = (error.code == crate::codes::NO_DECIDER.0).then(|| proverb_syntax::decidable(at));
+    let mut span = match asks.flatten() {
+        Some(attribute) => attribute.span(),
+        None => place(at),
+    };
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
         used = by;
@@ -66,7 +83,45 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
+    if let SourceMessage::MissingEntry { ty, mode, indexed } = &error.message
+        && in_closure(text, at)
+    {
+        let mode = match mode {
+            Mode::Val => "",
+            Mode::Shr => "&",
+            Mode::Mut => "&mut ",
+        };
+        // The message writes a key by the name of what holds it, which the
+        // closure can't write.
+        let (ty, arguments, key) = match indexed {
+            true => (
+                ty.split_once('<').map_or(&**ty, |(head, _)| head),
+                "<..>",
+                " `using<k>` gives a block's key a name.",
+            ),
+            false => (&**ty, "", ""),
+        };
+        return d.help(format!(
+            "A closure uses only what it lists. Write `needs({mode}{ty}{arguments})` after its parameters, and braces around its body.{key}"
+        ));
+    }
     d.help(error.help.clone())
+}
+
+/// Whether `at` is in the body of a closure. Its function is in an
+/// implementation for a type that the compiler made up for the closure.
+fn in_closure(text: &SourceText, at: Node<'_>) -> bool {
+    let mut around = std::iter::successors(Some(at), |n| n.parent());
+    let function = around.find(|n| n.kind() == Kind::FnItem);
+    let item = around.find(|n| n.kind() == Kind::ImplItem);
+    let (Some(_), Some(item)) = (function, item) else {
+        return false;
+    };
+    let types = item.children().filter(|n| n.kind() == Kind::PathType);
+    let name = types
+        .last()
+        .and_then(|ty| ty.subtree().find(|n| n.kind() == Kind::Ident));
+    name.is_some_and(|name| text.invented(name.text(text)).is_some())
 }
 
 /// A strategy that found no proof, at the strategy.
@@ -84,7 +139,10 @@ pub fn elaboration(
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
         let tree = &f.parsed.tree;
-        return Ok((error.file, source_error(error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(error, tree.node(node.0), tree, &f.text),
+        ));
     }
     let failure = if stop.internal {
         Failure::new(
@@ -127,7 +185,7 @@ fn range_proof() -> Failure {
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
-    file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
+    file: impl Fn(u32) -> Option<(&'a Tree, &'a SourceText)>,
 ) -> Result<(u32, Diagnostic), Failure> {
     let mut failure = chapter13_failure(e);
     match e.why.as_deref() {
@@ -170,9 +228,12 @@ pub fn rejection<'a>(
     };
     if let Some(Cause::NestedBinding(term)) = &e.cause
         && let Some((error, node)) = f.failed_annotation(term)
-        && let Some((tree, _)) = file(error.file)
+        && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(at) = f.logical_bindings.get(*index)
@@ -180,16 +241,19 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node, tree),
+            Some(error) => source_error(&error, node, tree, text),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
-        && let Some((tree, _)) = file(error.file)
+        && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
@@ -197,6 +261,10 @@ pub fn rejection<'a>(
     if let Some(Why::Strategy(e)) = e.why.as_deref() {
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
+    }
+    if failure.code == crate::codes::PROOF_NOT_FOUND.0 && in_closure(text, tree.node(f.decl.0)) {
+        let note = "a closure knows only the facts that it lists, as `[@(..)] |x| ..`";
+        failure.notes.push(note.into());
     }
     // A range's bounds are a fact stated before the range itself, so its
     // proof is a hole of that fact, or is refused as that fact's.
@@ -223,13 +291,6 @@ pub fn rejection<'a>(
     {
         return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
-    // a written proof returned along the rewrites in force that does not
-    // prove the result: the return's failure, as without them
-    if let Some(Cause::Hole(id)) = &e.cause
-        && f.origins.returned.contains(id)
-    {
-        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
-    }
     let guarantee = match &e.cause {
         Some(Cause::ReturnGuarantee) => true,
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
@@ -237,6 +298,18 @@ pub fn rejection<'a>(
     };
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     let at = tree.node(node.0);
+    // A source move may lower to a read and a clear when Some hides
+    // Copy. Core correctly rejects the next read but only knows the
+    // representation, so recover the move diagnostic at that use.
+    if matches!(e.cause, Some(Cause::UnavailableCopy))
+        && let Some(use_) = f
+            .origins
+            .moved_reads
+            .iter()
+            .find(|n| (at.index()..at.end_index()).contains(&n.0))
+    {
+        return Ok((f.file, used_moved().at(tree.node(use_.0), text)));
+    }
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
     if guarantee {
@@ -268,7 +341,84 @@ pub fn rejection<'a>(
             "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
         );
     }
+    if failure.code == proverb_types::codes::MISMATCH.0
+        && let Some(d) = stale_proof(tree, text, at)
+    {
+        return Ok((f.file, d));
+    }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// The name that a path or a pattern consists of.
+fn single_name<'a>(n: Node<'a>, text: &'a str) -> Option<&'a str> {
+    let nodes = n.end_index() - n.index();
+    let names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+    (nodes <= 3 && names.count() == 1).then(|| n.text(text))
+}
+
+/// Why a term was refused in `at`, where a proof that it names was written
+/// about a variable's older value. Core has already refused the term, so the
+/// names are compared as they are written.
+fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
+    let name = |n| single_name(n, text);
+    let mut around = std::iter::successors(Some(at), |n| n.parent());
+    let owner = around.find(|n| n.kind() == Kind::FnItem)?;
+    let before = |i: u32| (owner.index()..i).rev().map(|i| tree.node(i));
+    for used in at.subtree().filter(|n| n.kind() == Kind::PathExpr) {
+        let Some(proof) = name(used) else {
+            continue;
+        };
+        let declares = |n: &Node<'_>| {
+            let mut names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+            names.next().is_some_and(|c| c.text(text) == proof)
+        };
+        let declared = before(at.index())
+            .filter(|n| n.proof_annotation().is_some())
+            .find(declares);
+        let Some(declared) = declared else {
+            continue;
+        };
+        let about = declared.proof_annotation()?;
+        for local in about
+            .subtree()
+            .filter_map(|n| (n.kind() == Kind::PathExpr).then(|| name(n))?)
+        {
+            let since = declared.end_index()..at.index();
+            // a new variable of the same name is not a change
+            let again = since.clone().map(|i| tree.node(i));
+            let binds = |n: Node<'_>| {
+                let bound = n.child(Kind::Ident);
+                n.kind() == Kind::IdentPat && bound.is_some_and(|c| c.text(text) == local)
+            };
+            if again.clone().any(binds) {
+                continue;
+            }
+            let mut changes = again.filter(|n| match n.kind() {
+                Kind::AssignExpr => true,
+                Kind::RefExpr => n.child(Kind::Mut).is_some(),
+                _ => false,
+            });
+            let change = changes.find(|n| {
+                let place = n.children().find(|c| !c.is_token());
+                let mut names = place.into_iter().flat_map(Node::subtree);
+                names
+                    .find(|c| c.kind() == Kind::Ident)
+                    .is_some_and(|c| c.text(text) == local)
+            });
+            if let Some(change) = change {
+                let message = format!("`{local}` has changed since `{proof}` was proved");
+                let code = proverb_types::codes::MISMATCH;
+                let label = "this is about the older value";
+                let help = format!(
+                    "Prove the fact again after the change, with `let {proof}: {} = _;`.",
+                    about.text(text)
+                );
+                let d = Diagnostic::new(code, message, used.span(), label);
+                return Some(d.also(change.span(), "it changes here").help(help));
+            }
+        }
+    }
+    None
 }
 
 /// Source diagnostics for failed premises of the checked program. A
@@ -282,6 +432,14 @@ const JOIN_PROOF_HELP: &str =
 const GUARANTEE: &str = "cannot prove the function's guarantee at this return";
 const GUARANTEE_HELP: &str =
     "Prove the guarantee before returning or supply its proof at the return.";
+
+fn used_moved() -> Failure {
+    Failure::new(
+        310,
+        "this value is no longer available on every path",
+        "Use the value before moving it, borrow it instead, or replace it before this use.",
+    )
+}
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
@@ -301,11 +459,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this value is read before it is assigned on every path",
             "Give it a value on every path that reaches this read.",
         ),
-        Some(Cause::UnavailableMove) => Failure::new(
-            310,
-            "this value is no longer available on every path",
-            "Use the value before moving it, borrow it instead, or replace it before this use.",
-        ),
+        Some(Cause::UnavailableMove) => used_moved(),
         Some(Cause::PartlyMoved) => Failure::new(
             304,
             "this value is missing a field that was moved out",
@@ -320,6 +474,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             306,
             "a mutable argument is missing a value when this function returns",
             "Replace the moved value on every path before returning to the caller.",
+        ),
+        Some(Cause::LentExclusively) => Failure::new(
+            307,
+            "conflicting borrows: this reads a place that is lent exclusively",
+            "Read it into a local first, or end the exclusive borrow before this.",
         ),
         Some(Cause::MoveFromShared) => Failure::new(
             crate::codes::MOVED_FROM_SHARED.0,
@@ -360,6 +519,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             307,
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::HeldPayload) => Failure::new(
+            307,
+            "a borrow of the enclosed value outlives its owner",
+            "Borrow the package from the caller or return an owned value.",
         ),
         Some(Cause::HeldResult) => Failure::new(
             307,
@@ -428,19 +592,22 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the logical indices of this record do not match the required type",
             "Check the index arguments on the record, the binding and the function signature.",
         ),
+        Some(Cause::BranchProofs) => Failure::new(
+            201,
+            "the branches do not give the same proofs, so a `let` cannot name them",
+            "Name what a branch proves in a `let` inside the branch.",
+        ),
+        Some(Cause::PointerProofs) => Failure::new(
+            200,
+            "the pointer's type does not state the same proofs as the function's",
+            "Write the propositions in the `needs` and `gives` of the pointer type as the function has them.",
+        ),
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",
             "Check that the permission and all its indices match the required permission.",
         ),
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
-        // a written proof met along the rewrites in force that does not
-        // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",

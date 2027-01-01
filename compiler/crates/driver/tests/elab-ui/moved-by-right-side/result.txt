@@ -1,0 +1,8 @@
+exit: 1
+error[P0300]: the compiler does not support an assignment to a field of a moved value yet
+  --> app/main.prvb:10:5
+   |
+10 |     h.v = value(h);
+   |     ^^^^^^^^^^^^^^ not supported yet
+help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+

@@ -5,6 +5,10 @@ use proverb_core::intern::FxMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// The functions that something has asked about, and every function that
+/// their answers depend on: std has thousands of generic functions, and a
+/// program reaches few of them.
+///
 /// Only declaration names identify constraints across revisions. The
 /// indices below are private to this graph and never enter the IR or keys.
 #[derive(Default)]
@@ -26,6 +30,9 @@ impl Constraints {
         self.ids.get(name).is_some_and(|&i| self.nodes[i].forced)
     }
 
+    /// The rows of every generic function, against which the rows read on
+    /// demand are checked.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn new(cx: &Cx<'_>) -> Self {
         let mut graph = Self::default();
         let mut work = vec![];
@@ -58,12 +65,9 @@ impl Constraints {
         let mut work = vec![];
         while next < self.nodes.len() {
             let name = self.nodes[next].name.clone();
-            let mut req = read(&name).unwrap_or_default();
-            if req.concrete {
-                // No update follows that could need its callees.
-                req.callees.clear();
-            }
-            self.set(&name, req);
+            // The callees of a concrete row are read too: an edit of one of
+            // them has this row read again.
+            self.set(&name, read(&name).unwrap_or_default());
             let node = &self.nodes[next];
             if node.concrete || node.callees.iter().any(|&j| self.nodes[j].forced) {
                 work.push(next);
@@ -120,9 +124,9 @@ impl Constraints {
     /// Bring the graph up to date with an edit that changed these functions'
     /// bodies, and the signatures of the functions that `declared` names, as
     /// they were or are. Those that lead to a type, a trait or an
-    /// implementation that differs count as changed too. A transition affects the instance itself and dynamic
-    /// callers, but closed calls still use the same concrete interface in
-    /// both profiles.
+    /// implementation that differs count as changed too. The names given
+    /// back are those of the functions for which the answer changed: their
+    /// instances and every call of them are compiled another way now.
     pub(crate) fn update<'a>(
         &mut self,
         cx: &Cx<'_>,
@@ -140,12 +144,22 @@ impl Constraints {
             );
             names.insert(Arc::from(name));
         }
-        let edits = (names.iter()).map(|name| (&**name, requirement(cx, name)));
-        let changed = self.revise(edits.map(|(name, req)| (name, req.unwrap_or_default())));
+        // Nothing was compiled by the answer for a function that nothing
+        // asked about, so only the others are read again.
+        names.retain(|name| self.ids.contains_key(name));
+        let edits = (names.iter())
+            .map(|name| (&**name, requirement(cx, name).unwrap_or_default()))
+            .collect::<Vec<_>>();
+        // What a row newly leads to is read first: every row here stays one
+        // that was read, under the answers from before the edit.
+        for callee in edits.iter().flat_map(|(_, row)| &row.callees) {
+            self.demand(cx, callee);
+        }
+        let changed = self.revise(edits.into_iter());
         #[cfg(debug_assertions)]
         {
             let fresh = Self::new(cx);
-            for name in cx.p.fns.generic_names() {
+            for name in self.ids.keys() {
                 assert_eq!(self.contains(name), fresh.contains(name), "{name}");
             }
         }
@@ -276,7 +290,7 @@ mod tests {
                     for _ in 0..3 {
                         for (j, row) in rows.iter().enumerate() {
                             if reachable & (1 << j) != 0 {
-                                reachable |= if row & 8 == 0 { row & 7 } else { 0 };
+                                reachable |= row & 7;
                             }
                         }
                     }

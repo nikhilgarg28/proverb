@@ -1,5 +1,5 @@
-//! Comparison derives are ordinary implementations. Append only to the
-//! selected module tree, so disabled items stay disabled and the indices
+//! The derives of comparisons, of `Fungible` and of `Drop` are ordinary
+//! implementations. Append only to the selected module tree, so disabled items stay disabled and the indices
 //! of handwritten declarations and their source spans are unchanged.
 use crate::{Def, FileId, World};
 use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quote};
@@ -10,8 +10,25 @@ use template::Declaration;
 /// What every name that a derive binds begins with.
 pub(super) const PREFIX: &str = "ProverbComparison";
 
+/// What a numbered enum's `compare` is called, after a prefix.
+const COMPARE: &str = "compare";
+
+/// Whether a derive writes the function `name` as a numbered enum's
+/// `compare`, whose proof the compiler writes itself. A name that is private
+/// ends with `#` and an identity.
+pub fn compares_numbers(name: &str) -> bool {
+    let name = name.split('#').next().unwrap_or(name);
+    name.starts_with(PREFIX) && name.strip_suffix(COMPARE).is_some_and(|p| p.ends_with('X'))
+}
+
 /// The language item `foundation::logical::DecidableEq`.
 const DECIDABLE_EQ: &str = "logic.decidable_eq";
+
+/// The language item `foundation::perm::Fungible`.
+const FUNGIBLE: &str = "fungible";
+
+/// The language item `foundation::marker::Drop`.
+const DROP: &str = "drop";
 
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
     [
@@ -99,6 +116,10 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
         if let Some(bounds) = decl.child(K::Bounds) {
             for b in bounds.children().filter(|n| n.kind() == K::Bound) {
+                // `!` before a trait is an error of the type checker's
+                if b.child(K::Bang).is_some() {
+                    continue;
+                }
                 let Some(path) = b.child(K::PathType) else {
                     continue;
                 };
@@ -132,7 +153,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                     .model_relation(id)
                     .filter(|k| *k != "logic.total_order")
                     .or_else(|| {
-                        ["cmp.partial_eq", "cmp.eq"]
+                        ["cmp.partial_eq", "cmp.eq", FUNGIBLE, DROP]
                             .into_iter()
                             .find(|key| world.is_lang(id, key))
                     })
@@ -182,7 +203,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
         // `eq` may compare numbers where the relation it decides is the
         // one derived here, which computes from the variants.
-        let (number, read, compare) = (std_name("number"), std_name("read"), std_name("compare"));
+        let (number, read, compare) = (std_name("number"), std_name("read"), std_name(COMPARE));
         let renumber = std_name("renumber");
         let numbers = template::Numbers {
             number: &number,
@@ -206,6 +227,15 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             );
             if relation == DECIDABLE_EQ {
                 let item = input.decidable_eq(&path, &receiver, None);
+                generate(&mut suffix, item, at, what);
+                continue;
+            }
+            if relation == DROP {
+                generate(&mut suffix, input.drop(&path, &receiver), at, what);
+                continue;
+            }
+            if relation == FUNGIBLE {
+                let item = input.fungible(&path, &receiver, &std_name("equal"));
                 generate(&mut suffix, item, at, what);
                 continue;
             }

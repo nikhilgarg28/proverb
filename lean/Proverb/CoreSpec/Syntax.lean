@@ -38,6 +38,15 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a type binder of a trait value type is marked: `?Discard`
+(`types.param.discard`) and `?Send` (`types.class.send`). -/
+structure BinderMarks where
+  maybeLinear : Bool := false
+  maybeLocal : Bool := false
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+instance : Coe Bool BinderMarks := ⟨fun maybeLinear => { maybeLinear }⟩
+
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and const arguments, in the order of its parameters, and to
@@ -52,6 +61,9 @@ inductive CTy (Tm LT : Type) where
   | char
   | float (width : Nat)
   | ptr (target : CTy Tm LT)
+  /-- `static T`: the address of a value of type `T` that is in the compiled
+  program, which may be `str` or a slice. Its snapshot is the value's. -/
+  | static (target : CTy Tm LT)
   | array (elem : CTy Tm LT) (len : Len)
   | slice (elem : CTy Tm LT)
   | str
@@ -65,9 +77,10 @@ inductive CTy (Tm LT : Type) where
   evidence of the declaration's bounds at those types, bound by bound
   (`core.check.evidence`, RFC 0089). -/
   | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
-  /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
+  /-- `fn(M T, ..) -> T`, and the same after `extern`; the modes and the types
+  are lists of one length. -/
   | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
-  | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
+  | externFn (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
   /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`),
   and at a receiver that is not a type parameter or an associated type of
   one, the receiver's evidence for the trait, `<X as I>::N[e]`, by which
@@ -82,12 +95,12 @@ inductive CTy (Tm LT : Type) where
   | logical (ty : LT) (form : Form Tm LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
-  its arguments after the receiver, in trait declaration order, and whether
-  it is `?Discard`. One logical binder per entry of `logicals`. Binders have
+  its arguments after the receiver, in trait declaration order, and what it
+  is marked. One logical binder per entry of `logicals`. Binders have
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
 
 /-- Which type of the logic an argument of a type is (`core.type.logical`),
@@ -188,10 +201,20 @@ inductive Datum where
   | array (xs : List Datum)
   /-- An array of one value at every index. -/
   | repeated (x : Datum)
+  /-- The address of the static `x`, declared before the static this is in. At
+  the type `static [T]`, of an array as a slice of all its elements. -/
+  | address (x : String)
   /-- Data written in the module `m`, as a constant of that module is: it
   builds the sealed structs of `m` (`core.check.sealed`). -/
   | within (m : String) (x : Datum)
   deriving Repr, Inhabited
+
+/-- The statics whose addresses the data holds. -/
+partial def Datum.addresses : Datum → List String
+  | .const _ => []
+  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
+  | .repeated x | .within _ x => x.addresses
+  | .address x => [x]
 
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. The place is the local `place`, or
@@ -232,6 +255,9 @@ inductive Operand (Tm LT : Type) where
   /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
   | param (n : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
+  /-- `&static p`, the address of a place in a static that is not
+  `static mut` (`core.check.static-addr`). -/
+  | staticAddr (p : Place Tm LT)
 end
 
 /-- The place that is listed. -/
@@ -276,6 +302,77 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
+/-- A step of the shape of an argument lent by `&mut`, in postfix order:
+the next place, or a tuple or a `Merged` of the arguments before it
+(`core.check.place-tuple`, `core.check.merged`). -/
+inductive Join where
+  | place
+  | tuple (n : Nat)
+  | merged
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The names of the sides of a `Merged` (`core.check.merged`). No other
+struct has them. -/
+def leftSide : String := "%left"
+def rightSide : String := "%right"
+
+/-- The side that shares its state with the side `f` of a `Merged`. -/
+def otherSide (f : String) : Option String :=
+  if f = leftSide then some rightSide else if f = rightSide then some leftSide else none
+
+/-- The position of a component of a tuple, or of a side of a `Merged`. -/
+def componentOf (f : String) : Option Nat :=
+  if f = leftSide then some 0 else if f = rightSide then some 1 else f.toNat?
+
+/-- How many arguments the step joins, as `groupPlaces` reads it. -/
+def Join.arity : Join → Nat
+  | .place => 0
+  | .tuple n => n
+  | .merged => 2
+
+/-- The steps of a shape of tuples alone, 0 being a place. -/
+def joins (shape : List Nat) : List Join :=
+  shape.map fun n => if n = 0 then .place else .tuple n
+
+/-- The names of the parts of what the step joins. -/
+def Join.names : Join → List String
+  | .place => []
+  | .tuple n => (List.range n).map toString
+  | .merged => [leftSide, rightSide]
+
+/-- Joins `leaves` as `shape` says, in the order `groupPlaces` reads it. -/
+def groupFold {α : Type} (join : Join → List α → Option α) (shape : List Join) (leaves : List α) :
+    Option α := do
+  let mut pending := leaves
+  let mut stack : List α := []
+  for j in shape do
+    if j = .place then
+      let a :: rest := pending | return ← none
+      pending := rest
+      stack := a :: stack
+    else
+      let n := j.arity
+      if n > stack.length then return ← none
+      stack := (← join j (stack.take n).reverse) :: stack.drop n
+  let [a] := stack | none
+  guard (pending.isEmpty && shape.getLast? != some .place)
+  return a
+
+/-- The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all
+of them where none is given. -/
+def mutShape (n : Nat) (shape : List Join) : List Join :=
+  if shape.isEmpty then List.replicate n .place ++ [.tuple n] else shape
+
+/-- The tree of an argument lent by `&mut`, with `leaves` as its places. -/
+def mutGroup {Tm α : Type} (shape : List Join) (leaves : List α) : Option (Grouped Tm α) :=
+  groupFold (fun _ gs => some (.node gs [])) (mutShape leaves.length shape) (leaves.map .leaf)
+
+/-- For each leaf of `shape`, in order, the components and sides that lead
+to it. -/
+def groupPaths (n : Nat) (shape : List Join) : Option (List (List String)) :=
+  groupFold (fun j ps => some ((j.names.zip ps).flatMap fun e => e.2.map (e.1 :: ·))) shape
+    (List.replicate n [[]])
+
 /-- `arg ::= o | &p | &mut p`. -/
 inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
@@ -287,8 +384,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
   places that carry proofs (`groupPlaces`). -/
   | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
-  /-- `&mut (p, ..)` -/
-  | muts (ps : List (Place Tm LT))
+  /-- `&mut (p, ..)`, or nested tuples and `Merged`s of places of the shape
+  `shape` (`mutShape`, `core.check.merged`). -/
+  | muts (ps : List (Place Tm LT)) (shape : List Join := [])
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/
@@ -385,8 +483,10 @@ inductive Stmt (Tm LT : Type) where
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
-  /-- `select p as V using t; s` -/
-  | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `select p as V using t as h; s`: `t` fixes that the union at `p` is
+  `V`, and `h` names its payload as an arm of a `case` on the tag of a place
+  does. -/
+  | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/
@@ -421,9 +521,11 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
-  holds (`core.check.enter`). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x, arg..) -> (y..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). `y..` name the logical results of `f`, its key
+  if it gives one, and then its facts. -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (args : List (Arg Tm LT)) (binds : List String)
+      (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -447,6 +549,7 @@ instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }�
 /-- A type parameter with the traits that bound it, or a const parameter
 (`core.syntax.const`). -/
 structure TyParam (Tm LT : Type) where
+  anyLevel : Bool := false
   name : String
   /-- `const name: usize`, whose argument is a number. It has no bounds and
   none of the marks below. -/
@@ -454,12 +557,22 @@ structure TyParam (Tm LT : Type) where
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- Marked `?Send` (`types.class.send`): it also stands for types whose
+  values have to stay on one thread. -/
+  maybeLocal : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- May stand for a foreign object (`foreign.object.foreign`), so a value of
+  it is only ever behind a borrow or a pointer. -/
+  maybeForeign : Bool := false
+
+/-- A binder's marks as those of a type parameter. -/
+def BinderMarks.param {Tm LT : Type} (m : BinderMarks) : TyParam Tm LT :=
+  { name := "", maybeLinear := m.maybeLinear, maybeLocal := m.maybeLocal }
 
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/
@@ -553,6 +666,9 @@ inductive MemOp where
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
+  /-- `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+  that `h` is the address of. No permission is needed to read it. -/
+  | staticGet
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is
@@ -560,6 +676,44 @@ not built if it does so to a block that has none (`mem.block.uninit`). -/
 def MemOp.lendsBytes : MemOp → Bool
   | .enterInline | .inlineBytes => true
   | _ => false
+
+/-- The orders of an atomic step (`mach.atomic`), those of C++20. -/
+inductive Order where
+  | relaxed | acquire | release | acqRel | seqCst
+  deriving Repr, DecidableEq, Inhabited
+
+/-- An atomic step (`mach.atomic`). All but `fence` are at the pointer that is
+their first argument, on an integer, a `bool` or a pointer:
+- `load(p) -> T`, `store(p, v)`, and `swap(p, v) -> T`, which gives the old
+  value;
+- `compareExchange(p, expected, v) -> (bool, T)` writes `v` if the place holds
+  `expected`, and tells whether it did and what the place held;
+- the others leave the old value combined with `v` and give the old value.
+  `add` and `sub` wrap.
+
+Each takes its order after these, as a value of a type parameter: a struct
+declared to be that order (`StructDecl.order`). `compareExchange` takes a
+second one, for when it only loads. -/
+inductive AtomicOp where
+  | load | store | swap | compareExchange
+  | add | sub | and | or | xor | min | max
+  | fence
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How many values of the place's type the step takes. -/
+def AtomicOp.values : AtomicOp → Nat
+  | .load | .fence => 0
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many orders the step takes. -/
+def AtomicOp.orders : AtomicOp → Nat
+  | .compareExchange => 2
+  | _ => 1
+
+/-- How many of the step's parameters have a run-time part or are orders. -/
+def AtomicOp.own (op : AtomicOp) : Nat :=
+  (if op == .fence then 0 else 1) + op.values + op.orders
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
@@ -589,6 +743,7 @@ inductive Intrinsic where
   the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
   | abort
   | mem (op : MemOp)
+  | atomic (op : AtomicOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
@@ -630,6 +785,20 @@ structure FnSig (Tm LT : Type) where
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []
+
+/-- The signature as a call sees it: a `drop` is written with `&mut self`, and
+takes the whole value away (`core.check.drop-def`). -/
+def FnSig.called {Tm LT : Type} (fs : FnSig Tm LT) : FnSig Tm LT :=
+  if fs.dropDef then
+    { fs with params := match fs.params with
+        | (x, _, T) :: rest => (x, .val, T) :: rest
+        | [] => [] }
+  else fs
+
+/-- The parameter is the `self` of a `drop`, whose own rule says how it ends
+(`core.check.drop-def`). -/
+def FnSig.dropsSelf {Tm LT : Type} (s : FnSig Tm LT) (x : String) : Bool :=
+  s.dropDef && s.params.head?.any (·.1 == x)
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

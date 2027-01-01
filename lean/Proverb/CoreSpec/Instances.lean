@@ -41,10 +41,10 @@ def instanceLimit : Nat := 1000000
 left of an associated type after normalizing has no definition here, and is
 an unknown type. -/
 partial def nesting : Ty → Nat
-  | .ptr t | .array t _ | .slice t => 1 + nesting t
+  | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
-  | .fnPtr _ ps r | .externFn ps r => 1 + deepest (r :: ps)
-  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap (·.2))
+  | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
+  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
   | _ => 1
 where
   deepest (ts : List Ty) : Nat := (ts.map nesting).foldl max 0
@@ -74,6 +74,7 @@ type left in a normalized type is one unknown type, or one more where it
 comes out of a trait value. -/
 partial def key : Ty → String
   | .ptr t => s!"*({key t})"
+  | .static t => s!"&({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
   | .const (.lit n) => s!"{n}"
@@ -82,12 +83,13 @@ partial def key : Ty → String
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
   | .fnPtr ms ps r => s!"fn {ms.map (·.key)}({keys ps}) {key r}"
-  | .externFn ps r => s!"extern({keys ps}) {key r}"
+  | .externFn ms ps r => s!"extern {ms.map (·.key)}({keys ps}) {key r}"
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
-    let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
-    let binders := bs.map fun b => s!"{b.2} {b.1.map bound}"
+    let bound := fun (b : String × List Ty × List (String × Ty)) =>
+      s!"{b.1}<{keys b.2.1}>" ++ String.join (b.2.2.map fun (n,t) => s!" {n}={key t}")
+    let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
   | .bool => "bool"
@@ -111,10 +113,10 @@ structure Instance where
 partial def shown : Ty → List String
   | .param a | .const (.param a) => [a]
   | .array t (.param n) => n :: shown t
-  | .ptr t | .array t _ | .slice t => shown t
+  | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
-  | .fnPtr _ ps r | .externFn ps r => (ps ++ [r]).flatMap shown
-  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap (·.2)).flatMap shown
+  | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
+  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd).flatMap shown
   | _ => []
 
 /-- The entries of the scope that say something of the parameters `as`. -/
@@ -166,14 +168,14 @@ def rvalNeeds : RVal KTm KTy → List Need
 partial def needs : Stmt KTm KTy → List Need
   | .assign _ r s => rvalNeeds r ++ needs s
   | .holdCall _ f args _ _ _ s => .call f :: args.flatMap argNeeds ++ needs s
-  | .enter _ f _ _ _ s => .call f :: needs s
+  | .enter _ f _ args _ s => .call f :: args.flatMap argNeeds ++ needs s
   | .case o _ arms => operandNeeds o ++ arms.flatMap (needs ·.2.2)
   | .casePlace _ _ _ arms => arms.flatMap (needs ·.2)
   | .selectVal o _ _ _ _ s => operandNeeds o ++ needs s
   | .ret o _ => operandNeeds o
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .openAny _ _ _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .openAny _ _ _ _ s | .select _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => needs s
   | .jump .. | .continue .. | .break .. | .retPlaces .. | .absurd .. => []
 
@@ -264,12 +266,19 @@ def ask (g : String) (types : List Ty) (evidence : List Ev) (scope : List TyPara
   modify fun s => { s with instances := s.instances ++ [{ fn := g, types, evidence, scope }] }
 
 /-- Ending a value of the closed type `t` runs the `drop` of every type that
-has one among all that the value can hold. -/
+has one of its own among all that the value can hold. -/
 partial def ends (scope : List TyParam) (t : Ty) : M Unit := do
   unless ← first s!"end {key t}" do return
   let inside := fun (ps : List TyParam) (ts : List Ty) (es : List Ev) (fields : List Ty) => do
     let E := Env.of ps ts es scope
     for f in fields do ends scope (E.ty P f)
+  -- a derived `drop` only ends the parts, and one that borrows or gives a
+  -- permission runs only where it is called (`values.drop.discard`)
+  let own := fun (ps : List TyParam) (ts : List Ty) (es : List Ev) (derived : Bool) (f : Option String) => do
+    let some f := f | return
+    let some sig := P.fnSig f | return
+    if !derived && isDiscardByDrop { P with scope } 64 ps ts es f then
+      ask P f ts (dropEvidence ps ts es sig) scope
   match t with
   | .tuple ts _ => for t in ts do ends scope t
   | .array t _ => ends scope t
@@ -278,10 +287,10 @@ partial def ends (scope : List TyParam) (t : Ty) : M Unit := do
     ends P'.scope t
   | .named n ts _ es =>
     if let some d := P.structs.find? (·.name == n) then
-      if let some f := d.drop then ask P f ts es scope
+      own d.typeParams ts es d.derivedDrop d.drop
       inside d.typeParams ts es (d.fields.map (·.2))
     else if let some d := P.enums.find? (·.name == n) then
-      if let some f := d.drop then ask P f ts es scope
+      own d.typeParams ts es d.derivedDrop d.drop
       inside d.typeParams ts es (d.variants.flatMap (·.2))
   | _ => return
 
@@ -322,7 +331,10 @@ partial def member (scope : List TyParam) (I : String) (args : List Ty) (m : Str
   match evs with
   | .impl .. :: _ =>
     if let .ok (g, types, evs) := Erase.memberFn { P with scope } I args m types evs then
-      ask P g types evs scope
+      -- the `drop` of a type that is `Discard` is the primitive one
+      if g == discardDropName then
+        for t in types do ends P scope t
+      else ask P g types evs scope
   | _ =>
     unless args.head?.any isHidden do return
     let some d := P.traits.find? (·.name == I) | return

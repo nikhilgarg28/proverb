@@ -9,7 +9,8 @@ use super::error::{CoreError, Rule};
 use super::kernel::logical_names;
 use super::lookup::declared;
 use super::naming::{Row, Table};
-use crate::chapter13::{EnumDecl, Impl, Program, StructDecl, Ty, TyParam};
+
+use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth};
 use crate::intern::FxSet;
 use proverb_store::terms::Store;
 
@@ -45,6 +46,7 @@ impl<'a> Measure<'a> {
 
     fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
         if let Ty::Logical { ty, .. } = t {
+            self.associated |= names_assoc(t);
             let before = self.params.len();
             let params = terms.params.iter().filter(|q| !q.r#const);
             let params = params.map(|q| q.name.as_str());
@@ -62,13 +64,15 @@ impl<'a> Measure<'a> {
         match t {
             Ty::Param { name } => self.params.push(name),
             Ty::Assoc { .. } => self.associated = true,
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.add(terms, t)
-            }
+            Ty::Any { .. } => self.associated |= names_assoc(t),
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.add(terms, t),
             Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
                 self.extend(terms, ts);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 self.add(terms, ret);
                 self.extend(terms, params);
             }
@@ -128,28 +132,60 @@ impl<'a> Goal<'a> {
     }
 }
 
-/// The goals, receiver first, of the projections a type names, outermost.
+/// The goals, receiver first, of the projections a type names, outermost,
+/// wherever in it they stand. One whose receiver a trait value type hides, such
+/// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
+/// known for it (`Ty::is_abstract`, `Kernel.assocGoals`).
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     match t {
-        Ty::Assoc { args, .. } => out.push(args),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            assoc_goals(t, out)
-        }
+        Ty::Assoc { args, .. } => match &**args {
+            [r, rest @ ..] if hidden(r) => rest.iter().for_each(|t| assoc_goals(t, out)),
+            _ => out.push(args),
+        },
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => assoc_goals(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             assoc_goals(ret, out);
             params.iter().for_each(|t| assoc_goals(t, out))
         }
-        _ => {}
+        Ty::Any { binders, body, .. } => {
+            let bounds = binders.iter().flat_map(|b| &b.0);
+            bounds
+                .flat_map(|e| e.types())
+                .for_each(|t| assoc_goals(t, out));
+            assoc_goals(body, out);
+        }
+        Ty::Logical { form, .. } => form.each(&mut |t| assoc_goals(t, out)),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. }
+        | Ty::Const { .. } => {}
     }
+}
+
+/// The type is one that a trait value type hides, or an associated type of one:
+/// evidence computes any deeper one.
+fn hidden(t: &Ty) -> bool {
+    let of = match t {
+        Ty::Assoc { args, .. } => args.first(),
+        t => Some(t),
+    };
+    t.is_abstract() && matches!(of, Some(Ty::Param { name }) if any_binder_depth(name).is_some())
 }
 
 /// The type parameters of an implementation that only a binding fixes, `X`
 /// in `a: Source<Item = X>`: found in rounds, from those its type and
 /// arguments name, each by a bound whose own parameters are known.
-pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<String> {
+pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<Name> {
     if i.type_params
         .iter()
         .all(|q| q.bounds.iter().all(|b| b.bindings.is_empty()))
@@ -184,7 +220,7 @@ pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<String> {
         if round.is_empty() {
             return fixed;
         }
-        fixed.extend(round.iter().map(|a| a.to_string()));
+        fixed.extend(round.iter().map(|a| Name::new(a)));
         known.extend(round);
     }
 }
@@ -228,7 +264,7 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
         }
         let fixed = fixed_params(st, i);
         let mut known = head.full.clone();
-        known.params.extend(fixed.iter().map(String::as_str));
+        known.params.extend(fixed.iter().map(|a| a.as_str()));
         let names_fixed = |m: &Measure<'_>| fixed.iter().any(|a| m.params.contains(&a.as_str()));
         for q in &i.type_params {
             for b in &q.bounds {
@@ -311,14 +347,14 @@ pub(super) type Held = HashMap<String, Vec<bool>>;
 /// change both or neither.
 fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
-        Ty::Param { name } => ps.push(name.clone()),
+        Ty::Param { name } => ps.push(name.to_string()),
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
         Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
         Ty::Named { name, args, .. } => {
             let Some(hs) = held.get(name.as_str()) else {
                 return;
             };
-            nodes.push(name.clone());
+            nodes.push(name.to_string());
             for (a, h) in args.iter().zip(hs) {
                 if *h {
                     holds_inline(held, a, nodes, ps);
@@ -509,7 +545,10 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
         Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
             args.iter().for_each(|t| mentioned(t, out));
         }
-        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+        Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t }
+        | Ty::Ptr { target: t }
+        | Ty::Static { target: t } => {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),

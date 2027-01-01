@@ -36,11 +36,11 @@ def keywords : List (String × String) :=
   [("as", "As"), ("break", "Break"), ("const", "Const"), ("continue", "Continue"),
    ("else", "Else"), ("enum", "Enum"), ("exists", "Exists"), ("export", "Export"),
    ("extern", "Extern"), ("false", "False"), ("fn", "Fn"), ("for", "For"),
-   ("forall", "Forall"), ("if", "If"), ("impl", "Impl"), ("import", "OldImport"),
+   ("forall", "Forall"), ("if", "If"), ("impl", "Impl"), ("import", "Import"),
    ("use", "Use"), ("in", "In"), ("interface", "OldInterface"), ("trait", "Trait"),
    ("let", "Let"), ("logic", "Logic"), ("loop", "Loop"), ("match", "Match"),
    ("move", "Move"), ("mut", "Mut"), ("prop", "Prop"), ("prove", "Prove"),
-   ("pub", "Pub"), ("return", "Return"), ("rewrite", "Rewrite"), ("unfold", "Unfold"),
+   ("pub", "Pub"), ("return", "Return"), ("rewrite", "OldRewrite"), ("unfold", "Unfold"),
    ("self", "SelfLower"), ("Self", "SelfUpper"), ("static", "Static"),
    ("struct", "Struct"), ("true", "True"), ("trusted", "Trusted"), ("try", "Try"), ("type", "Type"),
    ("union", "Union"), ("using", "Using"), ("where", "Where"), ("while", "While")]
@@ -49,7 +49,7 @@ def keywords : List (String × String) :=
 def marks : List (String × String) :=
   [("===", "EqEqEq"), ("==>", "Implies"), ("!==", "NeEq"), ("..=", "DotDotEq"),
    ("==", "EqEq"), ("=>", "FatArrow"), ("!=", "Ne"), ("->", "Arrow"), ("::", "ColonColon"),
-   ("..", "DotDot"), ("+=", "PlusEq"), ("-=", "MinusEq"), ("*=", "StarEq"),
+   ("..", "DotDot"), (".*", "DotStar"), ("+=", "PlusEq"), ("-=", "MinusEq"), ("*=", "StarEq"),
    ("/=", "SlashEq"), ("%=", "PercentEq"), ("^=", "CaretEq"),
    ("(", "LParen"), (")", "RParen"), ("{", "LBrace"), ("}", "RBrace"), ("[", "LBracket"),
    ("]", "RBracket"), (",", "Comma"), (";", "Semi"), (":", "Colon"), (".", "Dot"),

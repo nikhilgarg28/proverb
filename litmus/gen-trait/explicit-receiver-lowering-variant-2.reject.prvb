@@ -4,5 +4,5 @@
 
 struct Bag {}
 struct Handle {}
-impl Bag { fn identity(self: Handle) -> Handle { self } } //~ error[P0300]: the compiler cannot translate checking the Deref target of an explicitly typed
+impl Bag { fn identity(self: Handle) -> Handle { self } } //~ error[P0200]: `self` must be a `Bag`, or of a type that leads to one
 fn main() -> u32 { let b = Bag::identity(Handle {}); 42 }

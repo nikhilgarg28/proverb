@@ -109,6 +109,23 @@ An access lasts as long as the call it is an argument to, the accessor
 access it belongs to, or the alias that names it. A read of a `Copy` value ends with its expression, so
 `v.push(v.len())` is accepted.
 
+Evaluate arguments from left to right, counting a method receiver as
+the first argument. When an argument borrows a
+place, fix the place then, including the values of its indices. All
+`&` and `&mut` argument accesses begin together at call entry. Reads
+of `Copy` values and moves in other arguments have finished by then.
+At entry each borrowed place must be whole and available, and the
+accesses must satisfy `values.exclusive`. The callee and its contract
+see the values in those places at entry, including writes by later
+arguments.
+
+An accessor used to select an argument place runs when evaluation
+reaches it. Its own arguments are borrowed from that inner call until
+the outer call returns. Thus a mutable accessor on `p` in the first
+argument excludes a read of `p.b` in the second, even if the accessor
+returns only `p.a`. A lending block around a call still holds its owner while
+evaluating all arguments (`elab.receiver.order`).
+
 r[values.exclusive.fields]
 Accesses to distinct fields of one struct do not conflict.
 
@@ -187,15 +204,29 @@ self.spare = rest;       // self is whole again
 
 r[values.open.join]
 Where control-flow paths meet, a place must be in the same state on each,
-except that an owned plain local with no outstanding borrow may be whole
-on one path and moved-out on another. Such a local is unavailable after
-the merge: a read, borrow or by-value use requires initialization on every
-reaching path. It may be ended or reinitialized under the ordinary
-assignment rules. An owned local that is not plain, with no outstanding
+except that an owned plain local with no outstanding borrow may arrive
+whole, partly moved, or moved-out. If its arriving shapes differ, the
+whole local is unavailable after the merge. A read, borrow or by-value use
+requires initialization on every reaching path. The local may be ended
+under the ordinary rules, and a mutable local may be reinitialized by
+assigning a whole value. Where the shapes agree, the local retains the
+common shape under the ordinary join rules. An owned local that is not plain, with no outstanding
 borrow, may also be whole on some paths and moved-out on others: each
 path that has it whole drops it at its end, before the paths meet, and it
-is unavailable after the merge. Other nonplain places, and borrowed
-places, still require agreement. There are no run-time drop flags.
+is unavailable after the merge.
+
+At the same merges, this path-end drop also applies to a whole field
+of an owned struct or tuple that may be opened, including a nested
+field. Drop only the parts whole on this path and moved out on another.
+Visit them in declaration order within each local, descending into each
+product before its next sibling. Other fields retain their common state.
+Every such drop must be permitted there, with its permissions available
+and no conflicting borrow. A remaining linear field cannot be discarded.
+Every `break` and implicit exit to the same loop exit merges this way,
+as do normal completion and early exits from a `try` block. Entry, a
+back edge and `continue` must still satisfy the loop head. Other nonplain
+places and borrowed places, including fields behind `&mut`, still
+require agreement. There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
@@ -212,11 +243,24 @@ A `match` scrutinee has a mode. By value, the arm's bindings are moved out.
 With `&` or `&mut`, the arm's bindings are borrows that last for the arm.
 
 r[values.match.move]
-A by-value `match` on a place moves the scrutinee in arms whose pattern
-binds something by value. If its type is not plain and some arm moves it,
-every arm moves it, and an arm drops the part of the payload its pattern
-does not bind when the arm ends. Otherwise the place is untouched in arms
-that bind nothing by value.
+In a by-value match on an owned struct or tuple place, a part covered by
+`_` or `..` stays in its original place. Binding another field by value
+may move that field and leave the place open. An ignored field remains
+available in the arm and is dropped when its place ends, if still there.
+At the match's continuation, the ordinary [join rules](#open-and-whole)
+determine which parts remain available. The same rules apply through
+nested struct and tuple patterns. The restrictions on moving fields of a
+type with its own `Drop` and on ignored linear parts still apply.
+
+For a temporary struct or tuple scrutinee, the ignored parts remain in
+the temporary. When the match exits, ordinary cleanup drops any parts
+left in that temporary before the enclosing computation continues.
+
+For an enum scrutinee, a by-value arm that binds a payload field may
+take the variant apart. A by-value match on a nonplain enum consumes it
+in every arm when any arm moves out of a variant. In other matches, a
+tag-only arm retains its place. An arm that takes an enum variant apart
+drops the unbound payload when the arm ends.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole

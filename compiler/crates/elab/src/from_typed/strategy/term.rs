@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{Eliminator, eliminates};
 use proverb_core::chapter13::terms::{
     Terms, TmIds, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
 };
@@ -176,14 +177,16 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
     }
 
-    /// The constructors of the type `T`, where `name` is `T` or `T.rec`.
+    /// The constructors of the type `T`, where `name` is `T` or case analysis
+    /// on it.
     pub fn constructors(&mut self, name: Sym) -> Option<Rc<Constructors>> {
         if let Some(known) = self.constructors.get(&name) {
             return known.clone();
         }
         let ty = self.st.name(name);
-        let of = self.k.inductive(ty.strip_suffix(".rec").unwrap_or(ty));
-        let of = of.map(|of| Rc::new(Constructors::of_inductive(of)));
+        let of = self.k.inductive(eliminates(ty).unwrap_or(ty));
+        let hypotheses = Eliminator::read(ty).is_none_or(|(_, by)| by.hypotheses());
+        let of = of.map(|of| Rc::new(Constructors::of_inductive(of, hypotheses)));
         self.constructors.insert(name, of.clone());
         of
     }
@@ -345,7 +348,7 @@ impl<'a, 'p> Logic<'a, 'p> {
                 match (self.st.name(name), args.as_slice()) {
                     ("Eq", &[_, a, b]) => return Form::Same(a, b),
                     ("And", &[p, q]) => return Form::Both(p, q),
-                    (name, _) if name.ends_with(".rec") || name.starts_with("PSigma") => {
+                    (name, _) if eliminates(name).is_some() || name.starts_with("PSigma") => {
                         return Form::Unlisted;
                     }
                     _ => {}
@@ -547,7 +550,7 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
         if let (of, args) = mk::spine(self.st, t)
             && let View::Const { name, .. } = self.st.tm_view(of)
-            && self.st.name(name).ends_with(".rec")
+            && eliminates(self.st.name(name)).is_some()
             && let Some(of) = self.constructors(name)
         {
             // a `match`: what it is on, then its arms
@@ -665,6 +668,21 @@ impl<'a, 'p> Logic<'a, 'p> {
         if arity(self.st, t) == 0 {
             return self.settle(t);
         }
+        // Slice models use the list recursor directly. Read the library's
+        // structural map the same way so a lemma about project matches the
+        // model of the slice after a borrow, at both element levels.
+        const PROJECT: &str = "foundation::logical::project";
+        if let Some((PROJECT, levels, args)) = spine(self.st, t)
+            && args.len() == 4
+            && let Some(body) = self.k.body(self.st, PROJECT)
+            && let Some(body) = c::instantiate_levels(self.st, body, &levels)
+        {
+            let call = apps(self.st, body, &args);
+            let expanded = beta_head(self.st, call);
+            if head_const(self.st, expanded) == Some("List.rec") {
+                return self.settle(expanded);
+            }
+        }
         if let Some(("Bool.rec", _, args)) = spine(self.st, t)
             && let [_, no, yes, value, rest @ ..] = args.as_slice()
             && let Some(value) = mk::as_const(self.st, *value)
@@ -688,7 +706,15 @@ impl<'a, 'p> Logic<'a, 'p> {
                 return apps(self.st, made[i], rest);
             }
         }
-        mk::apps(self.st, f, args)
+        // Reducing the arguments can expose the constructor of a nested
+        // projection, for example the dictionary of a supertrait.
+        let call = mk::apps(self.st, f, args);
+        if call != t
+            && let Some(arm) = self.iota(call)
+        {
+            return self.settle(arm);
+        }
+        call
     }
 }
 

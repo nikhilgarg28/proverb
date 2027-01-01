@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -56,7 +58,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -77,12 +95,12 @@ fn make<T>() -> (result: val Sized<; Layout.size 9223372036854775807 T::layout>)
 fn take<T>(t: Sized<; Layout.size 9223372036854775807 T::layout>) -> (result: val bool);
 
 fn main<F: Next>() -> (result: val bool) {
-    var t: Sized<; @d7f299ef>;
+    var t: Sized<; @a85a8410>;
     t := make<Any<|%any0.0: Into<u8>| Ptr<%any0.0>>>();
     var r: bool;
     r := take<Any<|%any0.0: Into<u8>| Ptr<%any0.0>>>(move t);
     return (copy r)
 }
 
-@8afd38ab := unrepresented(the layout of (any (false (4:Into (int 8 false false))) (ptr (param 7:%any0.0))))
-@d7f299ef := Layout.size 9223372036854775807 @8afd38ab
+@8d68ea20 := unrepresented(the layout of (any (false false (4:Into (int 8 false false))) (ptr (param 7:%any0.0))))
+@a85a8410 := Layout.size 9223372036854775807 @8d68ea20

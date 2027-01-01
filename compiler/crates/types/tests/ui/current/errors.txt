@@ -1,0 +1,36 @@
+error[P0290]: a thread only lends its `Current`, with `&`
+  --> app/main.prvb:26:25
+   |
+26 | fn keep<t: ThreadId>(c: Current<t>) -> Current<t> {
+   |                         ^^^^^^^^^^ this holds a `Current`
+   |
+   = each thread has one `Current`, and keeps it while it runs
+help: list `&Current<t>` in `needs`
+
+error[P0290]: a thread only lends its `Current`, with `&`
+  --> app/main.prvb:26:40
+   |
+26 | fn keep<t: ThreadId>(c: Current<t>) -> Current<t> {
+   |                                        ^^^^^^^^^^ this holds a `Current`
+   |
+   = each thread has one `Current`, and keeps it while it runs
+help: list `&Current<t>` in `needs`
+
+error[P0290]: a thread only lends its `Current`, with `&`
+  --> app/main.prvb:30:27
+   |
+30 | fn change<t: ThreadId>(c: &mut Current<t>) {}
+   |                           ^^^^^^^^^^^^^^^ this could replace the thread's `Current`
+   |
+   = each thread has one `Current`, and keeps it while it runs
+help: list `&Current<t>` in `needs`
+
+error[P0290]: a thread only lends its `Current`, with `&`
+  --> app/main.prvb:32:27
+   |
+32 | fn inside<t: ThreadId>(c: (u32, Held<t>)) {
+   |                           ^^^^^^^^^^^^^^ this holds a `Current`
+   |
+   = each thread has one `Current`, and keeps it while it runs
+help: list `&Current<t>` in `needs`
+

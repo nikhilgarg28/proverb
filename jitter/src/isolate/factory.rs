@@ -5,7 +5,7 @@ use crate::space::{Addresses, Space};
 use crate::{Client, Snapshot};
 use anyhow::{Context, Result, ensure};
 use std::{
-    os::fd::{AsFd, OwnedFd},
+    os::fd::OwnedFd,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard},
@@ -86,7 +86,8 @@ enum Slot {
 impl ImageFactory {
     /// The executable has to call [`worker_main`](super::worker_main) first
     /// of all when started with `--image-worker`, and to stay as it is. A run
-    /// can map that much memory beyond what the process starts with.
+    /// can map that much memory beyond what the process starts with. On macOS,
+    /// which has no such limit, it can map more.
     pub fn new(executable: impl Into<PathBuf>, memory_bytes: u64) -> Self {
         Self {
             executable: executable.into(),
@@ -103,20 +104,25 @@ impl ImageFactory {
         let at = Instant::now();
         let space = Space::new()?;
         let (socket, peer) = Socket::pair()?;
-        let child = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        command
             .arg("--image-worker")
             .stdin(Stdio::from(OwnedFd::from(peer)))
-            .stdout(Stdio::null())
-            .spawn()
-            .context("starting Jitter worker")?;
-        let process = Process(Mutex::new(child));
-        socket.send(&[self.memory_bytes], &[space.fd().as_fd()])?;
+            .stdout(Stdio::null());
+        let child = space.code().start(&mut command);
+        let process = Process(Mutex::new(child.context("starting Jitter worker")?));
+        socket.send(&[self.memory_bytes], &space.code().fds())?;
         Ok(Starting {
             process,
             socket,
             space,
             at,
         })
+    }
+
+    /// End the worker once no image uses it, and wait until it is gone.
+    pub fn close(&self) {
+        drop(std::mem::take(&mut *self.slot()));
     }
 
     /// Start the worker while there is no program yet. Nothing runs in it.
@@ -130,7 +136,7 @@ impl ImageFactory {
         Ok(empty)
     }
 
-    fn acquire(&self) -> Result<(Arc<Worker>, WorkerUse)> {
+    pub(super) fn acquire(&self) -> Result<(Arc<Worker>, WorkerUse)> {
         const PATIENCE: Duration = Duration::from_secs(30);
         let waited = Instant::now();
         let mut work = WorkerUse::default();

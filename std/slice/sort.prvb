@@ -58,7 +58,7 @@ logic fn more_apart(a: Nat, b: Nat, lt: @(b < a)) -> @(!(a === b)) {
 // The children of position p are 2p + 1 and 2p + 2. The two bounds
 // 2p < c and c <= 2p + 2 state this without a case split. Every child
 // from `lo` up is at most its parent, except below the hole.
-logic fn heap_except<X: Logical + Copy>(
+logic fn heap_except<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -75,7 +75,7 @@ logic fn heap_except<X: Logical + Copy>(
                                 le((read_at(xs, c, bc), read_at(xs, p, bp)))
 }
 
-logic fn child_bound<X: Logical + Copy>(
+logic fn child_bound<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -113,7 +113,7 @@ logic fn child_bound<X: Logical + Copy>(
 }
 
 // The children of the hole are at most the parent of the hole.
-logic fn bridged<X: Logical + Copy>(
+logic fn bridged<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -131,7 +131,7 @@ logic fn bridged<X: Logical + Copy>(
                                     le((read_at(xs, c, bc), read_at(xs, g, bg)))
 }
 
-logic fn bridge_bound<X: Logical + Copy>(
+logic fn bridge_bound<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -169,7 +169,7 @@ logic fn bridge_bound<X: Logical + Copy>(
 }
 
 // Every position from `end` up is at least everything before it.
-logic fn settled<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, end: Nat) -> Prop {
+logic fn settled<X: ?Send + Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, end: Nat) -> Prop {
     forall |r: Nat|
         end <= r
             ==> forall |br: @(r < length(xs))|
@@ -179,7 +179,7 @@ logic fn settled<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, end: Nat) -
                             le((read_at(xs, l, bl), read_at(xs, r, br)))
 }
 
-logic fn settled_bound<X: Logical + Copy>(
+logic fn settled_bound<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -205,7 +205,7 @@ logic fn settled_bound<X: Logical + Copy>(
 }
 
 // What an exchange of positions i and j changed, stated by reads.
-logic fn exchanged_at<X: Logical + Copy>(
+logic fn exchanged_at<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     i: Nat,
@@ -225,7 +225,7 @@ logic fn exchanged_at<X: Logical + Copy>(
 }
 
 // Move the hole from j to its larger child m.
-logic fn sink_heap<X: Logical + Copy>(
+logic fn sink_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -368,7 +368,7 @@ logic fn sink_heap<X: Logical + Copy>(
         }
 }
 
-logic fn sink_bridge<X: Logical + Copy>(
+logic fn sink_bridge<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -433,7 +433,7 @@ logic fn sink_bridge<X: Logical + Copy>(
 }
 
 // An exchange below a bound keeps an upper bound of that prefix.
-logic fn exchange_below<X: Logical + Copy>(
+logic fn exchange_below<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -473,7 +473,7 @@ logic fn exchange_below<X: Logical + Copy>(
     }
 }
 
-logic fn exchange_settled<X: Logical + Copy>(
+logic fn exchange_settled<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -539,7 +539,7 @@ logic fn exchange_settled<X: Logical + Copy>(
 
 // The hole holds at least its children, so the heap is whole again. A
 // hole at `end` excludes no pair, since a parent precedes its child.
-logic fn close_heap<X: Logical + Copy>(
+logic fn close_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -577,7 +577,7 @@ logic fn close_heap<X: Logical + Copy>(
 }
 
 // Add one position in front of a heap. It has no parent there.
-logic fn grow_heap<X: Logical + Copy>(
+logic fn grow_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     j: Nat,
@@ -609,9 +609,12 @@ logic fn grow_heap<X: Logical + Copy>(
         }
 }
 
-logic fn grow_bridge<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, j: Nat, end: Nat) -> @(
-    bridged(le, xs, j, end, j)
-) {
+logic fn grow_bridge<X: ?Send + Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    j: Nat,
+    end: Nat,
+) -> @(bridged(le, xs, j, end, j)) {
     prove!(unfold!(bridged(le, xs, j, end, j)))
         by |g, k, from, _left, _right, _below, _above, _reach, bk, bg| exclude_interval(
             le((read_at(xs, k, bk), read_at(xs, g, bg))),
@@ -623,7 +626,7 @@ logic fn grow_bridge<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, j: Nat,
 }
 
 // Positions from the middle up have no children.
-logic fn leaves<X: Logical + Copy>(
+logic fn leaves<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -637,7 +640,7 @@ logic fn leaves<X: Logical + Copy>(
         }
 }
 
-logic fn nothing_settled<X: Logical + Copy>(
+logic fn nothing_settled<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -651,7 +654,7 @@ logic fn nothing_settled<X: Logical + Copy>(
 }
 
 // Induct on the positions of a list. Each one may use all earlier ones.
-logic fn by_earlier<X: Logical + Copy>(
+logic fn by_earlier<X: ?Send + Logical + Copy>(
     xs: List<X>,
     p: Nat -> Prop,
     step: @(forall |n: Nat| (forall |k: Nat| k < n ==> p(k)) ==> p(n)),
@@ -687,7 +690,7 @@ logic fn parent_above(n: Nat, i: Nat, next: @(i === n + 1)) -> @(i <= 2 * (n / 2
     _
 }
 
-logic fn climb<X: Logical + Copy>(
+logic fn climb<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -743,7 +746,7 @@ logic fn climb<X: Logical + Copy>(
 }
 
 // Following parents down shows that the root is a greatest element.
-logic fn root_bounds<X: Logical + Copy>(
+logic fn root_bounds<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -781,7 +784,7 @@ logic fn root_bounds<X: Logical + Copy>(
 
 // The state while one element sinks: positions from `lo` form a heap
 // except at the hole, and the part from `end` up is already sorted.
-logic fn sinking<X: Logical + Copy>(
+logic fn sinking<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -794,7 +797,7 @@ logic fn sinking<X: Logical + Copy>(
 }
 
 // The state between sinks: a whole heap, then the sorted part.
-logic fn heaped<X: Logical + Copy>(
+logic fn heaped<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -804,7 +807,7 @@ logic fn heaped<X: Logical + Copy>(
     heap_except(le, xs, lo, end, end) && settled(le, xs, end) && permutation(orig, xs)
 }
 
-logic fn open_sinking<X: Logical + Copy>(
+logic fn open_sinking<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -825,7 +828,7 @@ logic fn open_sinking<X: Logical + Copy>(
     )
 }
 
-logic fn open_heaped<X: Logical + Copy>(
+logic fn open_heaped<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -840,7 +843,7 @@ logic fn open_heaped<X: Logical + Copy>(
     )
 }
 
-logic fn start_heap<X: Logical + Copy>(
+logic fn start_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     lo: Nat,
@@ -855,7 +858,7 @@ logic fn start_heap<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.open(names!(heaped)).check()
 }
 
-logic fn heap_from<X: Logical + Copy>(
+logic fn heap_from<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -869,7 +872,7 @@ logic fn heap_from<X: Logical + Copy>(
 }
 
 // Take the position before the heap as the next hole.
-logic fn open_hole<X: Logical + Copy>(
+logic fn open_hole<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -887,7 +890,7 @@ logic fn open_hole<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
-logic fn close_hole<X: Logical + Copy>(
+logic fn close_hole<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -909,7 +912,7 @@ logic fn close_hole<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.open(names!(heaped)).check()
 }
 
-logic fn no_children<X: Logical + Copy>(
+logic fn no_children<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -930,7 +933,7 @@ logic fn no_children<X: Logical + Copy>(
 }
 
 // A hole without children is no exception.
-logic fn close_leaf<X: Logical + Copy>(
+logic fn close_leaf<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -944,7 +947,7 @@ logic fn close_leaf<X: Logical + Copy>(
 }
 
 // The reads that an exchange leaves alone.
-logic fn exchange_frame<X: Logical + Copy>(
+logic fn exchange_frame<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     i: Nat,
@@ -971,7 +974,7 @@ logic fn exchange_frame<X: Logical + Copy>(
     |k, _u, v, di, dj| keep(k, v, di, dj)
 }
 
-logic fn exchange_first<X: Logical + Copy>(
+logic fn exchange_first<X: ?Send + Logical + Copy>(
     xs: List<X>,
     ys: List<X>,
     i: Nat,
@@ -988,7 +991,7 @@ logic fn exchange_first<X: Logical + Copy>(
     other(apart)
 }
 
-logic fn exchange_permutation<X: Logical + Copy>(
+logic fn exchange_permutation<X: ?Send + Logical + Copy>(
     orig: List<X>,
     xs: List<X>,
     ys: List<X>,
@@ -1003,7 +1006,7 @@ logic fn exchange_permutation<X: Logical + Copy>(
 }
 
 // Exchange the hole with its larger child.
-logic fn sink<X: Logical + Copy>(
+logic fn sink<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1094,7 +1097,7 @@ logic fn sink<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
-logic fn retire_heap<X: Logical + Copy>(
+logic fn retire_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -1149,7 +1152,7 @@ logic fn retire_heap<X: Logical + Copy>(
         }
 }
 
-logic fn retire_settled<X: Logical + Copy>(
+logic fn retire_settled<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     ys: List<X>,
@@ -1241,7 +1244,7 @@ logic fn retire_settled<X: Logical + Copy>(
 
 // Exchange the greatest element with the last one in the heap. It joins
 // the sorted part, and the root is the next hole.
-logic fn retire<X: Logical + Copy>(
+logic fn retire<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1300,7 +1303,7 @@ logic fn retire<X: Logical + Copy>(
     prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
-logic fn finish_heap<X: Logical + Copy>(
+logic fn finish_heap<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1323,7 +1326,7 @@ logic fn finish_heap<X: Logical + Copy>(
     }
 }
 
-logic fn finish_permutation<X: Logical + Copy>(
+logic fn finish_permutation<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1336,7 +1339,7 @@ logic fn finish_permutation<X: Logical + Copy>(
 }
 
 // Both children of the hole are at most the chosen one.
-logic fn best_child<X: Logical + Copy>(
+logic fn best_child<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -1390,7 +1393,7 @@ logic fn best_child<X: Logical + Copy>(
 }
 
 // An element at least its larger child is at least both.
-logic fn best_stays<X: Logical + Copy>(
+logic fn best_stays<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -1426,7 +1429,7 @@ logic fn best_stays<X: Logical + Copy>(
 }
 
 // Which child is larger, from one comparison of the two.
-logic fn choose_child<X: Logical + Copy>(
+logic fn choose_child<X: ?Send + Logical + Copy>(
     le: (X, X) -> Prop,
     xs: List<X>,
     end: Nat,
@@ -1517,7 +1520,7 @@ fn one_if(b: bool) -> (n: usize) gives(@(b ==> n === 1), @(!b ==> n === 0), @(n 
 }
 
 // The larger child of j, which has both.
-fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
+fn larger_child<T: ?Discard + ?Send + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
     needs(@(2 * j + 2 < end), @(end <= s.len()))
     gives(
         @(2 * j < m),
@@ -1586,7 +1589,7 @@ fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m:
     m
 }
 
-fn only_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
+fn only_child<T: ?Discard + ?Send + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
     needs(@(2 * j + 2 === end), @(end <= s.len()))
     gives(
         @(2 * j < m),
@@ -1627,14 +1630,14 @@ fn only_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: u
             a,
             a,
             <ModelOf<T> as TotalOrder>::le_refl(T::model(read_at(xs, l, a))),
-            |_bad, _r| _,
+            |_bad, _r| unreachable(_),
         );
     l
 }
 
 // Exchange the hole with its larger child unless it is already at least
 // that child, which completes the heap.
-fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end: Nat>(
+fn sink_once<T: ?Discard + ?Send + Model + Ord, original: List<Snap<T>>, start: Nat, end: Nat>(
     s: &mut [T],
     j: usize,
     m: usize,
@@ -1795,7 +1798,7 @@ fn half(n: usize) -> (h: usize) gives(@(2 * h <= n), @(n <= 2 * h + 1)) {
 }
 
 // Sink the element at `start` until it is at least its children.
-fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
+fn sift_down<T: ?Discard + ?Send + Model + Ord, original: List<Snap<T>>>(
     s: &mut [T],
     start: usize,
     end: usize,
@@ -1903,7 +1906,7 @@ fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
 }
 
 // Build the heap from the last parent back to the root.
-fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
+fn build_heap<T: ?Discard + ?Send + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(
@@ -1989,7 +1992,7 @@ fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
 }
 
 // Sort by the elements' own order.
-pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
+pub(super) fn unstable<T: ?Discard + ?Send + Model + Ord>(s: &mut [T])
     gives(
         @(
             forall |j: Nat|
@@ -2105,7 +2108,12 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
 }
 
 // Whether the comparator puts the element at i strictly before the one at j.
-fn precedes<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, i: usize, j: usize) -> bool
+fn precedes<T: ?Discard + ?Send, F: ?Send + SliceOrder<T>>(
+    s: &[T],
+    compare: &mut F,
+    i: usize,
+    j: usize,
+) -> bool
     needs(@(i < s.len()), @(j < s.len()))
 {
     match compare.compare(&s[i], &s[j]) {
@@ -2121,7 +2129,11 @@ fn left_child(j: usize, end: usize) -> (m: usize)
     2 * j + 1
 }
 
-fn larger_child_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, j: usize) -> (m: usize)
+fn larger_child_by<T: ?Discard + ?Send, F: ?Send + SliceOrder<T>>(
+    s: &[T],
+    compare: &mut F,
+    j: usize,
+) -> (m: usize)
     needs(@(2 * j + 2 < s.len()))
     gives(@(m < s.len()))
 {
@@ -2130,7 +2142,7 @@ fn larger_child_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, j: u
     l + one_if(precedes(&s, &mut compare, l, r))
 }
 
-fn sink_once_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
+fn sink_once_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original: List<Snap<T>>>(
     s: &mut [T],
     compare: &mut F,
     j: usize,
@@ -2159,7 +2171,7 @@ fn sink_once_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
     true
 }
 
-fn sift_down_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
+fn sift_down_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original: List<Snap<T>>>(
     s: &mut [T],
     compare: &mut F,
     start: usize,
@@ -2189,7 +2201,7 @@ fn sift_down_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
 }
 
 // Whether no element comes strictly before the one ahead of it.
-fn ascends_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F) -> bool {
+fn ascends_by<T: ?Discard + ?Send, F: ?Send + SliceOrder<T>>(s: &[T], compare: &mut F) -> bool {
     let mut i = 1usize;
     let mut later: @(1 <= i) = _;
     while i < s.len() {
@@ -2203,7 +2215,10 @@ fn ascends_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F) -> bool {
 }
 
 // The comparator need not be consistent, so only the elements are known.
-pub(super) fn unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+pub(super) fn unstable_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>>(
+    s: &mut [T],
+    compare: &mut F,
+)
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),

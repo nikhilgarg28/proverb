@@ -18,6 +18,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            foreign: false,
             align: None,
             shared_writes: false,
             fields: vec![Field {
@@ -33,6 +34,7 @@ fn program() -> Program {
                 fields: vec![TypeId(0)],
             }],
             untagged: false,
+            tag: None,
         }],
         functions: vec![Function {
             name: "main".into(),
@@ -85,6 +87,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             let ty = TypeId(p.types.len());
             p.types
@@ -317,6 +320,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(0),
                 mode: Mode::Shared,
                 limits: None,
+                apart: true,
             }];
             p.functions[0].statements[0] = Stmt::Assign(
                 Place::local(LocalId(0)),
@@ -331,6 +335,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 local: LocalId(99),
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             }]
         },
         "unknown local",
@@ -342,6 +347,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                     local: LocalId(0),
                     mode: Mode::Value,
                     limits: None,
+                    apart: true,
                 };
                 2
             ]
@@ -357,6 +363,7 @@ fn a_parameter_s_limits_fit_its_type() {
             local: LocalId(0),
             mode,
             limits: Some(Limits { least, most }),
+            apart: true,
         }];
         let options = Options::default();
         let error = Prepared::new(&p, &options).err();
@@ -385,6 +392,7 @@ fn shared_preparation_rechecks_runtime_foreign_representation() {
         local: LocalId(2),
         mode: Mode::Value,
         limits: None,
+        apart: true,
     }];
     assert!(
         Prepared::new(&p, &Options::default())
@@ -637,6 +645,7 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         local: LocalId(0),
         mode: Mode::Mutable,
         limits: None,
+        apart: true,
     });
     p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
     p.functions[0].statements[0] = Stmt::Assign(
@@ -862,6 +871,7 @@ fn a_program_the_linker_did_not_patch_is_checked_whole() {
         mode: Mode::Value,
         local: LocalId(0),
         limits: None,
+        apart: true,
     });
     p.functions.push(callee);
     p.statics.push(Static {
@@ -938,4 +948,61 @@ fn accepts_a_case_arm_that_binds_none_of_its_payload() {
         );
         verify(&p, 1).unwrap();
     }
+}
+
+#[test]
+fn lifetime_markers_bracket_every_use_of_a_marked_local() {
+    // A use between `Start` and `End` is fine, and a path that leaves
+    // without an `End` is fine too.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+    ];
+    p.functions[0].body = Some(StmtId(2));
+    assert!(verify(&p, 1).is_ok());
+    // A use before the `Start` is not.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Start(LocalId(0)),
+        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+    ];
+    p.functions[0].body = Some(StmtId(2));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
+    // A use after the `End` is not.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::End(LocalId(0)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+    ];
+    p.functions[0].body = Some(StmtId(3));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
+    // Nor is a use after the `End` on only one branch of an `If`.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::End(LocalId(0)),
+        Stmt::Block(vec![]),
+        Stmt::If(Operand::Bool(true), StmtId(1), StmtId(2)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(3), StmtId(4)]),
+    ];
+    p.functions[0].body = Some(StmtId(5));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
 }

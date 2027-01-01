@@ -1,5 +1,4 @@
 allocator/no-global-allocator.reject.prvb: std::alloc
-const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
@@ -87,6 +86,44 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
+partial/array-of-structs.accept.prvb: P0103 Partible Partial finish
+partial/array-of-structs.reject.prvb: P0103 Partible Partial finish
+partial/derive-on-enum.reject.prvb: P0103 Partible
+partial/derive-with-drop.reject.prvb: P0103 Partible
+partial/derive-with-enum-field.accept.prvb: P0103 Partible finish
+partial/derive-with-proof.reject.prvb: P0103 Partible
+partial/drop-array.accept.prvb: P0103 Partible Partial
+partial/drop-plain.accept.prvb: P0103 Slot
+partial/drop.accept.prvb: P0103 Partible std
+partial/drop.reject.prvb: P0103 Slot
+partial/finish-array.accept.prvb: P0103 Slot
+partial/finish-array.reject.prvb: P0103 Slot
+partial/finish-borrowed.accept.prvb: P0103 Partible finish_mut finish
+partial/finish-box.accept.prvb: P0103 Partible Partial finish_box
+partial/finish-empty.accept.prvb: P0103 Slot
+partial/finish-slice.accept.prvb: P0103 Slot len
+partial/finish.accept.prvb: P0103 Partible finish
+partial/finish.reject.prvb: P0103 Partible finish
+partial/generic.accept.prvb: P0103 Partible open finish
+partial/generic.reject.prvb: P0103 Partible finish
+partial/lookalike.reject.prvb: P0103 Partible Slot finish
+partial/nested.accept.prvb: P0103 Partible std finish
+partial/nested.reject.prvb: P0103 Partible
+partial/no-implementation.reject.prvb: P0103 open
+partial/open-borrowed.reject.prvb: P0103 Partible Partial
+partial/private-field.reject.prvb: P0103 Partible
+partial/repeat.accept.prvb: P0103 Slot
+partial/repeat.reject.prvb: P0103 Slot
+partial/slot-discard.accept.prvb: P0103 Slot
+partial/slot-discard.reject.prvb: P0103 Slot
+partial/slot-get-mut.accept.prvb: P0103 Slot
+partial/slot-in-slot.reject.prvb: P0103 Slot
+partial/slot-linear.reject.prvb: P0103 Slot
+partial/slot-size.accept.prvb: P0103 Slot
+partial/slot-written-twice.reject.prvb: P0103 Slot
+partial/slot.accept.prvb: P0103 Slot
+partial/slot.reject.prvb: P0103 Slot
+partial/tuple.reject.prvb: P0103 open
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
 perm-struct/entry-fungible.accept.prvb: Fungible
@@ -94,12 +131,10 @@ perm-struct/entry-runtime-fungible.accept.prvb: Fungible
 perm-struct/index-expression.reject.prvb: P0010
 perm-struct/remains-discardable.accept.prvb: Remains
 perm-struct/remains-linear-dropped.reject.prvb: Remains
-text-lit/from-static.accept.prvb: std::text Static
-text-lit/read-without-permission.accept.prvb: Static
+text-lit/from-static.accept.prvb: std::text
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
-types-class/literal-struct.accept.prvb: Static
 types-class/structural-bound-float.reject.prvb: Structural
 types-class/structural-enum.accept.prvb: Structural
 types-class/structural-written-eq.accept.prvb: Structural P0105
@@ -112,23 +147,6 @@ types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
 types-slice/array-loan-width.reject.prvb: std::slice
 types-slice/array-loan.accept.prvb: std::slice
 types-slice/empty-array-loan.accept.prvb: std::slice
-types-static/address-for-c.accept.prvb: Static
-types-static/empty-text-address.accept.prvb: Static
-types-static/form-generic-unknown.reject.prvb: Static
-types-static/form-literals.accept.prvb: Static
-types-static/form-local-array.reject.prvb: Static
-types-static/form-nested.accept.prvb: Static
-types-static/form-runtime-value.reject.prvb: Static
-types-static/form-static-item.accept.prvb: Static
-types-static/form-static-mut.reject.prvb: Static
-types-static/read-not-written.reject.prvb: Static
-types-static/read-outlives-handle.accept.prvb: Static
-types-static/read-through-dot.accept.prvb: Static
-types-static/static-equal-by-contents.accept.prvb: Static
-types-static/static-field.accept.prvb: Static
-types-static/static-of-pointer.reject.prvb: Static
-types-static/text-address-for-c.accept.prvb: Static
-types-static/unsized-type-argument.reject.prvb: Static
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/guard-on-typed-contract-variant-2.reject.prvb: P0017
 values-match/guard-on-typed-contract-variant-3.reject.prvb: P0017

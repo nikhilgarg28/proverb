@@ -1,0 +1,167 @@
+# Build spare values, small tags and the order of fields
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `layout.spare`, `layout.spare.read`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`
+
+## Goal
+
+[RFC 0212](../design/rfcs/0212-spare-values.md), accepted 2026-12-30. Read
+[chapter 212](../spec/212-proposed-spare-values.md) first: it has the exact rule.
+[The spike](../spikes/spare-values/README.md) has it in 230 lines of Python, compared with rustc.
+
+## When to start
+
+After PR 994 (`repr`, `transmute` and `coerce`) is on main. It contains PR 914, which is not to be merged by itself. It
+rewrites the files that this work changes: about 290 added lines in the kernel's `chapter13/layout.rs`, 700 in the shared
+generic code (`body/shared.rs`), 330 in the Lean `Integers.lean`, and the tags in `native_layout.rs` and all three backends.
+It also brings what this work needs: types with a fixed layout, tags of any width, and a test that compares random
+layouts between Lean, the kernel, the backends and a C compiler.
+
+Only milestone 0 can go earlier. If PR 994 takes much longer, stack on its branch and not on PR 914's.
+
+## Milestones
+
+Each is a pull request of its own, green on every suite. In each, the Lean model comes first, then the kernel, then the
+backends.
+
+| Milestone | What users get | Needs |
+|---|---|---|
+| 0. Measure and prepare | nothing | |
+| 1. One layout rule for enums | small tags, `Option<bool>`, `Option<char>`, `Option<Static<[T]>>`, several variants with data | 0, PR 994 |
+| 2. Shared generic code | faster development builds | 1 |
+| 3. Bounds in proof fields, and `NonZero` | `Option<NonZero<u32>>` in 4 bytes, and own types | 1 |
+| 4. The order of fields | smaller structs and tuples | 1 |
+
+Milestones 2, 3 and 4 don't depend on each other.
+
+### 0. Measure and prepare
+
+- Record sizes, code size, compile time and run time on main: `bench-gate`, and a new benchmark that matches on
+  `Option<T>` in shared code, with a pointer, a `u32` and a `bool` for `T`.
+- List every proof in `std`, `foundation`, `litmus` and the examples that names a size, and every trusted body that
+  assumes an offset or a tag.
+
+**Done when** the benchmark and the two lists are in a pull request. They are in
+[PR 1089](https://github.com/nikhilgarg28/proverb/pull/1089): the lists are in its description, and
+`perf/runtime/option-match/run.py` measures again after each milestone.
+
+### 1. One layout rule for enums
+
+- **Lean.** `Layout.lean` and `Integers.lean`: a layout carries its spare values (offset, width, count) in the place of the
+  flag for a pointer. `nullVariant` goes away. Prove that the variant read back is the variant written, for a tag and
+  for spare values, and that writing one variant doesn't need bytes outside the enum.
+- **Kernel.** `core/src/chapter13/layout.rs`: `Layout::Known` gets the spare values, and `either` and `tagged` become the rule of
+  `layout.enum`. `layout_size<Option<T>>()` stays stuck for a parameter `T`.
+- **Backends.** `codegen/src/native_layout.rs` computes the layout once, for all three. `null` in the layout becomes
+  "tag at an offset, or spare values at an offset". `erase/src/ir.rs` (`nullable`, `sole_pointer`, `IsPointer`) follows.
+  C needs explicit padding in its unions, since a variant can now lie after the number. Constants in static memory
+  (`static_parts`) write the spare value.
+- **Shared code** computes the new layout on each call, which is correct and enough for this milestone. The
+  type's record gets offset, width, first value and count in the place of the flag.
+- These tests state sizes that change here:
+
+  | Test | Now | Then |
+  |---|---|---|
+  | `align-inside-option` (RFC 0111), generated `declared-alignment-the-size-of-an-enum-with-a-pointer-aligned-to-64` | 128 | 64 |
+  | generated `const-parameters-a-type-parameter-s-struct-aligned-over-a-pointer-or-nothing` | 128 | 64 |
+  | generated `size-two-pointers-keep-their-enum-s-tag` | 24 | 16 |
+  | `driver/tests/declared_alignment.rs`, `Option<Held<16>>` | 32 | 16 |
+  | `source-runs/layout-sizes.prvb`: `Color`, `Shape`, `Small` | 4, 24, 8 | 1, 16, 4 |
+  | the same: `Option<Snap<u64>>`, `[Option<(u8, Color)>; 3]`, the `Option` of two pointers | 4, 36, 24 | 1, 6, 16 |
+  | unit tests in `codegen/src/native_layout.rs`: enums around a pointer, and `a_word_is_a_pointer_only_where_every_variant_has_one` | | see PR 1089 |
+
+  Search again when PR 994 is on main. The Lean comment that an aligned pointer leaves nothing for null to be told by goes.
+- Development and release builds must agree, since a value can pass between shared and specialized code.
+- Nothing tells LLVM that a field is always in its range (`!range`, `nonnull` on loads from a struct with a proof field).
+  Today a load of a `bool` has a `!range`. Reading the variant of an `Option<bool>` must load a plain integer instead.
+- The compiler's own types keep their layout: the result that C sees (`CResult`, `CPayload`), whose union is marked internal
+  today, and the record of a thread's job. They need an explicit fixed layout before milestone 4 orders fields.
+
+**Done when**
+
+- [ ] The examples of `layout.spare`, `layout.enum`, `.spare` and `.absent` pass on C, Cranelift, LLVM and the Lean interpreter.
+  Those that also need an order of fields wait for milestone 4: `size-computed`, `spare-value-near-an-edge`.
+- [ ] The random layouts of PR 994's test, extended with enums without a `repr`, agree between Lean, the kernel and the
+  backends, on 64-bit and 32-bit targets. At least 10,000 of them agree in size with rustc.
+- [ ] A test writes each variant of random enums, reads it back, changes a payload through `&mut` and reads it again.
+- [ ] The same for enums of 257 and of 65,537 variants, whose tags have 2 and 4 bytes.
+- [ ] `diff-run --fuzz` finds no difference between backends.
+
+### 2. Shared generic code
+
+- The caller passes a ready layout for each enum type that a shared function derives from its parameters, beside the
+  records of the parameters. Nested types such as `Option<Option<T>>` get their own.
+- For types from a trait value the layout is computed on the spot, as in milestone 1.
+
+**Done when** `is_some` in shared code is at least as fast as in milestone 0, code size in development builds has grown by
+less than 2 percent, and the incremental suite shows that a change to a type rebuilds the layouts derived from it.
+
+### 3. Bounds in proof fields, and `NonZero`
+
+[RFC 0219](../design/rfcs/0219-niches-from-proofs.md) is accepted. It
+replaces the attribute `#[spare(..)]` of RFC 0212.
+
+- The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the comparisons with a proof for each (`core.check.spare`). Core programs in
+  `litmus-chapter13/`, which are made from the Lean model, have to show that it refuses a wrong proof, and that a bound outside the
+  field's type rules out only values of that type.
+  This goes into the struct's interface before erasure removes the proof fields, and into the Lean model's declarations.
+  The kernel checks the proof: a run without one would make reading a variant wrong.
+- Where a run depends on a const parameter, the proof is generic, and the kernel computes the run once the parameter is known.
+- The core's walk for `core.check.const.order` follows the constants in a struct's bounds, and starts also where only a bound has one.
+  Without that, `read-circle-with-parameters` could prove False.
+- The layout of an `Option<NonZero<T>>` in shared code needs to know which integer type `T` is, if any. A record of a type says so.
+- `T::zero_value()` needs a proof for each integer type that it is 0. `std/num/README.md` says "No niche layout is assumed", which goes.
+- The variant is read before the payload's destructor runs. Test it with a destructor that leaves the field out of its range.
+- A view of an `Option<Nanos>` as an `Option<u32>` compares the two layouts, which differ.
+- Search `std` and the tests for structs with such bounds: enums around them change their size too.
+
+**Done when** the examples of `layout.spare.read` pass, and `Option<NonZero<T>>` has the size of
+`T` for all twelve integer types in development and release builds.
+
+### 4. The order of fields
+
+- `layout.order` in Lean, in the kernel and in `native_layout.rs`, for every type without a fixed layout.
+- The generated example `size-a-struct-is-laid-out-with-padding` and the structs in `layout-sizes.prvb` get their new sizes.
+- Go through the list of trusted bodies from milestone 0. One that assumes the declared order gets `repr(C)`.
+- Debug information and error messages keep the declared order.
+
+**Done when** the examples of `layout.order` pass, the random layouts agree with rustc except for tuples, and the benchmarks are
+no slower than before.
+
+## What is easy to get wrong
+
+- **Spare values around the end of a tag.** If the first variants can't exist, the numbers in use start above 0, and the
+  spare ones wrap around from the largest number to 0. Subtracting the first number and masking handles it. Lean, the
+  kernel, the records and the backends must all count this way.
+- **The spike is not the rule.** It has no 32-bit targets and no size limit. Where it is silent, the chapter counts.
+- **The order of the tie rules.** A simpler order of fields differed from rustc for 23 of 3,200 types.
+- **Drop and moves.** Moving out of a payload leaves its bytes, so drop flags must not be derived from them.
+- **A payload with no bytes.** Its variant still needs a spare value or a tag.
+- **Writing order.** The number can lie inside the payload. The payload is written first and never overwrites the
+  number of another variant.
+- **Sizes over the target's `isize`.** A variant over the limit first becomes one without bytes, as in the kernel today. Then
+  both layouts are computed, one is chosen, and only then the limit applies to the enum. The kernel and every backend need the same order.
+- **Wide tags.** A tag has 1, 2 or 4 bytes. It grows only to an alignment for which the target has an integer type of that
+  size and alignment, so to 4 and not 8 on i686, and never to a raised alignment such as 64.
+
+## Out of scope
+
+Spare values in padding, spare values of floats, more than one number per type, and ranges told to LLVM.
+
+## How it is verified
+
+Besides the points above, for each milestone: `cargo xtask check`, the full test suite, `lean-compare`, `diff-run --fuzz` and
+`bench-gate`. The two decided examples whose sizes change come with the RFC, and the lists of recorded results follow as
+each example starts to pass.
+
+## Log
+
+### 2026-12-30, project thread
+
+Written with the RFC, at the owner's request. Nothing is built.
+
+### 2026-12-30, PR 1089
+
+Milestone 0. Reading the variant in shared code takes 18 to 19 ns with everything around the call, and 3.4 to 3.6 ns in
+specialized code. The lists of tests and of assumptions grew, and this plan with them.

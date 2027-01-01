@@ -1,12 +1,22 @@
 //! Jitter runs functions of a program as they are compiled, each run in a
 //! process of its own.
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-compile_error!("Jitter targets x86-64 Linux.");
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+compile_error!("Jitter targets Linux on x86-64 or 64-bit ARM, and macOS on ARM.");
+#[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
+mod arch;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 mod engine;
 pub mod isolate;
 mod link;
+#[cfg_attr(target_os = "linux", path = "memory/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "memory/macos.rs")]
+mod memory;
 mod revision;
 mod space;
 pub use jitter_store as store;
@@ -14,12 +24,12 @@ pub use revision::{Initializer, Revision, Snapshot, Zeroed};
 mod timing;
 use anyhow::{Context, Result, ensure};
 pub use engine::{Client, Stats};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{any::Any, collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
 
+pub use arch::ABI;
 use jitter_store::hash;
 pub use jitter_store::{Bytes, Key};
-pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
 
 #[derive(Debug, Clone)]
 pub struct Function {
@@ -27,6 +37,7 @@ pub struct Function {
     source: Bytes,
     source_digest: Key,
     environment: Key,
+    prepared: Option<Arc<dyn Any + Send + Sync>>,
 }
 impl Function {
     /// The input can be source bytes or an immutable compiler input handle.
@@ -38,7 +49,21 @@ impl Function {
             source_digest: blake3::hash(&source).into(),
             source,
             environment,
+            prepared: None,
         })
+    }
+
+    /// With something that spares the code generator work if it is asked for
+    /// the object. It must follow from the source.
+    pub fn with_prepared(self, prepared: Arc<dyn Any + Send + Sync>) -> Self {
+        Self {
+            prepared: Some(prepared),
+            ..self
+        }
+    }
+
+    pub fn prepared<T: 'static>(&self) -> Option<&T> {
+        self.prepared.as_ref()?.downcast_ref()
     }
 
     pub fn name(&self) -> &str {

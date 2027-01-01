@@ -28,7 +28,7 @@ def spineTm : KTm → SM (UInt32 × Array UInt32)
     pure (function, args.push (← call (← spineTm x)))
   | .var x => do pure (← leaf tagVar (← sym x).toNat, #[])
   | .bound i => do pure (← leaf tagBound i, #[])
-  | .sort u => do pure (← leaf tagSort u, #[])
+  | .sort u => do pure (← leaf tagSort (← levelWord u), #[])
   | .const name levels => do pure (← constant name levels, #[])
   | .lam d b => do
     let d ← call (← spineTm d); let b ← call (← spineTm b)
@@ -60,7 +60,7 @@ def spineTm : KTm → SM (UInt32 × Array UInt32)
   | .shapeTy s => do pure (← mk tagShapeTy #[← internShape s], #[])
   | .cases s t R u arms => do
     let s ← internShape s; let t ← call (← spineTm t); let R ← call (← spineTm R)
-    let u ← leaf tagSort u
+    let u ← leaf tagSort (← levelWord u)
     let arms ← internTms arms
     let l ← list (#[u, R] ++ arms)
     pure (← mk tagCases #[s, t, l], #[])
@@ -114,7 +114,7 @@ def unfoldTmF (s : Store) : Nat → UInt32 → Option KTm
     let n := payload id
     if kind == tagVar then pure (.var (← name n))
     else if kind == tagBound then pure (.bound n.toNat)
-    else if kind == tagSort then pure (.sort n.toNat)
+    else if kind == tagSort then pure (.sort (← readLevel s n.toNat))
     else if kind == tagHole then pure (.hole n.toNat)
     else if kind == tagConstant then
       let (name, levels) ← nearConstant s id

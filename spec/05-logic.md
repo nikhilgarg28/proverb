@@ -3,6 +3,9 @@
 Logical code describes and proves things about runtime code. It is checked
 and then erased.
 
+[Chapter 120](120-proposed-without-rewrite.md) removes this chapter's four
+`logic.rewrite` rules, further down, and stands in their place.
+
 ## Foundations
 
 r[logic.theory]
@@ -13,6 +16,65 @@ r[logic.classify]
 Types classify values as runtime or logical. There is no `ghost` keyword: a
 value is logical because its type is. Logical values have no run-time
 representation.
+
+## Levels of types
+
+r[logic.level]
+Every type of the logic has a *level*, a number. A type of level 0 is *ordinary*.
+
+| Type | Level |
+|---|---|
+| A primitive type, `Int`, `Nat`, `Prop`, an address | 0 |
+| `foundation::typed::Rec`, the record that typed memory keeps of a stored value (`mach.model`) | 1, because it can hold a value of any ordinary type |
+| A proof type, a declared proposition, a function type whose result is one of them | 0, whatever it is about |
+| A trait value's type in proofs (`gen.any.model`) | 0, whatever is in the trait value |
+| Any other function type | The largest of its argument and result types |
+| A struct, enum, union, tuple, array or slice | The largest of its parts |
+
+The parts of a struct, enum or union are the types of its fields. A type that
+contains itself has the least level that this allows, and types that contain each
+other have one level together. The level of a runtime type is the larger of its
+snapshot type's and its model type's, so a pointer or a function pointer has level 0,
+whatever types it names. A closure's type is a struct of what the closure captures. A
+program does not write levels, and none is chosen by search: each follows from the
+declarations of the types.
+
+r[logic.level.param]
+Which types a type parameter takes follows from where it is declared:
+
+| Declared by | It takes |
+|---|---|
+| A struct, enum, union or declared proposition | Types of any level |
+| A function, logic fn, trait or implementation, with bounds that give `Logical`, by themselves or through supertraits | Types of any level |
+| A function, logic fn, trait or implementation, otherwise | Ordinary types |
+| A member of a trait or of an implementation of one, for itself | Ordinary types |
+
+`Self` in a trait, and an associated type, count as declared with the bounds
+that the trait gives them: `Self` in `trait Charter: Logical` and `Stake` in
+`trait Corp { type Stake: Charter; .. }` take any level, and `type Item;`
+ordinary types. An associated type that a bound fixes (`I: Source<Item = S>`) is that
+type.
+
+A parameter that takes types of any level by this table takes ordinary types all the
+same if its declaration uses it where only an ordinary type is taken. All of the
+declaration counts but the bodies of functions: the types of fields, parameters and
+results with the propositions in them, contracts, bounds, `where` clauses, the type
+and the trait that an implementation is for, and the conditions of a proposition.
+Declarations that use each other are decided together, and a parameter takes types
+of any level unless this forces it not to. `Copy`, `Discard`, `Phantom` and `Logical`
+are classes, not traits, and force nothing. The snapshot type and the model type
+of a parameter that takes ordinary types are both ordinary.
+
+A definition is checked once, for all levels of its parameters together, and a use
+of it checks no body again.
+
+r[logic.level.arg]
+A type given for a parameter that takes ordinary types is ordinary, and so are the
+type that an implementation gives for such an associated type, the type that it is
+for where the trait's `Self` takes ordinary types, a type that a trait value hides,
+and the type of a static. Otherwise the program is rejected with P0336 at that type;
+at a closure the error names the captured variable. Inside a definition, a parameter
+that takes types of any level is not known to be ordinary.
 
 ## Logical code
 
@@ -222,6 +284,17 @@ logic fn choose_spec<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> @(p(choose(p,
 `choose` yields some value for which the proposition holds, and nothing
 else is known of it.
 
+Code outside a logic function gets the value together with its proof from a
+function of `foundation::logical`:
+
+```
+#[attr(Erase)]
+trusted fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)))
+```
+
+The value is logical (`types.logical`), so what runs can't depend on it. Two calls may give
+different values.
+
 r[logic.eq]
 `a === b` is sameness of logical values. It cannot be overloaded, and it is
 the only relation that permits substitution: `rewrite` takes `===` or
@@ -394,11 +467,13 @@ to the matched model can identify that arm, as for `replace`. Search
 does not enumerate the constructors of an unknown enum or struct value.
 The programmer supplies the match or a
 fact that states the common conclusion.
-An equation between two values of an enum or struct model, after evaluation,
-is read by their constructors: between different constructors it is a
-contradiction, which proves any goal; between one constructor it gives each
-field's equation, and the fields' equations prove it. Each case is searched
-like the hole itself. Reading a fact this way never opens a definition.
+An equation between two values of an enum or struct model, after
+evaluation, is read by their constructors. Between different
+constructors it establishes a contradiction. Between values of one
+constructor it gives the equation of each corresponding pair of
+fields, except a field whose type depends on another field.
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
 An equation `x === y` whose sides have type `Snap<T>` also gives the
 equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
@@ -409,6 +484,15 @@ An equation `x === y` between two values of one struct also gives
 `x`, of `y`, or of a value that such equations link to them. A field that
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
+
+Facts that contradict each other prove the goal `False` and no other
+goal. A fact of type proposition `False` in scope has the same effect.
+This is decided by the facts in scope where the hole stands, before the
+hole takes a case or introduces a premise. If a proof strategy opens
+named functions, the facts are read with those functions opened.
+A contradiction that needs the assumption of a case or premise
+introduced by search closes that case. The rule
+applies to explicit and implicit holes. [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,

@@ -4,32 +4,25 @@
 //! This preserves the breadth-first IDs of the serial collector.
 
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxMap, FxSet, Name, hash_of};
+use proverb_core::chapter13::{self as c, List, Ty};
+use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_work::Pending;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use super::body::{LocalSlots, Lowered, TableAt, lower, thunk_abi};
-use super::data;
+use super::data::{self, Given};
 use super::mentions::Mentions;
 use super::ty::{ClosedType, RTy, RTyKind};
 use super::{
-    Compile, Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
+    Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
     unsupported,
 };
 use crate::Result;
 use crate::ir::*;
 
-pub(super) fn shard(inst: &Instance) -> u8 {
-    (hash_of(&inst.key) >> 56) as u8
-}
-
-pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
-    let shared = !inst.types.is_empty()
-        && matches!(*inst.key, InstanceKey::Function { .. })
-        && policy.specialization.compile(cx, inst) == Compile::Shared;
-    let mut item = lower(cx, inst, shared).map_err(|mut e| {
+pub(super) fn lower_one(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let mut item = lower(cx, inst).map_err(|mut e| {
         e.function = Some(inst.name.to_string());
         e
     })?;
@@ -49,7 +42,7 @@ pub(crate) fn link(
     threads: usize,
     foreign: Option<&super::Foreign>,
 ) -> Result<Program> {
-    link_roots(cx, Roots::All(foreign), policy, threads.into())
+    link_roots(cx, Roots::All(foreign), policy, threads)
 }
 
 /// A program linked once. Nothing extends it later.
@@ -57,28 +50,18 @@ pub(super) fn link_roots(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     policy: Policy,
-    plan: c::check::BodySchedule<'_>,
+    threads: usize,
 ) -> Result<Program> {
     link_with(
         cx,
         (roots, policy.entries),
-        plan,
+        threads,
         |_| None,
-        |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
+        |inst| lower_one(cx, &inst).map(Lowered::into_parts),
         |slots| slots,
         |_, _| {},
     )
     .map(|(program, _)| program)
-}
-
-/// How many functions of the program are this library's.
-pub(super) fn prebuilt(
-    st: &proverb_store::terms::Store,
-    p: &c::Program,
-    library: Option<&c::kernel::LibraryKernel>,
-) -> usize {
-    let library = library.and_then(|library| library.prefix(st, p));
-    library.map_or(0, |library| library.fns.len())
 }
 
 #[derive(Clone, Copy)]
@@ -92,8 +75,14 @@ pub(super) enum Roots<'a> {
 /// A function to lower, and the slot that calls of it already use.
 pub(super) type Job = (usize, Instance);
 
-/// Every table made for one receiver, with its data slot.
-type Tables = Vec<(Table, usize, Arc<[c::Ev]>)>;
+/// A table made for some receiver, with its data slot.
+struct Row {
+    table: Table,
+    slot: usize,
+    evidence: c::List<c::Ev>,
+    /// The slots of the type arguments that it leads to.
+    blocks: Vec<usize>,
+}
 
 /// What the numbers of a linked program stand for. A session keeps it with
 /// the program, and a later revision extends both: a number keeps its
@@ -111,15 +100,30 @@ pub(super) struct Index {
     sources: FxMap<String, usize>,
     // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    tables: FxMap<ClosedType, Tables>,
+    tables: FxMap<ClosedType, Vec<Row>>,
     /// Each table by its receiver and data slot.
     tabled: Mentions<(ClosedType, usize)>,
     families: FxMap<Name, Family>,
+    /// What each function stands behind, once an edit has asked for it. An
+    /// implementation that is another now can be among that.
+    behind: Option<Behind>,
 }
+
+/// The members that each function implements.
+type Behind = FxMap<Name, FxSet<MemberAt>>;
+
+/// A member of an implementation: the trait, the implementation's name where
+/// it has one, and the member's place.
+type MemberAt = (Name, Option<Name>, usize);
 
 impl Index {
     pub fn function(&self, key: &Key) -> Option<usize> {
         self.functions.get(key).copied()
+    }
+
+    /// How many functions have a slot.
+    pub fn held(&self) -> usize {
+        self.functions.len()
     }
 
     fn set(&mut self, t: &RTy, id: TypeId) {
@@ -170,8 +174,13 @@ impl Index {
         for row in self.tabled.of(names) {
             let (receiver, slot) = &row;
             let tables = self.tables.get_mut(receiver).expect("the tables of a type");
-            let at = tables.iter().position(|(_, other, _)| other == slot);
-            let (table, _, evidence) = tables.swap_remove(at.expect("the table of a slot"));
+            let at = tables.iter().position(|other| other.slot == *slot);
+            let Row {
+                table,
+                evidence,
+                blocks,
+                ..
+            } = tables.swap_remove(at.expect("the table of a slot"));
             if tables.is_empty() {
                 self.tables.remove(receiver);
             }
@@ -179,9 +188,10 @@ impl Index {
             if let Table::Members(bound) = &table
                 && let Some(family) = self.families.get_mut(&bound.r#trait.as_str().into())
             {
-                family.tables.retain(|(other, _)| other != slot);
+                family.tables.retain(|other| other.slot != *slot);
             }
             slots.push(*slot);
+            slots.extend(blocks);
         }
         slots.sort_unstable();
         #[cfg(debug_assertions)]
@@ -200,16 +210,18 @@ impl Index {
         }
         let mut slots = HashSet::new();
         for (receiver, tables) in &self.tables {
-            for (table, slot, evidence) in tables {
-                slots.insert(slot);
-                let named = any(names, |each| table.names(receiver, evidence, each));
-                assert!(!named, "{table:?}");
+            for row in tables {
+                slots.insert(&row.slot);
+                let named = any(names, |each| {
+                    row.table.names(receiver, &row.evidence, each);
+                });
+                assert!(!named, "{:?}", row.table);
             }
         }
         for (name, family) in &self.families {
             assert!(!names.contains(&**name), "{name}");
             let mut tables = family.tables.iter();
-            assert!(tables.all(|(slot, _)| slots.contains(slot)), "{name}");
+            assert!(tables.all(|table| slots.contains(&table.slot)), "{name}");
         }
     }
 
@@ -241,6 +253,18 @@ pub(super) struct Forgotten {
     pub types: HashSet<TypeId>,
 }
 
+/// Note which functions the entries of a table lead to. They are the same
+/// ones for every table of an implementation.
+fn note(cx: &Cx<'_>, behind: &mut Behind, family: &Family, table: &TableOf) {
+    let of = table.members.family();
+    for (at, member) in family.members.iter().enumerate() {
+        if let Some(function) = table.members.runs(cx, member) {
+            let members = behind.entry(function).or_default();
+            members.insert((of, table.implementation, at));
+        }
+    }
+}
+
 /// The member tables of one trait. A table's entry for a member is lowered
 /// once some reachable body calls that member through a table, in whichever
 /// order the two are met.
@@ -250,8 +274,17 @@ struct Family {
     /// The function that stands for each member that is not called, once a
     /// table has it.
     uncalled: Vec<Option<usize>>,
-    /// The data slot of each of its tables, and how to name its entries.
-    tables: Vec<(usize, data::Members)>,
+    tables: Vec<TableOf>,
+}
+
+/// A member table of a trait.
+#[derive(Clone)]
+struct TableOf {
+    /// its data slot
+    slot: usize,
+    /// what its entries are
+    members: Arc<data::Members>,
+    implementation: Option<Name>,
 }
 
 impl Family {
@@ -273,6 +306,32 @@ impl Family {
 struct Drawing {
     symbol: [u8; 32],
     recipe: data::Recipe,
+    /// The blocks that its entries will read, where that is known already.
+    blocks: [Option<Block>; 2],
+    /// Whether shared bodies fit the table, where that is known already.
+    fits: [Option<bool>; 2],
+}
+
+/// A block of type arguments before it has a slot.
+struct Block {
+    symbol: [u8; 32],
+    name: String,
+    words: Vec<(TableAt, ClosedType)>,
+}
+
+impl Block {
+    fn new(cx: &Cx<'_>, members: &data::Members, given: Given) -> Result<Self> {
+        let words = data::block(cx, members, given)?;
+        let words = words.into_iter().map(|at| {
+            let receiver = cx.closed_type(&at.1, &at.2)?;
+            Ok((at, receiver))
+        });
+        Ok(Self {
+            symbol: members.arguments(cx.st, given)?.symbol(),
+            name: members.block_name(given),
+            words: words.collect::<Result<_>>()?,
+        })
+    }
 }
 
 impl Drawing {
@@ -284,6 +343,8 @@ impl Drawing {
         Ok(Self {
             symbol: key.symbol(),
             recipe: data::table(cx, table, t, evidence, receiver)?,
+            blocks: [None, None],
+            fits: [None, None],
         })
     }
 }
@@ -292,26 +353,58 @@ impl Drawing {
 /// first worker that lowers such a body. The collector is a single thread,
 /// and all it has to do then is to give them slots.
 #[derive(Default)]
-struct Drawings(Mutex<FxMap<ClosedType, Vec<(Table, Slot)>>>);
+pub(super) struct Drawings(Mutex<FxMap<ClosedType, Vec<(Table, Slot)>>>);
 
 /// Locked until the table is made.
 type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
 
 impl Drawings {
-    fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
+    /// Only where the collector has other threads to help it.
+    pub fn for_workers(threads: usize) -> Option<Self> {
+        (proverb_work::workers(threads) > 1).then(Self::default)
+    }
+
+    pub fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
         for (at, receiver) in l.tables.iter().zip(&l.receivers) {
-            let (table, ..) = at;
-            let slot = Slot::default();
-            let mut value = slot.lock().unwrap();
-            {
-                let mut made = self.0.lock().unwrap();
-                let made = made.entry(receiver.clone()).or_default();
-                if made.iter().any(|(other, _)| other == table) {
-                    continue;
-                }
-                made.push((table.clone(), slot.clone()));
+            self.make_one(cx, at, receiver);
+        }
+    }
+
+    /// Make a table with all that it can lead to.
+    fn make_one(&self, cx: &Cx<'_>, at: &TableAt, receiver: &ClosedType) {
+        let (table, ..) = at;
+        let slot = Slot::default();
+        let mut value = slot.lock().unwrap();
+        {
+            let mut made = self.0.lock().unwrap();
+            let made = made.entry(receiver.clone()).or_default();
+            if made.iter().any(|(other, _)| other == table) {
+                return;
             }
-            *value = Some(Drawing::new(cx, at, receiver));
+            made.push((table.clone(), slot.clone()));
+        }
+        let mut drawing = Drawing::new(cx, at, receiver);
+        let mut words = vec![];
+        if let Ok(drawing) = &mut drawing
+            && let Some((members, _)) = &drawing.recipe.members
+        {
+            for given in Given::ALL.into_iter().filter(|g| members.asks(cx, *g)) {
+                drawing.fits[given as usize] = Some(members.fits(cx, given));
+            }
+            for given in Given::ALL.into_iter().filter(|g| members.expects(cx, *g)) {
+                // The linker reports a failure if it needs the block.
+                let Ok(block) = Block::new(cx, members, given) else {
+                    continue;
+                };
+                words.extend(block.words.iter().cloned());
+                drawing.blocks[given as usize] = Some(block);
+            }
+        }
+        *value = Some(drawing);
+        // The table is there for whoever waits for it before the next one.
+        drop(value);
+        for (at, receiver) in &words {
+            self.make_one(cx, at, receiver);
         }
     }
 
@@ -334,7 +427,7 @@ impl Drawings {
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
     (roots, entries): (Roots<'_>, Entries),
-    plan: c::check::BodySchedule<'_>,
+    threads: usize,
     mut replay: impl FnMut(&Instance) -> Option<Result<(Function, M)>>,
     produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots + Sync,
@@ -345,10 +438,9 @@ pub(super) fn link_with<M: Send>(
         target: Some(cx.target),
         ..Program::default()
     });
-    let drawings = Drawings::default();
-    let alone = proverb_work::workers(plan.schedule.threads) == 1;
+    let drawings = Drawings::for_workers(threads);
     let mut linker = Linker::new(cx, entries, &mut index, &mut program);
-    linker.drawings = Some(&drawings);
+    linker.drawings = drawings.as_ref();
     linker.scalars();
     let mut jobs = vec![];
     if let Roots::Selected(selected) = roots {
@@ -366,6 +458,7 @@ pub(super) fn link_with<M: Send>(
                 return Err(unsupported("two functions of one name"));
             };
             jobs.push(job);
+            jobs.extend(linker.result_job(cx, name, sig)?);
         }
         // Batch linking reserves all source statics in declaration order.
         for i in 0..cx.statics.len() {
@@ -375,14 +468,13 @@ pub(super) fn link_with<M: Send>(
     // Preserve diagnostic precedence. Discovery failures precede any
     // relocation failure, even as we overlap the two.
     let mut link_error = None;
-    plan.schedule.discover_with_replay(
+    proverb_work::discover_with_replay(
         jobs.into_iter(),
-        |(_, inst)| shard(inst),
-        |(_, inst)| inst.key.scheduling_key(plan),
+        threads,
         |(_, inst)| replay(inst),
         |(_, inst)| {
             let (function, metadata) = produce(inst)?;
-            if !alone {
+            if let Some(drawings) = &drawings {
                 drawings.make(cx, slots_of(&metadata));
             }
             Ok((function, metadata))
@@ -432,12 +524,19 @@ pub(super) struct Linker<'a, 'p> {
     entries: Entries,
     index: &'a mut Index,
     program: &'a mut Arc<Program>,
-    drawings: Option<&'a Drawings>,
+    pub drawings: Option<&'a Drawings>,
     /// The types of data get their numbers after those of every function.
     data: Vec<(usize, Data)>,
     /// The data of the program as it was that got another value.
     changed: std::collections::BTreeSet<usize>,
     statics: usize,
+    /// The shared body behind each called member, by its trait, its position
+    /// and the implementation.
+    common: FxMap<(Name, usize, Name), Option<data::Common>>,
+    /// Blocks made with their tables that no entry has needed yet.
+    blocks: FxMap<(usize, Given), Block>,
+    /// Whether shared bodies can have what they read through a table.
+    fits: FxMap<(usize, Given), bool>,
 }
 
 impl<'a, 'p> Linker<'a, 'p> {
@@ -457,6 +556,9 @@ impl<'a, 'p> Linker<'a, 'p> {
             data: vec![],
             changed: Default::default(),
             statics,
+            common: FxMap::default(),
+            blocks: FxMap::default(),
+            fits: FxMap::default(),
         }
     }
 
@@ -474,6 +576,16 @@ impl<'a, 'p> Linker<'a, 'p> {
     pub fn job(&mut self, inst: &Instance) -> Option<Job> {
         let (slot, new) = self.index.slot(&inst.key);
         new.then(|| (slot, inst.clone()))
+    }
+
+    /// The job for the function that converts the result of the root `name`
+    /// for foreign code, if it has one that has no slot yet.
+    pub fn result_job(&mut self, cx: &Cx<'_>, name: &str, sig: &c::FnSig) -> Result<Option<Job>> {
+        if cx.body(name).is_none() || !super::body::result::converts(cx, sig)? {
+            return Ok(None);
+        }
+        let key = super::body::result::key(name, vec![], vec![]);
+        Ok(self.job(&Instance::new(name, vec![], vec![], key)))
     }
 
     fn import(&mut self, inst: &Instance, pending: &mut Pending<Job>) -> usize {
@@ -527,18 +639,8 @@ impl<'a, 'p> Linker<'a, 'p> {
             if std::mem::replace(&mut family.called[*member], true) {
                 continue;
             }
-            let called = &family.members[*member];
-            let tables: Vec<_> = family
-                .tables
-                .iter()
-                .map(|(slot, table)| (*slot, table.entry(called)))
-                .collect();
-            for (slot, entry) in tables {
-                let entry = self.import(&entry, pending);
-                self.image().statics[slot].init[*member] = Operand::Function(entry);
-                if slot < self.statics {
-                    self.changed.insert(slot);
-                }
+            for table in family.tables.clone() {
+                self.fill(table.slot, &table.members, *member, pending)?;
             }
         }
         let tables = (l.tables.iter().zip(&l.receivers))
@@ -553,65 +655,290 @@ impl<'a, 'p> Linker<'a, 'p> {
         receiver: &ClosedType,
         pending: &mut Pending<Job>,
     ) -> Result<usize> {
+        let slot = self.table_slot(at, receiver, pending)?;
+        let (Table::Members(b), t, evidence) = at else {
+            return Ok(slot);
+        };
+        let decl = trait_decl(self.cx, &b.r#trait)?;
+        if decl.assoc_bounds.is_empty() {
+            return Ok(slot);
+        }
+        let Some((imp, si, ei)) = evidence.first().and_then(|e| self.cx.named_impl(e)) else {
+            return Err(unsupported(
+                "an associated bound without implementation evidence",
+            ));
+        };
+        let sigma = std::iter::once(Name::new("Self"))
+            .chain(decl.params.iter().copied())
+            .zip(std::iter::once(t.clone()).chain(b.args.iter().cloned()))
+            .collect();
+        let first = self.program.statics[slot].init.len() - decl.assoc_bounds.len();
+        for (i, (name, bound)) in decl.assoc_bounds.iter().enumerate() {
+            let k = decl.assoc_bounds[..i]
+                .iter()
+                .filter(|(n, _)| n == name)
+                .count();
+            let ev = c::kernel::lookup(&imp.assoc_evidence, name.as_str())
+                .and_then(|es| es.get(k))
+                .and_then(|e| self.cx.subst_ev(&si, &ei, &imp.type_params, e))
+                .ok_or_else(|| unsupported("missing evidence for an associated bound"))?;
+            let recv = data::assoc_at(self.cx, b, t, evidence, name);
+            let bound = super::bound_at(self.cx, bound, &[], &sigma, &vec![], &[]);
+            let key = self.cx.closed_type(&recv, std::slice::from_ref(&ev))?;
+            // A projected receiver uses one link. Do not recursively
+            // materialize an unbounded family of further projections.
+            let child = self.table_slot(
+                &(Table::Members(bound.into()), recv, vec![ev].into()),
+                &key,
+                pending,
+            )?;
+            self.write(slot, first + i, Operand::Address(child));
+        }
+        Ok(slot)
+    }
+
+    fn table_slot(
+        &mut self,
+        at: &TableAt,
+        receiver: &ClosedType,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
         let (table, _, evidence) = at;
         if let Some(found) = self.index.tables.get(receiver)
-            && let Some((_, slot, _)) = found.iter().find(|(b, ..)| b == table)
+            && let Some(row) = found.iter().find(|row| row.table == *table)
         {
-            return Ok(*slot);
+            return Ok(row.slot);
         }
         let drawing = match self.drawings.and_then(|made| made.take(table, receiver)) {
             Some(drawing) => drawing?,
             None => Drawing::new(self.cx, at, receiver)?,
         };
-        let Drawing { symbol, recipe } = drawing;
+        let Drawing {
+            symbol,
+            recipe,
+            blocks,
+            fits,
+        } = drawing;
         let entries = recipe.entries();
         let mut item = recipe.item;
-        for (at, word) in item.init.iter_mut().enumerate() {
-            let Operand::Function(i) = word else { continue };
-            *i = match &recipe.members {
-                Some((members, _)) if at < entries => self.entry(members, at, pending)?,
-                _ => self.import(&recipe.imports[*i - entries], pending),
-            };
-        }
         let slot = self.reserve_data(Data::Table(recipe.types));
+        for (at, word) in item.init.iter_mut().enumerate() {
+            match word {
+                Operand::Function(i) if at >= entries => {
+                    *i = self.import(&recipe.imports[*i - entries], pending);
+                }
+                Operand::Address(i) => *i = slot,
+                _ => {}
+            }
+        }
         let program = self.image();
         program.statics[slot] = item;
         program.generated_data.insert(slot, symbol);
-        if let Some((members, _)) = recipe.members {
-            let family = self.family(members.family())?;
-            family.tables.push((slot, members));
-        }
+        // It can lead back to itself.
         let tabled = &mut self.index.tabled;
         tabled.add(&(receiver.clone(), slot), |each| {
             table.names(receiver, evidence, each)
         });
         let tables = self.index.tables.entry(receiver.clone()).or_default();
-        tables.push((table.clone(), slot, evidence.as_slice().into()));
+        tables.push(Row {
+            table: table.clone(),
+            slot,
+            evidence: evidence.as_slice().into(),
+            blocks: vec![],
+        });
+        let Some((members, _)) = recipe.members else {
+            return Ok(slot);
+        };
+        for (given, block) in Given::ALL.into_iter().zip(blocks) {
+            if let Some(block) = block {
+                self.blocks.insert((slot, given), block);
+            }
+        }
+        for (given, fits) in Given::ALL.into_iter().zip(fits) {
+            if let Some(fits) = fits {
+                self.fits.insert((slot, given), fits);
+            }
+        }
+        let members = Arc::new(members);
+        let table = TableOf {
+            slot,
+            members: members.clone(),
+            implementation: members.implementation().map(Name::from),
+        };
+        let of = members.family();
+        self.family(of)?.tables.push(table.clone());
+        if let Some(behind) = &mut self.index.behind {
+            note(self.cx, behind, &self.index.families[&of], &table);
+        }
+        for at in 0..entries {
+            self.fill(slot, &members, at, pending)?;
+        }
         Ok(slot)
     }
 
-    /// The function for one member in a new table.
-    fn entry(
+    /// Write the function for one member into a table, and what leads that
+    /// function to its type arguments.
+    fn fill(
         &mut self,
+        slot: usize,
         members: &data::Members,
         at: usize,
         pending: &mut Pending<Job>,
-    ) -> Result<usize> {
-        let family = self.family(members.family())?;
-        if family.called[at] {
-            let entry = members.entry(&family.members[at]);
-            return Ok(self.import(&entry, pending));
-        }
-        if let Some(slot) = family.uncalled[at] {
-            return Ok(slot);
-        }
-        let stub = members.uncalled(&family.members[at]);
-        let slot = self.import(&stub, pending);
-        self.family(members.family())?.uncalled[at] = Some(slot);
-        Ok(slot)
+    ) -> Result<()> {
+        let trait_ = members.family();
+        let family = self.family(trait_)?;
+        let member = family.members[at];
+        let entry = if family.called[at] {
+            match self.common(slot, members, at, member) {
+                Some(common) => {
+                    if let Some(field) = common.field {
+                        self.lead((slot, field), members, common.given, pending)?;
+                    }
+                    let entry = members.shared_entry(&member, common.function);
+                    self.import(&entry, pending)
+                }
+                None => self.import(&members.entry(&member), pending),
+            }
+        } else if let Some(stub) = family.uncalled[at] {
+            stub
+        } else {
+            let stub = self.import(&members.uncalled(&member), pending);
+            self.family(trait_)?.uncalled[at] = Some(stub);
+            stub
+        };
+        self.write(slot, at, Operand::Function(entry));
+        Ok(())
     }
 
-    fn source(&mut self, id: usize) -> usize {
+    fn write(&mut self, slot: usize, at: usize, word: Operand) {
+        if self.program.statics[slot].init[at] == word {
+            return;
+        }
+        self.image().statics[slot].init[at] = word;
+        if slot < self.statics {
+            self.changed.insert(slot);
+        }
+    }
+
+    fn common(
+        &mut self,
+        slot: usize,
+        members: &data::Members,
+        at: usize,
+        member: Name,
+    ) -> Option<data::Common> {
+        let implementation = members.implementation()?.into();
+        let known = self.common.entry((members.family(), at, implementation));
+        let known = *known.or_insert_with(|| members.common(self.cx, &member));
+        known.filter(|common| {
+            let fits = self.fits.entry((slot, common.given));
+            *fits.or_insert_with(|| members.fits(self.cx, common.given))
+        })
+    }
+
+    /// Have a table lead to these type arguments.
+    fn lead(
+        &mut self,
+        (table, at): (usize, usize),
+        members: &data::Members,
+        given: Given,
+        pending: &mut Pending<Job>,
+    ) -> Result<()> {
+        if self.program.statics[table].init[at] != Operand::Address(table) {
+            return Ok(());
+        }
+        let block = match self.blocks.remove(&(table, given)) {
+            Some(block) => block,
+            None => Block::new(self.cx, members, given)?,
+        };
+        let storage = RTy::array(super::body::byte_ptr(), block.words.len() as u64);
+        let slot = self.reserve_data(Data::Table(vec![storage]));
+        self.write(table, at, Operand::Address(slot));
+        let rows = self.index.tables.get_mut(members.receiver());
+        let mut rows = rows.expect("the tables of a type").iter_mut();
+        let row = rows.find(|row| row.slot == table).expect("a table");
+        row.blocks.push(slot);
+        let mut init = Vec::with_capacity(block.words.len());
+        for (at, receiver) in &block.words {
+            init.push(Operand::Address(self.table(at, receiver, pending)?));
+        }
+        let program = self.image();
+        program.generated_data.insert(slot, block.symbol);
+        program.statics[slot] = Static {
+            name: block.name,
+            ty: TypeId(0),
+            init,
+            variants: vec![],
+        };
+        Ok(())
+    }
+
+    /// Choose the entries of these functions again: whether each is shared
+    /// is not as it was, or it takes other type arguments.
+    pub fn rechoose(&mut self, functions: &FxSet<Name>, pending: &mut Pending<Job>) -> Result<()> {
+        let (cx, families) = (self.cx, &self.index.families);
+        let behind = self.index.behind.get_or_insert_with(|| {
+            let mut behind = Behind::default();
+            for family in families.values() {
+                let mut seen = FxSet::default();
+                for table in &family.tables {
+                    if seen.insert(table.implementation) {
+                        note(cx, &mut behind, family, table);
+                    }
+                }
+            }
+            behind
+        });
+        let mut again: FxMap<Name, FxSet<(Option<Name>, usize)>> = FxMap::default();
+        for &(family, implementation, at) in
+            functions.iter().filter_map(|f| behind.get(f)).flatten()
+        {
+            let members = again.entry(family).or_default();
+            members.insert((implementation, at));
+        }
+        let mut chosen = Vec::new();
+        for (family, members) in again {
+            let Some(family) = families.get(&family) else {
+                continue;
+            };
+            let places: FxSet<usize> = members.iter().map(|&(_, at)| at).collect();
+            for table in &family.tables {
+                for &at in &places {
+                    let runs = |f: Name| functions.contains(&f);
+                    let stands = family.called[at]
+                        && members.contains(&(table.implementation, at))
+                        && (table.members.runs(cx, &family.members[at])).is_some_and(runs);
+                    if stands {
+                        chosen.push((table.slot, table.members.clone(), at));
+                    }
+                }
+            }
+        }
+        chosen.sort_unstable_by_key(|&(slot, _, at)| (slot, at));
+        #[cfg(debug_assertions)]
+        self.has_no_other(functions, &chosen);
+        for (slot, members, at) in chosen {
+            self.fill(slot, &members, at, pending)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    fn has_no_other(&self, functions: &FxSet<Name>, chosen: &[(usize, Arc<data::Members>, usize)]) {
+        for family in self.index.families.values() {
+            for TableOf { slot, members, .. } in &family.tables {
+                for (at, member) in family.members.iter().enumerate() {
+                    let runs = members.runs(self.cx, member);
+                    let stands = family.called[at] && runs.is_some_and(|f| functions.contains(&f));
+                    let found = chosen.iter().any(|(s, _, a)| (s, *a) == (slot, at));
+                    assert_eq!(stands, found, "the entry of {member} in table {slot}");
+                }
+            }
+        }
+    }
+
+    /// The slot of a static, which it gets when something needs it.
+    pub fn source(&mut self, id: usize) -> usize {
         let name = &self.cx.statics[id].decl.name;
         if let Some(&slot) = self.index.sources.get(name) {
             return slot;
@@ -621,12 +948,16 @@ impl<'a, 'p> Linker<'a, 'p> {
         slot
     }
 
-    /// Write the value of a static again, or give a new one its slot. A
-    /// static that is gone keeps its slot, which nothing refers to.
-    pub fn redefine(&mut self, name: &str) {
+    /// Write the value of a static again. One without a slot gets it only if
+    /// all statics are in the program (`whole`). A static that is gone keeps
+    /// its slot, which nothing refers to.
+    pub fn redefine(&mut self, name: &str, whole: bool) {
         let Some(&id) = self.cx.static_ids.get(name) else {
             return;
         };
+        if !whole && !self.index.sources.contains_key(name) {
+            return;
+        }
         let slot = self.source(id);
         if slot < self.statics {
             self.data.push((slot, Data::Source(id)));
@@ -646,6 +977,12 @@ impl<'a, 'p> Linker<'a, 'p> {
             && self.program.generated_symbols.get(&slot) != Some(&symbol)
         {
             self.image().generated_symbols.insert(slot, symbol);
+        }
+        if let Some(declared) = &l.imported
+            && self.program.imported_instances.get(&slot) != Some(declared)
+        {
+            let imported = &mut self.image().imported_instances;
+            imported.insert(slot, declared.clone());
         }
         let data: Vec<_> = l
             .data
@@ -668,7 +1005,7 @@ impl<'a, 'p> Linker<'a, 'p> {
         for stmt in &mut f.statements {
             stmt.try_for_each_global_mut(|reference| -> Result<()> {
                 match reference {
-                    GlobalRef::Function(i) => *i = imports.callees[*i],
+                    GlobalRef::Function(i) | GlobalRef::ForeignFn(i) => *i = imports.callees[*i],
                     GlobalRef::Static(i) => *i = data[*i],
                     GlobalRef::Type(t) => *t = ty(*t)?,
                     GlobalRef::Struct(i) => {
@@ -692,14 +1029,22 @@ impl<'a, 'p> Linker<'a, 'p> {
         Ok(f)
     }
 
-    /// Complete the new data. The slots of older data that got another
-    /// value and those of new data follow, in order.
+    /// Complete the new data, and that of the statics whose addresses it
+    /// holds. The slots of older data that got another value and those of new
+    /// data follow, in order.
     pub fn define_data(&mut self) -> Result<Vec<usize>> {
-        for (slot, data) in std::mem::take(&mut self.data) {
+        let mut unfinished = std::collections::VecDeque::from(std::mem::take(&mut self.data));
+        while let Some((slot, data)) = unfinished.pop_front() {
             let types = match data {
                 Data::Table(types) => types,
                 Data::Source(i) => {
-                    let recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    for word in &mut recipe.item.init {
+                        if let Operand::Address(held) = word {
+                            *held = self.source(recipe.statics[*held]);
+                        }
+                    }
+                    unfinished.extend(self.data.drain(..));
                     self.image().statics[slot] = recipe.item;
                     recipe.types
                 }
@@ -725,8 +1070,8 @@ impl<'a, 'p> Linker<'a, 'p> {
 }
 
 /// A core type for a runtime type: what is needed to lay it out.
-fn to_ty(t: &RTy) -> Ty {
-    let all = |ts: &[RTy]| ts.iter().map(to_ty).collect();
+pub(super) fn runtime_type(t: &RTy) -> Ty {
+    let all = |ts: &[RTy]| ts.iter().map(runtime_type).collect();
     match &**t {
         RTyKind::Int { bits, signed } => Ty::Int {
             width: *bits,
@@ -742,14 +1087,17 @@ fn to_ty(t: &RTy) -> Ty {
         RTyKind::Char => Ty::Char,
         RTyKind::Float(w) => Ty::Float { width: *w },
         RTyKind::Ptr(t) => Ty::Ptr {
-            target: Box::new(to_ty(t)),
+            target: Box::new(runtime_type(t)),
+        },
+        RTyKind::Static(t) => Ty::Static {
+            target: Box::new(runtime_type(t)),
         },
         RTyKind::Array(t, n) => Ty::Array {
-            elem: Box::new(to_ty(t)),
+            elem: Box::new(runtime_type(t)),
             len: c::Len::Lit { n: *n },
         },
         RTyKind::Slice(t) => Ty::Slice {
-            elem: Box::new(to_ty(t)),
+            elem: Box::new(runtime_type(t)),
         },
         RTyKind::Str => Ty::Str,
         RTyKind::Tuple(ts) => Ty::tuple(all(ts)),
@@ -758,39 +1106,44 @@ fn to_ty(t: &RTy) -> Ty {
                 .iter()
                 .map(|group| {
                     (
-                        group.iter().map(|i| (i.to_string(), vec![])).collect(),
-                        false,
+                        group
+                            .iter()
+                            .map(|i| c::AnyBound(c::Name::new(i), List::new(), List::new()))
+                            .collect(),
+                        c::BinderMarks::default(),
                     )
                 })
                 .collect(),
-            logicals: vec![],
-            body: Box::new(to_ty(payload)),
+            logicals: List::new(),
+            body: Box::new(runtime_type(payload)),
         },
         RTyKind::Named { name, args } => Ty::Named {
-            name: name.to_string(),
-            args: all(args),
-            indices: vec![],
+            name: *name,
+            args: all(args).into(),
+            indices: List::new(),
             evidence: Default::default(),
         },
-        RTyKind::FnPtr(ps, r) => Ty::FnPtr {
-            modes: ps
-                .iter()
-                .map(|p| match p.0 {
-                    Mode::Value => c::Mode::Val,
-                    Mode::Shared => c::Mode::Shr,
-                    Mode::Mutable => c::Mode::Mut,
-                })
-                .collect(),
-            params: ps.iter().map(|p| to_ty(&p.1)).collect(),
-            ret: Box::new(to_ty(r)),
-        },
+        RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
+            let modes = ps.iter().map(|p| match p.0 {
+                Mode::Value => c::Mode::Val,
+                Mode::Shared => c::Mode::Shr,
+                Mode::Mutable => c::Mode::Mut,
+            });
+            let modes = modes.collect();
+            let params = ps.iter().map(|p| runtime_type(&p.1)).collect();
+            let ret = Box::new(runtime_type(r));
+            match &**t {
+                RTyKind::ExternFn(..) => Ty::ExternFn { modes, params, ret },
+                _ => Ty::FnPtr { modes, params, ret },
+            }
+        }
         RTyKind::Never => Ty::Never,
         RTyKind::Const(n) => Ty::Const {
             arg: c::Len::Lit { n: *n },
         },
         RTyKind::Erased => Ty::logical(c::LogicalTy::None),
-        RTyKind::Table(_) | RTyKind::Record(_) => {
-            unreachable!("a member table or a record is no type argument")
+        RTyKind::Table(_) | RTyKind::Record(_) | RTyKind::CResult(_) | RTyKind::CPayload(_) => {
+            unreachable!("no type argument is a type that only erasure makes")
         }
     }
 }
@@ -824,29 +1177,30 @@ impl Linker<'_, '_> {
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
         for f in self.image().functions.iter_mut() {
-            if let Some(name) = foreign.functions.get(&f.name) {
-                if f.linkage != crate::Linkage::C {
-                    return Err(unsupported(
-                        "an exported function without C calling convention",
-                    ));
-                }
+            let source = f.name.strip_suffix(super::C_RESULT).unwrap_or(&f.name);
+            if f.linkage == crate::Linkage::C
+                && let Some(name) = foreign.functions.get(source)
+            {
                 f.linkage = crate::Linkage::Export(name.clone());
                 found += 1;
             }
         }
         if found != foreign.functions.len() {
             return Err(unsupported(
-                "an exported function without a runtime definition",
+                "an exported function without a runtime definition of C calling convention",
             ));
         }
+        self.image().header = foreign.header.clone();
         for (name, export) in &foreign.structs {
             // Publication chooses the external name, never the layout.
             // Core files may supply this map independently of the source.
-            if !declared(&self.cx.p.structs, name)
-                .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
+            let tagged = declared(&self.cx.p.enums, name);
+            if !tagged.is_some_and(|e| e.tag.is_some())
+                && !declared(&self.cx.p.structs, name)
+                    .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
             {
                 return Err(unsupported(
-                    "an exported layout without an extern struct declaration",
+                    "an exported layout without an extern declaration of its type",
                 ));
             }
             let ty = RTyKind::Named {
@@ -854,16 +1208,18 @@ impl Linker<'_, '_> {
                 args: vec![],
             };
             let id = self.runtime(&ty.into())?;
-            let Type::Struct(s) = self.program.types[id.0] else {
-                return Err(unsupported("an extern layout without a runtime struct"));
+            let linkage = match self.program.types[id.0] {
+                Type::Struct(s) => &mut self.image().structs[s].linkage,
+                Type::Enum(e) => &mut self.image().enums[e].linkage,
+                _ => return Err(unsupported("an extern layout without a runtime type")),
             };
-            self.image().structs[s].linkage = export
+            *linkage = export
                 .clone()
                 .map_or(crate::Linkage::C, crate::Linkage::Export);
         }
         for (name, ty) in &foreign.aliases {
             let id = self.runtime(&self.cx.rty(ty)?)?;
-            self.image().type_exports.push((name.clone(), Some(id)));
+            self.image().type_exports.push((name.to_string(), Some(id)));
         }
         Ok(())
     }
@@ -883,6 +1239,7 @@ impl Linker<'_, '_> {
             copy: false,
             discard: false,
             has_erased_fields: false,
+            foreign: false,
             fields: vec![],
             align: None,
             shared_writes: false,
@@ -924,11 +1281,20 @@ impl Linker<'_, '_> {
             RTyKind::Char => Type::Char,
             RTyKind::Float(w) => Type::Float(*w),
             RTyKind::Never => Type::Unit,
+            RTyKind::ExternFn(..) => Type::ForeignFn,
             RTyKind::Const(_) => {
                 return Err(unsupported("a const argument where a type is needed"));
             }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTyKind::Static(e) => match **e {
+                RTyKind::Slice(_) | RTyKind::Str => return self.id(e),
+                // a value with no run-time part has the address of no bytes
+                _ => {
+                    let target = self.id(e)?.unwrap_or_else(|| self.node(Type::Unit));
+                    Type::Pointer(target)
+                }
+            },
             RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTyKind::Slice(e) => Type::Slice(self.runtime(e)?),
             RTyKind::Str => Type::Slice(self.node(Type::Integer {
@@ -992,6 +1358,7 @@ impl Linker<'_, '_> {
                     copy: true,
                     discard: true,
                     has_erased_fields: false,
+                    foreign: false,
                     fields: vec![],
                     align: None,
                     shared_writes: false,
@@ -1029,6 +1396,54 @@ impl Linker<'_, '_> {
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
+            RTyKind::CResult(of) => {
+                let s = self.program.structs.len();
+                let id = self.reserve(t, Type::Struct(s));
+                self.image().structs.push(Struct {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::C,
+                    copy: false,
+                    discard: false,
+                    has_erased_fields: false,
+                    foreign: false,
+                    shared_writes: false,
+                    fields: vec![],
+                    align: None,
+                });
+                let mut fields = vec![Field {
+                    name: "tag".into(),
+                    ty: self.runtime(&RTy::int(8, false))?,
+                }];
+                if !super::body::result::payloads(self.cx, of)?.is_empty() {
+                    fields.push(Field {
+                        name: "payload".into(),
+                        ty: self.runtime(&RTyKind::CPayload(*of).into())?,
+                    });
+                }
+                self.image().structs[s].fields = fields;
+                return Ok(Some(id));
+            }
+            RTyKind::CPayload(of) => {
+                let e = self.program.enums.len();
+                let id = self.reserve(t, Type::Enum(e));
+                self.image().enums.push(Enum {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::Internal,
+                    variants: vec![],
+                    untagged: true,
+                    tag: None,
+                });
+                let mut variants = vec![];
+                for (name, held) in super::body::result::payloads(self.cx, of)? {
+                    let ty = self.runtime(&super::body::result::seen(self.cx, held)?)?;
+                    variants.push(Variant {
+                        name,
+                        fields: vec![ty],
+                    });
+                }
+                self.image().enums[e].variants = variants;
+                return Ok(Some(id));
+            }
             RTyKind::Table(r#trait) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
@@ -1038,13 +1453,14 @@ impl Linker<'_, '_> {
                     copy: true,
                     discard: true,
                     has_erased_fields: false,
+                    foreign: false,
                     fields: vec![],
                     align: None,
                     shared_writes: false,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
-                    let ty = self.runtime(&thunk_abi(self.cx, sig)?)?;
+                    let ty = self.runtime(&thunk_abi(self.cx, r#trait, sig)?)?;
                     fields.push(Field {
                         name: i.to_string(),
                         ty,
@@ -1070,17 +1486,40 @@ impl Linker<'_, '_> {
                         });
                     }
                 }
+                let bytes = self.runtime(&bp)?;
+                for name in ["implementation", "receiver"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: bytes,
+                    });
+                }
+                for i in 0..trait_decl(self.cx, r#trait)?.assoc_bounds.len() {
+                    fields.push(Field {
+                        name: format!("bound{i}"),
+                        ty: bytes,
+                    });
+                }
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
+            // the pointer is all of the struct that runs, and foreign code
+            // sees no more (`foreign.own.cross`)
+            RTyKind::Named { name, args }
+                if let [object] = &args[..]
+                    && let Some(decl) = declared(&self.cx.p.structs, name)
+                    && decl.owns_foreign() =>
+            {
+                Type::Pointer(self.runtime(object)?)
+            }
             RTyKind::Named { name, .. } => {
-                let ty = to_ty(t);
+                let ty = runtime_type(t);
                 if let Ty::Named { args, .. } = &ty
                     && too_large(args)
                 {
                     return Err(ever_larger(format!("{name} is used at ever larger types")));
                 }
                 if let Some(decl) = declared(&self.cx.p.structs, name) {
+                    let foreign = decl.foreign;
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     let align = self.cx.declared_align(&ty);
@@ -1097,17 +1536,29 @@ impl Linker<'_, '_> {
                         copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
+                        foreign,
                         fields: vec![],
                         align,
                         shared_writes,
                     });
+                    if foreign {
+                        let byte = self.id(&RTy::int(8, false))?;
+                        self.image().structs[s].fields = byte
+                            .map(|ty| Field {
+                                name: "byte".into(),
+                                ty,
+                            })
+                            .into_iter()
+                            .collect();
+                        return Ok(Some(id));
+                    }
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
                         if let Some(ty) = self.id(&rt)? {
                             fields.push(Field {
-                                name: f.clone(),
+                                name: f.to_string(),
                                 ty,
                             });
                         }
@@ -1119,13 +1570,22 @@ impl Linker<'_, '_> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
-                let untagged = declared(&self.cx.p.enums, name).is_some_and(|d| d.union);
+                let decl = declared(&self.cx.p.enums, name);
+                let tag = decl.and_then(|d| d.tag.as_ref());
                 self.image().enums.push(Enum {
                     name: t.to_string(),
-                    linkage: crate::Linkage::Internal,
+                    linkage: match tag {
+                        Some(_) => crate::Linkage::C,
+                        None => crate::Linkage::Internal,
+                    },
                     variants: vec![],
-                    untagged,
+                    untagged: decl.is_some_and(|d| d.union),
+                    tag: None,
                 });
+                if let Some(tag) = tag {
+                    let tag = self.runtime(&self.cx.rty(tag)?)?;
+                    self.image().enums[e].tag = Some(tag);
+                }
                 let mut variants = vec![];
                 for (v, payload) in self.cx.enum_variants(&ty)? {
                     let mut fields = vec![];
@@ -1180,12 +1640,12 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         *size -= 1;
         let mut part = |t: &Ty| fits(t, depth - 1, size);
         match t {
-            Ty::Ptr { target } => part(target),
+            Ty::Ptr { target } | Ty::Static { target } => part(target),
             Ty::Any { body, .. } => part(body),
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().all(part),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 part(ret) && params.iter().all(part)
             }
             _ => true,

@@ -1,0 +1,17 @@
+//~ exit 42
+// An element moved out of an array. The callee overwrites its
+// parameter, so lending the address of the whole array would write
+// over its first element. Only a move of a whole local is lent: an
+// element is copied into a temporary first.
+#[derive(Copy)]
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+fn clobber(mut b: Big, k: u32) -> u64 {
+    if k < 2 { let v = b.n; b.n = 999; b.a[0] = 999; v } else { let v = clobber(b, k - 1); clobber(Big { a: [0; 64], n: 0 }, k - 2) }
+}
+
+fn main() -> u32 {
+    let xs = [Big { a: [1; 64], n: 10 }, Big { a: [2; 64], n: 5 }, Big { a: [3; 64], n: 20 }, Big { a: [4; 64], n: 30 }];
+    let r = clobber(xs[1], 0);
+    if r == 5 && xs[0].n == 10 && xs[2].n == 20 && xs[3].n == 30 { 42 } else { 0 }
+}

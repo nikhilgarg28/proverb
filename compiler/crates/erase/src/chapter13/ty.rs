@@ -11,10 +11,10 @@
 use proverb_core::chapter13::kernel::TypesOnly;
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::terms::{Terms, View};
-use proverb_core::chapter13::{self as c, Len, LogicalTy, Ty, TyParam};
-use proverb_core::intern::{Interned, Interner, Name};
+use proverb_core::chapter13::{self as c, Len, List, LogicalTy, Ty, TyParam};
+use proverb_core::intern::{FxSet, Interned, Interner, Name};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::cell::Cell;
 use std::fmt;
 use std::ops::Deref;
 
@@ -29,11 +29,11 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
     let visit = |u: &Ty| any_component(u, test);
     test(t)
         || match t {
-            Ty::Ptr { target } => visit(target),
+            Ty::Ptr { target } | Ty::Static { target } => visit(target),
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 params.iter().any(visit) || visit(ret)
             }
             _ => false,
@@ -62,16 +62,19 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
         }
         Ty::Any { binders, body, .. } => {
             names(body, each);
-            for (name, args) in binders.iter().flat_map(|(bounds, _)| bounds) {
-                each(name);
-                args.iter().for_each(|t| names(t, each));
+            for b in binders.iter().flat_map(|(bounds, _)| bounds) {
+                each(&b.0);
+                b.types().for_each(|t| names(t, each));
             }
         }
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| names(t, each)),
-        Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t } => {
             names(t, each);
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|t| names(t, each));
             names(ret, each);
         }
@@ -125,6 +128,9 @@ pub enum RTyKind {
     Char,
     Float(u32),
     Ptr(RTy),
+    /// The address of a value in the program's data, with the length where
+    /// the value is a slice or text.
+    Static(RTy),
     Array(RTy, u64),
     Slice(RTy),
     Str,
@@ -135,6 +141,8 @@ pub enum RTyKind {
         args: Vec<RTy>,
     },
     FnPtr(Vec<(crate::Mode, RTy)>, RTy),
+    /// The address of a function that foreign code calls.
+    ExternFn(Vec<(crate::Mode, RTy)>, RTy),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
     /// A const argument, which only a struct or an enum holds.
@@ -151,6 +159,11 @@ pub enum RTyKind {
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
     Package(RTy, Vec<Vec<Name>>),
+    /// What foreign code gets for a result of an enum such as `Option`
+    /// (`foreign.result`): a tag of one byte, then the payloads.
+    CResult(RTy),
+    /// The union of the payloads that such a result has.
+    CPayload(RTy),
 }
 
 impl From<RTyKind> for RTy {
@@ -197,6 +210,10 @@ impl RTy {
         RTyKind::Ptr(target).into()
     }
 
+    pub(crate) fn r#static(target: RTy) -> RTy {
+        RTyKind::Static(target).into()
+    }
+
     pub(crate) fn array(element: RTy, len: u64) -> RTy {
         RTyKind::Array(element, len).into()
     }
@@ -238,8 +255,13 @@ impl RTy {
                 groups.iter().flatten().for_each(|name| each(name));
             }
             RTyKind::Tuple(ts) => ts.iter().for_each(|t| t.names(each)),
-            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) => t.names(each),
-            RTyKind::FnPtr(ps, r) => {
+            RTyKind::Ptr(t)
+            | RTyKind::Static(t)
+            | RTyKind::Array(t, _)
+            | RTyKind::Slice(t)
+            | RTyKind::CResult(t)
+            | RTyKind::CPayload(t) => t.names(each),
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
                 ps.iter().for_each(|p| p.1.names(each));
                 r.names(each);
             }
@@ -255,25 +277,11 @@ impl RTy {
             | RTyKind::Record(_) => {}
         }
     }
-
-    /// Whether it leaves out a type that has no value at run time, at any
-    /// depth: then distinct core types have it.
-    pub(crate) fn hides(&self) -> bool {
-        match &**self {
-            RTyKind::Erased => true,
-            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) | RTyKind::Package(t, _) => {
-                t.hides()
-            }
-            RTyKind::Tuple(ts) | RTyKind::Named { args: ts, .. } => ts.iter().any(RTy::hides),
-            RTyKind::FnPtr(ps, r) => ps.iter().any(|(_, t)| t.hides()) || r.hides(),
-            _ => false,
-        }
-    }
 }
 
 /// An implementation that tells apart the instances of one definition at
-/// closed types. The runtime types do, unless one of them leaves out a type:
-/// an implementation chosen for that type may still run. What a body does
+/// closed types. The runtime types do, unless another core type may have one of
+/// them: an implementation chosen for that type may still run. What a body does
 /// depends on such a type only through evidence: its own, and that which a
 /// type it names carries (`core.check.evidence`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
@@ -296,7 +304,6 @@ pub struct ClosedType {
 impl From<RTy> for ClosedType {
     /// Of a type that no other has the runtime type of.
     fn from(ty: RTy) -> Self {
-        debug_assert!(!ty.hides());
         ClosedType { ty, chosen: vec![] }
     }
 }
@@ -386,6 +393,7 @@ impl fmt::Display for RTy {
             RTyKind::Char => f.write_str("char"),
             RTyKind::Float(w) => write!(f, "f{w}"),
             RTyKind::Ptr(t) => write!(f, "Ptr<{t}>"),
+            RTyKind::Static(t) => write!(f, "Static<{t}>"),
             RTyKind::Array(t, n) => write!(f, "[{t}; {n}]"),
             RTyKind::Slice(t) => write!(f, "[{t}]"),
             RTyKind::Str => f.write_str("str"),
@@ -406,8 +414,11 @@ impl fmt::Display for RTy {
                 }
                 Ok(())
             }
-            RTyKind::FnPtr(ps, r) => {
-                f.write_str("fn(")?;
+            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
+                f.write_str(match &**self {
+                    RTyKind::ExternFn(..) => "extern fn(",
+                    _ => "fn(",
+                })?;
                 for (i, (m, t)) in ps.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
@@ -426,6 +437,8 @@ impl fmt::Display for RTy {
             RTyKind::Erased => f.write_str("_"),
             RTyKind::Table(t) => write!(f, "table {t}"),
             RTyKind::Record(n) => write!(f, "record {n}"),
+            RTyKind::CResult(t) => write!(f, "result {t}"),
+            RTyKind::CPayload(t) => write!(f, "payload {t}"),
             RTyKind::Package(payload, groups) => {
                 let bounds = groups
                     .iter()
@@ -441,7 +454,7 @@ impl fmt::Display for RTy {
 }
 
 /// The type parameters of the item being lowered, bound to closed types.
-pub(crate) type Subst = Vec<(String, Ty)>;
+pub(crate) type Subst = Vec<(Name, Ty)>;
 
 pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     if params.len() != args.len() {
@@ -449,16 +462,56 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     }
     Ok(params
         .iter()
-        .map(|p| p.name.clone())
+        .map(|p| p.name)
         .zip(args.iter().cloned())
         .collect())
 }
 
 /// The evidence for the bounds of each type parameter of the item being
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
-pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
+pub(crate) type EvSubst = Vec<(c::Name, Vec<c::Ev>)>;
 
 impl<'p> Cx<'p> {
+    /// Whether a type has no part that replacing type parameters or
+    /// normalizing can change: a parameter, an associated type, a trait value
+    /// type or a `Merged`, which is lent as a tuple.
+    fn concrete(&self, t: &Ty) -> bool {
+        let all = |ts: &[Ty]| ts.iter().all(|t| self.concrete(t));
+        match t {
+            Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.concrete(t)
+            }
+            Ty::Array { elem, len } => len.param().is_none() && self.concrete(elem),
+            Ty::Tuple { elems, .. } => all(elems),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                all(args)
+                    && evidence.0.iter().all(|e| self.concrete_evidence(e))
+                    && !declared(&self.p.structs, name).is_some_and(|d| d.merged)
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(params) && self.concrete(ret)
+            }
+            Ty::Const { arg } => arg.param().is_none(),
+            Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
+        }
+    }
+
+    fn concrete_evidence(&self, e: &c::Ev) -> bool {
+        match e {
+            c::Ev::Impl { types, reqs, .. } => {
+                types.iter().all(|t| self.concrete(t))
+                    && reqs.iter().all(|e| self.concrete_evidence(e))
+            }
+            c::Ev::Bound { .. } => false,
+        }
+    }
+
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -468,6 +521,10 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
+        if self.concrete(t) {
+            debug_assert!(c::exactly(|| *t == self.norm(&t.subst_types(s), scope, &[])));
+            return t.clone();
+        }
         self.norm(&t.subst_types(s), scope, &[])
     }
 
@@ -487,7 +544,36 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
+        // A bare parameter has no evidence to annotate or substitute.
+        // Normalize its replacement in the caller's scope, as below.
+        if let Ty::Param { name } = t {
+            let replaced = c::kernel::lookup(s, name.as_str()).unwrap_or(t);
+            debug_assert!(c::exactly(
+                || *replaced == self.subst_ty_ev(t, s, evs, params)
+            ));
+            return self.norm(replaced, scope, &[]);
+        }
+        if self.concrete(t) {
+            debug_assert!(c::exactly(|| {
+                *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+            }));
+            return t.clone();
+        }
         self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+    }
+
+    /// Whether two parts of a place of type `t`, closed as [`Cx::close_ev`]
+    /// does, may be one place: it has a `Merged` in it (`core.check.merged`).
+    pub(crate) fn may_overlap(
+        &self,
+        t: &Ty,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+    ) -> bool {
+        let merged = Cell::new(false);
+        self.norm_seeing(&self.subst_ty_ev(t, s, evs, params), &[], &[], &merged);
+        merged.get()
     }
 
     /// [`Cx::close_ev`] before it normalizes
@@ -526,7 +612,7 @@ impl<'p> Cx<'p> {
                 indices,
                 reqs,
             } => Some(c::Ev::Impl {
-                name: name.clone(),
+                name: *name,
                 types: types
                     .iter()
                     .map(|t| self.close_ev(t, s, evs, params, &[]))
@@ -535,7 +621,8 @@ impl<'p> Cx<'p> {
                 reqs: reqs
                     .iter()
                     .map(|r| self.subst_ev(s, evs, params, r))
-                    .collect::<Option<Vec<_>>>()?,
+                    .collect::<Option<Vec<_>>>()?
+                    .into(),
             }),
             c::Ev::Bound {
                 recv: Ty::Param { name: a },
@@ -588,10 +675,10 @@ impl<'p> Cx<'p> {
                     .find_map(|e| {
                         let (m, si, _) = self.named_impl(e)?;
                         let b = c::Bound {
-                            r#trait: m.r#trait.clone(),
+                            r#trait: m.r#trait.clone().into(),
                             args: m.args.iter().map(|u| u.subst_types(&si)).collect(),
-                            indices: vec![],
-                            bindings: vec![],
+                            indices: List::new(),
+                            bindings: List::new(),
                         };
                         let mut at =
                             |_: &mut _, c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
@@ -617,7 +704,7 @@ impl<'p> Cx<'p> {
 
     /// The implementation the evidence names, the types its parameters
     /// take, and the evidence for their bounds.
-    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
+    pub(super) fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
         let c::Ev::Impl {
             name, types, reqs, ..
         } = e
@@ -628,7 +715,7 @@ impl<'p> Cx<'p> {
         let s = m
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(types.iter().cloned())
             .collect();
         let evs = c::kernel::evidence_for(&m.type_params, reqs);
@@ -663,9 +750,7 @@ impl<'p> Cx<'p> {
     /// evidence for its declared bounds: along the first path of
     /// supertraits to it (Erase.lean `broughtEv`).
     pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], b: &c::Bound) -> Option<c::Ev> {
-        let me = Ty::Param {
-            name: p.name.clone(),
-        };
+        let me = Ty::Param { name: p.name };
         let at = |_: &mut _, c: &c::Bound| {
             c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args
         };
@@ -684,45 +769,66 @@ impl<'p> Cx<'p> {
     /// `scope` fixes, `seen` the projections being replaced now
     /// (`Kernel::norm_ty`, without the logic the kernel carries).
     pub(super) fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+        self.norm_seeing(t, scope, seen, &Cell::new(false))
+    }
+
+    /// [`Cx::norm`], which also sets `merged` where it meets a `Merged`: its
+    /// result has a tuple there.
+    fn norm_seeing(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty], merged: &Cell<bool>) -> Ty {
         let all = |ts: &[Ty]| {
             ts.iter()
-                .map(|t| self.norm(t, scope, seen))
+                .map(|t| self.norm_seeing(t, scope, seen, merged))
                 .collect::<Vec<_>>()
         };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(self.norm_seeing(target, scope, seen, merged)),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: Box::new(self.norm(target, scope, seen)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems),
+                elems: all(elems).into(),
                 proofs: proofs.clone(),
             },
+            // both sides of a `Merged` are lent as a tuple's components are
+            // (`core.check.merged`)
+            Ty::Named { name, args, .. }
+                if declared(&self.p.structs, name).is_some_and(|d| d.merged) =>
+            {
+                merged.set(true);
+                Ty::Tuple {
+                    elems: all(args).into(),
+                    proofs: Default::default(),
+                }
+            }
             Ty::Named {
                 name,
                 args,
                 indices,
                 evidence,
             } => Ty::Named {
-                name: name.clone(),
-                args: all(args),
+                name: *name,
+                args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(params),
-                ret: Box::new(self.norm(ret, scope, seen)),
+                params: all(params).into(),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params),
-                ret: Box::new(self.norm(ret, scope, seen)),
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
+                params: all(params).into(),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
             Ty::Assoc {
                 r#trait,
@@ -732,16 +838,19 @@ impl<'p> Cx<'p> {
                 evidence,
             } => {
                 let ts = all(args);
-                let kept = Ty::Assoc {
-                    r#trait: r#trait.clone(),
-                    name: name.clone(),
-                    args: ts.clone(),
+                // A projection resolved by implementation evidence never
+                // needs a copy of the normalized arguments.
+                let kept = || Ty::Assoc {
+                    r#trait: *r#trait,
+                    name: *name,
+                    args: ts.as_slice().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
                 match ts.split_first() {
-                    None => kept,
+                    None => kept(),
                     Some((recv @ Ty::Param { name: a }, rest)) => {
+                        let kept = kept();
                         // a binding that leads back to a projection being
                         // replaced leaves it as written, so normalizing ends
                         if seen.contains(&kept) {
@@ -768,20 +877,20 @@ impl<'p> Cx<'p> {
                                 }
                             });
                         match fixed {
-                            Some(u) => self.norm(&u, scope, &seen),
+                            Some(u) => self.norm_seeing(&u, scope, &seen, merged),
                             None => kept,
                         }
                     }
                     // by the implementation its evidence names
                     Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
                         match self.ev_assoc(&evidence.0[0], name) {
-                            Some(u) => self.norm(&u, scope, seen),
-                            None => kept,
+                            Some(u) => self.norm_seeing(&u, scope, seen, merged),
+                            None => kept(),
                         }
                     }
                     // a bound's, or one without evidence, stays as it is:
                     // no implementation is looked for
-                    Some(_) => kept,
+                    Some(_) => kept(),
                 }
             }
             _ => t.clone(),
@@ -849,7 +958,22 @@ impl<'p> Cx<'p> {
             Ty::Bool => RTyKind::Bool,
             Ty::Char => RTyKind::Char,
             Ty::Float { width } => RTyKind::Float(*width),
-            Ty::Ptr { target } => RTyKind::Ptr(self.rty(target)?),
+            // A hidden pointee is sized. Only its address travels in
+            // the payload. Its type record travels with the witness.
+            Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => {
+                return Ok(super::body::byte_ptr());
+            }
+            // A pointer has a run-time part also where its target has none
+            // (`mach.value`: such a value has no bytes); it points at `()`.
+            Ty::Ptr { target } => {
+                let target = self.rty(target)?;
+                RTyKind::Ptr(if target.is_runtime() {
+                    target
+                } else {
+                    RTy::unit()
+                })
+            }
+            Ty::Static { target } => RTyKind::Static(self.rty(target)?),
             Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
             Ty::Const { arg } => RTyKind::Const(number(arg)?),
             Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
@@ -872,9 +996,34 @@ impl<'p> Cx<'p> {
                 if phantom {
                     return Ok(RTyKind::Erased.into());
                 }
+                // Core has proved that none of the open arguments is
+                // stored inline. Keep the nominal shape of nested wrappers
+                // while choosing a common pointee for all witnesses.
+                let open = |u: &Ty| matches!(u, Ty::Param { .. });
+                let args = if args.iter().any(open)
+                    && self
+                        .inline
+                        .get_or_init(|| c::any::InlineParameters::new(self.p))
+                        .fixed(t)
+                {
+                    // Use one placeholder at every depth. An inner tag
+                    // built independently must agree with its field type
+                    // after substitution into the enclosing declaration.
+                    args.iter()
+                        .map(|a| {
+                            if open(a) {
+                                Ok(RTy::int(8, false))
+                            } else {
+                                self.rty(a)
+                            }
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                } else {
+                    all(args)?
+                };
                 let r = RTyKind::Named {
                     name: name.as_str().into(),
-                    args: all(args)?,
+                    args,
                 };
                 if let Some(n) = self.align_number(t)
                     && proverb_target::alignment(n).is_none()
@@ -883,15 +1032,22 @@ impl<'p> Cx<'p> {
                 }
                 r
             }
-            Ty::FnPtr { modes, params, ret } => RTyKind::FnPtr(
-                modes
+            Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
+                let mut params: Vec<(crate::Mode, RTy)> = modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
-                    .collect(),
-                self.rty(ret)?,
-            ),
-            Ty::ExternFn { .. } => return Err(unsupported("a C function pointer")),
+                    .collect();
+                // C passes nothing for a right (`foreign.callback.pointer`)
+                if matches!(t, Ty::ExternFn { .. }) {
+                    params.retain(|(_, t)| t.is_runtime());
+                }
+                let ret = self.rty(ret)?;
+                match t {
+                    Ty::ExternFn { .. } => RTyKind::ExternFn(params, ret),
+                    _ => RTyKind::FnPtr(params, ret),
+                }
+            }
             Ty::Assoc { .. } => {
                 return Err(unsupported("an associated type with no implementation"));
             }
@@ -906,49 +1062,92 @@ impl<'p> Cx<'p> {
         }))
     }
 
+    /// Whether another core type may have the runtime type of `t`: some part
+    /// of `t` has no value at run time, or is a trait value, whose runtime
+    /// type leaves out what its bounds say. The runtime type alone doesn't
+    /// show it, since a pointer to such a part is a pointer to `()`.
+    fn shares_runtime_type(&self, t: &Ty) -> bool {
+        any_component(t, &|u| match u {
+            Ty::Logical { .. } | Ty::Any { .. } => true,
+            Ty::Named { name, .. } => {
+                declared(&self.p.structs, name).is_some_and(|d| d.phantom)
+                    || declared(&self.p.enums, name).is_some_and(|d| d.phantom)
+            }
+            _ => false,
+        })
+    }
+
     /// What tells apart the instances of one definition at the closed types
     /// `ts`, with the evidence `es` for its bounds there.
     pub(super) fn instance_at(&self, ts: &[Ty], es: &[c::Ev]) -> Result<(Vec<RTy>, Vec<Chosen>)> {
         let types = ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>()?;
         let mut chosen = vec![];
-        if types.iter().any(RTy::hides) {
-            for (t, rt) in ts.iter().zip(&types) {
-                if rt.hides() {
-                    self.chosen_in(t, &mut chosen)?;
-                }
-            }
-            for e in es {
-                if let c::Ev::Impl {
-                    name, types, reqs, ..
-                } = e
-                {
-                    let (types, inner) = self.instance_at(types, reqs)?;
-                    chosen.push(Chosen {
-                        implementation: name.as_str().into(),
-                        types,
-                        chosen: inner,
-                    });
-                }
+        self.chosen_at(ts, es, &mut chosen)?;
+        Ok((types, chosen))
+    }
+
+    /// The implementations that tell apart what is at `ts`, with the evidence
+    /// `es`. Inside a trait value, `ts` may name the types that it hides.
+    fn chosen_at(&self, ts: &[Ty], es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        if !ts.iter().any(|t| self.shares_runtime_type(t)) {
+            return Ok(());
+        }
+        for t in ts.iter().filter(|t| self.shares_runtime_type(t)) {
+            self.chosen_in(t, chosen)?;
+        }
+        self.chosen_by(es, chosen)
+    }
+
+    /// The implementations that `es` names, at their types. A hidden type has
+    /// one placeholder there, as in `rty`: what runs for it comes with the
+    /// trait value.
+    fn chosen_by(&self, es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        let at = |t: &Ty| match t {
+            Ty::Param { .. } => Ok(RTy::int(8, false)),
+            _ => self.rty(t),
+        };
+        for e in es {
+            if let c::Ev::Impl {
+                name, types, reqs, ..
+            } = e
+            {
+                let mut inner = vec![];
+                self.chosen_at(types, reqs, &mut inner)?;
+                chosen.push(Chosen {
+                    implementation: name.as_str().into(),
+                    types: types.iter().map(at).collect::<Result<_>>()?,
+                    chosen: inner,
+                });
             }
         }
-        Ok((types, chosen))
+        Ok(())
     }
 
     /// The implementations in the evidence that the type `t` carries.
     fn chosen_in(&self, t: &Ty, out: &mut Vec<Chosen>) -> Result<()> {
-        let mut at = |ts: &[Ty], es: &[c::Ev]| {
-            out.extend(self.instance_at(ts, es)?.1);
-            Ok(())
-        };
+        let mut at = |ts: &[Ty], es: &[c::Ev]| self.chosen_at(ts, es, out);
         match t {
+            Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => Ok(()),
             Ty::Ptr { target: u }
+            | Ty::Static { target: u }
             | Ty::Array { elem: u, .. }
             | Ty::Slice { elem: u }
             | Ty::Any { body: u, .. } => at(std::slice::from_ref(u), &[]),
             Ty::Tuple { elems, .. } => at(elems, &[]),
-            Ty::FnPtr { params, ret, .. } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 at(params, &[])?;
                 at(std::slice::from_ref(ret), &[])
+            }
+            // The enclosing runtime type has already been checked. An
+            // erased tag is supplied by the package, not by this instance.
+            // Still identify concrete evidence carried alongside the tag.
+            Ty::Named { args, evidence, .. }
+                if args.iter().any(|u| matches!(u, Ty::Param { .. })) =>
+            {
+                for u in args {
+                    self.chosen_in(u, out)?;
+                }
+                self.chosen_by(&evidence.0, out)
             }
             Ty::Named { args, evidence, .. } => at(args, &evidence.0),
             _ => Ok(()),
@@ -973,7 +1172,7 @@ impl<'p> Cx<'p> {
         let may = |u: &Ty| {
             matches!(u, Ty::Assoc { .. })
                 || matches!(u, Ty::Named { name, .. }
-                    if self.may_misalign().contains(name.as_str()))
+                    if self.may_misalign().contains(name))
         };
         if !any_component(t, &may) {
             return false;
@@ -981,12 +1180,13 @@ impl<'p> Cx<'p> {
         let t = self.close(t, &vec![]);
         let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
         match &t {
-            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
-                any(std::slice::from_ref(u))
-            }
+            Ty::Ptr { target: u }
+            | Ty::Static { target: u }
+            | Ty::Array { elem: u, .. }
+            | Ty::Slice { elem: u } => any(std::slice::from_ref(u)),
             Ty::Any { body, .. } => any(std::slice::from_ref(body)),
             Ty::Tuple { elems, .. } => any(elems),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 any(std::slice::from_ref(ret)) || any(params)
             }
             Ty::Named { args, .. } => {
@@ -1013,32 +1213,32 @@ impl<'p> Cx<'p> {
     /// arguments, whatever those are: a struct aligned to a parameter or to
     /// no alignment, and all that name one. Most functions name none, so
     /// their types are not expanded.
-    fn may_misalign(&self) -> &HashSet<&'p str> {
+    fn may_misalign(&self) -> &FxSet<Name> {
         self.may_misalign.get_or_init(|| {
-            let mut found: HashSet<&'p str> = (self.p.structs.iter())
+            let mut found: FxSet<Name> = (self.p.structs.iter())
                 .filter(|d| match d.align {
                     Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
                     Some(Len::Param { .. }) => true,
                     None => false,
                 })
-                .map(|d| d.name.as_str())
+                .map(|d| Name::from(&d.name))
                 .collect();
             let mut before = 0;
             while before != found.len() {
                 before = found.len();
                 let names = |t: &Ty| {
                     any_component(t, &|u| match u {
-                        Ty::Named { name, .. } => found.contains(name.as_str()),
+                        Ty::Named { name, .. } => found.contains(name),
                         Ty::Assoc { .. } => true,
                         _ => false,
                     })
                 };
                 let structs = (self.p.structs.iter())
                     .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
-                    .map(|d| d.name.as_str());
+                    .map(|d| Name::from(&d.name));
                 let enums = (self.p.enums.iter())
                     .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
-                    .map(|d| d.name.as_str());
+                    .map(|d| Name::from(&d.name));
                 let more: Vec<_> = structs.chain(enums).collect();
                 found.extend(more);
             }
@@ -1046,7 +1246,15 @@ impl<'p> Cx<'p> {
         })
     }
 
-    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    /// The type parameters of the struct or enum named `name`.
+    pub(crate) fn type_params_of(&self, name: &str) -> &'p [c::TyParam] {
+        let s = declared(&self.p.structs, name).map(|d| &d.type_params);
+        let e = || declared(&self.p.enums, name).map(|d| &d.type_params);
+        s.or_else(e).map_or(&[], |ps| ps)
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum, but
+    /// for a derived one, which only ends the parts in order.
     pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
         let Ty::Named { name, .. } = t else {
             return None;
@@ -1055,8 +1263,9 @@ impl<'p> Cx<'p> {
             declared(&self.p.structs, name),
             declared(&self.p.enums, name),
         );
-        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
-        drop?.as_deref()
+        let drop = s.map(|d| (&d.drop, d.derived_drop));
+        let (drop, derived) = drop.or_else(|| e.map(|d| (&d.drop, d.derived_drop)))?;
+        drop.as_deref().filter(|_| !derived)
     }
 
     /// Whether a place of this type is held as a descriptor, the address of

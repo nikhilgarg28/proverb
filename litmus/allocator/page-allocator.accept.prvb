@@ -16,7 +16,7 @@ use std::perm::Heap;
 struct Libc {}
 const LIBC: AllocId = AllocId::of<Libc>();
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
     fn aligned_alloc(align: usize, size: usize)
         -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
@@ -28,7 +28,7 @@ use "stdlib.h" {
 
 fn page(size: usize)
     -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
-        && raw.ticket.issuer() === Issuer::Direct(LIBC) && raw.bytes.align() >= 4096))>
+        && snap!(raw.ticket).issuer() === Issuer::Direct(LIBC) && snap!(raw.bytes).align() >= 4096))>
     needs(&Heap, @(size > 0))
 {
     match aligned_alloc(4096, size) {
@@ -42,8 +42,8 @@ fn page(size: usize)
             let some: @(n > 0) = _;
             let power: @(is_pow2(4096)) = pow2_is_pow2(12);
             let raw = Raw<a, n>::adopt<4096, LIBC>(q);
-            let from: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = _;
-            let least: @(raw.bytes.align() >= 4096) = _;
+            let from: @(snap!(raw.ticket).issuer() === Issuer::Direct(LIBC)) = _;
+            let least: @(snap!(raw.bytes).align() >= 4096) = _;
             Some((a, n, raw, _))
         }
     }
@@ -62,32 +62,36 @@ impl Fungible for Pages {
 }
 
 impl Allocator for Pages {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer { Issuer::Direct(LIBC) }
 
     fn alloc(&mut self, size: usize, align: usize)
         -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
-            && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+            && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align))>
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         if align > 4096 { None } else { match page(size) {
             None => None,
             Some((a, n, raw, h)) => {
-                let from: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = _;
+                let from: @(snap!(raw.ticket).issuer() === Issuer::Direct(LIBC)) = _;
                 let id: @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) = Pages::id_is();
-                let whose: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = logical::trans(from, logical::sym(id));
+                let whose: @(snap!(raw.ticket).issuer() === <Pages as Allocator>::id()) = logical::trans(from, logical::sym(id));
                 let size_is: @(n === size) = _;
-                let least: @(raw.bytes.align() >= align) = _;
+                let least: @(snap!(raw.bytes).align() >= align) = _;
                 Some((a, n, raw, _))
             }
         } }
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
     {
         let id: @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) = Pages::id_is();
-        let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = _;
-        let whose: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = logical::trans(ours, id);
+        let ours: @(snap!(raw.ticket).issuer() === <Pages as Allocator>::id()) = _;
+        let whose: @(snap!(raw.ticket).issuer() === Issuer::Direct(LIBC)) = logical::trans(ours, id);
         let al: Nat = Bytes::block_align(snap!(raw.bytes));
         let (p, f) = raw.release<al, LIBC>();
         free(p.cast<c_void>(), f)

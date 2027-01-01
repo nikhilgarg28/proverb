@@ -244,6 +244,14 @@ def Ctx.variants (c : Ctx) : Ty → Option (List (String × List Ty))
   | .named n [] [] _ => (c.enums.find? (·.name == n)).map (·.variants)
   | _ => none
 
+/-- Whether `T` is a declared `Copy` struct or enum: a value of it passes
+by copy, not by move. -/
+def Ctx.isCopy (c : Ctx) : Ty → Bool
+  | .named n [] [] _ =>
+    (c.structs.find? (·.name == n)).map (·.copy) == some true
+      || (c.enums.find? (·.name == n)).map (·.copy) == some true
+  | _ => false
+
 def Ctx.drop (c : Ctx) (x : String) : Ctx :=
   { c with env := c.env.filter (·.1 != x) }
 
@@ -301,9 +309,10 @@ def Gen.value (g : Gen) (c : Ctx) (T : Ty) (avoid : List String := []) :
   if k == 0 && !movable.isEmpty then
     let (i, g) := g.rand 1000
     let x := (pick movable i).1
-    (id, .move (loc x), c.drop x, g)
+    if c.isCopy T then (id, .copy (loc x), c, g) else (id, .move (loc x), c.drop x, g)
   else
     let (x, g) := g.fresh "s"
+    let op : Op := if c.isCopy T then .copy (loc x) else .move (loc x)
     let rec ops (g : Gen) : List Ty → List Op × Gen
       | [] => ([], g)
       | U :: us => let (o, g) := g.operand c U avoid; let (os, g) := ops g us; (o :: os, g)
@@ -311,12 +320,12 @@ def Gen.value (g : Gen) (c : Ctx) (T : Ty) (avoid : List String := []) :
     | some fs, _ =>
       let (os, g) := ops g (fs.map (·.2))
       (fun r => .var x T (.assign (loc x) (.struct T (fs.map (·.1) |>.zip os) []) r),
-       .move (loc x), c, g)
+       op, c, g)
     | none, some vs =>
       let (i, g) := g.rand 1000
       let (v, us) := pick vs i
       let (os, g) := ops g us
-      (fun r => .var x T (.assign (loc x) (.variant T v os []) r), .move (loc x), c, g)
+      (fun r => .var x T (.assign (loc x) (.variant T v os []) r), op, c, g)
     | none, none => let (o, g) := g.const T; (id, o, c, g)
 
 /-- A place of type `T` to lend, by `&mut` when `exclusive`: a local
@@ -767,7 +776,9 @@ partial def Gen.body (g : Gen) (c : Ctx) (fuel : Nat) : S × Gen :=
     (.var i u32 (.assign (loc i) (.use (.const (.int 0 32 false false)))
       (.loop l head [] [] exit [] test rest)), g)
 
-/-- Up to two structs and one enum, of scalar fields and payloads. -/
+/-- Up to two structs and one enum, of scalar fields and payloads, and
+sometimes a `Big` of five `u64`s, over four words, `Copy` now and then,
+so that large values pass by move and by copy. -/
 def Gen.decls (g : Gen) : List StructDecl × List EnumDecl × Gen :=
   let rec tys (g : Gen) (pre : String) (i : Nat) : Nat → List (String × Ty) × Gen
     | 0 => ([], g)
@@ -784,6 +795,9 @@ def Gen.decls (g : Gen) : List StructDecl × List EnumDecl × Gen :=
       let (ds, g) := structs g (i + 1) k
       ({ name := s!"S{i}", fields := fs, plain := true } :: ds, g)
   let (ss, g) := structs g 0 ns
+  let (big, g) := g.rand 3
+  let bigDecl : StructDecl := { name := "Big", fields := [("f0", u64), ("f1", u64), ("f2", u64), ("f3", u64), ("f4", u64)], plain := true, copy := big == 1 }
+  let ss := if big == 2 then ss else ss ++ [bigDecl]
   let (ne, g) := g.rand 2
   let rec variants (g : Gen) (i : Nat) : Nat → List (String × List Ty) × Gen
     | 0 => ([], g)

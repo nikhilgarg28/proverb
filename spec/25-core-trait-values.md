@@ -107,7 +107,10 @@ The open place `p` has one component, the payload place `p@any`, of type `T`
 with the binders replaced by the names `S.., a..`. Its content `e` is a new
 variable about which nothing is known. In `s` each `Si` is a type with the
 bounds of its binder, as a type parameter is, and each `aj` is a logical
-variable of which nothing is known beyond its type.
+variable of which nothing is known beyond its type. A bound's arguments are
+read in the scope of `s`: they may name the function's type parameters and
+the other `S..`. The types that a body's `open`s bind are in scope in all of the
+body, so they have names that differ from each other and from the function's type parameters.
 
 As for `unpack` ([core.check.unpack](13-core.md)), `p` has an entry of
 its own in `G`: it is a root, a name bound by a hold, or a component of a
@@ -226,7 +229,8 @@ every type, const and logical variable it mentions abstracted, in a fixed
 order (order of first occurrence in the printed type), and also every
 subterm of a bound argument or body that is not a binder position; the
 kernel type of a trait value type is that constant applied to what was
-abstracted. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
+abstracted. The constant takes one level parameter for each abstracted type.
+Its result stays in `Sort 1`. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
 `Any<|S: Show| -> Box<(u32, S)>>` have the same kernel type: the constant for
 `Any<|S: Show| -> Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
 a run-time trait value ([gen.any.model](23-trait-values.md)); the snapshot

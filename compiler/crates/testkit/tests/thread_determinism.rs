@@ -77,7 +77,7 @@ fn front(text: &str, threads: usize) -> String {
         checked,
         &library.env,
         library.base(),
-        threads.into(),
+        threads,
         None,
     ) {
         Ok((program, _)) => {
@@ -135,19 +135,17 @@ fn the_library_bodies_check_the_same_on_any_thread_count() {
 
 #[test]
 fn type_checking_and_elaboration_do_not_depend_on_the_thread_count() {
-    let mut differ = vec![];
     let programs = programs();
     assert!(programs.len() >= 300, "only {} programs", programs.len());
-    for path in &programs {
-        let text = fs::read_to_string(path).unwrap();
+    // the programs are independent: several at a time
+    let differ = proverb_resolve::in_parallel(programs.len(), 0, |i| {
+        let text = fs::read_to_string(&programs[i]).unwrap();
         let one = front(&text, 1);
-        for _ in 0..RUNS {
-            if front(&text, MANY) != one {
-                differ.push(litmus::name(path));
-                break;
-            }
-        }
-    }
+        (0..RUNS)
+            .any(|_| front(&text, MANY) != one)
+            .then(|| litmus::name(&programs[i]))
+    });
+    let differ: Vec<_> = differ.into_iter().flatten().collect();
     assert!(
         differ.is_empty(),
         "output on {MANY} threads differs from one thread: {differ:#?}"
@@ -176,7 +174,7 @@ fn code_generation_does_not_depend_on_the_thread_count() {
         let mut st = core::new_store();
         let text = fs::read_to_string(&path).unwrap();
         let fixture: core::Fixture =
-            core::terms::with_store(&mut st, || serde_json::from_str(&text)).unwrap();
+            core::terms::with_store(&mut st, || core::terms::from_json(&text)).unwrap();
         let program = fixture.whole(&mut st, &prelude);
         let checked = Checked13::new(&mut st, &program)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));

@@ -1,0 +1,14 @@
+error[P0129]: `Some` is written `Some<|S: B| -> Body>`
+  --> app/main.prvb:19:23
+   |
+19 | pub fn missing(x: Some<Show>) {}
+   |                       ^^^^^^ not hidden types and a body
+help: name each hidden type with its bounds between the bars, then give the body after `->`
+
+error[P0129]: `Some` needs a body after `->`
+  --> app/main.prvb:20:21
+   |
+20 | pub fn body(x: Some<|S: Show|>) {}
+   |                     ^^^^^^^^^ no body
+help: write the type that holds the hidden types after `->`, as in `Some<|S: Show| -> Box<S, Malloc>>`
+

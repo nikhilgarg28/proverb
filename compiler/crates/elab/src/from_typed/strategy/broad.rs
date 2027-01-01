@@ -15,6 +15,7 @@
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{Eliminator, eliminates};
 use proverb_core::chapter13::terms::{Terms, TmIds, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
@@ -26,8 +27,8 @@ use super::super::linear::prove as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, At, Tm, abstract_term, after, args_of, arity, beta_head, bind_var, bool_eq, bool_value,
-    each, eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts,
-    spine, tm,
+    each, eq_at, equation, head, head_const, is_const, is_elimination, konst, negation, occurs, pi,
+    plain_parts, spine, tm,
 };
 use super::fields::types_of_pairs;
 use super::run::{Machine, R};
@@ -151,6 +152,8 @@ struct Branch {
     comparisons: usize,
     /// Whether this is the proof of a premise.
     nested: bool,
+    /// A case or proof premise introduced after the hole.
+    introduced: bool,
     /// Whether the round of guessed instances was made.
     guessed: bool,
     /// How many goals led here.
@@ -193,6 +196,8 @@ struct Broad<'h, 'a, 'p> {
     /// What each call compared by [`Self::congruences`] is.
     sorts: FxMap<Tm, Sort>,
     steps: usize,
+    initial_branch: Option<Branch>,
+    initially_absurd: Option<bool>,
 }
 
 impl Host<'_, '_> {
@@ -215,7 +220,39 @@ impl Host<'_, '_> {
                     values.extend(gives.defines().map(|of| (*n, of.path)));
                 }
                 Gives::Definition(..) => opens.push(*n),
-                Gives::Lemma(rule) => lemmas.push((rule.says, rule.lemma)),
+                Gives::Lemma(rule) => {
+                    let start = lemmas.len();
+                    let st = &*self.logic.st;
+                    if let Some((name, head, us)) = rule.polymorphic_head(st) {
+                        let mut instances = vec![];
+                        let mut seen = FxMap::default();
+                        for root in
+                            std::iter::once(want).chain(l.iter().filter_map(|(_, p)| prop_of(p)))
+                        {
+                            super::super::term::any_part(st, root, &mut seen, &mut |t| {
+                                if matches!(st.tm_view(t), View::Const { .. })
+                                    && let Some((target, vs, _)) = spine(st, t)
+                                    && target == head
+                                    && vs.len() == us.len()
+                                    && !instances.contains(&vs)
+                                {
+                                    instances.push(vs);
+                                }
+                                false
+                            });
+                        }
+                        let name = name.to_owned();
+                        for vs in instances {
+                            let lemma = mk::c(self.logic.st, &name, &vs);
+                            if let Some(says) = self.logic.declared(lemma) {
+                                lemmas.push((says, lemma));
+                            }
+                        }
+                    }
+                    if start == lemmas.len() {
+                        lemmas.push((rule.says, rule.lemma));
+                    }
+                }
             }
         }
         let mut broad = Broad {
@@ -231,6 +268,8 @@ impl Host<'_, '_> {
             matched: FxMap::default(),
             sorts: FxMap::default(),
             steps: 0,
+            initial_branch: None,
+            initially_absurd: None,
         };
         let mut b = broad.branch(l, goal);
         for (says, lemma) in lemmas {
@@ -239,6 +278,7 @@ impl Host<'_, '_> {
         for (name, value) in values {
             broad.open_call(&mut b, name, value);
         }
+        broad.initial_branch = Some(b.clone());
         let proof = broad.prove(b, want, DEPTH);
         let steps = broad.steps as u64;
         m.charge(steps * STEP)?;
@@ -793,7 +833,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let gives = self.host.gives(name).ok()?;
         let st = &mut *self.host.logic.st;
         let (f, args) = mk::spine(st, t);
-        let of = gives.defines().find(|of| of.path == f)?;
+        let of = gives
+            .defines()
+            .find(|of| super::same_definition(st, of.path, f))?;
         of.opens?;
         // a call that gives a function may be applied at once
         let call = apps(st, f, args.get(..of.arity)?);
@@ -833,7 +875,16 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 }
                 for (mut set, age) in sets {
                     // a call of another type may have given a guess
-                    if loose && !self.typed(b, &rule.binders, &set) {
+                    // Structural matching erases levels. When a lemma
+                    // binds types, verify their sorts before making a
+                    // fact, even for an otherwise exact match.
+                    if (loose
+                        || rule
+                            .binders
+                            .iter()
+                            .any(|x| matches!(self.st().tm_view(x.ty), View::Sort { .. })))
+                        && !self.typed(b, &rule.binders, &set)
+                    {
                         continue;
                     }
                     set.sort_unstable();
@@ -1392,10 +1443,18 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let (x, var) = self.local();
             b.l.push((x.clone(), prop(domain)));
             if self.is_prop(&b, domain) {
+                b.introduced = true;
                 self.learn(&mut b, var, domain);
             }
             let body = instantiate(self.st(), body, var);
+            let entered = b.introduced;
             let p = self.prove(b, body, depth)?;
+            if is_const(self.st(), body, "False")
+                && !p.any_var(self.st(), &|name| *name == x)
+                && !self.allows_elimination(entered, body)
+            {
+                return None;
+            }
             let st = self.st();
             let p = bind_var(st, p, &x)?;
             let p = mk::lam(st, domain, p);
@@ -1490,10 +1549,12 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let (at, x, y) = data_equation(logic.st, p)?;
         let ty = at.ty;
         let (of, params) = mk::spine(logic.st, ty);
-        let View::Const { name, .. } = logic.st.tm_view(of) else {
+        let View::Const { name, levels } = logic.st.tm_view(of) else {
             return None;
         };
         let of = logic.constructors(name)?;
+        let name = logic.st.name(name).to_owned();
+        let by = Eliminator::for_cases(logic.k.types(), logic.k.inductive(&name)?);
         let [(ctor, _)] = of.each.as_slice() else {
             return None;
         };
@@ -1503,22 +1564,24 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             (true, false) => false,
             _ => return None,
         };
-        let make = konst(logic.st, ctor);
+        let levels = logic.st.items(levels).to_vec();
+        let make = mk::c(logic.st, ctor, &levels);
         let make = apps(logic.st, make, &params);
         // the types of the fields, none a proof or named by another's type
         let mut fields = vec![];
+        let mut sorts = vec![];
         let mut rest = logic.type_of(&b.l, make)?.0;
         while let Some((domain, body)) = pi(logic.st, rest) {
             if !closed(logic.st, domain) || logic.is_prop(&b.l, domain) {
                 return None;
             }
+            sorts.push(logic.k.sort_of(logic.st, &b.l, &domain)?);
             fields.push(domain);
             rest = body;
         }
         let st = &mut *logic.st;
-        let rec = format!("{}.rec", st.name(name));
         let read = |st: &mut Store, level: u32, motive: Tm, arm: Tm, t: Tm| {
-            let rec = mk::c(st, &rec, &[level]);
+            let rec = by.at(st, &name, &levels, level);
             let rec = apps(st, rec, &params);
             let arm = fields.iter().rfold(arm, |arm, ty| mk::lam(st, *ty, arm));
             tm!(st, [rec motive arm t])
@@ -1528,7 +1591,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             fields.iter().zip(0..).fold(make, |made, (of, i)| {
                 let arm = mk::bound(st, count - 1 - i);
                 let motive = mk::lam(st, ty, *of);
-                let field = read(st, 1, motive, arm, t);
+                let field = read(st, sorts[i as usize], motive, arm, t);
                 mk::app(st, made, field)
             })
         };
@@ -1673,7 +1736,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return Some(h);
         }
         let absurd = falsehood(self.st());
-        if let Some(h) = self.arithmetic(b, absurd) {
+        if let Some(h) = self.arithmetic(b, absurd)
+            && (goal == absurd || self.allows_elimination(b.introduced, absurd))
+        {
             return Some(ex_falso(self.st(), goal, h));
         }
         // an equation of a variable found on the way
@@ -1712,12 +1777,30 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         self.split(b, goal, d, depth - 1)
     }
 
+    fn allows_elimination(&mut self, introduced: bool, falsity: Tm) -> bool {
+        if !introduced {
+            self.initially_absurd = Some(true);
+            return false;
+        }
+        if let Some(denied) = self.initially_absurd {
+            return !denied;
+        }
+        // While proving False at entry, do not probe recursively.
+        self.initially_absurd = Some(false);
+        let root = self.initial_branch.take().expect("initial branch");
+        let denied = self.prove(root, falsity, DEPTH).is_some();
+        self.initially_absurd = Some(denied);
+        !denied
+    }
+
     fn close(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
         if let Some(h) = self.known(b, goal) {
             return Some(h);
         }
         let absurd = falsehood(self.st());
-        if let Some(h) = self.known(b, absurd) {
+        if let Some(h) = self.known(b, absurd)
+            && (goal == absurd || self.allows_elimination(b.introduced, absurd))
+        {
             return Some(ex_falso(self.st(), goal, h));
         }
         if arithmetic(self.st(), goal) {
@@ -1812,6 +1895,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     fn case(&mut self, b: &Branch, goal: Tm, p: Tm, depth: u32) -> Option<Tm> {
         let (x, var) = self.local();
         let mut inner = b.inner();
+        inner.introduced = true;
         inner.l.push((x.clone(), prop(p)));
         self.learn(&mut inner, var, p);
         let proof = self.prove(inner, goal, depth)?;
@@ -2044,9 +2128,14 @@ fn is_call(st: &Store, t: Tm) -> bool {
     };
     match st.tm_view(of) {
         View::Const { name, .. } => match st.name(name) {
-            "PSigma.fst" => of_field(st, t),
+            // The slice's list identifies its snapshot even when the
+            // surrounding map is a recursor and gives no trigger itself.
+            "PSigma.fst" => {
+                of_field(st, t)
+                    || matches!(args_of::<3>(st, t, "PSigma.fst"), Some([ty, _, _]) if head_const(st, ty) == Some("List"))
+            }
             "List.get" => arity(st, t) == 4,
-            name if name.ends_with(".rec") => of_field(st, t),
+            name if eliminates(name).is_some() => of_field(st, t),
             _ => is_value(st, of),
         },
         View::Var { .. } => true,
@@ -2057,7 +2146,7 @@ fn is_call(st: &Store, t: Tm) -> bool {
 /// Whether `t` is a name of the program, such as `fn empty() -> T`.
 fn is_value(st: &Store, t: Tm) -> bool {
     mk::as_const(st, t).is_some_and(|name| {
-        name.contains("::") && !name.ends_with(".rec") && !name.starts_with('$')
+        name.contains("::") && eliminates(name).is_none() && !name.starts_with('$')
     })
 }
 
@@ -2073,7 +2162,7 @@ fn is_literal(st: &Store, t: Tm, ty: Tm) -> bool {
         return false;
     };
     let member = name.strip_prefix(ty);
-    member.is_some_and(|m| m.starts_with('.') && m != ".rec")
+    member.is_some_and(|m| m.starts_with('.')) && eliminates(name).is_none()
 }
 
 /// Whether `t`, of the type `ty`, is a name or a call that is no literal, and
@@ -2099,8 +2188,7 @@ fn reads_field(st: &Store, f: Tm, args: &[Tm]) -> bool {
     if name == "PSigma.fst" {
         return args.len() == 3;
     }
-    let (Some(ty), &[ref params @ .., motive, mut arm, _]) = (name.strip_suffix(".rec"), args)
-    else {
+    let (Some(ty), &[ref params @ .., motive, mut arm, _]) = (eliminates(name), args) else {
         return false;
     };
     let View::Lam { domain, .. } = st.tm_view(motive) else {
@@ -2181,10 +2269,7 @@ fn matched(st: &Store, t: Tm) -> Vec<Tm> {
 
 /// Whether `t` is a `match` that no arm is taken of yet.
 fn waits(st: &Store, t: Tm) -> bool {
-    head_const(st, t).is_some_and(|name| name.ends_with(".rec"))
-        && conditional(st, t).is_none()
-        && !is_field(st, t)
-        && !of_field(st, t)
+    is_elimination(st, t) && conditional(st, t).is_none() && !is_field(st, t) && !of_field(st, t)
 }
 
 /// Whether `p` says that something is not itself.

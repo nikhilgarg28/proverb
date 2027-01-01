@@ -16,7 +16,7 @@ use std::vec::Vec;
 static mut PAGE: MemBlock<1048576, 4096> = MemBlock::UNINIT;
 
 // Lists of growing length, written into and read back.
-fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut i: u32 = 0;
     while i < count {
@@ -37,7 +37,7 @@ fn work() -> bool needs(&Globals, &Heap, &Abort) {
         return false;
     };
     let (a, p) = MemBlock::into_raw(cell);
-    let _here: @(a === PAGE.loc()) = _;
+    let _here: @(a === snap!(PAGE).loc()) = _;
     let raw = Raw<a, 1048576>::adopt<4096, INLINE>(p);
     let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
     let align: Nat = Bytes::block_align(snap!(raw.bytes));
@@ -60,8 +60,8 @@ fn work() -> bool needs(&Globals, &Heap, &Abort) {
         abort()
     }
     let (raw, _malloc) = arena.finish_in<a, 1048576>();
-    let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
-    let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
+    let issued: @(snap!(raw.ticket).issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+    let aligned: @(snap!(raw.bytes).block_align() === 4096) = logical::trans(_, whole);
     let (q, back) = raw.release<4096, INLINE>();
     let cell = MemBlock<1048576, 4096>::from_raw<a>(q);
     PAGE.release(cell);

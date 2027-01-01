@@ -21,7 +21,7 @@ logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
 }
 
 fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, FULL>)
-    gives(@(kept.slot() === full.slot()))
+    gives(@(snap!(kept).slot() === snap!(full).slot()))
 {
     let s: Snap<Slot<T>> = Grant::slot(snap!(full));
     let claim = full.into_holding(s);

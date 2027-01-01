@@ -38,7 +38,7 @@ fn exact<'a>(
     let candidates = sigs.impls_of_trait.get(&id)?;
     // a type of one body alone is no implementation's receiver
     let kind = sigs.interner.shared_kind(receiver)?;
-    let mut matches = candidates.for_receiver(kind).filter_map(|i| {
+    let mut matches = candidates.matching(kind).filter_map(|i| {
         let imp = &impls[i.0 as usize];
         let same_head = || {
             let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
@@ -53,8 +53,8 @@ fn exact<'a>(
                 && imp.equalities.is_empty()
                 && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
                     matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
-                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
-                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                        && p.maybe_linear == q.maybe_linear && p.maybe_local == q.maybe_local && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && p.bound_nodes.len() == usize::from(p.maybe_linear) + usize::from(p.maybe_local)
                 })
                 && owner.application().and_then(|a| sigs.traits.get(&a.interface))
                     .is_some_and(|tr| tr.bounds.iter().any(|b| {
@@ -341,7 +341,6 @@ fn declared_model(
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
-        || !imp.bounds.is_empty()
         || !imp.equalities.is_empty()
         || imp.interface_args.as_deref() != Some(&[])
         || !imp.interface_indices.is_empty()
@@ -349,6 +348,16 @@ fn declared_model(
         || imp.generics.len() != store.len(args)
     {
         return None;
+    }
+    // The type's own bounds, and what they require, hold of every type that
+    // is written.
+    if !imp.bounds.is_empty() {
+        let mut known = adt.bounds.clone();
+        crate::queries::close_bounds(sigs, store, &mut known, crate::queries::CLOSURE_LIMIT)
+            .ok()?;
+        if imp.bounds.iter().any(|b| !known.contains(b)) {
+            return None;
+        }
     }
     let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
         return None;
@@ -364,6 +373,7 @@ fn declared_model(
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
+            || (!formal.maybe_local && actual.maybe_local)
         {
             return None;
         }
@@ -385,7 +395,7 @@ fn declared_model(
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
 /// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
-/// pointer and a logical type, part by part for a tuple, and std's `List` of the
+/// pointer and a logical type, that of `T` for a `Static<T>`, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -433,6 +443,11 @@ fn structural_model(
         k if k.logical() => Some(t),
         // a raw pointer is read as itself: its address and its location
         Kind::Std(Std::Ptr, _) => Some(t),
+        // a handle's model is that of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = Store::at(store, l, 0);
+            model_of(sigs, store, own, depth, member, target)
+        }
         _ => None,
     }
 }

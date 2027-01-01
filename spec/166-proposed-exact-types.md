@@ -26,7 +26,7 @@ What tells two built-in forms apart is part of the form or an argument:
 | Form | Part of the form | Arguments |
 |---|---|---|
 | A primitive type | Its kind and width, `usize` and `isize` apart from the others | None |
-| `Ptr T`, `[T]`, `str`, `!` | Which it is | `T` |
+| `Ptr T`, `static T`, `[T]`, `str`, `!` | Which it is | `T` |
 | `[T; n]` | | `T` and `n` |
 | A tuple type | How many parts, and which earlier parts each part names | The parts |
 | `fn(..) -> R needs(..) gives(..)` | Whether it is `extern`, the mode of each parameter and entry, and which are entries | Their types |
@@ -56,7 +56,7 @@ types in for the parameters gives the exact type of the result.
 
 r[mach.type.records]
 A type *names records* if a value among its arguments, at any depth, is of a type that is
-not ordinary ([logic.level](159-proposed-type-levels.md)), or if a part of a tuple type in it
+not ordinary ([logic.level](05-logic.md#levels-of-types)), or if a part of a tuple type in it
 names an earlier part of such a type. A part also counts as one that does if it has in it
 an associated type of a type parameter at the value of an earlier part, because it isn't
 known yet what the part names. A value whose type is not known to be ordinary counts,
@@ -95,14 +95,14 @@ the value that holds records. Two places take such a type:
 
 They do not if the declaration uses the parameter, or the trait uses `Self`, where such a
 type is rejected. What counts as a use is as in
-[logic.level.param](159-proposed-type-levels.md): all of the declaration but the bodies of
+[logic.level.param](05-logic.md#levels-of-types): all of the declaration but the bodies of
 functions, and declarations that use each other are decided together. So `Grant<T, a, f>`
 takes no `T` that names records, because it mentions `rec_of<T>`. Inside a declaration, a
 parameter that may name records counts as one that does.
 
 The type of a value among the arguments of a type in one of the first three places is a
 place where only an ordinary type is taken, in the sense of
-[logic.level.param](159-proposed-type-levels.md). So in
+[logic.level.param](05-logic.md#levels-of-types). So in
 `fn keep<A: Logical + Copy, v: A>(r: Right<A, v>) -> Box<Right<A, v>, Malloc>` the parameter
 `A` takes ordinary types. Without such a use in its signature the function takes any `A`, and
 storing `r` in its body is rejected.

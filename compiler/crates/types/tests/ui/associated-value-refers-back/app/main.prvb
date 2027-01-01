@@ -1,0 +1,7 @@
+use std::boxed::Box;
+trait Syntax { type Child; }
+struct Tree {}
+impl Syntax for Tree { type Child = Statement; }
+#[derive(!Discard)]
+struct Statement { line: u32, of: Option<Box<<Tree as Syntax>::Child, Malloc>> }
+fn main() {}

@@ -1,0 +1,22 @@
+//~ question: May a runtime type have a method called `measure`?
+//~ spec: types.snapshot.size
+//~ rfc: 0154
+
+use std::logical::Snap;
+
+struct Room {
+    width: u32,
+}
+
+impl Room {
+    fn measure(&self) -> (r: u32) gives(@(r === self.width)) {
+        self.width
+    }
+}
+
+// the compiler's own is still there under its other name
+logic fn of_room(r: Snap<Room>) -> @(Room::measure_by(r) === 1) {
+    Room::measure_eq(r)
+}
+
+fn main() {}

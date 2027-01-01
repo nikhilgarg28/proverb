@@ -28,8 +28,9 @@ use node::{Node, Op};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+pub mod levels;
 mod node;
 mod stored;
 #[cfg(test)]
@@ -83,12 +84,23 @@ impl Id {
         (self.kind() == tag::BOUND).then(|| self.payload())
     }
 
+    /// Whether this is a leaf without levels, or with none but a number.
+    #[inline]
+    pub fn no_levels(self) -> bool {
+        match self.kind() {
+            tag::CONSTANT => false,
+            tag::SORT => self.payload() < levels::OPEN,
+            _ => true,
+        }
+    }
+
     /// How much of a store the id speaks of: it is the same term in every
     /// store that shares that much.
     #[inline]
     pub fn reach(self) -> Counts {
         let (mut reach, rest) = (Counts::default(), self.payload());
         match self.kind() {
+            tag::SORT if rest >= levels::OPEN => reach.lists = rest - levels::OPEN + 1,
             tag::NODES.. => reach.places = rest + 1,
             tag::CONSTANT => {
                 reach.names = rest / node::NEAR_LISTS + 1;
@@ -389,10 +401,24 @@ impl<T: ?Sized + Hash + Eq> Interned<T> {
 
 /// The nodes that a store adds: their words, and their ids by what they are.
 /// The first is at the place that the caller gives as `base`.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Nodes {
     words: Vec<u32>,
-    index: HashTable<u32>,
+    /// Empty of a value only in a store just read from a file, until it is
+    /// first asked for ([`Store::index`]).
+    index: OnceLock<HashTable<u32>>,
+    /// How many nodes the file that the store was read from held.
+    read: usize,
+}
+
+impl Default for Nodes {
+    fn default() -> Self {
+        Nodes {
+            words: Vec::new(),
+            index: OnceLock::from(HashTable::new()),
+            read: 0,
+        }
+    }
 }
 
 impl Nodes {
@@ -404,19 +430,45 @@ impl Nodes {
     /// Adds the node of `id`, whose hash is `hash` and which is not among
     /// them.
     fn note(&mut self, base: u32, id: Id, hash: u64) {
-        let words = &self.words;
+        self.index(base);
+        let index = self.index.get_mut().expect("just made");
+        Self::insert(&self.words, index, base, id, hash);
+    }
+    fn insert(words: &[u32], index: &mut HashTable<u32>, base: u32, id: Id, hash: u64) {
         let hash_at = |&id: &u32| {
             let at = 2 * (Id(id).payload() - base) as usize;
             Node::first(&words[at..])
                 .expect("a node of the store")
                 .hash()
         };
-        self.index.insert_unique(hash, id.0, hash_at);
+        index.insert_unique(hash, id.0, hash_at);
     }
     /// The id of the term that `node` is, whose hash is `hash`.
     fn find(&self, base: u32, hash: u64, node: Node<'_>) -> Option<u32> {
+        self.find_in(self.index(base), base, hash, node)
+    }
+    fn find_in(&self, index: &HashTable<u32>, base: u32, hash: u64, node: Node<'_>) -> Option<u32> {
         let is = |&id: &u32| node.is(self.from(base, Id(id).payload()));
-        self.index.find(hash, is).copied()
+        index.find(hash, is).copied()
+    }
+    /// The ids by what they are. For the nodes of a file they are entered
+    /// here, once, by whoever asks first. Of two that are the same term the
+    /// second is left out, which [`Store::index`] reports.
+    fn index(&self, base: u32) -> &HashTable<u32> {
+        self.index.get_or_init(|| {
+            let mut index = HashTable::with_capacity(self.read);
+            let mut at = 0;
+            while at < self.words.len() {
+                let node = Node::first(&self.words[at..]).expect("a node of the store");
+                let hash = node.hash();
+                if self.find_in(&index, base, hash, node).is_none() {
+                    let id = Id::new(node.tag() & tag::KIND, base + at as u32 / 2);
+                    Self::insert(&self.words, &mut index, base, id, hash);
+                }
+                at += node.len();
+            }
+            index
+        })
     }
 }
 
@@ -497,6 +549,8 @@ pub struct Store {
     /// The empty list, the one most often asked for, where the store or one
     /// under it has it.
     empty: Option<List>,
+    /// The single ordinary universe argument, used by equality and lists.
+    ordinary: Option<List>,
 }
 
 impl Default for Store {
@@ -509,6 +563,7 @@ impl Default for Store {
             names: Interned::default(),
             lists: Interned::default(),
             empty: None,
+            ordinary: None,
         }
     }
 }
@@ -529,6 +584,7 @@ impl Store {
     pub fn lineage(&self) -> Vec<Layer> {
         self.layers().collect()
     }
+
     /// [`Self::lineage`], read one by one.
     pub fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
         let sealed = self.below.sealed.iter().map(|s| &**s);
@@ -539,16 +595,32 @@ impl Store {
         (sealed.chain([self])).flat_map(move |s| s.merged.iter().copied().chain([own(s)]))
     }
 
+    /// Brings `lineage` up to this store as it is, where it is this store's
+    /// own from before it grew: everything made under it keeps its meaning.
+    /// Leaves another store's as it is, and says so with `false`.
+    pub fn catch_up(&self, lineage: &mut [Layer]) -> bool {
+        match lineage.last_mut() {
+            // the layers under a store stay as they are
+            Some(own) if own.serial == self.serial => {
+                own.counts = self.counts();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
     pub fn over_sealed(base: Arc<Store>) -> Store {
         let mut below = base.below.clone();
         below.counts = base.counts();
         let empty = base.empty;
+        let ordinary = base.ordinary;
         below.sealed.push(base);
         Store {
             below,
             empty,
+            ordinary,
             ..Store::default()
         }
     }
@@ -591,6 +663,7 @@ impl Store {
             names: self.names.clone(),
             lists: self.lists.clone(),
             empty: self.empty,
+            ordinary: self.ordinary,
         }
     }
 
@@ -618,7 +691,9 @@ impl Store {
     fn append(&mut self, over: Store) {
         let base = self.below.counts;
         self.nodes.words.extend_from_slice(&over.nodes.words);
-        for id in over.nodes.index.into_iter().map(Id) {
+        over.nodes.index(over.below.counts.places);
+        let ids = over.nodes.index.into_inner().expect("just made");
+        for id in ids.into_iter().map(Id) {
             let node = Node::first(self.nodes.from(base.places, id.payload()));
             let hash = node.expect("a node of `over`").hash();
             self.nodes.note(base.places, id, hash);
@@ -632,6 +707,7 @@ impl Store {
             self.lists.add(base.lists, hash, list);
         }
         self.empty = self.empty.or(over.empty);
+        self.ordinary = self.ordinary.or(over.ordinary);
     }
 
     /// How much it holds, with what is below it.
@@ -652,7 +728,9 @@ impl Store {
     /// How many nodes the store holds, those below it included.
     pub fn len(&self) -> usize {
         let sealed = self.below.sealed.iter().map(|s| &**s);
-        (sealed.chain([self]).map(|s| s.nodes.index.len())).sum()
+        (sealed.chain([self]))
+            .map(|s| s.nodes.index(s.below.counts.places).len())
+            .sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -686,11 +764,14 @@ impl Store {
     }
 
     /// The interned list `items`.
+    #[inline]
     pub fn list(&mut self, items: &[u32]) -> List {
-        match self.empty {
-            Some(empty) if items.is_empty() => empty,
-            _ => self.any_list(items),
+        match items {
+            [] => self.empty,
+            [1] => self.ordinary,
+            _ => None,
         }
+        .unwrap_or_else(|| self.any_list(items))
     }
     fn any_list(&mut self, items: &[u32]) -> List {
         let hash = Interned::hash(items);
@@ -704,8 +785,10 @@ impl Store {
             }
         }
         let list = List(self.lists.add(base, hash, items.into()));
-        if items.is_empty() {
-            self.empty = Some(list);
+        match items {
+            [] => self.empty = Some(list),
+            [1] => self.ordinary = Some(list),
+            _ => {}
         }
         list
     }
@@ -907,7 +990,10 @@ impl Store {
     /// The id of the node written from `start` on, which nothing is noted of
     /// yet. It is taken back if the store has it already.
     fn finish(&mut self, start: usize) -> Id {
-        let (Nodes { words, index }, base) = (&mut self.nodes, self.below.counts.places);
+        let base = self.below.counts.places;
+        self.nodes.index(base);
+        let Nodes { words, index, .. } = &mut self.nodes;
+        let index = index.get_mut().expect("just made");
         if words.len() % 2 == 1 {
             words.push(0);
         }
@@ -950,6 +1036,7 @@ impl Store {
     ///
     /// # Panics
     /// When `id` is a Core node: the kernel is only given its own terms.
+    #[inline]
     pub fn view(&self, id: Id) -> View {
         self.kernel_view(id).expect("a kernel term")
     }
@@ -1058,6 +1145,13 @@ impl Store {
     fn has_leaf(&self, id: Id) -> bool {
         id.kind() <= tag::HOLE
             && id.reach().within(self.counts())
+            && match self.kernel_view(id) {
+                Some(View::Sort { level }) if level >= levels::OPEN => {
+                    self.level_parts(level).is_some()
+                }
+                Some(View::Constant { levels, .. }) => self.valid_levels(levels),
+                _ => true,
+            }
             && match Numeral(id.payload()).digits() {
                 Digits::Sym(s) if id.kind() == tag::NAT => {
                     let digits = self.name(s);
@@ -1209,6 +1303,10 @@ impl Store {
         }
         if id.is_leaf() {
             return match (from.kernel_view(id), id.var()) {
+                (Some(View::Sort { level }), _) => {
+                    let u = self.copy_level(from, level);
+                    self.sort(u)
+                }
                 (Some(View::Constant { name, levels }), _) => {
                     let name = self.copy_sym(from, name, copy);
                     let levels = self.copy_list(from, levels, copy);
@@ -1277,6 +1375,15 @@ impl Store {
     }
 
     /// The list of numbers `l` of `from`, as [`Store::copy`] gives it.
+    fn copy_level(&mut self, from: &Store, u: u32) -> u32 {
+        if u < levels::OPEN {
+            return u;
+        }
+        let l = self.list(from.level_parts(u).expect("a symbolic level"));
+        assert!(l.0 < levels::OPEN);
+        levels::OPEN + l.0
+    }
+
     fn copy_list(&mut self, from: &Store, l: List, copy: &mut Copying) -> List {
         if l.0 < copy.shared.lists {
             return l;
@@ -1284,7 +1391,12 @@ impl Store {
         if let Some(&r) = copy.lists.get(&l) {
             return r;
         }
-        let r = self.list(from.items(l));
+        let words: Few<u32> = from
+            .items(l)
+            .iter()
+            .map(|&u| self.copy_level(from, u))
+            .collect();
+        let r = self.list(&words);
         copy.lists.insert(l, r);
         r
     }

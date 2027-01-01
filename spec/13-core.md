@@ -37,6 +37,7 @@ r[core.syntax.types]
 ```
 T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
+    | static T                                the address of a value of type T in the program's data
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
     | (T, ..)                                 tuple
@@ -69,12 +70,59 @@ A character constant carries a decided proof of both conditions. Its model is th
 the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
+`static T` is the `Static<T>` of [chapter 52](52-proposed-static-data.md). `T` may also be `[U]`
+or `str`, and the value is then the address with the length. `Snap (static T)` is `Snap T`, so the
+logic has the value and nothing of its address. What tells a handle in memory from its value is the
+exact type in the record of its cell ([mach.type](166-proposed-exact-types.md)). The layout of a
+`static T` is in [mach.value.size](82-proposed-machine-model.md).
+
+r[core.level]
+`D` marks each type parameter and each associated type that takes types of any
+level. The variables of the logic that a marked one brings
+([core.check.trait](13-core.md)), its snapshot type and its model type, are each
+of a sort `Type p` with a level parameter `p` of its own. Those of an unmarked
+one are of `Type 0`. A declaration's level parameters are those of its type
+parameters, and of the associated types that its bounds bring, in that order; an
+associated type that a bound fixes brings none. The logical types, interfaces,
+witnesses and definitions that Core makes from a declaration, and the context in
+which a body is checked, take them as parameters. A use of the declaration puts in
+the levels of the types it is used at. The mark of a type parameter of a trait's
+member, or of a hidden type of a trait value, is an error. No other mark is an error
+by itself. A wrong one on a declaration whose body is checked makes a check of
+[core.level.check](13-core.md) or of the kernel fail. On a trusted
+declaration it is part of what is trusted.
+
+r[core.level.check]
+Wherever Core puts types in for type parameters or associated types (a call, the
+address of a function, a type's arguments, evidence, an implementation's
+associated types, the types that a trait value hides), the snapshot type and the
+model type of each type put in for an unmarked one are of `Type 0` under the
+context of the use, and those put in for a marked one are of `Type l` for some
+level `l`. A proof type counts as one of `Type 0`.
+
+r[core.kernel.level]
+A definition, an inductive type and the constructors, projections and recursors
+of one take a fixed number of level parameters. A constant is used with that many
+levels. A level is a number, a level parameter of the declaration being checked,
+a level plus one, or the larger of two. The parameters of a declaration stand for
+`Type 0` and what is above it, never for `Prop`, and `Prop` is not put in for one.
+Two levels are equal when they have the same value for all values of the
+parameters; there is no other way from a type of one level to one of another. The
+type of a constant, and what it unfolds to, are its declaration's with the levels put
+in. A field of an inductive type, other than a proposition, has at most the type's
+level for all values of the parameters. The types of one declaration have one level.
+A declaration is admitted once, with its parameters open. The recursor of a type
+that is no proposition takes the level of its result as one parameter more. For that
+one, and for the levels of the kernel's built-in constants, `Prop` may be put in,
+as today. `funext` takes one level for the argument's type and one for the result's.
+
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
 (chapter 5). The core does not define them; it uses one judgement from the
 kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
-its snapshot.
+its snapshot. Definitions, inductive types, recursors and the polymorphic
+constants of the prelude may have level parameters (`core.kernel.level`).
 
 Two terms are the core's own, because they read the snapshot encoding.
 `cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into
@@ -113,6 +161,7 @@ p ::= x                                       a local, or a name bound by `hold`
 
 o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
+    | &static p                               the address of a place in a static (core.check.static-addr)
 
 arg ::= o | &p | &mut p                     arguments
 
@@ -260,6 +309,11 @@ static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
+Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static that a handle may
+lead to ([core.check.static-addr](#checking-statements)). Statics may stand in any order, but none leads
+back to itself through such parts. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
+snapshot is that of `Y`'s initializer, or for a slice that of the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
+
 r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
 bound to the prelude's by language item: the logical types `List`
@@ -382,13 +436,13 @@ cell's holdings to the cell it is copied to. The place that `cell_ref`,
 
 A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, a
-function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
+handle `static T`, a function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
 only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a proof or logical value other than a permission, which
+a handle `static T`, a function pointer, a proof or logical value other than a permission, which
 holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
@@ -418,7 +472,7 @@ r[core.ctx.unsized]
 A place of type `[T]` or `str` is never declared by `var`, is never the
 operand of `move` or `copy`, the target of `:=`, a field, or an argument
 by value. It is a parameter held by `&` or `&mut`, a name bound by a hold,
-or a range `p[o1..o2; t]` of an array or slice place. Its content is a
+a static that holds a text, or a range `p[o1..o2; t]` of an array or slice place. Its content is a
 sequence whose length is the same in every version of it
 ([types.slice](02-types.md)). A `str` place has no element or range
 places: its bytes are reached through library functions that keep the text
@@ -848,14 +902,16 @@ at its variable and every other place as at the `join` statement. A
 the place's current content, and checks `t..` against the parameter types.
 The states of all places must agree across the jumps to one join point:
 this is [values.open.join](03-values-and-places.md), including its exception
-for an owned, unborrowed plain local that merges as unavailable. Such a
-local supplies no content variable or fact and cannot be one of the join's
+for an owned, unborrowed plain local. When its jumps leave it in different
+shapes, whether whole, partly moved, or moved-out, it merges as unavailable.
+It supplies no content variable or fact and cannot be one of the join's
 listed whole places until initialized on every path. A local that every
 jump leaves partly moved in one shape (the same fields opened, moved-out in
 the same places and whole in the same places) enters `s1` in that shape,
 each whole component at a fresh logical variable of its snapshot type,
-about which nothing is known; a loop's exit takes no such shape
-(`core.check.loop`). The checker finds the shape from the jumps, as it
+about which nothing is known. The same rule applies to the breaks that
+reach a loop exit ([core.check.loop](#checking-statements)). The checker
+finds the shape from the jumps, as it
 finds the locals that merge as unavailable, so the statement does not
 write it.
 
@@ -877,7 +933,16 @@ as at any join point.
 The loop's exit is a join point with its own signature. `break L(t..)`
 requires the exit's listed places to be whole, binds their variables to the
 current contents, and checks `t..` against the exit's parameter types. The
-statement after the loop is checked knowing only the exit's parameters. A
+checker merges the states at the breaks targeting this exit by
+[core.check.join](#checking-statements), even for a single break. A local
+left partly moved in the same shape on every break retains that shape
+after the loop. Its whole components have fresh logical variables and
+its moved components remain unavailable. The checker infers this shape
+from the breaks. Differing shapes must satisfy the ordinary join rules.
+Neither entry nor a `continue` participates in the exit merge. The head
+requirements above are unchanged. The same exit check applies to the
+single-pass loop for a `try` block.
+The statement after the loop may use the exit's parameters. A
 fact that holds at one `break` and not at another is not available after
 the loop unless every `break` passes it.
 
@@ -898,7 +963,7 @@ r[core.check.accessor-def]
 In the definition of an accessor, `return places (p..; t..)` yields the
 places corresponding to its declared borrowed result components. Each
 returned place must be rooted as [fn.accessor.origin](04-functions.md)
-requires: in a parameter held by `&` or `&mut`, in a static, in a name
+requires: in a parameter held by `&` or `&mut`, in a static, in the place that `static_get` yields, in a name
 bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
@@ -1173,7 +1238,16 @@ its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the
 entries before it, so an implementation may state its contract with logic
-fns unfolded ([gen.trait.contract](07-generics.md)). A bound
+fns unfolded ([gen.trait.contract](07-generics.md)). An associated type whose
+receiver is another associated type (`<<a as I>::N as J>::M`) has no such
+variables, so nothing is known of its model: a bound or a proof that names
+that model is not in the kernel's logic, and no proof uses it. The same goes
+for every other type whose model type the core doesn't have, such as a
+function or a tuple that holds one: no other type stands in for it. Such a
+type may implement a trait or be a trait's argument as long as the interface
+says nothing about it: where a parameter of an inductive type is nowhere in the
+types of that type and its constructors, but as such a parameter, any type may
+be the argument. A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
 its receiver, arguments and associated types. A generic implementation's
@@ -1198,10 +1272,22 @@ names them, and no diagnostic mentions them.
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
 initializer. It may be copied, passed or held by `&`, branched on by
-`case &`, and be the root of an accessor's result. It is never the operand
+`case &`, be the root of an accessor's result, and have its address taken by `&static`. It is never the operand
 of `move`, the target of `:=`, opened, passed or held by `&mut`, the place
 of a `take` or `put`, or ended. A static holds no permission
 ([static.class](03-values-and-places.md)).
+
+r[core.check.static-addr]
+`&static p` is an operand of type `static T`, where `p` is a whole place of type `T` whose root is
+a static that is neither a `static mut` nor a shared one ([static.shared](134-proposed-threads.md)), and `T` is
+not logical. Its snapshot is the content of `p`. The
+trusted function `static_get<T>(h: static T) -> &T` yields the place that `h` is the address of,
+with content `h`. It takes no permission, and the place
+borrows neither `h` nor anything else, so an accessor may return it. A handle is also part of a
+static's initializer ([core.syntax.decls](#syntax)) and of a constant's
+([core.syntax.const.item](138-proposed-constants.md)). Nothing else forms a `static T`. Only
+`static_get` and the `as_ptr` of a text or a slice ([types.static.read](52-proposed-static-data.md)) take
+one apart.
 
 r[core.check.static-mut]
 A `static mut X: T` declares in `D` the logical constant `X.addr : Addr`
@@ -1222,7 +1308,8 @@ annotation requires no runtime conversion or metadata.
 r[core.dyn.state]
 A machine state is a heap, a stack of frames, and a statement. The heap maps
 block identifiers to blocks; a block is a sequence of cells; a cell holds a
-primitive value, a pointer (a block identifier and an offset), a list of
+primitive value, a pointer (a block identifier and an offset), an address
+with a length (a handle to a slice or a text), a list of
 types (the type witnesses of a trait value,
 [core.any.dyn](25-core-trait-values.md)), or nothing. A local is a block,
 and so is a static. A frame maps locals and the names bound by holds to
@@ -1263,6 +1350,7 @@ The remaining forms step as follows.
 | `len(&p)` | The length passed with `p` |
 | `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |
+| `&static p` | The address of `p`, with its length where `p` has type `[T]` or `str` |
 | `call o(..)` | Call the function whose address `o` holds |
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
@@ -1280,7 +1368,8 @@ a tag are stuck. Stuck states are Proverb's undefined behaviour.
 
 r[core.dyn.static]
 At the start of a run the heap holds a block for each static and each
-`static mut`, holding its initializer's value, and no other block. The
+`static mut`, holding its initializer's value, and no other block. A constant
+that a program places by `types.static.form` is a static with no name in the source. The
 ledger is valid and agrees with the heap, and the permission of each
 `static mut` is with the static.
 

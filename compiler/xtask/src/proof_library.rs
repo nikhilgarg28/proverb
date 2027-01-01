@@ -22,29 +22,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The declarations with a judgement that Lean's kernel doesn't finish: it
-/// refuses none of them. See `issues/lean-unfinished-judgements.md`.
-const UNFINISHED: &[&str] = &[
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::wrapping_sub",
-    "std::prim::impl#58ea06b5d3e3b7d9bdeafbfa7ce79198db99c74d415bac6375c06450123b7509::overflowing_sub",
-    "std::prim::impl#bbc70c0a528993c4bd20f813c545d0e3f1fae2e5b4adc10c13f9ec869e93dfba::not",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::wrapping_sub",
-    "std::prim::impl#5c36f53781e39b122e57ac9cc8f43b240d20a6324a1e642b48eeb5befb68988e::overflowing_sub",
-    "std::prim::impl#cbd740a6012e3b424e69370fb884f6d570480683de6d663ca706be205277192a::not",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::wrapping_sub",
-    "std::prim::impl#076b8a7ce0271399aae3ad7a32a1009bf4c4eebec7c18ca179f2d370a12aad6c::overflowing_sub",
-    "std::prim::impl#f2fe30cbe4b8e171665d9cae38d1c2720a82bc934c263678d56835aca8cb1550::not",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::wrapping_sub",
-    "std::prim::impl#3949a08e265b228c03098ebf11c068131d2f718763063e468fe0030b80174351::overflowing_sub",
-    "std::prim::impl#dc005f1a8fc8ab88f8fedbfe90d94221fa5fb28a1b7f18fc140a0e2b4bf2f74b::not",
-    "std::prim::impl#c2d5b7153970fc69e9a9f88236271a7c2a887815cae90c7715ce16a8db140cce::not",
-];
-
 /// Where the example programs are.
 const PROGRAMS: [&str; 2] = ["litmus", "examples"];
 
 pub fn compare(root: &Path) -> bool {
     reported(library(root))
+}
+
+/// Write the same checked proof declarations as `diff-library`.
+pub fn export_declarations(path: &Path) -> Result<(), String> {
+    let mut st = c::new_store();
+    let (_, _, logic) = proverb_sysroot::elaborated(&mut st, Target::LITTLE_64, 0)?;
+    let mut out = Output::default();
+    let json = out.declarations(&logic.declarations(), (0, 0))?;
+    fs::write(path.with_extension("terms"), out.terms.write()).map_err(|e| e.to_string())?;
+    fs::write(path.with_extension("proof.json"), json.to_string()).map_err(|e| e.to_string())
 }
 
 /// The example programs whose path has `only` in it, or all.
@@ -170,13 +162,14 @@ impl Output {
             ctors.push(json!({"name": c.name, "type": self.term(&c.r#type)?}));
         }
         Ok(json!({
-            "name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "levelParams":i.level_params,"name": i.name, "params": i.params, "type": ty, "ctors": ctors, "after": i.after,
+            "group": i.group,
         }))
     }
 
     fn definition(&mut self, d: &Definition) -> Result<Value, String> {
         Ok(json!({
-            "name": d.name,
+            "levelParams":d.level_params,"name": d.name,
             "type": self.term(&d.r#type)?,
             "value": self.term(&d.value)?,
             "opaqueBody": d.opaque_body,
@@ -192,7 +185,7 @@ impl Output {
         judgements
             .list
             .iter()
-            .map(|j| json!({"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
+            .map(|j| json!({"levelParams":j.level_params,"at": j.at, "term": copy(j.term), "type": copy(j.r#type)}))
             .collect()
     }
 
@@ -228,6 +221,7 @@ impl Output {
         let mut wrong = vec![];
         for (name, proof) in [("wrong.True", "True.intro"), ("wrong.last", &last.name)] {
             wrong.push(self.definition(&Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: constant("False").into(),
                 value: constant(proof).into(),
@@ -237,10 +231,6 @@ impl Output {
         library["wrong"] = wrong.into();
         library["judgements"] = match judgements {
             Some(judgements) => self.judgements(judgements),
-            None => json!([]),
-        };
-        library["unfinished"] = match judgements {
-            Some(_) => json!(UNFINISHED),
             None => json!([]),
         };
         library["programs"] = json!([]);

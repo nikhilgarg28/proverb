@@ -1,0 +1,17 @@
+{
+  "question": "Can a match join different partial shapes of a nonplain tuple?",
+  "spec": [
+    "values.match.move",
+    "values.open.join"
+  ],
+  "rfc": "0209",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nimpl Drop for Guard {\n    type Needs = ();\n\n    type NeedsMut = ();\n\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nstruct S {\n    a: Guard,\n    b: Guard,\n}\n\nfn consume(_r: Guard) {}\n\nfn whole(_p: S) {}\n\nfn f(p: (bool, Guard, Guard)) {\n    match p {\n        (true, a, _) => consume(a),\n        (false, _, b) => consume(b),\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "paths reaching this point disagree"
+  }
+}

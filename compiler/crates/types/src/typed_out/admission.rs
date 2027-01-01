@@ -4,7 +4,10 @@
 use super::*;
 use crate::constants::NoValue;
 use proverb_resolve::World;
-use proverb_syntax::{Code, Diagnostic, Span, Tree, hash::FastSet};
+use proverb_syntax::{
+    Code, Diagnostic, Span, Tree,
+    hash::{FastMap, FastSet},
+};
 
 /// Where a declaration stands.
 type Site = (FileId, u32);
@@ -243,7 +246,7 @@ impl<'a> Declarations<'a> {
             })
             .peekable();
         if values.peek().is_some() || associated.peek().is_some() {
-            let foreign = crate::foreign::Values::new(sigs);
+            let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
             let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
             let mut settle = |file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {
                 if diagnostics.iter().all(|(_, d)| d.is_warning())
@@ -253,12 +256,27 @@ impl<'a> Declarations<'a> {
                 }
                 errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
             };
+            // the statics that each one leads to
+            let mut leads = FastMap::default();
             for (&id, _) in values {
                 let item = world.item(id);
                 let value = crate::constants::item_value(&cx.reader, sigs, id);
+                if item.kind == ItemKind::Static
+                    && let Ok(value) = &value
+                {
+                    let mut to = Vec::new();
+                    value.statics(&mut to);
+                    if !to.is_empty() {
+                        leads.insert(id, to);
+                    }
+                }
                 let found = crate::check::check_initializer(&cx, id);
                 settle(item.file, item.name_span, found, value.map(drop));
             }
+            let circles: Vec<_> = (leads.keys())
+                .filter(|&&id| leads_back(&leads, id))
+                .map(|&id| (world.item(id).file, circle(world.item(id))))
+                .collect();
             for (id, k) in associated {
                 let imp = &sigs.impls[id.0 as usize];
                 let decl = cx.reader.node(imp.file, imp.consts[k].node);
@@ -269,6 +287,7 @@ impl<'a> Declarations<'a> {
                 let found = crate::check::check_associated_constant(&cx, id, k);
                 settle(imp.file, name, found, value.map(drop));
             }
+            errors.extend(circles);
         }
     }
 }
@@ -325,6 +344,36 @@ impl DeclarationSession {
     }
 }
 
+/// Whether the static `id` leads to itself, directly or through others.
+fn leads_back(leads: &FastMap<ItemId, Vec<ItemId>>, id: ItemId) -> bool {
+    let mut seen = FastSet::default();
+    let mut todo = vec![id];
+    while let Some(at) = todo.pop() {
+        for &to in leads.get(&at).into_iter().flatten() {
+            if to == id {
+                return true;
+            }
+            if seen.insert(to) {
+                todo.push(to);
+            }
+        }
+    }
+    false
+}
+
+/// The error for a static whose value holds a handle that leads to it
+/// (`const.eval.order`).
+fn circle(item: &proverb_resolve::Item) -> Diagnostic {
+    let name = &item.name;
+    Diagnostic::new(
+        crate::codes::NOT_CONSTANT,
+        format!("`{name}` needs its own value"),
+        item.name_span,
+        "a `Static` in its initializer leads back to it",
+    )
+    .note("the value of a `Static` is the value that it leads to")
+}
+
 /// Why the constant or static named at `name` has no value.
 fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
     match why {
@@ -339,6 +388,7 @@ fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
             .note("a constant or a static starts from literals, other constants, operators on them, and tuples, arrays, structs and enums of them"),
         ),
         NoValue::Stops(file, d) => (file, *d),
+        NoValue::NoHandle(file, at) => (file, crate::constants::no_handle(at)),
         NoValue::Unsupported => (
             file,
             Diagnostic::new(

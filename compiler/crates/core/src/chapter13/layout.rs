@@ -11,7 +11,7 @@
 
 use super::tree::{apps, c, nat, var};
 use super::typeid;
-use super::{EnumDecl, Len, StructDecl, TmTree as Tm, Ty};
+use super::{EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
 
 /// How deep a type's fields may nest by value (`Kernel.fuel`).
 const DEPTH: u32 = 64;
@@ -34,7 +34,7 @@ pub trait Declarations<'d> {
     fn part(
         &mut self,
         params: &[super::TyParam],
-        types: &[(String, Ty)],
+        types: &[(Name, Ty)],
         es: &[super::Ev],
         t: &Ty,
     ) -> Ty;
@@ -361,7 +361,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
     let rule = Rule(w.d.width());
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
-    type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
+    type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
     // the run-time fields in order, at `at` where they are a declaration's;
     // a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
@@ -392,8 +392,16 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Float { width } => rule.scalar(width, align.float(width)),
         Ty::Bool => rule.scalar(8, 1),
         Ty::Char => rule.scalar(32, 4),
-        Ty::Ptr { .. } => rule.word().marked(true),
-        Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
+        // the address of a slice or text comes with its length, so nothing is
+        // known of an address at a type parameter, which may stand for one
+        Ty::Static { target } => match *target {
+            Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+            Ty::Param { .. } | Ty::Assoc { .. } => return None,
+            _ => rule.word().marked(true),
+        },
+        // `fn.pointer.extern`: an `Option` of either is a nullable pointer
+        Ty::Ptr { .. } | Ty::ExternFn { .. } => rule.word().marked(true),
+        Ty::FnPtr { .. } => rule.word(),
         Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
@@ -413,8 +421,8 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             else {
                 unreachable!("matched above")
             };
-            let types = |ps: &[super::TyParam]| -> Vec<(String, Ty)> {
-                ps.iter().map(|q| q.name.clone()).zip(args).collect()
+            let types = |ps: &[super::TyParam]| -> Vec<(Name, Ty)> {
+                ps.iter().map(|q| q.name).zip(args).collect()
             };
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
@@ -437,6 +445,15 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .iter()
                 .map(|(_, ts)| fields(w, depth, ts, Some(at)))
                 .collect::<Option<Vec<_>>>()?;
+            // a struct of C: the tag, then the union of the payloads
+            // (`layout.repr.tag`)
+            if let Some(tag) = &e.tag {
+                let tag = of(w, depth, tag.clone())?;
+                let payloads = variants
+                    .into_iter()
+                    .fold(Parts::NONE, |p, l| rule.variant(p, l));
+                return Some(rule.r#struct([tag, rule.whole(payloads)]));
+            }
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");
                 let a = variants.pop().expect("two variants");
@@ -458,7 +475,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .map(|(bounds, _)| {
                     let paths = bounds
                         .iter()
-                        .map(|(r#trait, args)| args.is_empty().then(|| typeid::path(r#trait)));
+                        .map(|b| b.1.is_empty().then(|| typeid::path(&b.0)));
                     Some(typeid::spine(1, paths.collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?;

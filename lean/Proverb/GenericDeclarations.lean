@@ -12,7 +12,7 @@ def traitApplication (t : TraitDecl) : TraitApplication := {
   indices := t.indices.map Term.var }
 
 def traitParameters (t : TraitDecl) : List TypeParameter :=
-  {name := "Self",discard := false} :: t.parameters
+  {name := "Self",discard := false,send := t.send} :: t.parameters
 
 def traitScope (t : TraitDecl) : Scope := {
   parameters := traitParameters t
@@ -56,8 +56,8 @@ def exactSignature (p : Program) (parent : Scope) (expected actual : GenericFnDe
     throw "member implementation changes the trait member's execution mode"
   if expected.logical != actual.logical ||
       expected.parameters.length != actual.parameters.length ||
-      (expected.parameters.map fun x => (x.copy,x.discard)) !=
-        (actual.parameters.map fun x => (x.copy,x.discard)) ||
+      (expected.parameters.map fun x => (x.copy,x.discard,x.send)) !=
+        (actual.parameters.map fun x => (x.copy,x.discard,x.send)) ||
       e.params.length != a.params.length || e.needs.length != a.needs.length ||
       e.gives.length != a.gives.length || e.lparams.length != a.lparams.length ||
       e.lresults.length != a.lresults.length then
@@ -103,13 +103,17 @@ partial def checkTargetWidth : Ty → Except String Unit
   | .assoc _ self ts _ _ _ => checkTargetWidth self *> ts.forM checkTargetWidth
   | .ptr t | .array t _ | .slice t => checkTargetWidth t
   | .fnPtr ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
-  | .externFn ps r => ps.forM checkTargetWidth *> checkTargetWidth r
+  | .externFn ps r => (ps.map Prod.snd).forM checkTargetWidth *> checkTargetWidth r
   | _ => pure ()
 
 /-- This pass validates all declarations, including unused implementations.
 Bodies and logical totality are separate passes; none is accepted merely
-because this pass establishes a dictionary's shape. -/
-def checkDeclarations (p : Program) : Except String Unit := do
+because this pass establishes a dictionary's shape. Without `definedClasses`
+it leaves out whether what types hold meets its declarations, and whether an
+implementation's types have the classes their trait asks for: a type may lead
+back to the declaration that holds it, and the question is then asked with the
+rest of the declarations in place. -/
+def checkDeclarations (p : Program) (definedClasses := true) : Except String Unit := do
   for f in p.fns do
     for t in f.ret :: ((f.params ++ f.needs).map (·.ty) ++ f.gives.map (·.2)) do checkTargetWidth t
   for d in p.structs do
@@ -149,15 +153,17 @@ def checkDeclarations (p : Program) : Except String Unit := do
     unique "struct field" (d.definition.fields.map (·.1))
     let s : Scope := {parameters := d.parameters,bounds := d.bounds}
     for b in d.bounds do applicationWellFormed p s b
-    for (_,t) in d.definition.fields do wellFormed p s t
+    if definedClasses then
+      for (_,t) in d.definition.fields do wellFormed p s t
   for d in p.genericEnums do
     unique "enum type parameter" (d.parameters.map (·.name))
     unique "enum logical parameter" d.indices
     unique "enum variant" (d.definition.variants.map (·.1))
     let s : Scope := {parameters := d.parameters,bounds := d.bounds}
     for b in d.bounds do applicationWellFormed p s b
-    for (_,ts) in d.definition.variants do
-      for t in ts do wellFormed p s t
+    if definedClasses then
+      for (_,ts) in d.definition.variants do
+        for t in ts do wellFormed p s t
   for t in p.traits do
     unique "trait type parameter" ((traitParameters t).map (·.name))
     unique "trait logical parameter" t.indices
@@ -194,10 +200,11 @@ def checkDeclarations (p : Program) : Except String Unit := do
         throw s!"{d.name}::{a.name}: wrong logical parameter count"
       unique "associated logical parameter" (d.indices ++ value.indices)
       wellFormed p (implScope d) value.value
-      if a.copy || a.discard then
+      if definedClasses && (a.copy || a.discard) then
         let c ← classes p (implScope d) [] value.value
         if a.copy && !c.copy then throw s!"{d.name}::{a.name}: Copy is required"
         if a.discard && !c.discard then throw s!"{d.name}::{a.name}: Discard is required"
+      if a.send then requireSend p (implScope d) s!"{d.name}::{a.name}" value.value
       let ownArgs := value.indices.map Term.var
       let projection := Ty.assoc t.name d.application.receiver d.application.types
         d.application.indices a.name ownArgs

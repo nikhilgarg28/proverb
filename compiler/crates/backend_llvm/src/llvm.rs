@@ -1,11 +1,11 @@
 //! Narrow LLVM C API boundary, for LLVM 23 and 19. Each invocation owns its context, module and
 //! target machine; only immutable function pointers and target registration are
 //! shared. No LLVM objects escape this module.
-use crate::TargetCpu;
+use crate::{TargetCpu, host};
 use libloading::Library;
 use proverb_codegen::Result;
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, CString, OsString, c_char, c_void},
     sync::OnceLock,
     time::Instant,
 };
@@ -30,10 +30,6 @@ macro_rules! api {
 }
 api! {
     LLVMGetVersion(*mut u32, *mut u32, *mut u32) -> ();
-    LLVMInitializeX86TargetInfo() -> ();
-    LLVMInitializeX86Target() -> ();
-    LLVMInitializeX86TargetMC() -> ();
-    LLVMInitializeX86AsmPrinter() -> ();
     LLVMContextCreate() -> Ptr;
     LLVMContextDispose(Ptr) -> ();
     LLVMCreateMemoryBufferWithMemoryRangeCopy(*const c_char, usize, *const c_char) -> Ptr;
@@ -62,10 +58,30 @@ api! {
     LLVMDisposeMemoryBuffer(Ptr) -> ();
     LLVMPrintModuleToString(Ptr) -> *mut c_char;
 }
+/// The library of the Rust toolchain, for what cargo runs on macOS: cargo's
+/// setting for the loader names its folder. The loader itself would also take a
+/// file of that name from the working directory, which is no toolchain.
+fn beside_rust() -> Option<OsString> {
+    let folders = std::env::var_os("DYLD_FALLBACK_LIBRARY_PATH")?;
+    std::env::split_paths(&folders)
+        .map(|folder| folder.join("libLLVM.dylib"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .map(Into::into)
+}
 /// The library the user names, or the newest supported one that is installed.
 fn library() -> Result<Library> {
     let paths = match std::env::var_os("PROVERB_LLVM_LIBRARY") {
         Some(path) => vec![path],
+        // The system's loader looks in no folder of Homebrew's.
+        None if cfg!(target_os = "macos") => [
+            "/opt/homebrew/opt/llvm@23/lib/libLLVM.dylib",
+            "/opt/homebrew/opt/llvm/lib/libLLVM.dylib",
+            "/opt/homebrew/opt/llvm@19/lib/libLLVM.dylib",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .chain(beside_rust())
+        .collect(),
         None => vec!["libLLVM-23.so".into(), "libLLVM-19.so".into()],
     };
     let mut errors = vec![];
@@ -77,11 +93,40 @@ fn library() -> Result<Library> {
         }
     }
     Err(format!(
-        "cannot load LLVM 23 or 19 ({}); install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY to its shared library",
-        errors.join("; ")
+        "cannot load LLVM 23 or 19 ({}); install {}, or set PROVERB_LLVM_LIBRARY to its shared library",
+        errors.join("; "),
+        match cfg!(target_os = "macos") {
+            true => "Homebrew's llvm@23 or llvm@19",
+            false => "libLLVM 23 or 19",
+        }
     ))
 }
 impl Api {
+    /// Makes one family of processors known to LLVM, which is built with those
+    /// that whoever built it chose.
+    ///
+    /// # Safety
+    /// As for any function of the library: nothing else may use it meanwhile.
+    unsafe fn initialize(&self, family: &str) -> Result<()> {
+        // The parser is for the inline assembly in `read_first`.
+        for part in [
+            "TargetInfo",
+            "Target",
+            "TargetMC",
+            "AsmPrinter",
+            "AsmParser",
+        ] {
+            let name = format!("LLVMInitialize{family}{part}\0");
+            // SAFETY: every function of this name takes and gives nothing.
+            unsafe {
+                let initialize = (self._library)
+                    .get::<unsafe extern "C" fn()>(name.as_bytes())
+                    .map_err(|e| format!("this LLVM is built without {family}: {e}"))?;
+                initialize();
+            }
+        }
+        Ok(())
+    }
     fn version(&self) -> [u32; 3] {
         let [mut major, mut minor, mut patch] = [0; 3];
         // SAFETY: LLVM writes one integer through each pointer.
@@ -94,8 +139,12 @@ pub fn llvm_major() -> Result<u32> {
     Ok(api()?.version()[0])
 }
 fn api() -> Result<&'static Api> {
-    static API: OnceLock<Result<Api>> = OnceLock::new();
-    API.get_or_init(|| {
+    static API: OnceLock<Api> = OnceLock::new();
+    if let Some(found) = API.get() {
+        return Ok(found);
+    }
+    // Not kept if it fails: somebody may install LLVM and try again.
+    let load = || {
         // SAFETY: explicit toolchain dependency, never selected from source input.
         let a = unsafe { Api::load(library()?)? };
         unsafe {
@@ -105,15 +154,12 @@ fn api() -> Result<&'static Api> {
                     "LLVM 23 or 19 is required; loaded {major}.{minor}.{patch}"
                 ));
             }
-            (a.LLVMInitializeX86TargetInfo)();
-            (a.LLVMInitializeX86Target)();
-            (a.LLVMInitializeX86TargetMC)();
-            (a.LLVMInitializeX86AsmPrinter)();
+            a.initialize(host()?.family)?;
         }
         Ok(a)
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    };
+    let api = load()?;
+    Ok(API.get_or_init(|| api))
 }
 unsafe fn message(a: &Api, p: *mut c_char) -> String {
     if p.is_null() {
@@ -163,7 +209,7 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) ->
             // Verification may allocate an empty diagnostic on success too.
             message(a, error);
             error = std::ptr::null_mut();
-            let triple = c"x86_64-unknown-linux-gnu";
+            let triple = CString::new(host()?.triple).map_err(|e| e.to_string())?;
             let mut target = std::ptr::null_mut();
             if (a.LLVMGetTargetFromTriple)(triple.as_ptr(), &mut target, &mut error) != 0 {
                 return Err(message(a, error));
@@ -189,7 +235,9 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) ->
                 DEFAULT_CODE_MODEL,
             );
             if machine.is_null() {
-                return Err("LLVM could not create the x86-64 target machine".into());
+                return Err(format!(
+                    "LLVM could not create the target machine for {triple:?}"
+                ));
             }
             let layout = (a.LLVMCreateTargetDataLayout)(machine);
             let layout_string = (a.LLVMCopyStringRepOfTargetData)(layout);
@@ -199,7 +247,10 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) ->
             let verify_ms = started.elapsed().as_secs_f64() * 1000.0;
             let started = Instant::now();
             let options = (a.LLVMCreatePassBuilderOptions)();
-            (a.LLVMPassBuilderOptionsSetVerifyEach)(options, 1);
+            (a.LLVMPassBuilderOptionsSetVerifyEach)(
+                options,
+                if cfg!(debug_assertions) { 1 } else { 0 },
+            );
             let pipeline = if optimize {
                 c"default<O3>"
             } else {
@@ -287,14 +338,19 @@ mod tests {
                 error.starts_with("compiler bug: LLVM verification failed:"),
                 "{error}"
             );
+            let triple = crate::host().unwrap().triple;
             let good = super::compile(
-                "target triple = \"x86_64-unknown-linux-gnu\"\ndefine i32 @good() { ret i32 42 }",
+                &format!("target triple = \"{triple}\"\ndefine i32 @good() {{ ret i32 42 }}"),
                 optimize,
                 true,
                 Default::default(),
             )
             .unwrap();
-            assert!(good.object.starts_with(b"\x7fELF"));
+            let magic: &[u8] = match cfg!(target_os = "macos") {
+                true => &0xfeed_facf_u32.to_le_bytes(),
+                false => b"\x7fELF",
+            };
+            assert!(good.object.starts_with(magic));
         }
     }
 }

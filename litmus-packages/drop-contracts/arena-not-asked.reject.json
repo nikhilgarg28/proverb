@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "live"
+    "contains": "no fact in scope proves what this needs"
   }
 }

@@ -1,8 +1,8 @@
 exit: 1
 error[P0312]: a proof in this definition does not prove the proposition it is passed for
- --> example/main.prvb:1:1
+ --> example/main.prvb:2:1
   |
-1 | #[decreases(m)]
-  | ^^^^^^^^^^^^^^^ here
+2 | logic fn all_zero(m: Nat) -> @(m === 0) {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
 help: Check each proof passed to a call against the proposition its parameter states.
 

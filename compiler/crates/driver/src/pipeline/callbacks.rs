@@ -10,7 +10,7 @@ use proverb_syntax::{
 };
 use proverb_types::{
     Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
-    closure_inputs, takes_closure,
+    closure_inputs, items::contract_entries, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,13 @@ mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
 
+/// The signature of a function. Its spans can be those of an earlier
+/// revision, and nothing here reads them.
+fn signature(sigs: &Sigs, id: FnId) -> &FnSig {
+    let row = sigs.fns.original(id.0 as usize);
+    row.expect("a function of this revision")
+}
+
 /// The binding or field that holds what the token `n` captures, in items
 /// called `prefix`. A captured receiver and the generated method's receiver
 /// are distinct.
@@ -28,6 +35,17 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
         return Tokens::named(n, src);
     }
     Tokens::invented(format!("{prefix}Outer"), n, src)
+}
+
+/// The value that the capture entry with the type `ty` stands for, with its
+/// mode (`fn.capture.by-type`): what a call finds for an entry of `needs`.
+fn held(ty: Node<'_>, mode: captures::Mode, src: &Input<'_>) -> Tokens {
+    let ty = Tokens::capture(ty, src);
+    match mode {
+        captures::Mode::Shared => quote!("&std::perm::held<" [ty] ">()"),
+        captures::Mode::Exclusive => quote!("&mut std::perm::held_mut<" [ty] ">()"),
+        _ => quote!("std::perm::taken<" [ty] ">()"),
+    }
 }
 
 fn scalar(kind: Kind) -> Option<Tokens> {
@@ -54,7 +72,19 @@ fn module_prefix(
     let a = w.module(w.file(from).module);
     let b = w.module(w.file(to).module);
     if a.package != b.package {
-        return None;
+        // An item of another crate has a path from here if every module on
+        // the way is public and this crate depends on that one directly.
+        if !w.exported_module(w.file(to).module) {
+            return None;
+        }
+        let aliases = &w.edges(a.package)?.aliases;
+        let (alias, _) = aliases.iter().find(|(_, edge)| edge.0 == b.package)?;
+        let mut prefix = quote!("::");
+        for segment in std::iter::once(alias).chain(&b.path[1..]) {
+            prefix.splice(&Tokens::ident(segment));
+            prefix.splice(&quote!("::"));
+        }
+        return Some(prefix);
     }
     let shared = a
         .path
@@ -92,6 +122,10 @@ fn item_path(
         }
     } else if node.module != file.module {
         path = module_prefix(resolved, file_id, node.file)?;
+        let other = world.module(node.module).package != world.module(file.module).package;
+        if other && !world.visible(node, file_id) {
+            return None;
+        }
     }
     path.splice(&Tokens::ident(&node.name));
     Some(path)
@@ -211,6 +245,7 @@ fn indexed_type(
         Kind::Std(std, l) => {
             let name = match std {
                 Std::Ptr => quote!("::std::mem::Ptr<"),
+                Std::Static => quote!("::std::mem::Static<"),
                 Std::Snap => quote!("::std::logical::Snap<"),
             };
             (name, l, ">")
@@ -281,7 +316,9 @@ impl Indices<'_> {
     }
 }
 
+mod facts;
 mod local;
+mod needs;
 
 /// A type parameter or logical parameter of the function around a closure.
 struct Binder {
@@ -387,6 +424,26 @@ impl<'a> Binders<'a> {
     }
 }
 
+fn mode_tokens(mode: Mode) -> Tokens {
+    Tokens::literal(match mode {
+        Mode::Val => "",
+        Mode::Shr => "&",
+        Mode::Mut => "&mut",
+    })
+}
+
+/// The type of a single part, and else the tuple of the parts' types.
+fn one_or_tuple(mut types: Vec<Tokens>) -> Tokens {
+    if types.len() == 1 {
+        return types.swap_remove(0);
+    }
+    let mut parts = Tokens::default();
+    for ty in types {
+        parts.splice(&quote!([ty] ","));
+    }
+    quote!("(" [parts] ")")
+}
+
 /// A place that a closure borrows for as long as the function that it is
 /// passed to runs.
 struct Loan {
@@ -394,25 +451,32 @@ struct Loan {
     /// the place with its mode, as the call passes it
     place: Tokens,
     ty: Tokens,
+    /// a proof about the places before it, not a place
+    proof: bool,
 }
 
-/// The places that a closure borrows in one mode. They travel as one
-/// argument: a tuple of places, unless there is only one.
+/// The places that a closure borrows in one mode, and the facts about them.
+/// They travel as one argument: a tuple of places, unless there is only one.
 #[derive(Default)]
 struct Group(Vec<Loan>);
 
 impl Group {
     fn ty(&self) -> Tokens {
-        self.group(|loan| &loan.ty)
+        // the facts are about the places by their names
+        let named = self.0.iter().any(|loan| loan.proof);
+        self.group(|loan| match named && !loan.proof {
+            true => quote!([loan.name] ":" [loan.ty]),
+            false => quote!([loan.ty]),
+        })
     }
 
     fn argument(&self) -> Tokens {
-        self.group(|loan| &loan.place)
+        self.group(|loan| quote!([loan.place]))
     }
 
-    fn group(&self, part: impl Fn(&Loan) -> &Tokens) -> Tokens {
+    fn group(&self, part: impl Fn(&Loan) -> Tokens) -> Tokens {
         if let [loan] = self.0.as_slice() {
-            return quote!([part(loan)]);
+            return part(loan);
         }
         let mut parts = Tokens::default();
         for loan in &self.0 {
@@ -426,48 +490,6 @@ impl Group {
 struct Loans {
     shared: Group,
     exclusive: Group,
-}
-
-/// The integer literal that a captured binding holds, with its type. The
-/// closure takes it from here, and so knows its value. Nothing else may
-/// use a binding that can change.
-fn literal(
-    round: Round<'_>,
-    owner: &FnSig,
-    enclosing: &Body,
-    closure: Node<'_>,
-    declaration: u32,
-) -> Option<Tokens> {
-    let file = round.resolved.world.file(owner.file);
-    let tree = &file.parsed.tree;
-    let local = enclosing.locals.get(&declaration)?;
-    let item = tree.node(owner.node);
-    let uses = &round.resolved.files[owner.file.0 as usize].uses;
-    let mut uses = uses.within(item.index()..item.end_index()).iter();
-    let inside = closure.index()..closure.end_index();
-    if local.mutable
-        && uses.any(|u| {
-            matches!(u.def, Def::Local(l) if l.decl == declaration) && !inside.contains(&u.at)
-        })
-    {
-        return None;
-    }
-    let statement = (item.index()..declaration).rev().map(|i| tree.node(i));
-    let mut statement = statement.take_while(|n| n.kind() != K::Block);
-    let statement = statement.find(|n| n.kind() == K::LetStmt && n.end_index() > declaration)?;
-    if statement.child(K::IdentPat)?.child(K::Ident)?.index() != declaration {
-        return None;
-    }
-    let value = statement.child(K::Lit)?.child(K::Int)?;
-    let view = View {
-        global: &round.checked.sigs.interner,
-        local: &enclosing.local,
-    };
-    let Kind::Int(int) = view.kind(local.ty) else {
-        return None;
-    };
-    let value = Tokens::capture(value, &file.input(owner.file));
-    Some(quote!([Tokens::ident(int.name())] "=" [value]))
 }
 
 struct Callback {
@@ -497,7 +519,7 @@ fn callback(
         global: &sigs.interner,
         local: &enclosing.local,
     };
-    let callee = &sigs.fns[call.function.0 as usize];
+    let callee = signature(sigs, call.function);
     let param = callee.params.get(position)?;
     if callee.logic
         || callee.erase
@@ -518,7 +540,7 @@ fn callback(
     let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
         return None;
     };
-    let method = &sigs.fns[method.0 as usize];
+    let method = signature(sigs, *method);
     if method.logic
         || method.erase
         || method.written_receiver.is_some()
@@ -549,6 +571,7 @@ fn callback(
     } else {
         None
     };
+    children.next_if(|n| n.kind() == K::Needs);
     let expr = children.next()?;
     let mut indices = Indices {
         prefix: &prefix,
@@ -645,7 +668,6 @@ fn callback(
     let mut inputs_named = Vec::new();
     let mut params_by_decl = Vec::new();
     for input in taken {
-        let ty = signature_type(input.ty)?;
         let p = parameters.next()?;
         let name = p
             .child(K::IdentPat)
@@ -654,7 +676,7 @@ fn callback(
         let ty = if p.child(K::Colon).is_some() {
             Tokens::capture(p.children().last()?, src)
         } else if p.span() == name.span() {
-            ty
+            signature_type(input.ty)?
         } else {
             return None;
         };
@@ -689,7 +711,9 @@ fn callback(
     let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
             Def::Local(l)
-                if l.kind != proverb_resolve::LocalKind::Generic && !inside.contains(&l.decl) =>
+                if l.kind != proverb_resolve::LocalKind::Generic
+                    && !inside.contains(&l.decl)
+                    && !parameters::is_key(tree, l.decl) =>
             {
                 Some((u.at, l.decl))
             }
@@ -715,23 +739,126 @@ fn callback(
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
     let mut loans = Loans::default();
+    let facts = facts::all(resolved, file_id, view, enclosing, &entries).ok()?;
+    let mentioned = |local| facts.iter().any(|fact| fact.mentions(local));
+    let lent = borrows && facts::about_loans(&facts, &entries);
+    // Facts about owned captures are proofs in the record. The body takes
+    // them, and the captures that they are about, as parameters.
+    let mut kept = Vec::new();
+    let mut borrowed_whole = false;
+    let declared = proverb_types::Scope {
+        generics: scope.params,
+        ..proverb_types::Scope::of(owner)
+    };
+    let mut needs = Vec::new();
+    for need in needs::of(closure, enclosing)? {
+        let at = need.written;
+        indices.spell(&view, need.ty, scope.params, site, at, Place::Field)?;
+        // as it is written, but a key has its name in the generated items
+        let ty = Tokens::capture_with(at, src, |at| {
+            let key = view.kind(*enclosing.exprs.get(&at)?);
+            let Kind::ScopedIndex(key, _) = key else {
+                return None;
+            };
+            Some(quote!([indices.named.get(&key)?.name]))
+        });
+        needs.push((need, ty));
+    }
+    if borrows {
+        // The call that passes the closure lends it what it needs, as if it
+        // were listed by type (`fn.closure.needs.lent`).
+        for (need, ty) in &needs {
+            let (mode, group) = match need.mode {
+                Mode::Shr => (captures::Mode::Shared, &mut loans.shared),
+                Mode::Mut => (captures::Mode::Exclusive, &mut loans.exclusive),
+                Mode::Val => return None,
+            };
+            let at = need.written.index() - closure.index();
+            let name = match need.name() {
+                Some(name) => Tokens::capture(name, src),
+                None => Tokens::invented(format!("_{prefix}Held{at}"), need.written, src),
+            };
+            group.0.push(Loan {
+                name,
+                place: held(need.written, mode, src),
+                ty: quote!([ty]),
+                proof: false,
+            });
+        }
+    }
     for entry in entries {
         let borrowed = matches!(
             entry.mode,
             captures::Mode::Shared | captures::Mode::Exclusive
         );
-        if borrowed && borrows {
-            let local = enclosing.locals.get(&entry.declaration)?;
-            let token = tree.node(entry.token);
-            let mut name = capture_name(token, src, &prefix);
-            let exclusive = entry.mode == captures::Mode::Exclusive;
-            if !exclusive
-                && let Some(value) = literal(round, owner, enclosing, closure, entry.declaration)
-            {
-                bindings.splice(&quote!("let" [name] ":" [value] ";"));
-                let at = token.index() - closure.index();
-                name = Tokens::ident(format!("_{prefix}Literal{at}"));
+        if let Some(fact) = facts.iter().find(|fact| fact.token == entry.token) {
+            if borrowed {
+                return None;
             }
+            let name = fact.name(closure, src, &prefix);
+            let ty = fact.ty(src, |at, _| Some(capture_name(at, src, &prefix)));
+            let place = fact.value(src);
+            if lent {
+                let proof = true;
+                loans.shared.0.push(Loan {
+                    name,
+                    place,
+                    ty,
+                    proof,
+                });
+            } else {
+                fields.splice(&quote!([name] ":" [ty] ","));
+                init.splice(&quote!([name] ":" [place] ","));
+                kept.push((name, Tokens::default(), ty));
+            }
+            continue;
+        }
+        let Some(declaration) = entry.declaration else {
+            // An entry by type is a capture without a name.
+            let written = tree.node(entry.token);
+            let ty = *enclosing.exprs.get(&entry.token)?;
+            let at = entry.token - closure.index();
+            let spelled = indices.spell(&view, ty, scope.params, site, written, Place::Field)?;
+            let value = held(written, entry.mode, src);
+            if borrowed {
+                if !borrows {
+                    return None;
+                }
+                let group = match entry.mode {
+                    captures::Mode::Exclusive => &mut loans.exclusive,
+                    _ => &mut loans.shared,
+                };
+                group.0.push(Loan {
+                    name: Tokens::invented(format!("_{prefix}Held{at}"), written, src),
+                    place: value,
+                    ty: spelled,
+                    proof: false,
+                });
+                continue;
+            }
+            copy &= proverb_types::is_copy(view, sigs, declared, ty);
+            let field = Tokens::invented(format!("_{prefix}Held{at}"), written, src);
+            fields.splice(&quote!([field] ":" [spelled] ","));
+            init.splice(&quote!([field] ":" [value] ","));
+            let by_value = method.receiver?.0 == Mode::Val;
+            let borrow = Tokens::literal(if by_value { "" } else { "&" });
+            bindings.splice(&quote!("let" [field] "=" [borrow] "self." [field] ";"));
+            continue;
+        };
+        let local = enclosing.locals.get(&declaration)?;
+        // The place of a captured copy that a fact about a borrowed place
+        // names stands beside that place.
+        let beside = lent && !borrowed && mentioned(declaration);
+        if beside
+            && (entry.mode != captures::Mode::Owned
+                || !proverb_types::is_copy(view, sigs, declared, local.ty))
+        {
+            return None;
+        }
+        if (borrowed && borrows) || beside {
+            let token = tree.node(entry.token);
+            let name = capture_name(token, src, &prefix);
+            let exclusive = entry.mode == captures::Mode::Exclusive;
             let ty = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
             let place = Tokens::capture(token, src);
             let (group, place) = if exclusive {
@@ -739,7 +866,13 @@ fn callback(
             } else {
                 (&mut loans.shared, quote!("&"[place]))
             };
-            group.0.push(Loan { name, place, ty });
+            let proof = false;
+            group.0.push(Loan {
+                name,
+                place,
+                ty,
+                proof,
+            });
             continue;
         }
         if entry.mode != captures::Mode::Owned
@@ -747,7 +880,6 @@ fn callback(
         {
             return None;
         }
-        let local = enclosing.locals.get(&entry.declaration)?;
         if local.mode != Mode::Val {
             return None;
         }
@@ -755,19 +887,23 @@ fn callback(
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-        let declared = proverb_types::Scope {
-            generics: scope.params,
-            ..proverb_types::Scope::of(owner)
-        };
         let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
-        if entry.mode == captures::Mode::MutableOwned {
+        if mentioned(declaration) {
+            let borrow = match (field_copy, method.receiver?.0) {
+                (true, _) => Tokens::default(),
+                (false, Mode::Shr | Mode::Mut) => quote!("&"),
+                (false, Mode::Val) => return None,
+            };
+            borrowed_whole |= !field_copy;
+            kept.push((field, borrow, t));
+        } else if entry.mode == captures::Mode::MutableOwned {
             state.extend(
                 outer
                     .iter()
-                    .filter(|(_, decl)| *decl == entry.declaration)
+                    .filter(|(_, decl)| *decl == declaration)
                     .map(|(at, _)| *at),
             );
         } else if method.receiver?.0 == Mode::Val || field_copy {
@@ -790,13 +926,11 @@ fn callback(
     let def_src = &def.input(method.file);
     let declaration = def.parsed.tree.node(method.node);
     let refs = &resolved.files[method.file.0 as usize].uses;
-    let mut contract = Tokens::default();
-    for clause in declaration
-        .children()
-        .filter(|n| matches!(n.kind(), K::Needs | K::Gives))
-    {
-        let imports = parameters::paths(resolved, file_id, method.file, clause)?;
-        let rewritten = Tokens::capture_with(clause, def_src, |at| {
+    // An entry or a clause of the method's contract, as the implementation
+    // states it.
+    let restated = |part: Node<'_>| {
+        let imports = parameters::paths(resolved, file_id, method.file, part)?;
+        Some(Tokens::capture_with(part, def_src, |at| {
             if let Some(path) = imports.get(&at) {
                 return Some(quote!([path]));
             }
@@ -812,40 +946,29 @@ fn callback(
                 .position(|g| g.decl == l.decl)?
                 .checked_sub(1)?;
             types.get(i).map(|arg| quote!([arg]))
-        });
-        contract.splice(&rewritten);
-    }
-    // A single associated permission can be fixed by the accepting
-    // bound, or inferred from the shared requirements of the body.
-    // Never grant a permission here. Ordinary checking must still prove
-    // the implementation and every call against the generated contract.
-    let mut requirement = None;
-    for slot in &method.needs {
-        let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
-            continue;
-        };
-        let Kind::Associated(owner, member, arguments, _) = view.kind(entry.ty) else {
-            continue;
-        };
-        if owner != bound.interface
-            || !matches!(view.kind(*view.list(arguments).first()?), Kind::Param(0))
-        {
-            continue;
-        }
-        if requirement
-            .replace(member)
-            .is_some_and(|prev| prev != member)
-        {
+        }))
+    };
+    // What the closure needs goes through associated types of the trait.
+    // The accepting bound can fix one. Never grant a permission here:
+    // ordinary checking must still prove the implementation and every call
+    // against the generated contract.
+    let (members, taken) = needs::members(&view, bound.interface, method);
+    let mut values = Vec::new();
+    for member in &members {
+        let of_mode = |mode| members.iter().filter(move |m| m.mode == mode).count();
+        let entries = needs.iter().filter(|(need, _)| need.mode == member.mode);
+        let entries = entries.map(|(_, ty)| quote!([ty])).collect::<Vec<_>>();
+        if !entries.is_empty() && of_mode(member.mode) > 1 {
             return None;
         }
-    }
-    if let Some(member) = requirement {
-        let name = Tokens::capture(def.parsed.tree.node(member), def_src);
+        let name = Tokens::capture(def.parsed.tree.node(member.token), def_src);
         let fixed = callee.equalities.iter().find(|eq| {
             let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
                 return false;
             };
-            owner == bound.interface && m == member && view.list(args).first() == Some(&param.ty)
+            owner == bound.interface
+                && m == member.token
+                && view.list(args).first() == Some(&param.ty)
         });
         let value = if let Some(eq) = fixed {
             let ty = match view.kind(eq.value) {
@@ -854,68 +977,35 @@ fn callback(
             };
             input_type(&view, ty, scope.params, site)?
         } else {
-            let mut needs = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            let mut abort = false;
-            let mut i = expr.index();
-            while i < expr.end_index() {
-                let node = tree.node(i);
-                if node.kind() == K::ClosureExpr {
-                    i = node.end_index();
-                    continue;
-                }
-                if matches!(node.kind(), K::AssertExpr | K::AssertEqExpr | K::AbortExpr) {
-                    abort = true;
-                }
-                if let Some(nested) = enclosing.calls.get(&i) {
-                    let target = &sigs.fns[nested.function.0 as usize];
-                    for n in &target.needs {
-                        let Some(index) = n.permission else {
-                            continue;
-                        };
-                        let ty = *nested.contract.get(index)?;
-                        match view.kind(ty) {
-                            Kind::Tuple(l) if view.list(l).is_empty() => continue,
-                            Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
-                                abort = true;
-                                continue;
-                            }
-                            _ => {}
-                        }
-                        if seen.insert(ty) {
-                            let mut internal = false;
-                            let rendered =
-                                indexed_type(&view, ty, scope.params, site, &mut |key, id| {
-                                    // A loan opened in the body is supplied there, not by the caller.
-                                    if (expr.index()..expr.end_index()).contains(&key) {
-                                        internal = true;
-                                        return None;
-                                    }
-                                    let index = indices.named.get(&key)?;
-                                    (index.of == id).then(|| quote!([index.name]))
-                                });
-                            if !internal {
-                                needs.push(rendered?);
-                            }
-                        }
-                    }
-                }
-                i += 1;
-            }
-            if abort {
-                needs.push(path(world.lang_item("root.abort")?)?);
-            }
-            if needs.len() == 1 {
-                needs.pop()?
-            } else {
-                let mut fields = Tokens::default();
-                for ty in needs {
-                    fields.splice(&quote!([ty] ","));
-                }
-                quote!("(" [fields] ")")
-            }
+            one_or_tuple(entries)
         };
         associated.splice(&quote!("type" [name] "=" [value] ";"));
+        values.push(value);
+    }
+    if !borrows && (needs.iter()).any(|(need, _)| members.iter().all(|m| m.mode != need.mode)) {
+        return None;
+    }
+    // The method states the types themselves, whose parts a call finds.
+    let mut contract = Tokens::default();
+    let mut entries = Tokens::default();
+    for entry in contract_entries(declaration, K::Needs) {
+        let Some(&at) = taken.get(&entry.index()) else {
+            entries.splice(&quote!([restated(entry)?] ","));
+            continue;
+        };
+        // Without a name, a tuple's parts would be entries of their own.
+        let name = match entry.child(K::Ident) {
+            Some(name) => Tokens::capture(name, def_src),
+            None => Tokens::invented(format!("_{prefix}Needs{at}"), closure, src),
+        };
+        entries.splice(&quote!([name] ":"));
+        entries.splice(&quote!([mode_tokens(members[at].mode)] [values[at]] ","));
+    }
+    if !entries.is_empty() {
+        contract.splice(&quote!("needs(" [entries] ")"));
+    }
+    if let Some(gives) = declaration.child(K::Gives) {
+        contract.splice(&restated(gives)?);
     }
     let derive = if copy {
         quote!("#[derive(Copy)]")
@@ -965,6 +1055,22 @@ fn callback(
     }
     let mut inherent = Tokens::default();
     let mut code = quote!([bindings][body]);
+    let mut lent_arguments = Tokens::default();
+    // the parameters that the body takes besides its arguments
+    let mut each = Tokens::default();
+    let mut passes = Tokens::default();
+    let mut apart = false;
+    if !facts.is_empty() && !lent {
+        // reading the record's parts after it moved needs a copy
+        if method.receiver?.0 == Mode::Val && !copy {
+            return None;
+        }
+        apart = true;
+        for (name, borrow, ty) in &kept {
+            each.splice(&quote!("," [name] ":" [borrow] [ty]));
+            passes.splice(&quote!([borrow] "self." [name] ","));
+        }
+    }
     if borrows {
         let Loans { shared, exclusive } = &loans;
         associated
@@ -975,8 +1081,6 @@ fn callback(
             (exclusive, quote!("&mut"), made("Excl")),
         ];
         let mut takes = Tokens::default();
-        let mut each = Tokens::default();
-        let mut passes = Tokens::default();
         for (group, mode, all) in &places {
             let one = match group.0.as_slice() {
                 [loan] => &loan.name,
@@ -984,6 +1088,10 @@ fn callback(
             };
             takes.splice(&quote!("," [one] ":" [mode] [group.ty()]));
             for (i, loan) in group.0.iter().enumerate() {
+                let mode = match loan.proof {
+                    true => Tokens::default(),
+                    false => quote!([mode]),
+                };
                 each.splice(&quote!("," [loan.name] ":" [mode] [loan.ty]));
                 let part = if group.0.len() == 1 {
                     quote!([one])
@@ -995,18 +1103,69 @@ fn callback(
         }
         // Each capture is a parameter of its own where the body stands, so
         // that a borrowed permission is found there as in any function.
-        if shared.0.len().max(exclusive.0.len()) > 1 {
-            let run = Tokens::invented(format!("{prefix}Run"), closure, src);
-            inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
-                [free] "(" [receiver] [each] [arguments] ") ->" [result] "{" [code] "} }");
-            code = quote!("self." [run] "(" [passes] [given] ")");
-        }
-        takes.splice(&arguments);
-        arguments = takes;
+        apart |= shared.0.len().max(exclusive.0.len()) > 1;
+        lent_arguments = takes;
     }
+    // The body has the entries by their names and no others. The method has
+    // them as one type, in which a call finds each.
+    let mut own = Tokens::default();
+    if !borrows && !needs.is_empty() {
+        apart = true;
+        let mut entries = Tokens::default();
+        for entry in contract_entries(declaration, K::Needs) {
+            if !taken.contains_key(&entry.index()) {
+                entries.splice(&quote!([restated(entry)?] ","));
+            }
+        }
+        for (need, ty) in &needs {
+            if let Some(name) = need.name() {
+                let mutable = Tokens::literal(if need.mutable() { "mut" } else { "" });
+                entries.splice(&quote!([mutable] [Tokens::capture(name, src)] ":"));
+            }
+            entries.splice(&quote!([mode_tokens(need.mode)] [ty] ","));
+        }
+        own = quote!("needs(" [entries] ")");
+        if let Some(gives) = declaration.child(K::Gives) {
+            own.splice(&restated(gives)?);
+        }
+    }
+    if apart {
+        let run = Tokens::invented(format!("{prefix}Run"), closure, src);
+        // The body reads a capture that it also takes as a parameter only
+        // as shared, and so the whole record.
+        let receiver = match (borrowed_whole, state.is_empty()) {
+            (false, _) => quote!([receiver]),
+            (true, true) => quote!("&self"),
+            (true, false) => return None,
+        };
+        inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
+            [free] "(" [receiver] [each] [arguments] ") ->" [result] [own] "{" [code] "} }");
+        code = quote!("self." [run] "(" [passes] [given] ")");
+    }
+    lent_arguments.splice(&arguments);
+    let arguments = lent_arguments;
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
+    // Where the closure's list names every key of the type, so can its value.
+    let keys = needs.iter().flat_map(|(need, _)| {
+        let tokens = need.written.index()..need.written.end_index();
+        tokens.filter_map(|at| match view.kind(*enclosing.exprs.get(&at)?) {
+            Kind::ScopedIndex(key, _) if tree.node(at).is_token() => Some((key, at)),
+            _ => None,
+        })
+    });
+    let keys = keys.collect::<HashMap<_, _>>();
+    let named = |(key, _): (&u32, &Index)| Some(Tokens::capture(tree.node(*keys.get(key)?), src));
+    let held_keys = indices.named.iter().filter(|(_, i)| i.held).map(named);
+    if held && let Some(names) = held_keys.collect::<Option<Vec<_>>>() {
+        let mut args = Tokens::default();
+        args.splice(&scope.names);
+        for name in names {
+            args.splice(&quote!([name] ","));
+        }
+        value = quote!("{let callback:" [record] "<" [args] "> =" [value] ";callback}");
+    }
     if !scope.names.is_empty() && !held {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
     }
@@ -1147,53 +1306,27 @@ pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
 /// leaves the names that belong to every other one as they were.
 pub(super) struct Names<'a> {
     resolved: &'a Resolved,
-    /// What tells each function of a file with callbacks from the others of
-    /// its name: what it is a member of, and its place among equals.
-    owners: HashMap<(FileId, u32), String>,
-    /// The words of the package that a new name could repeat, sorted: those
-    /// that a program or an earlier round wrote.
-    taken: Vec<String>,
+    sigs: &'a Sigs,
+    /// The functions of the files with callbacks, by file and node.
+    functions: Vec<(FileId, u32, &'a FnSig)>,
+    /// The words of the package that a new name could repeat, by how they
+    /// begin: those that a program or an earlier round wrote.
+    taken: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
+    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &'a Sigs) -> Self {
         let file = |id: FileId| resolved.world.file(id);
-        let mut functions = (scope.functions.iter())
-            .map(|id| &sigs.fns[id.0 as usize])
-            .filter(|f| file(f.file).parsed.tree.has_callbacks())
-            .map(|f| (f.file.0, f.node, f))
+        let files = scope.files.iter().copied();
+        let files: HashSet<_> = files
+            .filter(|&id| file(id).parsed.tree.has_callbacks())
+            .collect();
+        let functions = scope.functions.iter().map(|id| signature(sigs, *id));
+        let mut functions = functions
+            .filter(|f| files.contains(&f.file))
+            .map(|f| (f.file, f.node, f))
             .collect::<Vec<_>>();
         functions.sort_unstable_by_key(|&(file, node, _)| (file, node));
-        let mut heads: HashMap<(FileId, u32), String> = HashMap::new();
-        let mut seen: HashMap<(u32, String, &str), u32> = HashMap::new();
-        let owners = (functions.into_iter())
-            .map(|(id, node, f)| {
-                let owner = match (f.owner, f.trait_owner) {
-                    (Some(id), _) => {
-                        let owner = &sigs.impls[id.0 as usize];
-                        Some((owner.file, owner.node))
-                    }
-                    (None, Some(id)) => {
-                        let owner = resolved.world.item(id);
-                        Some((owner.file, owner.node))
-                    }
-                    (None, None) => None,
-                };
-                let head = owner.map(|(id, node)| {
-                    let head = heads.entry((id, node)).or_insert_with(|| {
-                        let file = file(id);
-                        let node = file.parsed.tree.node(node);
-                        let head = proverb_syntax::identity::head(node, &file.text);
-                        blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
-                    });
-                    head.clone()
-                });
-                let head = head.unwrap_or_default();
-                let next = seen.entry((id, head.clone(), &f.name)).or_default();
-                *next += 1;
-                ((f.file, node), format!("{head}_{}", *next - 1))
-            })
-            .collect();
         let words = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
             let id = scope.files[i];
             let text = file(id).text.as_str();
@@ -1202,14 +1335,17 @@ impl<'a> Names<'a> {
             let starts = [0].into_iter().chain(left.iter().map(|s| s.end as usize));
             let ends = left.iter().map(|s| s.start as usize).chain([text.len()]);
             let parts = starts.zip(ends).map(|(start, end)| &text[start..end]);
-            let words: HashSet<_> = parts.flat_map(Invented::words).collect();
-            words.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            let words = parts.flat_map(Invented::words).filter(|w| is_generated(w));
+            words.collect::<Vec<_>>()
         });
-        let mut taken = words.concat();
-        taken.sort_unstable();
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words.into_iter().flatten() {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         Self {
             resolved,
-            owners,
+            sigs,
+            functions,
             taken,
         }
     }
@@ -1225,8 +1361,7 @@ impl<'a> Names<'a> {
     /// package have the same, and none begins with that of another: a name
     /// has its length before it.
     fn site(&self, f: &FnSig, at: u32) -> String {
-        let owner = self.owners.get(&(f.file, f.node));
-        let owner = owner.map_or("_0", String::as_str);
+        let owner = self.owner(f);
         let tree = &self.resolved.world.file(f.file).parsed.tree;
         let kind = tree.node(at).kind();
         let before = tree.node(f.node).subtree();
@@ -1235,15 +1370,46 @@ impl<'a> Names<'a> {
         let (file, kind, len) = (f.file.0, kind as u16, f.name.len());
         format!("{file}_{owner}_{kind}_{nth}_{len}{}", f.name)
     }
+
+    /// What tells a function from the others of its name in the file: what
+    /// it is a member of, and its place among equals.
+    fn owner(&self, f: &FnSig) -> String {
+        let head = |f: &FnSig| {
+            let (id, node) = match (f.owner, f.trait_owner) {
+                (Some(id), _) => {
+                    let owner = &self.sigs.impls[id.0 as usize];
+                    (owner.file, owner.node)
+                }
+                (None, Some(id)) => {
+                    let owner = self.resolved.world.item(id);
+                    (owner.file, owner.node)
+                }
+                (None, None) => return String::new(),
+            };
+            let file = self.resolved.world.file(id);
+            let head = proverb_syntax::identity::head(file.parsed.tree.node(node), &file.text);
+            blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
+        };
+        let own = head(f);
+        let start = self.functions.partition_point(|&(file, ..)| file < f.file);
+        let before = self.functions[start..].iter();
+        let before = before.take_while(|&&(file, node, _)| (file, node) < (f.file, f.node));
+        let equal = before.filter(|(.., g)| g.name == f.name && head(g) == own);
+        format!("{own}_{}", equal.count())
+    }
 }
 
-/// `name`, or one like it that none of the sorted words begins with.
-fn unused(words: &[String], mut name: String) -> String {
-    let taken = |name: &str| {
-        let next = words.partition_point(|w| w.as_str() < name);
-        words.get(next).is_some_and(|w| w.starts_with(name))
-    };
-    while taken(&name) {
+/// How a generated name begins, up to the number of its file.
+fn beginning(name: &str) -> &str {
+    name.split_once('_')
+        .map_or(name, |(beginning, _)| beginning)
+}
+
+/// `name`, or one like it that none of the words begins with.
+fn unused(words: &HashMap<&str, Vec<&str>>, mut name: String) -> String {
+    // A word that begins with the name also has what comes before its `_`.
+    let words = words.get(beginning(&name)).map_or(&[][..], Vec::as_slice);
+    while words.iter().any(|word| word.starts_with(&name)) {
         name.push('_');
     }
     name
@@ -1252,7 +1418,7 @@ fn unused(words: &[String], mut name: String) -> String {
 /// Each checked body with its signature.
 fn bodies(checked: &Selected) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
     let bodies = checked.bodies();
-    bodies.map(|(id, body)| (id, &checked.sigs.fns[id.0 as usize], body))
+    bodies.map(|(id, body)| (id, signature(&checked.sigs, id), body))
 }
 
 /// The functions of the files from `first` on.
@@ -1263,20 +1429,20 @@ pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
-/// that write a callback or its type, those that take a callback, and those
-/// that name a function declaring one. Every other body waits for the
-/// ordinary check of the expanded package.
+/// that write a callback or its type, those that name a function declaring
+/// one, and those that take a callback, which `validate` reads once. Every
+/// other body waits for the ordinary check of the expanded package.
 pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
     let mut functions: HashMap<FileId, Vec<(usize, FnId)>> = HashMap::new();
     for (at, &id) in scope.functions.iter().enumerate() {
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         if !f.logic && !f.erase {
             functions.entry(f.file).or_default().push((at, id));
         }
     }
     let functions = |file: FileId| {
         let functions = functions.get(&file).into_iter().flatten();
-        functions.map(|&(at, id)| (at, id, &sigs.fns[id.0 as usize]))
+        functions.map(|&(at, id)| (at, id, signature(sigs, id)))
     };
     let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
     let file = |i: usize| scope.files[i];
@@ -1376,21 +1542,29 @@ pub(super) fn lower(
         busy.insert(id);
         edits[slot].extend(found);
     }
-    // One without a body, in a trait or a specification, changes as well.
+    // Functions that take a closure and don't have their interface yet. One
+    // without a body, in a trait or a specification, changes as well.
+    let mut pending = HashSet::new();
     for &id in scope.functions {
-        let f = &checked.sigs.fns[id.0 as usize];
-        if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
+        let f = signature(&checked.sigs, id);
+        if f.logic || f.erase || !parameters::declares(resolved, f) {
+            continue;
+        }
+        if busy.contains(&id) {
+            pending.insert(id);
             continue;
         }
         if let Some(edit) = parameters::lower(round, f) {
             edits[slot(f.file)].push(edit);
+            pending.insert(id);
         }
         busy.insert(id);
-        trace.name(&f.name);
     }
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
-        if busy.contains(&id) {
+        // The closures of a function wait until all that it calls are ready.
+        // Their names then do not depend on what was expanded before.
+        if busy.contains(&id) || body.calls.values().any(|c| pending.contains(&c.function)) {
             return edits;
         }
         let file = resolved.world.file(f.file);
@@ -1492,15 +1666,23 @@ mod tests {
 
     #[test]
     fn generated_names_avoid_the_words_of_the_package() {
-        let words = ["ProverbFn1", "ProverbFn2Call", "ProverbFn2_", "XProverbFn3"];
-        let words = words.map(str::to_owned);
+        let words = [
+            "ProverbFn1_a",
+            "ProverbFn2_aCall",
+            "ProverbFn2_a_",
+            "ProverbFn3",
+        ];
+        let mut taken: HashMap<_, Vec<_>> = HashMap::new();
+        for word in words {
+            taken.entry(beginning(word)).or_default().push(word);
+        }
         for (name, expected) in [
-            ("ProverbFn0", "ProverbFn0"),
-            ("ProverbFn1", "ProverbFn1_"),
-            ("ProverbFn2", "ProverbFn2__"),
-            ("ProverbFn3", "ProverbFn3"),
+            ("ProverbFn0_a", "ProverbFn0_a"),
+            ("ProverbFn1_a", "ProverbFn1_a_"),
+            ("ProverbFn2_a", "ProverbFn2_a__"),
+            ("ProverbFn3_a", "ProverbFn3_a"),
         ] {
-            assert_eq!(unused(&words, name.into()), expected);
+            assert_eq!(unused(&taken, name.into()), expected);
         }
     }
 }

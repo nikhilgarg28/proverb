@@ -1,0 +1,15 @@
+//~ question: Can a vector's unused capacity be filled in place?
+//~ spec: partial.spare
+//~ rfc: 0216
+
+use std::alloc::Allocator;
+
+fn one<A: ?Discard + Allocator>(v: &mut Vec<u8, A>) {
+    let mut r = v.spare();
+    if r.slots().len() == 0 {
+        r.commit(0);
+        return;
+    }
+    r.slots()[0].write(1);
+    r.commit(1);
+}

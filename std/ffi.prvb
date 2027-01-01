@@ -7,6 +7,9 @@
 // (x86-64 Linux), and the compiler rewrites `c_char`, `c_long` and
 // `c_ulong` for any other target (`trust.import.types`).
 
+use std::logical::{List, Model, ModelOf, Snap, len, snapshots};
+use std::mem::Ptr;
+
 #[attr(Lang { item: "c.char" })]
 pub type c_char = i8;
 
@@ -44,3 +47,100 @@ pub type c_ulonglong = u64;
 // no values.
 #[attr(Lang { item: "c.void" })]
 pub enum c_void {}
+
+// The right to use one object that foreign code made, and the duty to have
+// foreign code end it (`foreign.own`). No function here makes one or ends one:
+// a `Foreign` comes from foreign code and is given back to it.
+#[attr(Lang { item: "foreign" })]
+#[derive(!Discard)]
+pub struct Foreign<T: ?Discard + ?Send> {
+    pointer: Ptr<T>,
+    now: ModelOf<T>,
+}
+
+// The model of a `Foreign` is that of its object as it is now.
+impl<T: ?Discard + ?Send> Model for Foreign<T> {
+    type M = ModelOf<T>;
+
+    logic fn model(s: Snap<Self>) -> ModelOf<T> {
+        s.now
+    }
+}
+
+impl<T: ?Discard + ?Send> Foreign<T> {
+    // The object as it is now.
+    pub logic fn value(self) -> ModelOf<T> {
+        self
+    }
+
+    #[attr(Lang { item: "foreign.get" })]
+    pub trusted "nothing else leads to the object, so it stays as it is while the Foreign is lent"
+    fn get(&self) -> (place: &T) gives(@(place === self.value()));
+
+    #[attr(Lang { item: "foreign.get_mut" })]
+    pub trusted "nothing else leads to the object, and the Foreign holds what it is when the loan ends"
+    fn get_mut(&mut self) -> (place: &mut T)
+        gives(@(place === self.value()), @(final!(self).value() === final!(place)));
+}
+
+// Whether the last byte is zero and no other is.
+pub logic fn ends_at_first_zero(bytes: List<Nat>) -> bool {
+    match bytes {
+        List::Nil => false,
+        List::Cons(first, rest) => if decide!(first === 0) {
+            match rest {
+                List::Nil => true,
+                List::Cons(_, _) => false,
+            }
+        } else {
+            ends_at_first_zero(rest)
+        },
+    }
+}
+
+// The bytes are text as C writes it (`foreign.borrow.text`).
+pub logic fn c_string(b: List<Nat>) -> Prop {
+    ends_at_first_zero(b) === true
+}
+
+import c "string.h" {
+    // Text as C writes it: bytes that end with the first zero byte, which C
+    // calls a `const char *` (`foreign.borrow.text`). They need not be UTF-8.
+    #[attr(Lang { item: "c.str" })]
+    pub trusted "lent text does not change, so any thread may read it"
+    struct CStr {
+        text: Snap<[u8]>,
+    }
+
+    trusted "C standard strlen: the number of bytes before the first zero; no text fills the memory"
+    fn strlen(s: &CStr) -> (n: usize)
+        gives(@(n < usize::MAX), @(len(snapshots<u8>(snap!(s).bytes())) === n + 1));
+}
+
+impl CStr {
+    // The bytes, with the zero.
+    pub logic fn bytes(self: Snap<Self>) -> Snap<[u8]> {
+        self.text
+    }
+
+    // Bytes that end with their first zero, as text for C.
+    #[attr(Lang { item: "c.str.from_bytes" })]
+    pub trusted "C reads such bytes up to the zero, and they are lent for as long as the text is"
+    fn from_bytes(b: &[u8]) -> (s: &CStr)
+        needs(@(c_string(b)))
+        gives(@(snap!(s).bytes() === snap!(b)));
+
+    // The bytes, with the zero. It counts them.
+    pub fn to_bytes(&self) -> (b: &[u8])
+        gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()))
+    {
+        let n = strlen(&self);
+        self.first_bytes(n + 1)
+    }
+
+    #[attr(Lang { item: "c.str.first_bytes" })]
+    trusted "a text is as many bytes in a row as it is long, and ends with its first zero"
+    fn first_bytes(&self, n: usize) -> (b: &[u8])
+        needs(@(len(snapshots<u8>(snap!(self).bytes())) === n))
+        gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()));
+}

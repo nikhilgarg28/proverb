@@ -1,7 +1,13 @@
+use std::perm::Abort;
+use std::lifetime::Alive;
 use std::cmp::{Ord, Ordering};
 use std::iter::{Flatten, Iter, once};
+use std::perm::Merged;
 
-fn greatest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: Ord needs(&I::Needs) {
+fn greatest<I: Iterator>(it: I) -> Option<I::Item>
+where I::Item: Ord
+    needs(&I::Needs, &mut I::NeedsMut)
+{
     it.max()
 }
 
@@ -52,7 +58,12 @@ where I::Item: Iterator
 
 fn nested_count<I: Iterator>(it: I) -> usize
 where I::Item: Iterator
-    needs(&I::Needs, &<I::Item as Iterator>::Needs, &Abort)
+    needs(
+        &I::Needs,
+        &<I::Item as Iterator>::Needs,
+        &mut Merged<I::NeedsMut, <I::Item as Iterator>::NeedsMut>,
+        &Abort,
+    )
 {
     it.flatten().count()
 }
@@ -67,8 +78,14 @@ fn source_capabilities() needs(Abort) {
     assert(nested(once(2u32..5u32)).count() == 3);
     assert(nested_count(once(2u32..5u32)) == 3);
     let offset = 1u32;
-    using offset.lend() as r {
-        let inner = (2u32..5u32).map([r] |x| x.wrapping_add(r.get()));
+    using <k> offset.lend() as r {
+        let inner =
+            (2u32..5u32)
+                .map(
+                    [r] |x| needs(&Alive<k>) {
+                        x.wrapping_add(r.get())
+                    },
+                );
         assert(nested_count(once(inner)) == 3);
     }
     {

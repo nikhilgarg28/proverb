@@ -6,6 +6,7 @@ mod lower;
 pub use llvm::llvm_major;
 use proverb_codegen::{
     Options, Prepared, Result,
+    c_call::Convention,
     native_layout::{StaticPart, layouts, static_parts},
 };
 use proverb_erase::*;
@@ -22,26 +23,84 @@ pub struct NativeOptions {
     pub cpu: TargetCpu,
 }
 
+/// What LLVM and the C library call the parts of a platform.
+struct Host {
+    triple: &'static str,
+    /// The start of the names of LLVM's functions for the processor.
+    family: &'static str,
+    /// The oldest processor that a build is for unless it names another.
+    baseline: TargetCpu,
+    /// The variable that C's `stderr` is.
+    stderr: &'static str,
+}
+/// That of the machine this runs on, if this backend knows it.
+const HOST: Option<Host> = match Convention::host() {
+    Some(Convention::X86_64) => Some(Host {
+        triple: "x86_64-unknown-linux-gnu",
+        family: "X86",
+        baseline: TargetCpu::X86_64,
+        stderr: "stderr",
+    }),
+    Some(Convention::Arm64) => Some(Host {
+        triple: "aarch64-unknown-linux-gnu",
+        family: "AArch64",
+        baseline: TargetCpu::Arm64,
+        stderr: "stderr",
+    }),
+    // The oldest system and processor of Apple's own with this architecture.
+    Some(Convention::AppleArm64) => Some(Host {
+        triple: "arm64-apple-macosx11.0.0",
+        family: "AArch64",
+        baseline: TargetCpu::AppleM1,
+        stderr: "__stderrp",
+    }),
+    None => None,
+};
+fn host() -> Result<&'static Host> {
+    HOST.as_ref().ok_or_else(|| {
+        "the LLVM backend supports Linux on x86-64 and 64-bit ARM, and macOS on Apple silicon; use the C backend on this host".into()
+    })
+}
+
 /// The processors that the object may run on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetCpu {
     /// Every x86-64 processor.
-    #[default]
-    Baseline,
-    V2,
-    V3,
-    V4,
+    X86_64,
+    X86_64V2,
+    X86_64V3,
+    X86_64V4,
+    /// Every 64-bit ARM processor.
+    Arm64,
+    /// Every one of Apple's for macOS.
+    AppleM1,
     /// This machine, with every feature LLVM finds on it.
     Native,
 }
+/// Every processor that this machine's system runs on.
+impl Default for TargetCpu {
+    fn default() -> Self {
+        HOST.as_ref().map_or(Self::Native, |host| host.baseline)
+    }
+}
 impl TargetCpu {
-    const ALL: [Self; 5] = [Self::Baseline, Self::V2, Self::V3, Self::V4, Self::Native];
+    const ALL: [Self; 7] = [
+        Self::X86_64,
+        Self::X86_64V2,
+        Self::X86_64V3,
+        Self::X86_64V4,
+        Self::Arm64,
+        Self::AppleM1,
+        Self::Native,
+    ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Baseline => "x86-64",
-            Self::V2 => "x86-64-v2",
-            Self::V3 => "x86-64-v3",
-            Self::V4 => "x86-64-v4",
+            Self::X86_64 => "x86-64",
+            Self::X86_64V2 => "x86-64-v2",
+            Self::X86_64V3 => "x86-64-v3",
+            Self::X86_64V4 => "x86-64-v4",
+            Self::Arm64 => "generic",
+            Self::AppleM1 => "apple-m1",
             Self::Native => "native",
         }
     }
@@ -92,14 +151,61 @@ fn reachable<'p>(prepared: &Prepared<'p>, entry: Option<usize>) -> Result<Prepar
     let roots = exports.chain(entry).collect::<Vec<_>>();
     Prepared::for_roots(prepared.interface(), prepared.options(), &roots).map_err(|e| e.to_string())
 }
+/// System threads. A thread's function takes and gives one pointer, in a
+/// register each. What stands for the thread is its `pthread_t`, which is
+/// never null.
+const THREADS: &str = r#"declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(ptr, ptr)
+define internal ptr @pv_thread_enter(ptr %job) {
+  %run = load ptr, ptr %job, align 8
+  %at = getelementptr i8, ptr %job, i64 8
+  %arg = load ptr, ptr %at, align 8
+  call void @free(ptr %job)
+  %result = call swiftcc ptr %run(ptr %arg)
+  call void @pv_thread_ends()
+  ret ptr %result
+}
+define internal ptr @pv_thread_start(ptr %run, ptr %arg) {
+  %thread = alloca ptr, align 8
+  %job = call ptr @malloc(i64 16)
+  %none = icmp eq ptr %job, null
+  br i1 %none, label %fail, label %start
+start:
+  store ptr %run, ptr %job, align 8
+  %at = getelementptr i8, ptr %job, i64 8
+  store ptr %arg, ptr %at, align 8
+  %error = call i32 @pthread_create(ptr %thread, ptr null, ptr @pv_thread_enter, ptr %job)
+  %started = icmp eq i32 %error, 0
+  br i1 %started, label %done, label %refused
+done:
+  %handle = load ptr, ptr %thread, align 8
+  ret ptr %handle
+refused:
+  call void @free(ptr %job)
+  br label %fail
+fail:
+  ret ptr null
+}
+define internal ptr @pv_thread_join(ptr %thread) {
+  %result = alloca ptr, align 8
+  %error = call i32 @pthread_join(ptr %thread, ptr %result)
+  %joined = icmp eq i32 %error, 0
+  br i1 %joined, label %done, label %fail
+done:
+  %given = load ptr, ptr %result, align 8
+  ret ptr %given
+fail:
+  call void @abort()
+  unreachable
+}
+"#;
+
 fn emit_impl(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
     entry: Option<usize>,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
+    let host = host()?;
     let start = Instant::now();
     let p = prepared.program();
     if p.target
@@ -108,9 +214,12 @@ fn emit_impl(
         return Err("core target assumptions do not match the LLVM backend; use C emission with a matching target toolchain".into());
     }
     let layouts = layouts(p)?;
-    let mut ir = String::from(
-        "target triple = \"x86_64-unknown-linux-gnu\"\n\
-@stderr = external global ptr\n\
+    let mut ir = format!(
+        "target triple = \"{}\"\n@{} = external global ptr\n",
+        host.triple, host.stderr
+    );
+    ir.push_str(
+        "\
 declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
 declare ptr @malloc(i64)\n\
@@ -119,10 +228,26 @@ declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
 declare void @llvm.assume(i1)\n\
+declare void @llvm.lifetime.start.p0(i64, ptr)\n\
+declare void @llvm.lifetime.end.p0(i64, ptr)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     );
+    // The one path that reports a failed check. It is out of line and cold, so
+    // that a check costs the function that holds it one call, and small
+    // functions with checks are still inlined.
+    writeln!(
+        ir,
+        "define internal void @pv_abort(ptr %message) cold noinline noreturn nounwind {{
+  %stream = load ptr, ptr @{}
+  call i32 @fputs(ptr %message, ptr %stream)
+  call void @abort()
+  unreachable
+}}",
+        host.stderr
+    )
+    .unwrap();
     for bits in [8, 16, 32, 64, 128] {
         for sign in ["s", "u"] {
             if bits == 32 && sign == "u" {
@@ -195,19 +320,23 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
-        // Function addresses (a member table) split the bytes into a
-        // packed struct of byte runs and pointers.
+        // The addresses of functions (a member table) and of other statics
+        // split the bytes into a packed struct of byte runs and pointers.
         let mut addresses = vec![];
         let visit = |at: u32, part: StaticPart<'_>| {
             let at = at as usize;
-            let (v, ty) = match part {
+            let (v, size) = match part {
                 StaticPart::Tag(v) => {
                     bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
                     return Ok(());
                 }
-                StaticPart::Scalar(ty, v) => (v, ty),
+                StaticPart::Address(id) => {
+                    addresses.push((at, format!("@pv_s{id}")));
+                    return Ok(());
+                }
+                StaticPart::Length(v) => (v, 8),
+                StaticPart::Scalar(ty, v) => (v, layouts[ty.0].size as usize),
             };
-            let size = layouts[ty.0].size as usize;
             let bits = match v {
                 Operand::U32(n) => u128::from(*n),
                 Operand::Integer { value, .. } => value.bits(),
@@ -219,7 +348,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {
-                    addresses.push((at, *f));
+                    addresses.push((at, format!("@pv_f{f}")));
                     return Ok(());
                 }
                 _ => return Err("unsupported LLVM static initializer".into()),
@@ -239,11 +368,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         };
         let mut fields: Vec<(String, String)> = vec![];
         let mut at = 0;
-        for (off, f) in addresses {
+        for (off, address) in addresses {
             if off > at {
                 fields.push(run(&bytes[at..off]));
             }
-            fields.push(("ptr".into(), format!("@pv_f{f}")));
+            fields.push(("ptr".into(), address));
             at = off + 8;
         }
         if at < bytes.len() || fields.is_empty() {
@@ -272,10 +401,47 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     if p.uses_slot_stack() {
         // The slot stack (W5 of issues/witness-table-dictionaries.md).
         ir.push_str(&format!(
-            "@pv_slot_base = internal global [{} x i8] zeroinitializer, align {}\n@pv_slot_top = internal global i64 0, align 8\n",
+            "@pv_slot_base = internal thread_local global ptr null, align 8
+@pv_slot_top = internal thread_local global i64 0, align 8
+define internal i64 @pv_slot_mark() {{
+  %base = load ptr, ptr @pv_slot_base, align 8
+  %none = icmp eq ptr %base, null
+  br i1 %none, label %make, label %have
+make:
+  %made = call ptr @malloc(i64 {})
+  %failed = icmp eq ptr %made, null
+  br i1 %failed, label %fail, label %keep
+fail:
+  call void @abort()
+  unreachable
+keep:
+  store ptr %made, ptr @pv_slot_base, align 8
+  br label %have
+have:
+  %top = load i64, ptr @pv_slot_top, align 8
+  ret i64 %top
+}}
+",
             proverb_erase::SLOT_STACK_BYTES,
-            proverb_erase::SLOT_ALIGN
         ));
+    }
+    if p.uses_waits() {
+        lower::declare_waits(&mut ir);
+    }
+    if p.uses_threads() {
+        ir.push_str(THREADS);
+        // A thread frees the slot stack that it used.
+        ir.push_str(match p.uses_slot_stack() {
+            true => {
+                "define internal void @pv_thread_ends() {
+  %base = load ptr, ptr @pv_slot_base, align 8
+  call void @free(ptr %base)
+  ret void
+}
+"
+            }
+            false => "define internal void @pv_thread_ends() { ret void }\n",
+        });
     }
     for (id, message) in MESSAGES.iter().enumerate() {
         ir.push_str(&format!(
@@ -302,7 +468,14 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         vec![false; p.functions.len()]
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
+        lower::function(
+            prepared,
+            &layouts,
+            &type_ids,
+            readable[ids[i]],
+            native.optimize,
+            ids[i],
+        )
     });
     for result in results {
         ir.push_str(&result?);
@@ -325,7 +498,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     Ok(Output {
         object: out.object,
         ir: out.ir,
-        target: "x86_64-unknown-linux-gnu".into(),
+        target: host.triple.into(),
         lower_ms,
         verify_ms: out.verify_ms,
         optimize_ms: out.optimize_ms,
@@ -349,6 +522,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more bytes than any object can\n",
 ];
 
 #[cfg(test)]

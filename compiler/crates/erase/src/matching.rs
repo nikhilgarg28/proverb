@@ -94,7 +94,8 @@ impl Pairs<'_> {
         clean: &GlobalRef<usize, TypeId>,
     ) -> bool {
         match (live, clean) {
-            (GlobalRef::Function(i), GlobalRef::Function(j)) => {
+            (GlobalRef::Function(i), GlobalRef::Function(j))
+            | (GlobalRef::ForeignFn(i), GlobalRef::ForeignFn(j)) => {
                 let same = self.functions.get(i) == Some(j);
                 *i = *j;
                 same
@@ -126,6 +127,7 @@ impl Pairs<'_> {
             let Ok(()) = t.try_for_each_global(|r| {
                 references.push(match r {
                     GlobalRef::Function(i) => GlobalRef::Function(*i),
+                    GlobalRef::ForeignFn(i) => GlobalRef::ForeignFn(*i),
                     GlobalRef::Static(i) => GlobalRef::Static(*i),
                     GlobalRef::Struct(i) => GlobalRef::Struct(*i),
                     GlobalRef::Enum(i) => GlobalRef::Enum(*i),
@@ -152,6 +154,12 @@ impl Pairs<'_> {
                     let paired = self.functions.get(i) == Some(j);
                     *i = *j;
                     paired || uncalled(&self.clean.functions[*j])
+                }
+                (Operand::Address(i), Operand::Address(j)) => {
+                    // A table that nothing reads yet points to itself.
+                    let paired = self.statics.get(i) == Some(j) || *j == clean;
+                    *i = *j;
+                    paired
                 }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
                 | (Operand::AlignOf(t), Operand::AlignOf(u))
@@ -219,7 +227,9 @@ impl Program {
             |i| clean.statics[i].name.clone(),
         )?;
         for (i, f) in self.functions.iter().enumerate() {
-            if !f.linkage.is_internal() && !functions.contains_key(&i) {
+            // A call through a pointer to foreign code is no symbol.
+            let publishes = !f.linkage.is_internal() && f.linkage != Linkage::Through;
+            if publishes && !functions.contains_key(&i) {
                 return Err(format!("{} is published", f.name));
             }
         }

@@ -55,6 +55,7 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .static t => do return .node "Static" [← headPattern w t]
   -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
@@ -104,6 +105,64 @@ partial def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
       | _ => true
     | _, _ => true
 
+/-- `Snap` or `ModelOf`, a type of the logic made from another type. -/
+def ofType (head : String) : Bool := head == "Snap" || head == "structural-model"
+
+/-- Whether types with this head are types of the logic; `bool` is one too. -/
+def logicalHead (w : World) (head : String) : Bool :=
+  ofType head || ["nat", "logicInt", "prop", "@", "arrow", "bool"].contains head ||
+    (w.adts[head]?).any fun a => hasClass w a.file a.node "Logical"
+
+/-- The type that a pattern is to the logic, with `Snap` of a type that is
+known applied. A head names `ModelOf` only of a struct or enum whose model is
+a type of its own. A `Static<T>` has the snapshots of `T`. -/
+partial def applied (w : World) : Pattern → Pattern
+  | .node "Snap" [arg] =>
+    match applied w arg with
+    | .node "Static" args => applied w (.node "Snap" args)
+    | arg@(.node head _) =>
+      if logicalHead w head then arg
+      else if !intNames.contains head then .node "Snap" [arg]
+      -- a pointer-sized integer has the snapshots of the integer of its width
+      else .node "Snap" [.node s!"{if signed head then "i" else "u"}{width head w.pointerBits}" []]
+    | arg => .node "Snap" [arg]
+  | p => p
+
+/-- Whether `v` stands in a pattern outside what `Snap` and `ModelOf` are
+applied to: such a type may not depend on it. -/
+partial def standsIn (v : Nat) : Pattern → Bool
+  | .variable n => v == n
+  | .node head xs => !ofType head && xs.any (standsIn v)
+
+/-- Whether some types for the variables make each pair one, as types are
+compared (`gen.impl.coherence`). `later` has the pairs of which one side is
+`Snap` of a variable: they are looked at again when a variable is
+known, and in the end each is every type of the logic for some type. -/
+partial def solveTypes (w : World) (later : List (Pattern × Pattern)) :
+    List (Pattern × Pattern) → Bool
+  | [] => later.all fun (a, b) => [a, b].all fun
+      | .variable _ => true
+      | .node head _ => logicalHead w head
+  | (a, b) :: rest =>
+    let (a, b) := (applied w a, applied w b)
+    let isOpen : Pattern → Bool
+      | .node "Snap" [.variable _] => true
+      | _ => false
+    if a == b then solveTypes w later rest else
+    match a, b with
+    | .variable v, t | t, .variable v =>
+      if standsIn v t then false
+      else if occurs v t then solveTypes w later rest
+      else solveTypes w [] ((later ++ rest).map fun (x, y) => (replace v t x, replace v t y))
+    | .node x xs, .node y ys =>
+      if isOpen a || isOpen b then solveTypes w ((a, b) :: later) rest
+      else x == y && xs.length == ys.length && solveTypes w later (xs.zip ys ++ rest)
+
+/-- Whether two heads can be one type. -/
+def shareAType (w : World) (left right : List Pattern) : Bool :=
+  left.length == right.length &&
+    solveTypes w [] ((left.map (rename 0)).zip (right.map (rename 1)))
+
 structure ImplHead where
   file : Nat
   node : Nat
@@ -146,29 +205,52 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
   return (heads, skipped)
 
+/-- Whether one of the traits is `Scope` or `ScopeMut` and the other `During`
+or `DuringMut`: no type implements both (`ops.using.period`). -/
+def rivalScopes (w : World) (a b : String) : Bool :=
+  let among (t : String) (items : List String) := items.any (isLang w (.item t))
+  let own := ["scope", "scope_mut"]
+  let shared := ["during", "during_mut"]
+  (among a own && among b shared) || (among a shared && among b own)
+
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
   let (heads, skipped) := implementationHeads w
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
+    if (heads.toList.take i).any (fun g =>
+        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && shareAType w g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 
-/-- The const arguments a type gives to structs and enums. -/
+/-- The written array lengths and nominal const arguments in a type. -/
 partial def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
     ts.zipIdx.flatMap fun (t, i) =>
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
-  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
+  | .array t n => constArguments w t ++ [n]
+  | .slice t | .ptr t | .static t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
-  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
 
-/-- `gen.impl.const`: in the head of an implementation each const argument
-of a struct or enum is a const parameter, written once (`P0295`), as (file,
+/-- The written trait arguments in their declared positions. Logical
+arguments do not contribute const occurrences to an implementation head. -/
+-- spec: gen.impl.const
+def traitHeadSlots (w : World) (fi head : Nat) : List (GKind × Nat) :=
+  let tf := w.files[fi]!
+  let (names, args) := segments tf.src head
+  let declared := match names.back?.bind (tf.names[·]?) with
+    | some (.item key) => traitGenerics w key
+    | _ => #[]
+  (argNodes tf.src args).toList.zipIdx.filterMap fun (node, i) =>
+    let kind := (declared[i]?.map (·.kind)).getD .type
+    if kind == .logical then none else some (kind, node)
+
+/-- `gen.impl.const`: in the head of an implementation each array length and each const
+argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
 the type that holds a wrong one). -/
 def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
@@ -182,8 +264,13 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut seen : List Ty := []
       for (head, i) in heads.toList.zipIdx.reverse do
         -- the implemented trait is no type: its arguments are
-        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
+        let slots := if f.has n "For" && i == 0 then traitHeadSlots w fi head else [(.type,head)]
+        let counts := slots.flatMap fun (kind, site) =>
+          match kind with
+          | .type => constArguments w (readTy w sc site)
+          | .const => [constArg w sc site]
+          | .logical | .other => []
+        for a in counts do
           match a with
           -- the first wrong one of each type is reported
           | .number _ =>
@@ -232,8 +319,10 @@ private def sameSet [BEq α] (a b : Array α) : Bool := a.all b.contains && b.al
 
 /-- The `Drop` implementations that are not for their type at its own
 parameters, in order, each with exactly the bounds the type declares
-(`core.check.drop-def`): the file and type node of each. An omitted default fixes an argument.
-Only an arity error is left to the type use. -/
+(`core.check.drop-def`): the file and type node of each. A parameter marked
+`?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides, which says
+which instances the implementation is for (`values.drop.param`). An omitted
+default fixes an argument. Only an arity error is left to the type use. -/
 def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for fi in [:w.files.size] do
@@ -259,10 +348,18 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
         (written.zip generics).all (fun (arg, g) => argumentParameter tf arg == some g.decl)
       let implScope : TyScope := {file := fi, generics, selfTy := none}
       let typeScope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
-      let bindings := fun sc decl => (declarationEqualities w sc decl).map fun e => (e.projection, e.value)
+      let onDrop := fun (b : TraitApplication) =>
+        w.lang.get? "drop" == some b.key &&
+          (classBounds w fi generics).any fun (i, _, question) => question && b.receiver == .param i
+      let givesNothing := fun (e : Equality) =>
+        match e.projection, e.value with
+        | .assoc owner "Gives" _, .tuple [] => w.lang.get? "drop" == some owner
+        | _, _ => false
+      let bindings := fun (es : Array Equality) => es.map fun e => (e.projection, e.value)
       let same := own &&
-        sameSet (bindings implScope n) (bindings typeScope a.node) &&
-        sameSet (declarationBounds w implScope n) (declarationBounds w typeScope a.node) &&
+        sameSet (bindings ((declarationEqualities w implScope n).filter (!givesNothing ·)))
+          (bindings (declarationEqualities w typeScope a.node)) &&
+        sameSet ((declarationBounds w implScope n).filter (!onDrop ·)) (declarationBounds w typeScope a.node) &&
         sameSet (classBounds w fi generics) (classBounds w a.file a.generics)
       if !same then out := out.push (fi, selfPath)
   return out

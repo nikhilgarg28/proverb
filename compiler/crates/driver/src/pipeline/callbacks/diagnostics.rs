@@ -1,18 +1,19 @@
 //! Report invalid capture lists on the user's literal, before replacing
 //! it with a record. Place overlap and moves still go through Core.
-use super::{K, Node};
+use super::{K, Node, signature};
+use proverb_elab::codes::NOT_YET;
 use proverb_resolve::{
     Def, FileId, Resolved,
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, FnId, FnSig, codes, takes_closure};
+use proverb_types::{Body, FnId, FnSig, Mode as TypeMode, codes, takes_closure};
 
 /// What is wrong with the callbacks of the functions that a round is about.
 pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
     let sigs = &round.checked.sigs;
     let functions = round.scope.functions.iter();
-    let functions = functions.map(|&id| (id, &sigs.fns[id.0 as usize]));
+    let functions = functions.map(|&id| (id, signature(sigs, id)));
     let functions = functions
         .filter(|(id, f)| f.restates.is_some() || round.checked.body(*id).is_some())
         .collect::<Vec<_>>();
@@ -42,6 +43,11 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         && !f.erase
     {
         let tree = &resolved.world.file(f.file).parsed.tree;
+        let source = &resolved.world.file(f.file).text;
+        let types = proverb_types::View {
+            global: &checked.sigs.interner,
+            local: &body.local,
+        };
         for (pos, p) in f.params.iter().enumerate() {
             if (super::parameters::declared(resolved, f, pos)
                 || takes_closure(&checked.sigs, f, pos))
@@ -55,32 +61,23 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                 ));
             }
         }
-        // Expansion does not read `needs(..)` yet, and must not drop it.
-        for closure in tree.node(f.node).subtree() {
-            if closure.kind() == K::ClosureExpr
-                && let Some(needs) = closure.child(K::Needs)
-            {
-                diags.push(
-                    Diagnostic::new(
-                        proverb_elab::codes::NOT_YET,
-                        "`needs` on a closure is not compiled yet",
-                        needs.span(),
-                        "the compiler does not support this yet",
-                    )
-                    .help("without the list, a closure still uses the permissions that its body finds"),
-                );
-            }
-        }
         let mut literals = Vec::new();
         for (&at, call) in &body.calls {
             let Some(args) = tree.node(at).child(K::Args) else {
                 continue;
             };
-            let target = &checked.sigs.fns[call.function.0 as usize];
+            let target = signature(&checked.sigs, call.function);
             if target.logic || target.erase {
                 continue;
             }
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
+                let position = call
+                    .callback_inputs
+                    .iter()
+                    .find(|(_, lit, _)| *lit == c.index());
+                if let Some((position, ..)) = position {
+                    diags.extend(needs(round, target, *position, c, source));
+                }
                 let stored = super::parameters::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
                         *lit == c.index()
@@ -95,14 +92,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
             let n = tree.node(i);
             if n.kind() == K::ClosureExpr
                 && let Some(&ty) = body.exprs.get(&i)
-                && matches!(
-                    (proverb_types::View {
-                        global: &checked.sigs.interner,
-                        local: &body.local
-                    })
-                    .kind(ty),
-                    proverb_types::Kind::FnPtr(..)
-                )
+                && matches!(types.kind(ty), proverb_types::Kind::FnPtr(..))
             {
                 if let Some(entry) = n.child(K::CaptureList).and_then(|l| l.child(K::Capture)) {
                     diags.push(
@@ -113,6 +103,17 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                             "this capture needs storage",
                         )
                         .help("pass a captureless closure or use a generic callback parameter"),
+                    );
+                }
+                if let Some(needs) = n.child(K::Needs) {
+                    diags.push(
+                        Diagnostic::new(
+                            codes::FN_POINTER,
+                            "a function pointer cannot say what a closure needs",
+                            needs.span(),
+                            "a call through a pointer does not supply this",
+                        )
+                        .help("use a generic parameter with a trait bound for the closure"),
                     );
                 }
                 if !literals.iter().any(|(lit, _)| lit.index() == i) {
@@ -151,15 +152,90 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         });
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
-            diags.extend(diagnose(resolved, f.file, body, literal, stored));
+            diags.extend(diagnose(resolved, types, f.file, body, literal, stored));
         }
     }
     diags
 }
 
+/// The entries of a closure's `needs` that the function it is passed to
+/// cannot have supplied (`fn.closure.needs.type`, `fn.closure.needs.lent`).
+fn needs(
+    round: super::Round<'_>,
+    target: &FnSig,
+    position: usize,
+    closure: Node<'_>,
+    source: &proverb_syntax::SourceText,
+) -> Vec<Diagnostic> {
+    let sigs = &round.checked.sigs;
+    let shown = |mode| match mode {
+        TypeMode::Val => "by value",
+        TypeMode::Shr => "by `&`",
+        TypeMode::Mut => "by `&mut`",
+    };
+    let modes = super::needs::modes(closure);
+    if takes_closure(sigs, target, position) {
+        let owned = modes.filter(|&(mode, _)| mode == TypeMode::Val);
+        let refused = owned.map(|(_, entry)| {
+            Diagnostic::new(
+                codes::WRONG_MODE,
+                format!(
+                    "`{}` can call this closure many times, so it cannot need a value",
+                    target.name
+                ),
+                entry.span(),
+                "taken by value",
+            )
+            .help("Need it by `&` or `&mut`.")
+        });
+        return refused.collect();
+    }
+    let formal = target.params[position].ty;
+    let bound = target.bounds.iter().find(|b| b.receiver == formal);
+    let interface = bound.and_then(|b| Some((b.interface, sigs.traits.get(&b.interface)?)));
+    let Some((interface, declared)) = interface else {
+        return Vec::new();
+    };
+    let [method] = declared.methods.as_slice() else {
+        return Vec::new();
+    };
+    let method = &sigs.fns[method.0 as usize];
+    let view = proverb_types::View {
+        global: &sigs.interner,
+        local: &sigs.interner,
+    };
+    let (members, _) = super::needs::members(&view, interface, method);
+    let refused = modes.filter_map(|(mode, entry)| {
+        let name = &round.resolved.world.item(interface).name;
+        let what = match members.iter().filter(|m| m.mode == mode).count() {
+            0 => "nothing",
+            1 => return None,
+            _ => "more than one type",
+        };
+        let message = format!(
+            "`{name}::{}` takes {what} {} for its closure",
+            method.name,
+            shown(mode)
+        );
+        let d = Diagnostic::new(
+            codes::WRONG_MODE,
+            message,
+            entry.span(),
+            format!("no call supplies `{}`", entry.text(source)),
+        );
+        let other = members.iter().find(|m| m.mode != mode);
+        Some(d.help(match other {
+            Some(other) => format!("It takes what the closure needs {}.", shown(other.mode)),
+            None => "Capture what the closure uses, or pass it as an argument.".to_owned(),
+        }))
+    });
+    refused.collect()
+}
+
 /// `stored` tells of a closure that is kept, and by which function.
 fn diagnose(
     r: &Resolved,
+    types: proverb_types::View<'_>,
     file: FileId,
     body: &Body,
     literal: Node<'_>,
@@ -176,9 +252,14 @@ fn diagnose(
         .map(|n| n.text(src))
         .collect::<Vec<_>>();
     let uses = &r.files[file.0 as usize].uses;
+    // The keys of `using` blocks are not listed.
     let reads = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
-            Def::Local(l) if !inside.contains(&l.decl) && body.locals.contains_key(&l.decl) => {
+            Def::Local(l)
+                if !inside.contains(&l.decl)
+                    && body.locals.contains_key(&l.decl)
+                    && !super::parameters::is_key(tree, l.decl) =>
+            {
                 Some((u.at, l.decl))
             }
             _ => None,
@@ -242,6 +323,9 @@ fn diagnose(
         Err(_) => return None,
         Ok(entries) => entries,
     };
+    if let Some(d) = facts(r, types, file, body, &entries) {
+        return Some(d);
+    }
     for entry in entries {
         if let Some(keeper) = stored
             && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
@@ -256,9 +340,13 @@ fn diagnose(
             } else {
                 ("lend", "handle", "&handle.deref()")
             };
-            let help = format!(
-                "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
-            );
+            let help = if entry.declaration.is_some() {
+                format!(
+                    "lend `{name}` while the closure is in use, with `using<k> {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, write `needs(&Alive<k>)` after the parameters, and begin the body with `let {name} = {open};`."
+                )
+            } else {
+                "Use the value in a `for` loop around this step, or pass the closure to a function that calls it and does not keep it.".to_owned()
+            };
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
@@ -280,7 +368,7 @@ fn diagnose(
                 continue;
             }
             if let Some(&(at, _)) = reads.iter().find(|(at, id)| {
-                *id == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
+                Some(*id) == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
             }) {
                 return if entry.mode == Mode::Shared {
                     error(
@@ -300,6 +388,68 @@ fn diagnose(
                     )
                 };
             }
+        }
+    }
+    None
+}
+
+/// What is wrong with the facts that a closure lists (`fn.capture.about`,
+/// `fn.capture.fact`).
+fn facts(
+    r: &Resolved,
+    types: proverb_types::View<'_>,
+    file: FileId,
+    body: &Body,
+    entries: &[captures::Capture],
+) -> Option<Diagnostic> {
+    let source = r.world.file(file);
+    let node = |at| source.parsed.tree.node(at);
+    let text = |at| node(at).text(&source.text);
+    for (place, &entry) in entries.iter().enumerate() {
+        let Some(fact) = super::facts::of(r, file, types, body, entry) else {
+            continue;
+        };
+        let at = node(entry.token).span();
+        if entry.mode != Mode::Owned {
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                "a closure lists a proof by itself, without a mode",
+                at,
+                "this is a proof",
+            );
+            return Some(d.help("Proofs are copied. Remove what is before it."));
+        }
+        let Ok(fact) = fact else {
+            let message = format!(
+                "the compiler cannot yet tell what `{}` proves in a closure's list",
+                text(entry.token)
+            );
+            let d = Diagnostic::new(NOT_YET, message, at, "its proposition is not written");
+            return Some(d.help("Give it a type where it is declared, `let h: @(..)`, or list the proposition itself, `@(..)`."));
+        };
+        for &(mention, local) in &fact.mentions {
+            let listed = entries.iter().position(|e| e.declaration == Some(local));
+            let name = text(mention);
+            let (message, label, help) = match listed {
+                Some(at) if matches!(entries[at].mode, Mode::MutableOwned | Mode::Exclusive) => (
+                    format!("the closure can change `{name}`, so it cannot list a fact about it"),
+                    "this could stop being true",
+                    "Establish the fact inside the closure, after the last change.".to_owned(),
+                ),
+                Some(at) if at < place => continue,
+                Some(_) => (
+                    format!("the closure lists `{name}` after a fact about it"),
+                    "this fact is listed too early",
+                    format!("List `{name}` before the fact."),
+                ),
+                None => (
+                    format!("this fact is about `{name}`, which the closure does not list"),
+                    "a fact about an unlisted local",
+                    format!("List `{name}` before the fact, by value or by shared borrow."),
+                ),
+            };
+            let d = Diagnostic::new(codes::WRONG_MODE, message, at, label);
+            return Some(d.help(help));
         }
     }
     None

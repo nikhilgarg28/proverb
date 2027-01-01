@@ -18,15 +18,14 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
         Ty::Assoc(..) => return None,
         Ty::Atom(_) => vec![],
         Ty::Apply(_, ts, _) => ts.iter().collect(),
-        Ty::Ptr(u) | Ty::Slice(u) => vec![u],
-        Ty::Array(u, n) => vec![u, n],
-        Ty::FnPtr(ps, r) => std::iter::once(r.as_ref())
+        Ty::Ptr(u) | Ty::Static(u) | Ty::Slice(u) => vec![&**u],
+        Ty::Array(u, n) => vec![&**u, &**n],
+        Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => std::iter::once(r.as_ref())
             .chain(ps.iter().map(|(_, t)| t))
             .collect(),
-        Ty::ExternFn(ps, r) => std::iter::once(r.as_ref()).chain(ps).collect(),
     };
     let modes: Vec<_> = match t {
-        Ty::FnPtr(ps, _) => ps.iter().map(|(m, _)| m).collect(),
+        Ty::FnPtr(ps, _) | Ty::ExternFn(ps, _) => ps.iter().map(|(m, _)| m).collect(),
         _ => vec![],
     };
     Some(Pattern::Constructor(
@@ -141,22 +140,19 @@ impl Match {
             (Ty::Apply(n, ts, is), Ty::Apply(m, us, js)) => {
                 n == m && self.types(ts, us, types, logical) && self.indices(is, js, logical)
             }
-            (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
-                self.ty(t, u, types, logical)
-            }
+            (Ty::Ptr(t), Ty::Ptr(u))
+            | (Ty::Static(t), Ty::Static(u))
+            | (Ty::Slice(t), Ty::Slice(u)) => self.ty(t, u, types, logical),
             (Ty::Array(t, n), Ty::Array(u, m)) => {
                 self.ty(t, u, types, logical) && self.ty(n, m, types, logical)
             }
-            (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) => {
+            (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) | (Ty::ExternFn(ps, r), Ty::ExternFn(qs, s)) => {
                 ps.len() == qs.len()
                     && self.ty(r, s, types, logical)
                     && ps
                         .iter()
                         .zip(qs)
                         .all(|((m, t), (n, u))| m == n && self.ty(t, u, types, logical))
-            }
-            (Ty::ExternFn(ps, r), Ty::ExternFn(qs, s)) => {
-                self.types(ps, qs, types, logical) && self.ty(r, s, types, logical)
             }
             _ => p == v,
         }

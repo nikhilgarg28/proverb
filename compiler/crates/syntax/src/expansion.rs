@@ -702,7 +702,10 @@ pub fn closure_parameter(
     let places = crate::quote!("&" [shared] ", &mut" [excl]);
     let generic = format!("$Closure{pos}");
     let generic = Tokens::invented(generic, ty, text);
-    let bound = crate::quote!([generic] ":" [interface] "<" [args] [result] ">");
+    // The parameter takes any closure, one that has to stay on its thread
+    // as well (`types.class.send`).
+    let bound =
+        crate::quote!([generic] ": ?::std::marker::Send +" [interface] "<" [args] [result] ">");
     let bound = bound.made_for(ty, text);
     let function = item.child(K::Ident)?;
     let mut declarations = Tokens::default();
@@ -749,7 +752,7 @@ pub fn closure_parameter(
                 passed.extend(args.children().filter(|&n| names(n)).map(|n| n.index()));
             }
             if call.kind() == K::Capture
-                && let Some(name) = call.child(K::Ident)
+                && let Some(name) = call.captured_name()
                 && bindings.iter().any(|&b| refers(name, b))
             {
                 passed.push(call.index());

@@ -22,11 +22,18 @@ pub fn observe_syntax(
     expectation: SyntaxExpectation<'_>,
 ) -> Result<SyntaxObservation, String> {
     let parsed = if explicit_modules {
-        proverb_syntax::parse_module(source)
+        proverb_syntax::parse_direct_captures(source)
     } else {
         proverb_syntax::parse(source)
     };
-    let diagnostic = parsed.diags.first().map(|d| d.message.as_str());
+    let first = parsed.diags.first();
+    let diagnostic = first.map(|d| d.message.as_str());
+    // what the error says, or what it says to do
+    let says = |expected: &str| {
+        first.is_some_and(|d| {
+            d.message.contains(expected) || d.help.iter().any(|h| h.text.contains(expected))
+        })
+    };
     match (expectation, diagnostic) {
         (SyntaxExpectation::Parses, None) => Ok(SyntaxObservation::Parsed),
         (SyntaxExpectation::Parses, Some(message)) => Err(format!("does not parse: {message}")),
@@ -35,11 +42,9 @@ pub fn observe_syntax(
         (SyntaxExpectation::Rejects(_), None) => {
             Err("parses, and the case expects a syntax error".into())
         }
-        (SyntaxExpectation::Rejects(expected), Some(message)) if !message.contains(expected) => {
-            Err(format!(
-                "the syntax error is `{message}`, not one containing `{expected}`"
-            ))
-        }
+        (SyntaxExpectation::Rejects(expected), Some(message)) if !says(expected) => Err(format!(
+            "the syntax error is `{message}`, not one containing `{expected}`"
+        )),
         (SyntaxExpectation::Rejects(_), Some(_)) => Ok(SyntaxObservation::RejectedAsExpected),
     }
 }

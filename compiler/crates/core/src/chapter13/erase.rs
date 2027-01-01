@@ -5,7 +5,7 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
-use super::{Arg, Callee, FnResult, FnSig, Operand, Place, RVal, Stmt};
+use super::{Arg, Callee, FnResult, FnSig, Operand, Place, RVal, Reading, Stmt};
 use proverb_store::terms::Store;
 
 macro_rules! need {
@@ -30,7 +30,7 @@ fn operand_ok(o: &Operand) -> bool {
     match o {
         Operand::Copy { p } | Operand::Move { p } => place_ok(p),
         Operand::Const { .. } | Operand::Param { .. } => true,
-        Operand::FnAddr { .. } => false,
+        Operand::FnAddr { .. } | Operand::StaticAddr { .. } => false,
     }
 }
 
@@ -38,7 +38,7 @@ fn arg_ok(a: &Arg) -> bool {
     match a {
         Arg::Val { o } => operand_ok(o),
         Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
-        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
+        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps, .. } => ps.iter().all(place_ok),
     }
 }
 
@@ -301,18 +301,18 @@ impl Calls {
 pub fn erased_acyclic(
     traits: &crate::layered::LayeredVec<super::TraitDecl>,
     impls: &crate::layered::LayeredVec<super::Impl>,
-    fns: &[(&str, &Stmt)],
+    fns: &[(&str, Reading<'_>)],
 ) -> Chk<()> {
     use crate::intern::FxMap;
 
     let slots: FxMap<_, _> = fns
         .iter()
         .enumerate()
-        .map(|(i, &(name, _))| (name, i))
+        .map(|(i, (name, _))| (*name, i))
         .collect();
     let mut calls = Calls::new(fns.len());
     let mut members = FxMap::default();
-    for (caller, &(_, body)) in fns.iter().enumerate() {
+    for (caller, (_, body)) in fns.iter().enumerate() {
         statements(body, |s, _| {
             let Some(f) = target(s) else { return };
             match &f.callee {

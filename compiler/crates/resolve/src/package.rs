@@ -401,9 +401,10 @@ pub struct World {
     pub std: Option<PackageId>,
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
-    /// `mod.prelude`: what each name of the table refers to in `std`
+    /// `mod.prelude`: value and type meanings, indexed by the type namespace flag.
+    /// `Some` names both an Option variant and a type in std::any.
     #[serde(skip)]
-    pub prelude: FastMap<&'static str, Def>,
+    pub prelude: FastMap<&'static str, [Option<Def>; 2]>,
     /// The `pub use` re-exports of the standard crates (RFC 0085
     /// `mod.foundation.basics`): each module's re-exported names, and what
     /// they name, for files that look a name up outside the import index (a
@@ -951,11 +952,17 @@ impl World {
         rules.get(&(m, name)).copied()
     }
 
+    /// Look up only the requested namespace, even if the other one also
+    /// has a declaration with this name.
+    pub(crate) fn prelude_name(&self, name: &str, ty: bool) -> Option<Def> {
+        self.prelude.get(name)?[ty as usize]
+    }
+
     /// What each name of the prelude refers to: a declaration of its
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    pub(crate) fn find_prelude(&self) -> FastMap<&'static str, Def> {
+    pub(crate) fn find_prelude(&self) -> FastMap<&'static str, [Option<Def>; 2]> {
         let mut found = FastMap::default();
         for &(name, module) in names::PRELUDE {
             // a basic `foundation` declares is found there; `std` re-exports it
@@ -971,7 +978,12 @@ impl World {
                     })
                 });
             if let Some(def) = def {
-                found.insert(name, def);
+                let meanings = found.entry(name).or_insert([None; 2]);
+                for ty in [false, true] {
+                    if crate::resolve::in_namespace(self, def, ty) {
+                        meanings[ty as usize] = Some(def);
+                    }
+                }
             }
         }
         found
@@ -1138,7 +1150,10 @@ impl World {
             name_span: name.span(),
             variants,
             unlisted,
-            constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
+            // `Merged(&mut a, &mut b)` lends its two sides (`perm.merged`)
+            constructor: kind == ItemKind::Struct
+                && (n.child(Kind::TupleFieldList).is_some()
+                    || lang_attr(n, &file.text).as_deref() == Some("perm.merged")),
         }
     }
 

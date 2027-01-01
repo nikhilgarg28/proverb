@@ -16,6 +16,7 @@ mod coherence;
 mod constants;
 mod count;
 mod defaults;
+mod dropping;
 mod exposure;
 mod finite;
 mod foreign;
@@ -27,8 +28,10 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
+pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
+mod objects;
 mod projection;
 mod queries;
 pub mod record;
@@ -36,12 +39,14 @@ mod recursive;
 pub mod replay;
 mod revise;
 mod select;
+mod send;
 mod specs;
+pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
+pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, BuiltinOp, CallImpl};
 pub use image::LibrarySignatures;
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
@@ -49,15 +54,17 @@ pub use items::{
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use select::{Selected, check_selected, provisional_body};
-pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
+pub use ty::{
+    HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
+};
 
 use crate::ty::{FastMap, Store};
 use items::Reader;
 use live::Snapshot;
 use proverb_layered::Pages;
-use proverb_resolve::{FileId, ItemId, Resolved};
+use proverb_resolve::{BodyRevision, DeclarationEpoch, FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
-use replay::BodyKeys;
+use replay::{BodyKeys, ResidentBodies};
 use revise::{ReportReads, Row};
 use std::{
     cell::{Cell, RefCell},
@@ -142,6 +149,13 @@ pub struct ExportVersion {
     revision: u32,
 }
 
+impl ExportVersion {
+    /// Whether this is `parent` or a later revision of the same export.
+    fn edits(&self, parent: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &parent.base) && parent.revision <= self.revision
+    }
+}
+
 /// An export that is new or another one than before.
 #[derive(Clone)]
 pub struct Replacement {
@@ -207,8 +221,7 @@ impl Checked {
 
     /// Whether this edits the revision `parent`.
     fn edits(&self, parent: &ExportVersion) -> bool {
-        let version = &self.export_revision.version;
-        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+        self.export_revision.version.edits(parent)
     }
 
     /// Whether this edits only bodies of the revision `parent`.
@@ -393,8 +406,10 @@ impl TypesPrefix {
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
-        let foreign = foreign::Values::new(&sigs);
+        let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
+        let _ = collect_hidden(resolved, &mut sigs, threads, 0, false, |_| true);
+        sigs.hidden_reads.clear();
         TypesPrefix {
             sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
@@ -470,10 +485,8 @@ fn declared_props(
 /// successful tree export, even if some jobs produce no tree. Only `key`
 /// is meaningful across revisions.
 #[derive(Clone)]
-pub struct ExportSlot<'a> {
-    calls: &'a [(u32, FnId)],
-    client_key: &'a (dyn Fn(FnId) -> Option<identity::Identity> + Sync),
-    /// Available for resident bodies. Use only to schedule provisional work.
+pub struct ExportSlot {
+    /// Available for resident bodies. Use only for provisional work.
     pub inputs: Option<replay::BodyInputs>,
     /// Present only on a function tree. Valid for this export alone.
     pub signature: Option<typed_out::SignatureEnd>,
@@ -482,30 +495,12 @@ pub struct ExportSlot<'a> {
     pub capacity: usize,
 }
 
-impl ExportSlot<'_> {
-    /// Direct client call sites recorded during typing, including repeats.
-    /// Scheduling hints only. These do not describe all semantic dependencies.
-    pub fn callees(&self) -> impl Iterator<Item = identity::Identity> + '_ {
-        self.calls
-            .iter()
-            .filter_map(|&(_, id)| (self.client_key)(id))
-    }
-}
-
-/// A subscriber to this revision's declaration trees. The callback runs on
-/// the producing worker or on the dispatcher for a validated resident hit.
-/// It may request another item, but must return without waiting for it.
-/// All outputs are provisional until validation
-/// of the complete target, including non-function jobs and Core checking.
-#[derive(Clone, Copy)]
-pub struct ExportRequests<'a> {
-    /// Worker handoff is independent of scheduling. A live build with no
-    /// launch roots keeps the ordinary pass and pays no queue cost.
-    pub priorities: Option<&'a proverb_work::Requests>,
-    /// Register interests after identities are known, before body dispatch.
-    pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
-    pub ready: &'a (dyn Fn(ExportSlot<'_>, &proverb_typed::TypedDecl) + Sync),
-}
+/// A subscriber to this revision's declaration trees. It runs on the
+/// producing worker, or on the dispatcher for a validated resident hit, and
+/// must not wait for another tree. All outputs are provisional until
+/// validation of the complete target, including non-function jobs and Core
+/// checking.
+pub type Ready<'a> = dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync + 'a;
 
 /// Check and export client declarations, replaying validated resident hits.
 /// An implementation owns its associated type values, but each method is a separate job.
@@ -529,27 +524,25 @@ pub fn check_for_export(
     )
 }
 
-impl ExportRequests<'_> {
-    /// Check with the same inputs and ordered result as `check_for_export`.
-    /// Requests affect only the scheduling of the current revision.
-    pub fn check(
-        self,
-        prefix: &TypesPrefix,
-        resolved: &Resolved,
-        threads: usize,
-        target: proverb_target::Target,
-        cache: Option<(&dyn replay::SourceCache, bool)>,
-    ) -> (Checked, SourceReuse) {
-        run(
-            resolved,
-            threads,
-            true,
-            target,
-            cache,
-            Bodies::Export(Some(self)),
-            Some(prefix),
-        )
-    }
+/// As [`check_for_export`], and hand each tree to `ready` as soon as it is
+/// there.
+pub fn check_and_stream(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+    ready: &Ready<'_>,
+) -> (Checked, SourceReuse) {
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        cache,
+        Bodies::Export(Some(ready)),
+        Some(prefix),
+    )
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -588,6 +581,121 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+/// Export workers can lower a caller before its callee is checked.
+/// Find the representation of opaque results first. These types are
+/// used only for emission and never to resolve a caller's methods.
+// A provider whose body reads no other local opaque result is already
+// checked after discovery. Take it once, even when two jobs race to read
+// the same memo. Rechecking is always safe.
+type Providers = FastMap<FnId, std::sync::Mutex<Option<check::FnResult>>>;
+
+fn collect_hidden(
+    resolved: &Resolved,
+    sigs: &mut Sigs,
+    threads: usize,
+    first: usize,
+    locals: bool,
+    needed: impl Fn(FileId) -> bool,
+) -> Providers {
+    let functions = sigs
+        .fns
+        .indexed_from(first)
+        .filter(|(_, f)| !f.opaques.is_empty() && needed(f.file))
+        .map(|(i, _)| FnId(i as u32))
+        .collect::<Vec<_>>();
+    refresh_hidden(resolved, sigs, threads, &functions, locals)
+}
+
+fn refresh_hidden(
+    resolved: &Resolved,
+    sigs: &mut Sigs,
+    threads: usize,
+    functions: &[FnId],
+    locals: bool,
+) -> Providers {
+    let mut providers = Providers::default();
+    if functions.is_empty() {
+        return providers;
+    }
+    for id in functions {
+        sigs.hidden.remove(id);
+        sigs.hidden_reads.remove(id);
+    }
+    let foreign = foreign::Values::new(Reader::new(resolved), sigs);
+    let cx = body_context(Reader::new(resolved), sigs, &foreign, locals);
+    let results = proverb_resolve::in_parallel(functions.len(), threads, |k| {
+        let id = functions[k];
+        let f = &sigs.fns[id.0 as usize];
+        record::scoped(|| {
+            let decl = cx.reader.node(f.file, f.node);
+            if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
+                record::record(record::Dep::At(f.file, body.index()));
+            }
+            check::check_fn(&cx, id)
+        })
+    });
+    let mut found = Vec::new();
+    let mut reads = FastMap::default();
+    for (&id, (mut result, deps)) in functions.iter().zip(results) {
+        if let Some(hidden) = result.hidden.take() {
+            found.push((id, hidden));
+            // Evidence for an opaque receiver must be selected with
+            // its provider installed. Keep only independent checks.
+            if locals
+                && !result
+                    .callees
+                    .iter()
+                    .any(|&(_, f)| !sigs.fns[f.0 as usize].opaques.is_empty())
+                && !deps.iter().any(|dep| match *dep {
+                    record::Dep::Fn(f) => f != id && !sigs.fns[f.0 as usize].opaques.is_empty(),
+                    record::Dep::Whole => true,
+                    _ => false,
+                })
+            {
+                providers.insert(id, std::sync::Mutex::new(Some(result)));
+            }
+        }
+        reads.insert(id, deps);
+    }
+    install_hidden(sigs, found);
+    // Re-hiding another function's result depends on its representation
+    // even when both visible signatures stay identical.
+    let references = check::opaque_refs(sigs);
+    for &f in reads.keys() {
+        let mut pending = vec![f];
+        let mut seen = std::collections::HashSet::new();
+        let mut deps = Vec::new();
+        while let Some(g) = pending.pop() {
+            if seen.insert(g)
+                && let Some(inputs) = reads.get(&g).or_else(|| sigs.hidden_reads.get(&g))
+            {
+                deps.extend_from_slice(inputs);
+                pending.extend(references.get(&g).into_iter().flatten().copied());
+            }
+        }
+        deps.sort_unstable();
+        deps.dedup();
+        sigs.hidden_reads.insert(f, deps);
+    }
+    for (id, _, _) in check::own_results(sigs) {
+        sigs.hidden.remove(&id);
+        providers.remove(&id);
+    }
+    providers
+}
+
+fn install_hidden(sigs: &mut Sigs, hidden: Vec<(FnId, check::HiddenTypes)>) {
+    for (f, h) in hidden {
+        let mut memo = FastMap::default();
+        let types = h
+            .types
+            .iter()
+            .map(|&t| ty::import_type(&mut sigs.interner, h.view(), t, &mut memo))
+            .collect();
+        sigs.hidden.insert(f, types);
+    }
+}
+
 fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,
@@ -611,7 +719,7 @@ enum Bodies<'a> {
     All,
     Client,
     Selected(&'a (dyn Fn(&Sigs) -> Vec<FnId> + Sync)),
-    Export(Option<ExportRequests<'a>>),
+    Export(Option<&'a Ready<'a>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -648,6 +756,90 @@ impl Found {
     }
 }
 
+/// Every signature of a revision.
+struct Collected {
+    sigs: Arc<Sigs>,
+    /// Every declaration's identity: what stored results are filed under
+    /// and what keeps the names of nested functions and implementations
+    /// apart (RFC 0056).
+    identities: Arc<identity::Identities>,
+    /// With a cache, or for a live session.
+    revisions: Option<Arc<replay::Revisions>>,
+    signatures: replay::Reuse,
+    /// Those of these files that are not what the cache said.
+    differ: Vec<FileId>,
+}
+
+impl Collected {
+    /// `kept` is what a live session keeps of this revision.
+    fn of(
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+        prefix: Option<&TypesPrefix>,
+        kept: Option<&mut ResidentBodies>,
+    ) -> Self {
+        let identities = Arc::new(match prefix {
+            Some(p) => {
+                let mut identities = (*p.identities).clone();
+                identities.extend(&resolved.world, threads);
+                identities
+            }
+            None => identity::Identities::new(&resolved.world, threads),
+        });
+        let live = kept.is_some();
+        let revisions = (cache.is_some() || live).then(|| {
+            let library = prefix.map(|p| &p.sources);
+            let ids = identities.clone();
+            let revisions = replay::Revisions::new(resolved, target, ids, library, threads);
+            Arc::new(revisions)
+        });
+        let (mut sigs, signatures, differ) = items::collect_with_cache(
+            resolved,
+            identities.clone(),
+            threads,
+            cache.map(|(cache, _)| cache).zip(revisions.as_deref()),
+            cache.is_some_and(|(_, verify)| verify),
+            prefix.map(|p| &p.merged),
+            kept,
+        );
+        sigs.target = target;
+        if live {
+            sigs.report_reads = ReportReads::kept();
+        }
+        derive(&Reader::new(resolved), &mut sigs);
+        Self {
+            sigs: Arc::new(sigs),
+            identities,
+            revisions,
+            signatures,
+            differ,
+        }
+    }
+
+    /// These for the next revisions of a session.
+    fn keep(
+        &self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        source: &BodyRevision,
+        epoch: &DeclarationEpoch,
+    ) -> Option<replay::Declarations> {
+        let (fns, impls) = (prefix.end.fns, prefix.end.impls);
+        let positions = revise::PositionIndex::new(&self.sigs, fns, impls, resolved);
+        Some(replay::Declarations {
+            positions: Arc::new(positions),
+            source: source.clone(),
+            epoch: epoch.clone(),
+            prefix: prefix.identities.clone(),
+            sigs: self.sigs.clone(),
+            revisions: self.revisions.clone()?,
+            files: self.signatures.reused + self.signatures.recomputed,
+        })
+    }
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -659,24 +851,22 @@ fn run(
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let stream = match plan {
-        Bodies::Export(stream) => stream,
+    let ready = match plan {
+        Bodies::Export(ready) => ready,
         _ => None,
     };
     let export = matches!(plan, Bodies::Export(_));
     let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
-    // every declaration's identity: what stored results are filed under
-    // and what keeps the names of nested functions and implementations
-    // apart (RFC 0056)
     let prior = cache.and_then(|c| c.resident());
     let mut resident = prior.map(|_| replay::ResidentBodies::default());
     let scope = resolved
         .declaration_epoch()
         .zip(prefix)
+        .zip(resolved.body_revision())
         .filter(|_| export && prior.is_some());
-    let saved = scope.and_then(|(epoch, prefix)| {
+    let saved = scope.and_then(|((epoch, prefix), _)| {
         let saved = prior?.declarations.as_ref()?;
         (!verify
             && epoch.same(&saved.epoch)
@@ -684,79 +874,53 @@ fn run(
             && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
         .then_some(saved)
     });
-    let identities = match saved {
-        Some(saved) => saved.revisions.identities.clone(),
-        None => std::sync::Arc::new(match prefix {
-            Some(p) => {
-                let mut identities = (*p.identities).clone();
-                identities.extend(&resolved.world, threads);
-                identities
-            }
-            None => identity::Identities::new(&resolved.world, threads),
-        }),
-    };
-    if let Some(indexed) = stream.and_then(|s| s.indexed) {
-        indexed(&identities);
-    }
-    let table = cache.map(|_| match saved {
-        Some(saved) => saved.revisions.clone(),
-        None => std::sync::Arc::new(replay::Revisions::new(
-            resolved,
-            target,
-            identities.clone(),
-            prefix.map(|p| &p.sources),
-            threads,
-        )),
-    });
-    let incremental = cache.zip(table.as_deref());
-    let reader = Reader::new(resolved);
-    let (sigs, signatures, signatures_differ) = if let Some(saved) = saved {
+    let mut providers = Providers::default();
+    let found = if let Some(saved) = saved {
         let next = resident.as_mut().unwrap();
         next.signatures = prior.unwrap().signatures.clone();
         next.signature_hits = saved.files;
         next.declarations_reused = true;
-        (
-            saved.sigs.clone(),
-            replay::Reuse {
+        Collected {
+            sigs: saved.sigs.clone(),
+            identities: saved.revisions.identities.clone(),
+            revisions: Some(saved.revisions.clone()),
+            signatures: replay::Reuse {
                 reused: saved.files,
                 recomputed: 0,
             },
-            Vec::new(),
-        )
-    } else {
-        let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-            resolved,
-            identities.clone(),
-            threads,
-            incremental,
-            verify,
-            prefix.map(|p| &p.merged),
-            resident.as_mut(),
-        );
-        sigs.target = target;
-        if scope.is_some() {
-            sigs.report_reads = ReportReads::kept();
+            differ: Vec::new(),
         }
-        derive(&reader, &mut sigs);
-        (std::sync::Arc::new(sigs), signatures, signatures_differ)
+    } else {
+        let cache = cache.map(|cache| (cache, verify));
+        let mut found = Collected::of(resolved, threads, target, cache, prefix, resident.as_mut());
+        if locals || export || (prefix.is_none() && !matches!(plan, Bodies::All)) {
+            providers = collect_hidden(
+                resolved,
+                std::sync::Arc::make_mut(&mut found.sigs),
+                threads,
+                prefix.map_or(0, |p| p.end.fns),
+                locals,
+                |file| locals || export || skipped(file),
+            );
+        }
+        found
     };
-    if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
-        next.declarations = Some(replay::Declarations {
-            positions: saved.map_or_else(
-                || {
-                    let (fns, impls) = (prefix.end.fns, prefix.end.impls);
-                    Arc::new(revise::PositionIndex::new(&sigs, fns, impls, resolved))
-                },
-                |d| d.positions.clone(),
-            ),
-            epoch: epoch.clone(),
-            prefix: prefix.identities.clone(),
-            sigs: sigs.clone(),
-            revisions: revisions.clone(),
-            files: signatures.reused + signatures.recomputed,
-        });
+    if let (Some(((epoch, prefix), source)), Some(next)) = (scope, &mut resident) {
+        next.declarations = match saved {
+            Some(saved) => Some(saved.clone()),
+            None => found.keep(prefix, resolved, source, epoch),
+        };
     }
-    let foreign = foreign::Values::new(&sigs);
+    let Collected {
+        sigs,
+        identities,
+        revisions: table,
+        signatures,
+        differ: signatures_differ,
+    } = found;
+    let incremental = cache.zip(table.as_deref());
+    let reader = Reader::new(resolved);
+    let foreign = foreign::Values::new(reader, &sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     // Only a retained signature table certifies identical numbering.
@@ -777,8 +941,9 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    // Export jobs are sorted by construction. The other variants only occur
-    // in batch mode, which never does a reverse lookup.
+    // Export jobs are in the order of the source, also where a session has
+    // numbered the declarations otherwise. The other variants only occur in
+    // batch mode, which never does a reverse lookup.
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
@@ -818,6 +983,27 @@ fn run(
                 items.sort_by_key(|id| id.0);
                 jobs.extend(items.into_iter().map(Job::Types));
             }
+            if saved.is_some() {
+                let kind = |job: &Job| match job {
+                    Job::Header(header) => Some(std::mem::discriminant(header)),
+                    _ => None,
+                };
+                for alike in jobs.chunk_by_mut(|a, b| kind(a) == kind(b)) {
+                    alike.sort_by_cached_key(|job| match *job {
+                        Job::Header(header) => header.source(resolved, &sigs),
+                        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+                        _ => unreachable!("a job of an export"),
+                    });
+                }
+            }
+            if export {
+                // Those that are not exported come last, so that the others
+                // have the numbers of their trees.
+                jobs.sort_by_key(|job| match *job {
+                    Job::Function(i) => sigs.fns[i].restated_by.is_some(),
+                    _ => false,
+                });
+            }
             Arc::new(jobs)
         },
         |p| p.jobs.clone(),
@@ -837,27 +1023,13 @@ fn run(
             .of(file, node)
             .unwrap_or_else(|| identities.file(file))
     };
-    let client_key = |id: FnId| {
-        let i = id.0 as usize;
-        if i < start.fns {
-            return None;
-        }
-        let f = &sigs.fns[i];
-        if skipped(f.file) {
-            return None;
-        }
-        identities.of(f.file, f.node)
-    };
     let notify = |index,
                   tree: &Option<typed_out::SharedTree>,
                   signature,
-                  used: Option<&replay::BodyKeys>,
-                  calls: &[(u32, FnId)]| {
-        if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
-            (stream.ready)(
+                  used: Option<&replay::BodyKeys>| {
+        if let (Some(ready), Some(Ok(tree))) = (ready, tree) {
+            ready(
                 ExportSlot {
-                    calls,
-                    client_key: &client_key,
                     inputs: used.and_then(replay::BodyInputs::of),
                     signature,
                     key: route(index),
@@ -901,7 +1073,7 @@ fn run(
             if saved.is_some() {
                 prior?.namespace
             } else {
-                Some(table.export_namespace(resolved, &sigs))
+                Some(table.export_namespace(resolved, &sigs, threads))
             }
         });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
@@ -923,7 +1095,7 @@ fn run(
         let used = Some(BodyKeys::Resident(entry.clone(), true));
         let tree = Some(Ok(old.tree.clone()));
         let summary = old.summary();
-        notify(index, &tree, Some(old.end), used.as_ref(), &summary.callees);
+        notify(index, &tree, Some(old.end), used.as_ref());
         Some(Found {
             result: summary,
             status: Some((content, Outcome::Reused)),
@@ -973,6 +1145,7 @@ fn run(
                             result = check::check_written_types(&cx, id);
                         }
                         typed_out::Header::Impl(i) => {
+                            result = check::check_impl_header(&cx, ImplId(i as u32));
                             for k in 0..sigs.impls[i].associated.len() {
                                 let r = check::check_associated(&cx, ImplId(i as u32), k);
                                 result.diags.extend(r.diags);
@@ -991,7 +1164,7 @@ fn run(
                 result.logical = None;
                 drop(associated);
                 if publish {
-                    notify(index, &tree, None, None, &[]);
+                    notify(index, &tree, None, None);
                 }
                 return Found {
                     result,
@@ -1020,8 +1193,14 @@ fn run(
         let mut bodyless = None;
         let mut body = || {
             let id = FnId(i as u32);
+            let check_body = || {
+                providers
+                    .get(&id)
+                    .and_then(|slot| slot.lock().unwrap().take())
+                    .unwrap_or_else(|| check::check_fn(&cx, id))
+            };
             let Some((cache, revisions)) = incremental else {
-                return (check::check_fn(&cx, id), None);
+                return (check_body(), None);
             };
             let signature = &sigs.fns[i];
             let file = resolved.world.file(signature.file);
@@ -1048,7 +1227,18 @@ fn run(
             let check_recorded = || {
                 record::scoped(|| {
                     record::record(record::Dep::Std);
-                    check::check_fn(&cx, id)
+                    // hidden_type(id, ..) below replays the provider's
+                    // full dependency list if discovery did the check.
+                    let body = check_body();
+                    if !sigs.hidden_reads.is_empty() {
+                        // A retained export can skip emission altogether.
+                        // Its validity includes each opaque return type.
+                        for &(_, callee) in &body.callees {
+                            sigs.hidden_type(callee, 0);
+                        }
+                        sigs.hidden_type(id, 0);
+                    }
+                    body
                 })
             };
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
@@ -1093,7 +1283,7 @@ fn run(
             // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
-                .and_then(|p| p.lookup(i, archive, slot, content, current))
+                .and_then(|p| p.lookup(i, parent.is_some(), archive, slot, content, current))
                 .and_then(|entry| {
                     let body = decode(entry.wire.read()?)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
@@ -1277,7 +1467,7 @@ fn run(
             result.logical = None;
         }
         if publish {
-            notify(index, &tree, signature, used.as_ref(), &result.callees);
+            notify(index, &tree, signature, used.as_ref());
         }
         let reads = bodyless.map(|mut own| {
             own.extend(exported_reads);
@@ -1421,7 +1611,7 @@ fn run(
             };
             functions += 1;
             let at = (sigs.fns[i].file, sigs.fns[i].node);
-            if base.read.contains(&at) {
+            if base.read.contains(&at) && !sigs.hidden_reads.contains_key(&FnId(i as u32)) {
                 return None;
             }
             let prior = old.exports[i].as_ref();
@@ -1549,11 +1739,12 @@ fn run(
             },
         );
     }
-    // Only a cold traversal batches. Keep the sparse dispatcher and live
-    // replay free of group allocation or speculative dependency lookups.
+    // Ask for the results of many functions at a time, unless the session has
+    // most of them: then nearly every group would be asked for in vain.
     const WIDTH: usize = 128;
     let batches = incremental.and_then(|(cache, revisions)| {
-        if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
+        let known = prior.map_or(0, |p| p.entries.iter().flatten().count());
+        if jobs.len() < 2 || known * 2 > jobs.len() {
             return None;
         }
         cache.body_reader()?;
@@ -1620,8 +1811,9 @@ fn run(
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
         next.entries = vec![None; count].into();
-        next.namespace = namespace
-            .or_else(|| emit.then(|| table.as_ref().unwrap().export_namespace(resolved, &sigs)));
+        next.namespace = namespace.or_else(|| {
+            emit.then(|| (table.as_ref().unwrap()).export_namespace(resolved, &sigs, threads))
+        });
         next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {
@@ -1630,6 +1822,7 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
+    let mut hidden = Vec::new();
     let mut job_reads = if resident.is_some() {
         vec![None; jobs.len()]
     } else {
@@ -1660,168 +1853,137 @@ fn run(
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
     let mut reused_exports = 0;
-    let schedule = proverb_work::Schedule {
+    proverb_work::ordered_with_replay(
+        jobs.len(),
         threads,
-        requests: stream.and_then(|s| s.priorities),
-    };
-    // Reuse the declaration indices needed for replay. Binary search
-    // handles holes left by the prefix and filtered declarations.
-    let places_of = std::sync::OnceLock::new();
-    let locate = |key: &identity::Identity, offset: usize| {
-        // Each declaration exports exactly one typed job.
-        if offset != 0 {
-            return None;
-        }
-        let at = identities.locate(key)?;
-        let lookup = current.as_ref()?;
-        let job = if let Some(id) = lookup.function_at(at) {
-            Job::Function(id.0 as usize)
-        } else if let Some(id) = lookup.impl_at(at) {
-            Job::Header(typed_out::Header::Impl(id.0 as usize))
-        } else {
-            let item = identities.item_at(at.0, at.1)?;
-            Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
-        };
-        // A session adds new declarations at the end.
-        let places = || jobs.iter().copied().zip(0..).collect::<FastMap<_, _>>();
-        let places = || (!jobs.is_sorted()).then(places);
-        match places_of.get_or_init(places) {
-            Some(places) => places.get(&job).copied(),
-            None => jobs.binary_search(&job).ok(),
-        }
-    };
-    schedule
-        .ordered_with_replay(
-            jobs.len(),
-            route,
-            if current.is_some() {
-                Some(&locate)
-            } else {
-                None
-            },
-            replay_export,
-            || || &work,
-            |index, found: Found| {
-                let Found {
-                    result: r,
-                    status,
-                    used,
-                    text,
-                    tree,
-                    output,
-                    signature: _,
-                    reads,
-                } = found;
-                if let Some(slot) = job_reads.get_mut(index) {
-                    *slot = reads;
-                }
-                let mut tree = tree;
-                let mut refused = false;
-                if resident.is_some() && !r.diags.is_empty() {
-                    reports.jobs.insert(index, r.diags.clone());
-                    refused = r.diags.iter().any(|(_, d)| !d.is_warning());
-                }
-                if export && refused {
-                    // A session keeps the rest, and checks this again.
-                    failed.push(jobs[index]);
-                    let (_, node) = site(jobs[index]);
-                    tree = Some(Err(typed_out::Unsupported::new(
-                        node,
-                        "a declaration with an error",
-                    )));
-                }
-                for (file, d) in r.diags {
-                    files[file.0 as usize].diags.push(d);
-                }
-                match jobs[index] {
-                    Job::Header(h) => {
-                        let (file, _) = h.source(resolved, &sigs);
-                        reports.header_calls(index, file, r.callees);
-                        if let Some(tree) = tree {
-                            exported.as_mut().unwrap().push((file.0, tree));
-                        }
-                    }
-                    Job::Associated(i, k) => associated[i][k] = r.logical,
-                    Job::Types(item) => {
-                        reports.header_calls(index, resolved.world.item(item).file, r.callees);
-                        if let Some(body) = r.logical {
-                            written_types.insert(item, body);
-                        }
-                    }
-                    Job::ImplHeader(i) => {
-                        reports.header_calls(index, sigs.impls[i].file, r.callees);
-                        if let Some(body) = r.logical {
-                            impl_headers.insert(i, body);
-                        }
-                    }
-                    Job::Function(i) => {
-                        if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
-                            (&mut resident, &used)
-                        {
-                            memo.hits += usize::from(*hit);
-                            memo.bytes += entry.wire.bytes.len();
-                            memo.entries[i] = Some(entry.clone());
-                            if let Some((tree, reused)) = output {
-                                memo.retain_export(resolved, i, tree);
-                                reused_exports += usize::from(reused);
-                            }
-                        }
-                        if let (Some(trees), Some(tree)) = (&mut exported, tree) {
-                            trees.push((sigs.fns[i].file.0, tree));
-                            exported_functions += 1;
-                        }
-                        if let (Some(_), Some(current), false) = (&resident, &current, refused) {
-                            match &used {
-                                Some(used) => note_read(current.bodies(used.keys())),
-                                // its reads were noted when it was checked
-                                None if text.is_none() => {}
-                                None => note_read(None),
-                            }
-                        }
-                        body_keys[i] = used;
-                        contents[i] = text;
-                        match status {
-                            Some((_, Outcome::Reused)) => body_reuse.record(true),
-                            Some((_, Outcome::Computed)) => body_reuse.record(false),
-                            Some((_, Outcome::Differs)) => {
-                                body_reuse.record(true);
-                                differs.push(FnId(i as u32));
-                            }
-                            _ => {}
-                        }
-                        if incremental.is_some() {
-                            revisions[i] = status.map(|(key, _)| key);
-                        }
-                        files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
-                        if !export {
-                            bodies[i] = r.body;
-                            logical[i] = r.logical;
-                        }
-                        exposures.record(FnId(i as u32), r.exposure);
-                        callees[i] = r.callees;
+        replay_export,
+        work,
+        |index, found: Found| {
+            let Found {
+                result: r,
+                status,
+                used,
+                text,
+                tree,
+                output,
+                signature: _,
+                reads,
+            } = found;
+            if let Some(slot) = job_reads.get_mut(index) {
+                *slot = reads;
+            }
+            let mut tree = tree;
+            let mut refused = false;
+            if resident.is_some() && !r.diags.is_empty() {
+                reports.jobs.insert(index, r.diags.clone());
+                refused = r.diags.iter().any(|(_, d)| !d.is_warning());
+            }
+            if export && refused {
+                // A session keeps the rest, and checks this again.
+                failed.push(jobs[index]);
+                let (_, node) = site(jobs[index]);
+                tree = Some(Err(typed_out::Unsupported::new(
+                    node,
+                    "a declaration with an error",
+                )));
+            }
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            match jobs[index] {
+                Job::Header(h) => {
+                    let (file, _) = h.source(resolved, &sigs);
+                    reports.header_calls(index, file, r.callees);
+                    if let Some(tree) = tree {
+                        exported.as_mut().unwrap().push((file.0, tree));
                     }
                 }
-                Ok::<_, std::convert::Infallible>(())
-            },
-        )
-        .unwrap();
+                Job::Associated(i, k) => associated[i][k] = r.logical,
+                Job::Types(item) => {
+                    reports.header_calls(index, resolved.world.item(item).file, r.callees);
+                    if let Some(body) = r.logical {
+                        written_types.insert(item, body);
+                    }
+                }
+                Job::ImplHeader(i) => {
+                    reports.header_calls(index, sigs.impls[i].file, r.callees);
+                    if let Some(body) = r.logical {
+                        impl_headers.insert(i, body);
+                    }
+                }
+                Job::Function(i) => {
+                    if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
+                        (&mut resident, &used)
+                    {
+                        memo.hits += usize::from(*hit);
+                        memo.bytes += entry.wire.bytes.len();
+                        memo.entries[i] = Some(entry.clone());
+                        if let Some((tree, reused)) = output {
+                            memo.retain_export(resolved, i, tree);
+                            reused_exports += usize::from(reused);
+                        }
+                    }
+                    if let (Some(trees), Some(tree)) = (&mut exported, tree) {
+                        trees.push((sigs.fns[i].file.0, tree));
+                        exported_functions += 1;
+                    }
+                    if let (Some(_), Some(current), false) = (&resident, &current, refused) {
+                        match &used {
+                            Some(used) => note_read(current.bodies(used.keys())),
+                            // its reads were noted when it was checked
+                            None if text.is_none() => {}
+                            None => note_read(None),
+                        }
+                    }
+                    body_keys[i] = used;
+                    contents[i] = text;
+                    match status {
+                        Some((_, Outcome::Reused)) => body_reuse.record(true),
+                        Some((_, Outcome::Computed)) => body_reuse.record(false),
+                        Some((_, Outcome::Differs)) => {
+                            body_reuse.record(true);
+                            differs.push(FnId(i as u32));
+                        }
+                        _ => {}
+                    }
+                    if incremental.is_some() {
+                        revisions[i] = status.map(|(key, _)| key);
+                    }
+                    files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
+                    if !export {
+                        bodies[i] = r.body;
+                        logical[i] = r.logical;
+                    }
+                    if let Some(h) = r.hidden
+                        && !sigs.hidden.contains_key(&FnId(i as u32))
+                    {
+                        hidden.push((FnId(i as u32), h));
+                    }
+                    exposures.record(FnId(i as u32), r.exposure);
+                    callees[i] = r.callees;
+                }
+            }
+            Ok::<_, std::convert::Infallible>(())
+        },
+    )
+    .unwrap();
     if let (Some((cache, _, _, groups)), Some(memo)) = (batches, resident.as_mut()) {
-        for (group, jobs) in groups.into_iter().zip(jobs.chunks(WIDTH)) {
-            let Some(page) = group.into_inner() else {
-                continue;
-            };
+        let written = proverb_resolve::in_parallel(groups.len(), threads, |at| {
+            let start = at * WIDTH;
+            let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+            let entries = jobs.iter().map(|job| match *job {
+                Job::Function(i) => memo.entries[i].as_deref(),
+                _ => None,
+            });
+            (groups[at].get()).is_some_and(|page| page.publish(cache, entries))
+        });
+        memo.restart_writes += written.into_iter().filter(|written| *written).count();
+        for page in groups.iter().filter_map(|group| group.get()) {
             memo.restart_pages += 1;
             memo.restart_matches += page.matches();
             let (available, loaded) = page.recipe_counts();
             memo.restart_recipes += available;
             memo.restart_loaded += loaded;
-            memo.restart_writes += page.publish(
-                cache,
-                jobs.iter().map(|job| match *job {
-                    Job::Function(i) => memo.entries[i].as_deref(),
-                    _ => None,
-                }),
-            );
         }
     }
     let exposing = exposures.check(resolved, &sigs, &mut files);
@@ -1851,6 +2013,23 @@ fn run(
     let read = read.into_inner().unwrap();
     drop(current);
     drop(foreign);
+    // the hidden types of `Some` results, in the declarations' types, and
+    // the results that hold their own (`gen.some.result`)
+    let mut sigs = sigs;
+    if !hidden.is_empty() {
+        let sigs = Arc::make_mut(&mut sigs);
+        install_hidden(sigs, hidden);
+        // such a result's type has no end, so later stages do not see it
+        for (f, file, d) in check::own_results(sigs) {
+            // Discovery deliberately removes cyclic representations.
+            // Never advance a partial set of providers past that error.
+            resident = None;
+            sigs.hidden.remove(&f);
+            let diags = &mut files[file.0 as usize].diags;
+            diags.push(d);
+            diags.sort_by_key(|d| d.primary.span.start);
+        }
+    }
     let checked = Checked {
         files: Arc::new(files),
         export_revision: Default::default(),
@@ -1875,16 +2054,30 @@ fn run(
             contents: contents.into(),
         }),
     };
+    if cfg!(debug_assertions) && saved.is_some() && checked.errors() == 0 {
+        let plan = Bodies::Export(None);
+        let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
+        checked.assert_same(&fresh);
+    }
     if let Some(memo) = &mut resident {
         memo.visited = jobs.len();
         failed.sort_unstable();
         failed.dedup();
         let trees = partial.as_ref().or(checked.exported.as_ref());
+        // The session keeps a row for each tree. A specification's copy of a
+        // function has none: an edit that reaches it is not followed.
+        let restated = |job: &Job| match *job {
+            Job::Function(i) => checked.sigs.fns[i].restated_by.is_some(),
+            _ => false,
+        };
+        let rows = jobs.partition_point(|job| !restated(job));
         let known = trees.filter(|trees| {
             let stands = |(job, (_, tree)): (&Job, &typed_out::SharedExport)| {
                 tree.is_ok() || failed.binary_search(job).is_ok()
             };
-            trees.len() == jobs.len() && jobs.iter().zip(trees.iter()).all(stands)
+            trees.len() == rows
+                && reports.jobs.keys().all(|&index| index < rows)
+                && jobs.iter().zip(trees.iter()).all(stands)
         });
         let known = known.filter(|_| only_jobs_report && memo.declarations.is_some());
         if let (Some(trees), Some(source), Some(calls), Some(inputs), Some(read)) = (
@@ -1898,6 +2091,12 @@ fn run(
                 written: failed,
                 ..Default::default()
             });
+            let (mut jobs, mut sites) = (jobs, sites);
+            if rows < jobs.len() {
+                Arc::make_mut(&mut jobs).truncate(rows);
+                sites.truncate(rows);
+                job_reads.truncate(rows);
+            }
             memo.snapshot = Some(Snapshot {
                 source: source.clone(),
                 revision: checked.export_revision.clone(),
@@ -1960,10 +2159,11 @@ impl Checked {
         let exports = |checked: &Self| {
             let trees = checked.exported.iter().flat_map(|trees| trees.iter());
             let tree = |(_, tree): &typed_out::SharedExport| {
-                let tree = tree.as_ref().expect("a program without errors").clone();
-                ((tree.file, tree.node.0), tree)
+                // What the compiler does not support yet has no tree.
+                let tree = tree.as_ref().ok()?.clone();
+                Some(((tree.file, tree.node.0), tree))
             };
-            trees.map(tree).collect::<BTreeMap<_, _>>()
+            trees.filter_map(tree).collect::<BTreeMap<_, _>>()
         };
         let (kept, new) = (exports(self), exports(fresh));
         assert!(kept.keys().eq(new.keys()));
@@ -2056,6 +2256,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     // these are part of what every query's declarations are checked for
     sigs.solver = Default::default();
     finite::hold_inline(sigs);
+    send::reach_all(sigs);
     let mut finite = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner
@@ -2109,13 +2310,8 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
                     let ty = show_in(reader, &sigs.interner, &f.generics, entry.ty);
                     out.push((
                         f.file,
-                        Diagnostic::new(
-                            codes::NOT_FUNGIBLE,
-                            format!("`{ty}` is not `Fungible`"),
-                            reader.node(f.file, entry.node).span(),
-                            "values of this type cannot be selected by type alone",
-                        )
-                        .help("pass the value as an ordinary parameter or result"),
+                        not_fungible(&ty, reader.node(f.file, entry.node).span())
+                            .help("pass the value as an ordinary parameter or result"),
                     ));
                 }
                 continue;
@@ -2171,21 +2367,39 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 12] = [
-        classes,
+    const PASSES: [Pass; 19] = [
+        erased_signatures,
         growth::check,
         own_clashes,
         coherence::check,
         drop_heads,
         const_heads,
         members::check,
+        members::open_marks,
         founded::requirements,
         defaults::check,
         foreign::trusted_roots,
+        foreign::exclusive_results,
+        foreign::imported_parameters,
+        foreign::thread_bound,
+        objects::check,
         births::check,
+        births::current,
         contract_permissions,
+        send::check,
     ];
-    proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
+    // One pass asks the trait solver about every implementation.
+    let impls = sigs.pending_impls();
+    let runs: Vec<_> = impls.chunks(64).collect();
+    let jobs = 1 + runs.len() + PASSES.len();
+    let found = proverb_resolve::in_parallel(jobs, threads, |i| match i.checked_sub(1) {
+        None => classes(reader, sigs),
+        Some(i) => match runs.get(i) {
+            Some(run) => associated_classes(reader, sigs, run),
+            None => PASSES[i - runs.len()](reader, sigs),
+        },
+    });
+    found.concat()
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`
@@ -2296,6 +2510,12 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
         Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
+        // the address of a handle is no part of its snapshot, which is that
+        // of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = store.at(l, 0);
+            Some(snap_of(store, logical_adt, model_trait, generics, target))
+        }
         _ => None,
     }
 }
@@ -2401,6 +2621,8 @@ pub fn closure_inputs<'a>(
 /// What a declaration says of the classes of the types it names.
 #[derive(Clone, Copy)]
 pub struct Scope<'a> {
+    /// Local opaque parameters and the Copy promises at their binding sites.
+    pub let_hidden: &'a [(u32, Ty, bool, bool)],
     pub generics: &'a [items::Generic],
     /// the associated types its `where` declares `Copy`
     pub projected: &'a [Ty],
@@ -2411,6 +2633,7 @@ pub struct Scope<'a> {
 impl<'a> Scope<'a> {
     pub fn of(f: &'a FnSig) -> Self {
         Scope {
+            let_hidden: &[],
             generics: &f.generics,
             projected: &f.projected_copy,
             equalities: &f.equalities,
@@ -2496,7 +2719,7 @@ impl<'a> Copies<'a> {
         };
         match self.i.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
+            Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(true),
             Kind::Tuple(l) => every(self.i.list(l)),
             Kind::Array(e, _) => self.at(open, e),
             Kind::Adt(id, l) => {
@@ -2517,6 +2740,8 @@ impl<'a> Copies<'a> {
                 let unmet = |n: &&Need| met(n) == Some(false);
                 Some(self.needs(id, a).iter().filter(unmet).count() == 0)
             }
+            // An opaque result exposes only the declared promise.
+            Kind::Opaque(f, k, _) => Some(self.sigs.fns[f.0 as usize].opaques[k as usize].copy),
             Kind::Param(p) => self.param(open, p),
             Kind::Associated(tr, member, l, _) => {
                 let declared = self.sigs.traits.get(&tr).is_some_and(|t| {
@@ -2575,7 +2800,13 @@ impl<'a> Copies<'a> {
 
     fn param(&self, open: &Open, p: u32) -> Option<bool> {
         match open {
-            Open::Scope(scope) => scope.generics.get(p as usize).map(|g| g.copy),
+            Open::Scope(scope) => scope.generics.get(p as usize).map(|g| g.copy).or_else(|| {
+                scope
+                    .let_hidden
+                    .iter()
+                    .find(|(id, _, _, _)| *id == p)
+                    .map(|x| x.2)
+            }),
             Open::Best(found) => note(found, Need::Param(p)),
             Open::Args(args, outer) => self.at(outer, *args.get(p as usize)?),
             Open::Any(_, outer) => self.param(outer, p),
@@ -2615,7 +2846,7 @@ impl<'a> Copies<'a> {
                     return self.at(open, e.value);
                 }
                 match self.i.kind(*parts.first()?) {
-                    Kind::Param(_) | Kind::Associated(..) => Some(false),
+                    Kind::Param(_) | Kind::Opaque(..) | Kind::Associated(..) => Some(false),
                     _ => None,
                 }
             }
@@ -2634,6 +2865,7 @@ pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool
     };
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Std(Std::Static, _) => Some(true),
         Kind::Tuple(l) => {
             let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
             all(store, parts)
@@ -2679,7 +2911,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         Some("is a logical type, which has no value in the compiled program")
     } else if adt.not_discard {
         Some("is also declared `!Discard`")
-    } else if sigs.drop_impl(adt.item).is_some() {
+    } else if !adt.derives_drop && sigs.drop_impl(adt.item).is_some() {
         Some("also implements `Drop`, which would never run for a constant")
     } else {
         None
@@ -2804,54 +3036,11 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     out
 }
 
-/// Whether values of a type must be used exactly once
-/// (`types.class.discard`). `None`: not known here.
-fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr, _) => Some(false),
-        // a tuple or an array is linear when a part is
-        Kind::Tuple(l) => {
-            let mut any = Some(false);
-            for t in i.global_list(l) {
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
-        // logical values are copied and dropped freely
-        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
-        // a function's address is `Copy` (`fn.pointer`)
-        Kind::FnPtr(..) => Some(false),
-        // linear when declared so, or when a `?Discard` parameter is given a
-        // linear type (`types.class.discard.param`)
-        Kind::Adt(id, l) => {
-            let a = sigs.adts.get(&id)?;
-            if a.not_discard {
-                return Some(true);
-            }
-            let mut any = Some(false);
-            for (g, t) in a.generics.iter().zip(i.global_list(l)) {
-                if !g.maybe_linear {
-                    continue;
-                }
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        // a `?Discard` parameter does not count (`types.class.discard.param`)
-        Kind::Param(_) => Some(false),
-        _ => None,
-    }
+/// Whether only some code, or none, may let a value of a type go
+/// (`values.drop.discard`). `None`: not known here.
+fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
+    let mut store = ty::Types::new(&sigs.interner);
+    dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields
@@ -2982,12 +3171,13 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         let linear_parts: Vec<&(&str, Span, Ty, bool)> = parts
             .iter()
-            .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
+            .filter(|(_, _, ty, logical)| !logical && not_discard(sigs, *ty) == Some(true))
             .collect();
         let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
-        // `drop` to run and is never linear (`types.class.copy`)
-        if adt.copy && (adt.not_discard || drops.is_some()) {
+        // `drop` of its own to run and is never linear (`types.class.copy`).
+        // A derived one is for the arguments at which it is not `Copy`.
+        if adt.copy && (adt.not_discard || drops.is_some() && !adt.derives_drop) {
             let (other, conflict) = if adt.not_discard {
                 ("`!Discard`", "declared `!Discard`")
             } else {
@@ -3079,8 +3269,6 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             _ => {}
         }
     }
-    out.extend(associated_classes(reader, sigs));
-    out.extend(erased_signatures(reader, sigs));
     out
 }
 
@@ -3193,14 +3381,20 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             }
         }
         Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, count) => {
+            const_arguments(store, sigs, e, out);
+            out.push(count);
+        }
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) | Kind::HiddenValue(e) => {
             const_arguments(store, sigs, e, out);
         }
+        Kind::Hidden(l, _) | Kind::Trait(_, l) => each(l),
+        Kind::Equal(_, value) => const_arguments(store, sigs, value, out),
         Kind::Arrow(a, b) => {
             const_arguments(store, sigs, a, out);
             const_arguments(store, sigs, b, out);
         }
-        Kind::FnPtr(l, r, _) => {
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => {
             each(l);
             const_arguments(store, sigs, r, out);
         }
@@ -3208,8 +3402,8 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// In the head of an implementation each const argument of a struct or
-/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// In an implementation head every array length and every const argument of
+/// a struct or enum is a const parameter, written once (`gen.impl.const`): a type's
 /// methods and implementations are the same whatever its numbers are.
 fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
@@ -3220,22 +3414,26 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .filter(|c| items::is_type_node(c.kind()))
             .collect();
         let mut seen = Vec::new();
-        let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [
-            (written.last(), std::slice::from_ref(&imp.self_ty)),
-            (written.first(), arguments),
-        ];
-        for (at, types) in heads {
-            let Some(at) = at else { continue };
-            let mut consts = Vec::new();
-            for &ty in types {
-                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+        let mut receiver = Vec::new();
+        const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
+        let mut arguments = Vec::new();
+        for &ty in imp.interface_args.iter().flatten() {
+            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        }
+        for &(kind, ty) in &imp.const_trait_arguments {
+            match kind {
+                GenericKind::Const => arguments.push(ty),
+                GenericKind::Type => const_arguments(&sigs.interner, sigs, ty, &mut arguments),
+                GenericKind::Logical => {}
             }
+        }
+        for (at, consts) in [(written.last(), receiver), (written.first(), arguments)] {
+            let Some(at) = at else { continue };
             // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
-                        "a const argument in the head of an implementation is a const parameter"
+                        "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
                     ),
@@ -3301,6 +3499,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let Some(adt) = sigs.adts.get(&item) else {
             continue;
         };
+        // what a derived `drop` borrows has a type of its own, which a value
+        // of the struct cannot be named in (`values.drop.derive`)
+        if adt.derives_drop {
+            let view = ty::View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            };
+            let field = ["Needs", "NeedsMut"].into_iter().find_map(|name| {
+                let field = typed_out::mentioned_field(&view, imp.associated_value(name)?)?;
+                Some((name, &adt.fields.get(field as usize)?.name))
+            });
+            if let Some((name, field)) = field {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::DROP_HEAD,
+                        format!(
+                            "`Drop` cannot be derived for `{}`: its `{name}` mentions the field `{field}`",
+                            adt.name
+                        ),
+                        path.span(),
+                        "what this `drop` borrows depends on a value of the struct",
+                    )
+                    .help(format!(
+                        "make `{field}` a logical parameter of `{}`, or declare the struct `!Discard`",
+                        adt.name
+                    )),
+                ));
+                continue;
+            }
+        }
         let written: Vec<_> = items::last_args(path)
             .into_iter()
             .flat_map(|a| a.children())
@@ -3335,9 +3564,32 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 .map(|e| (e.projection, e.value))
                 .collect::<Vec<_>>()
         };
+        // `T: ?Discard + Drop<Gives = ()>` says which instances it is for
+        // (`values.drop.param`)
+        let on_drop = |b: &items::TraitApplication| {
+            Some(b.interface) == sigs.drop_trait
+                && matches!(sigs.interner.global_kind(b.receiver),
+                    Kind::Param(i) if imp.generics.get(i as usize).is_some_and(|g| g.maybe_linear))
+        };
+        let other: Vec<_> = imp.bounds.iter().filter(|b| !on_drop(b)).cloned().collect();
+        let gives_nothing = |e: &items::Equality| {
+            let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection) else {
+                return false;
+            };
+            Some(tr) == sigs.drop_trait
+                && sigs.traits.get(&tr).is_some_and(|tr| {
+                    (tr.associated.iter()).any(|a| a.token == token && a.name == "Gives")
+                })
+                && matches!(sigs.interner.global_kind(e.value), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty())
+        };
+        let written: Vec<_> = (imp.equalities.iter())
+            .filter(|e| !gives_nothing(e))
+            .cloned()
+            .collect();
+        let equalities = bindings(&written);
         let same = own
-            && same_set(&imp.bounds, &adt.bounds)
-            && same_set(&bindings(&imp.equalities), &bindings(&adt.equalities))
+            && same_set(&other, &adt.bounds)
+            && same_set(&equalities, &bindings(&adt.equalities))
             && same_set(
                 &class_bounds(reader, sigs, imp.file, &imp.generics),
                 &class_bounds(reader, sigs, adt.file, &adt.generics),
@@ -3346,12 +3598,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             continue;
         }
         let shown = path.text(reader.text(imp.file));
+        // a bound written here that the type does not declare
+        let added = (other.iter())
+            .find(|b| !adt.bounds.contains(b))
+            .map(|b| format!("adds the bound `{}`", reader.item(b.interface).name));
+        // and what a `Drop` bound may not say
+        let constrained = || {
+            written.iter().find_map(|e| {
+                let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection)
+                else {
+                    return None;
+                };
+                let tr = sigs
+                    .traits
+                    .get(&tr)
+                    .filter(|_| Some(tr) == sigs.drop_trait)?;
+                let a = tr.associated.iter().find(|a| a.token == token)?;
+                Some(format!(
+                    "may constrain only `Gives` to `()`, not `{}`",
+                    a.name
+                ))
+            })
+        };
         let (message, label) = if own {
             (
-                format!(
-                    "this `Drop` implementation's bounds differ from those `{}` declares",
-                    adt.name
-                ),
+                match constrained().or(added) {
+                    Some(what) => format!("this `Drop` implementation {what}"),
+                    None => format!(
+                        "this `Drop` implementation's bounds differ from those `{}` declares",
+                        adt.name
+                    ),
+                },
                 format!("`{}` is declared with other bounds", adt.name),
             )
         } else {
@@ -3366,7 +3643,7 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         out.push((
             imp.file,
             Diagnostic::new(codes::DROP_HEAD, message, path.span(), label)
-                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares")
+                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides")
                 .help(format!("write the implementation's parameters and bounds as `{}` declares them", adt.name)),
         ));
     }
@@ -3376,9 +3653,13 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// An implementation's associated value has the classes its trait declares
 /// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
 /// discardable unless the trait declares it `?Discard`.
-fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn associated_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    impls: &[usize],
+) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for i in sigs.pending_impls() {
+    for &i in impls {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
         let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {
@@ -3405,8 +3686,12 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 &sigs.interner,
                 (imp.file, &imp.generics, &imp.bounds),
                 value,
-                declared.copy,
-                declared.discard,
+                queries::Asked {
+                    copy: declared.copy,
+                    discard: declared.discard,
+                    send: declared.send,
+                    literal: false,
+                },
             );
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
@@ -3416,7 +3701,11 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 Ok(Some(queries::Class::Discard)) => {
                     Some(("is linear", format!("`{name}` is not declared `?Discard`")))
                 }
-                Ok(None) | Err(_) => None,
+                Ok(Some(queries::Class::Send)) => Some((
+                    "has to stay on one thread",
+                    format!("`{name}` is not declared `?Send`"),
+                )),
+                Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
             let span = if let Some(node) = node {
@@ -3435,6 +3724,10 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 span,
                 format!("`{shown}` {what}"),
             );
+            let lacks = matches!(missing, Ok(Some(queries::Class::Send)))
+                .then(|| send::why_declared(reader, sigs, &imp.generics, value))
+                .flatten();
+            let d = d.noted(lacks);
             let at = reader.node(tr.file, declared.node).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
@@ -3446,18 +3739,6 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
         }
     }
     out
-}
-
-/// The implicit declarations of a logical data type (types.logical.size).
-/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
-fn size_member(adt: &AdtSig, name: &str) -> bool {
-    adt.logical
-        && (name == "size_by"
-            || (name == "size" && adt.generics.is_empty())
-            || name.strip_prefix("size_eq_").is_some_and(|variant| {
-                adt.variants.iter().any(|v| v.name == variant)
-                    || (adt.kind == AdtKind::Struct && variant == adt.name)
-            }))
 }
 
 /// Two own members of a type with one name: an error at the later
@@ -3502,21 +3783,6 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
-                    out.push((
-                        file,
-                        Diagnostic::new(
-                            codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a logical size declaration named `{name}`",
-                                world.item(*adt).name
-                            ),
-                            span,
-                            "this declaration is supplied by the compiler",
-                        ),
-                    ));
-                    continue;
-                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {
@@ -3684,4 +3950,14 @@ pub(crate) fn show_in(
         }
         _ => "_".to_string(),
     }
+}
+
+/// A value can be found by its type only where that says which it is.
+fn not_fungible(ty: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::NOT_FUNGIBLE,
+        format!("`{ty}` is not `Fungible`"),
+        at,
+        "values of this type cannot be selected by type alone",
+    )
 }

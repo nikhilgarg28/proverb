@@ -56,9 +56,15 @@ class ValidationScope(unittest.TestCase):
         self.assertFalse(scope.skip_implementation(['README.md']))
         self.assertFalse(scope.skip_implementation([]))
 
+    def test_rule_tables_are_repository_metadata(self):
+        self.assertTrue(scope.skip_implementation([
+            'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv']))
+        self.assertFalse(scope.design_only([
+            'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/Check.lean']))
+
     def test_baseline_is_isolated_and_preserves_every_old_fixture(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / 'repo'; root.mkdir()
+            root = Path(temp).resolve() / 'repo'; root.mkdir()
             def git(*args):
                 return subprocess.check_output(['git', '-C', str(root), *args], text=True, stderr=subprocess.DEVNULL).strip()
             git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid')

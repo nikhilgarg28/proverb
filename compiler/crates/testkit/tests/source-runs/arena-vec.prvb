@@ -15,7 +15,7 @@ use std::vec::Vec;
 
 // The numbers below `count`, written into a growing list and read back. It
 // holds two lists at once, so that their buffers alternate in the pages.
-fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut evens: Vec<u32, A> = Vec::new();
     let mut odds: Vec<u32, A> = Vec::new();
     let mut i: u32 = 0;
@@ -77,7 +77,7 @@ fn nested<k: ArenaKey>(outer: &mut Arena<k, Malloc>) -> u32 needs(&Heap, &Abort)
                 abort()
             }
             let (first, _global) = inner.finish_in<a, n>();
-            let whole: @(first.ticket.issuer() === <Arena<k, Malloc> as Allocator>::id()) =
+            let whole: @(snap!(first.ticket).issuer() === <Arena<k, Malloc> as Allocator>::id()) =
                 logical::trans(_, back);
             outer.free(first);
             sum
@@ -105,7 +105,7 @@ fn main() -> u32 needs(Heap, Abort) {
                 abort()
             }
             let (first, _global) = arena.finish_in<a, n>();
-            let whole: @(first.ticket.issuer() === Malloc::id()) = logical::trans(_, back);
+            let whole: @(snap!(first.ticket).issuer() === Malloc::id()) = logical::trans(_, back);
             system.free(first);
             if small == 6 && large == 499500 && inside == 4950 && both == 42 {
                 42
