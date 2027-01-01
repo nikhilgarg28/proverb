@@ -649,21 +649,6 @@ pub enum Const {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Datum {
-    /// Only at the root of a made static. Its data gives no logical value.
-    Run {
-        f: String,
-        x: Box<Datum>,
-    },
-    Absent,
-    Unwritten,
-    Null,
-    Empty,
-    Pointer {
-        o: Box<Operand>,
-    },
-    Proof {
-        t: Tm,
-    },
     Const {
         c: Const,
     },
@@ -694,6 +679,21 @@ pub enum Datum {
     /// At the type `static [T]`, of an array as a slice of all its elements.
     Address {
         x: String,
+    },
+    /// Only at the root of a made static. Its data gives no logical value.
+    Run {
+        f: String,
+        x: Box<Datum>,
+    },
+    Absent,
+    Unwritten,
+    Null,
+    Empty,
+    Pointer {
+        o: Box<Operand>,
+    },
+    Proof {
+        t: Tm,
     },
 }
 
@@ -2251,7 +2251,7 @@ impl EnumDecl {
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
     /// Resolved root language item, independent of spelling.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub root: Option<String>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -2743,7 +2743,7 @@ pub enum BoundDecl {
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
     /// The declaration stores the per-thread T of ThreadLocal<T>.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub thread: bool,
     pub name: String,
     pub ty: Ty,

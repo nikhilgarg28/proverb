@@ -125,6 +125,7 @@ fn a_static_reads_back_shared_or_not() {
         round_trip(
             st,
             &c::StaticDecl {
+                thread: false,
                 name: "LIMIT".into(),
                 ty: u32_ty(),
                 init: c::Datum::Const {
