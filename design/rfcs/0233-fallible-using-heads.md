@@ -8,6 +8,8 @@
 
 Nikhil chose one meaning for `?` on 2026-12-31. In `using conn.receive()? as data { ... }` it propagates failure from `receive()` before entry. The example is already in accepted [RFC 0151](0151-runtimes-io-and-simulation.md), but the compiler rejects the head with P0220. A failure in the second head runs no `exit` for that block.
 
+## Motivation
+
 The concurrency thread also proposed accepting owned calls and parenthesized struct literals as heads, with storage through scope exit. That wider proposal needs separate acceptance. The `?` decision needs part of it. When success yields an owned scope, as with `receive()?`, something must own it through `exit`. The minimum is storage for the success payload. Calls and struct literals without `?` can be decided separately.
 
 ## Design
@@ -35,9 +37,21 @@ The [proposed chapter](../../spec/233-proposed-fallible-using-heads.md) lists th
 | `ops.using.order.holds` | `litmus/ops-using/suspend-head-before-lock.accept.prvb`, `litmus/ops-using/suspend-head-after-lock.reject.prvb` |
 | `ops.using.head.permissions` | `litmus/ops-using/choose-permission-after-call.accept.prvb`, `litmus/ops-using/choose-permission-before-call.reject.prvb`, `litmus/ops-using/use-chosen-head-permission.reject.prvb` |
 
-## Alternatives and prior art
+## Interactions
 
-Keep requiring `let s = receive()?;` at every call site, or allow only the success payload of `?` as an owned head. The latter needs the same storage and cleanup for that payload, with fewer legal head forms. Applying `?` to the result of `enter` was the other meaning Nikhil considered. An explicit binding in the body already expresses it. Propagation has the same placement as Rust's postfix `?` on the operand.
+A later head can borrow a permission that an earlier head names in `Needs`
+or `NeedsMut` while that permission is available. A permission listed in
+`Holds` is already held. The same chosen bindings are used at entry and exit.
+
+## Alternatives
+
+Keep requiring `let s = receive()?;` at every call site, or allow only the success payload of `?` as an owned head. The latter needs the same storage and cleanup for that payload, with fewer legal head forms. Applying `?` to the result of `enter` was the other meaning Nikhil considered. An explicit binding in the body already expresses it.
+
+## Prior art
+
+Rust's postfix `?` propagates from its operand. Tuple evaluation also makes
+an earlier borrow available for conflict checking while evaluating the
+next component, as in `(&mut a, f(&mut a)?)`.
 
 ## Unresolved questions
 
