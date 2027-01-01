@@ -359,6 +359,28 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- Each call spends one unit of fuel. Even with no cells, a Z takes
+  -- three calls (main, drop<T>, Z's destructor), also inside a wrapper.
+  let z : Ty := .named "Z" [] [] []
+  let wrapper : Ty := .named "Wrapper" [] [] []
+  let endZ : Sig := { params := [("self", .mut, z)], ret := .owned (.tuple []), dropDef := true }
+  for nested in [false, true] do
+    let body : S := if nested then
+        .var "x" wrapper (.assign (loc "x") (.struct wrapper [("z", .move (loc "z"))] [])
+          (ignoreBody wrapper))
+      else ignoreBody z
+    let init : S := .var (if nested then "z" else "x") z
+      (.assign (loc (if nested then "z" else "x")) (.struct z [] []) body)
+    let sample : Program := Exact.withExactTypes {
+      env := env
+      structs := [{ name := "Z", fields := [], drop := some "endZ" },
+                  { name := "Wrapper", fields := [("z", z)] }]
+      fns := [("main", { ret := .owned (.tuple []) }), ("drop", dropPrimSig), ("endZ", endZ)]
+      bodies := [("main", init), ("endZ", .ret (.const .unit) [])] }
+    unless sample.check.isOk && (Run.run sample "main" 2 matches .outOfFuel) &&
+        (Run.run sample "main" 3 matches .returned []) do
+      IO.println s!"FAIL zero-size destructor (nested = {nested})"
+      bad := bad + 1
   unless structuralClassDepth base do
     IO.println "FAIL structural Copy, plain or Discard classification"
     bad := bad + 1
