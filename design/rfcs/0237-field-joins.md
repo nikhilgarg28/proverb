@@ -11,11 +11,20 @@ owned product. The other fields keep their ordinary availability.
 
 ## Motivation
 
-With a guard in `s.a`, the program `if c { take(s.a); } else {} use(s.b);`
-can be checked without a run-time flag. The true path transfers a. The
-false path drops a before the merge. Both paths can use b. This also
+Suppose take consumes a guard and use_guard reads its argument.
+
+```proverb
+struct S { a: G, b: G }
+fn f(s: S, c: bool) {
+    if c { take(s.a); } else {}
+    use_guard(&s.b);
+}
+```
+
+The true path transfers a. The false path drops a before the merge.
+Both paths can use b. This also
 covers extracting an optional guard from a struct with `if let`.
-See [the owner decision on #1247](https://github.com/nikhilgarg28/proverb/pull/1247#issuecomment-8273146442).
+See [Nikhil's decision on #1247](https://github.com/nikhilgarg28/proverb/pull/1247#issuecomment-8273146442).
 
 ## Design
 
@@ -34,6 +43,7 @@ nested product before visiting the next sibling.
 | Take `x.s.a` or take nothing | Drop `x.s.a` on the second path. Keep `x.s.b` and other siblings. |
 | Take `p.0` or take nothing | Drop `p.0` on the second path. Keep `p.1`. |
 | Take b then a or take neither | If a is declared before b, drop a then b on the second path. |
+| Take `x.s.a` or take all of `x.s` | For a pair of fields a and b, the first path drops `x.s.b`. After the merge `x.s` is gone on both paths. |
 | Take a or take b | Drop b on the first path and a on the second. Neither survives. |
 
 A use of the missing field after the merge is rejected until it is
@@ -71,6 +81,23 @@ Requiring exact agreement rejects ordinary conditional moves. Tracking
 the difference at run time would require a flag and postpone cleanup.
 
 ## Prior art
+
+Rust tracks conditional initialization with a drop flag. If a field stays
+in place, Rust drops it when the enclosing scope ends. I ran this with
+the printing guard from [RFC 0236](0236-ignored-enum-fields.md).
+
+```rust
+fn take(_g: G) {}
+fn branch(c: bool) {
+    let s = (G('A'), G('B'));
+    if c { take(s.0); }
+    print!("|");
+}
+```
+
+Rust printed `A|B` for true and `|AB` for false. Under this proposal
+both paths give `A|B`. On the false path A drops before the bar at the
+merge. B still lives to the end of the function.
 
 The whole-local exception in [chapter 3](../../spec/03-values-and-places.md)
 already ends a value on the incoming path that still owns it. This

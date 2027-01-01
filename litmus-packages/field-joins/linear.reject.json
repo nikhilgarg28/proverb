@@ -7,10 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "#[derive(!Discard)]\nstruct T { n: u32 }\nstruct S { a: T, b: u32 }\nfn take(t: T) { let T { .. } = t; }\nfn f(s: S, c: bool) -> u32 { if c { take(s.a); } else {} s.b }\n"
+    "app/main.prvb": "#[derive(!Discard)]\nstruct T { n: u32 }\nfn take(t: T) { let T { .. } = t; }\nfn f(s: (T, u32), c: bool) -> u32 { if c { take(s.0); } else {} s.1 }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "moved"
+    "contains": "disagree about which values have been moved"
   }
 }

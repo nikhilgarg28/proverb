@@ -13,9 +13,18 @@ patterns to RFC 0227.
 
 ## Motivation
 
-Suppose each guard prints its letter when dropped. For `F::X(A, B, C)`,
-the pattern `F::X(_, _b, _)` should print `BAC`. The compiler prints
-`BCA`. In the two-field example `E::X(a, _)`, the model drops the
+Each guard prints its letter when dropped. Pass guards A, B and C to f.
+
+```proverb
+enum F { X(G, G, G), N }
+fn f(a: G, b: G, c: G) {
+    let x = F::X(a, b, c);
+    match x { F::X(_, _b, _) => {}, F::N => {} }
+}
+```
+
+The compiler currently prints `BCA`. The proposal gives `BAC`. In the
+two-field example `E::X(a, _)`, the model drops the
 ignored field first. [The decision on #1243](https://github.com/nikhilgarg28/proverb/issues/1243#issuecomment-8272920042)
 settles which behavior to specify.
 
@@ -69,6 +78,23 @@ Registering all fields as locals reverses ignored fields. Dropping ignored
 parts immediately can release a resource before a named part that uses it.
 
 ## Prior art
+
+In Rust the ignored fields stay in x until its scope ends. I ran this
+example with a guard that prints its letter from `Drop`.
+
+```rust
+struct G(char);
+impl Drop for G { fn drop(&mut self) { print!("{}", self.0); } }
+enum F { X(G, G, G) }
+fn pattern() {
+    let x = F::X(G('A'), G('B'), G('C'));
+    match x { F::X(_, _b, _) => {} }
+    print!("|");
+}
+```
+
+Rust printed `B|AC`. The bar marks the statement after the match.
+Under this proposal all three drops precede it, giving `BAC|`.
 
 [Chapter 3](../../spec/03-values-and-places.md) already orders locals
 newest first and fields in declaration order. This proposal combines

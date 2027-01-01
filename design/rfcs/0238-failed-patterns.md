@@ -11,10 +11,16 @@ place before requiring the program to consume a linear payload.
 
 ## Motivation
 
-In `if let Some(t) = x { end(t); }`, the caller has accounted for
-every possible T. Requiring it to consume a T on the path where x is
-None asks it to handle a value that cannot be there.
-[The owner decision](https://github.com/nikhilgarg28/proverb/pull/1241#issuecomment-8273325078)
+```proverb
+#[derive(!Discard)]
+struct T { n: u32 }
+fn end(t: T) { let T { .. } = t; }
+fn f(x: Option<T>) { if let Some(t) = x { end(t); } }
+```
+
+The function consumes every T it can receive. On the path where x is
+None there is no T to consume.
+[Nikhil's decision](https://github.com/nikhilgarg28/proverb/pull/1241#issuecomment-8273325078)
 also covers fields and generic payloads.
 
 ## Design
@@ -23,16 +29,19 @@ At implicit cleanup of an owned enum, including a field, consider every
 outer variant still possible for that value on the arriving path. A failed
 variant test excludes that variant if its subpatterns cannot fail. Keep
 a variant if a guard or a later test could have failed instead. At a
-merge take the union of the possibilities. Replacement starts a new
-value. A successful move leaves nothing to clean up.
+merge take the union of the possibilities. An assignment on a failing
+path ends the old value under this same rule. The new value has its own
+obligations. A successful move leaves nothing to clean up.
 
 If the enum itself is marked `!Discard`, it still requires explicit use.
-Otherwise every remaining variant must have discardable fields. Run the
-ordinary drops of the active variant, including their permission checks.
+Otherwise implicit cleanup is allowed when no remaining variant holds
+a value that must be used. Run the ordinary drops of the active variant,
+including their permission checks.
 This rule neither consumes an enum merely because a pattern failed nor
 permits ignoring a linear payload on a successful match.
 
-Assume T is linear, end consumes a T and x is an Option of T.
+Assume T is linear and end consumes a T. The option examples use
+`Option<T>` unless a generic payload is shown.
 
 | Example | Result at cleanup |
 |---|---|
@@ -46,6 +55,9 @@ Assume T is linear, end consumes a T and x is an Option of T.
 | `match x { Some(t) if c => end(t), _ => {} }` | P0311. A false guard can leave Some. |
 | `if let Some(t) = x && c { end(t); }` | P0311. The chain can fail after matching Some. |
 | The enum itself has `#[derive(!Discard)]` | P0311 even for an empty remaining variant. |
+| `enum E<X: ?Discard> { A(X), B(G), C }` at T, with only A handled | Accept. B holds an ordinary guard G. Run its Drop when B is active. |
+| `if let Tri::A(t) = x { end(t); } else if let Tri::B(t) = x { end(t); }` | Accept. The second failure leaves only C. |
+| `if let Some(t) = m { end(t); end(t2); } else { m = Some(t2); fin(m); }` | Accept. The assignment ends None and fin consumes the replacement. |
 | Assign `Some(new_t)` on failure | The replacement must be used. The old None fact has expired. |
 | Only `Some(Some(t))` handled on a nested option | P0311 for now. The inner test can fail, so outer Some remains possible. |
 
