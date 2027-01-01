@@ -1561,7 +1561,11 @@ impl Placer<'_> {
         let actual = self.ty(&mut c, f.ret)?;
         let matches = match expected {
             FrameResult::Proof => matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Proof(_))),
-            FrameResult::Exact(ty) => actual == ty,
+            FrameResult::Exact(ty) => {
+                actual == ty
+                    || (matches!(app, Application::Arms { holes, .. } if !holes.is_empty())
+                        && matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Never)))
+            }
             FrameResult::Elements(None) => {
                 matches!(app, Application::Fragment { .. })
                     && matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Tuple(_)))

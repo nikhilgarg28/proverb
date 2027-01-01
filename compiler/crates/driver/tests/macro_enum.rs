@@ -173,3 +173,47 @@ fn main() -> u32 {{
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn a_nested_match_takes_the_result_type_of_the_arm_it_fills() {
+    let project = Workspace::new();
+    let source = r#"
+use std::macros::{Enum, Impl, Arms, Var};
+macro fn same<S>(e: Enum<S>) -> Impl<S> {
+    let other: Var<S> = Var::new("other");
+    let mut cases: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let b = v.bind();
+        let rhs: Arms = `$(b.pat) => true, _ => false,`;
+        cases += `$(a.pat) => match &$other { $rhs },`;
+    }
+    `impl S { fn same(&self, $other: &Self) -> bool { match self { $cases } } }`
+}
+#[derive(same)]
+enum E { A, B(u32) }
+fn main() -> u32 {
+    let x = E::B(7u32);
+    let y = E::A;
+    if x.same(&x) && !x.same(&y) { 43u32 } else { 0u32 }
+}
+"#;
+    project.write("main.prvb", source);
+    let output = project.run(&["run", "--threads", "1", "main.prvb"]);
+    assert_eq!(
+        output.status.code(),
+        Some(43),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let mismatched = source.replace("true, _ => false", "1u32, _ => 0u32");
+    project.write("main.prvb", &mismatched);
+    let bad = project.run(&["run", "--threads", "1", "main.prvb"]);
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(bad.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("the computed expression does not match its hole"),
+        "{err}"
+    );
+}

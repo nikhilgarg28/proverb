@@ -50,7 +50,7 @@ impl Placer<'_> {
                 return self.refuse("placement nesting budget exhausted");
             }
             let input = self.ty(c, input)?;
-            let output = self.ty(c, e.ty)?;
+            let output = self.expression_type(c, e)?;
             let snapshot = match self.t.tys.get(input.0 as usize) {
                 Some(Ty::Snap(subject)) => Some(*subject),
                 _ => None,
@@ -184,6 +184,12 @@ impl Placer<'_> {
                             },
                         });
                     }
+                    // At definition an all-spliced match has no arm from
+                    // which to infer its result. Check each inserted body
+                    // against the enclosing result during recursive placement.
+                    frame.arm_result = (matches!(&entry.body.kind, ExprKind::Match { arms, .. } if arms.is_empty())
+                        && frame.arm_holes.iter().any(|h| h.owner == entry.body.node))
+                        .then_some((entry.body.node, output));
                     let before = self.copied_givings;
                     let mut placed = self.arm(&mut frame, entry)?;
                     self.has_proof_arm |= self.copied_givings != before;

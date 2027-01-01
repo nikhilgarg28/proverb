@@ -99,6 +99,8 @@ struct Copy<'m> {
     template: Option<&'m TypedDecl>,
     template_locals: &'m [LocalDecl],
     arm_holes: &'m [ArmHole],
+    /// The consuming arm supplies the result of a match with no written arms.
+    arm_result: Option<(NodeId, TyId)>,
     tys: HashMap<u32, TyId>,
     terms: HashMap<u32, TermId>,
     paths: HashMap<u32, PathId>,
@@ -139,6 +141,7 @@ impl Copy<'_> {
             template: None,
             template_locals: &[],
             arm_holes: &[],
+            arm_result: None,
             tys: HashMap::new(),
             terms: HashMap::new(),
             paths: HashMap::new(),
@@ -968,6 +971,15 @@ impl<'f> Placer<'f> {
         self.copy_expr(c, e)
     }
 
+    fn expression_type(&mut self, c: &mut Copy<'_>, e: &Expr) -> R<TyId> {
+        if let Some((node, ty)) = c.arm_result
+            && node == e.node
+        {
+            return Ok(ty);
+        }
+        self.ty(c, e.ty)
+    }
+
     fn copy_expr(&mut self, c: &mut Copy<'_>, e: &Expr) -> R<Expr> {
         use ExprKind as K;
         let kind = match &e.kind {
@@ -1622,7 +1634,7 @@ impl<'f> Placer<'f> {
         };
         Ok(Expr {
             node: self.node(c, e.node),
-            ty: self.ty(c, e.ty)?,
+            ty: self.expression_type(c, e)?,
             role: e.role,
             kind,
         })
