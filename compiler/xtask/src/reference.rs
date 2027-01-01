@@ -149,7 +149,14 @@ fn corpus(root: &Path) -> Vec<Case> {
         }
     }
     // the examples of these topics are packages of one file
-    for topic in ["contracts-as-parameters", "deref", "projected-bounds"] {
+    for topic in [
+        "contracts-as-parameters",
+        "deref",
+        "projected-bounds",
+        "ignored-let-fields",
+        "ignored-match-fields",
+        "linear-parts-in-place",
+    ] {
         let topic = root.join("litmus-packages").join(topic);
         for path in repo::files(&topic, "json") {
             if topic.ends_with("contracts-as-parameters")
@@ -162,7 +169,7 @@ fn corpus(root: &Path) -> Vec<Case> {
             let case: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                     .unwrap_or_default();
-            let text = ["app/src/lib.prvb", "app/src/main.prvb"]
+            let text = ["app/src/lib.prvb", "app/src/main.prvb", "app/main.prvb"]
                 .iter()
                 .find_map(|file| case["files"][file].as_str());
             cases.push(Case {

@@ -478,7 +478,9 @@ An equation `x === y` whose sides have type `Snap<T>` also gives the
 equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
-equation of models does not make one of snapshots known, for any `T`.
+equation of models does not make one of snapshots known. Only a goal that
+equates two bounded integers or two `char`s is proved from their values
+(`types.logical.snapshot.int`).
 An equation `x === y` between two values of one struct also gives
 `x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
 `x`, of `y`, or of a value that such equations link to them. A field that

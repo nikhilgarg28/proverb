@@ -427,7 +427,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let l = fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
+                let l = fields(w, depth, s.parts(), Some(at))?;
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,

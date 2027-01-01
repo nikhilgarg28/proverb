@@ -688,6 +688,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             foreign_object: false,
+            cell: None,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -1346,6 +1347,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             foreign_object: false,
+            cell: None,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -1578,6 +1580,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             foreign_object: false,
+            cell: None,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -3294,6 +3297,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             path,
             t::DeclKind::Struct(t::StructDecl {
                 foreign_object: false,
+                cell: None,
                 ambient: false,
                 merged: false,
                 c_abi: false,
@@ -3719,6 +3723,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
             foreign_object: false,
+            cell: None,
             ambient: false,
             merged: false,
             c_abi: false,

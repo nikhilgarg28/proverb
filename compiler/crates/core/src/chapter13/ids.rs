@@ -255,10 +255,14 @@ impl StructDecl {
             align: _,
             foreign: _,
             order: _,
+            cell,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
         named(fields, m, Ty::ids);
+        if let Some(t) = cell {
+            t.ids(m);
+        }
         if let Some(t) = model {
             *t = m.tm(*t);
         }

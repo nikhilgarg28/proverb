@@ -1,0 +1,17 @@
+{
+  "question": "May an arm return the enum it just consumed?",
+  "spec": [
+    "values.match.move"
+  ],
+  "rfc": "0239",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nenum U { A, B }\n\nfn f(x: U) -> U { match x { U::A => x, U::B => x, } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0310",
+    "contains": "no longer available"
+  }
+}

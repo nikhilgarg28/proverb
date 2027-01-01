@@ -1,0 +1,15 @@
+{
+ "question": "Can a `where` clause ask for `Phantom` of an associated type?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "trait Rule {\n    type Kept;\n}\n\nfn hand<R: Rule>(k: <R as Rule>::Kept) -> <R as Rule>::Kept\nwhere\n    <R as Rule>::Kept: Phantom,\n{\n    k\n}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "Phantom"
+ }
+}

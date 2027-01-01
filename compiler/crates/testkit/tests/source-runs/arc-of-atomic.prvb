@@ -18,19 +18,17 @@ fn end(count: Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut _m = Malloc {};
-    match Atomic::new(1u32) {
-        Err(_n) => 1,
-        Ok(n) => match Arc::new(n) {
-            Err(n) => {
-                let _ = n.into_inner();
-                2
-            }
-            Ok(first) => {
-                let second = first.clone();
-                add(&first, 20);
-                add(&second, 21);
-                end(first).wrapping_add(end(second))
-            },
+    let n = Atomic::new(1u32);
+    match Arc::new(n) {
+        Err(n) => {
+            let _ = n.into_inner();
+            2
+        }
+        Ok(first) => {
+            let second = first.clone();
+            add(&first, 20);
+            add(&second, 21);
+            end(first).wrapping_add(end(second))
         },
     }
 }

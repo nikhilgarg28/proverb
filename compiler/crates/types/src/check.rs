@@ -9788,7 +9788,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for p in n.children().filter(|c| is_pattern(c.kind())) {
             let ty = elem.unwrap_or_else(|| self.unknown());
             self.pattern(p, ty, Mode::Val);
-            self.require_kept(p, ty, true);
+            let item = self.resolved_type(ty);
+            self.require_kept(p, item, true);
             self.require_irrefutable(p, ty, "`for`");
         }
         // `for x # (st) in ..`: the step's proof (`ops.for.place`)
@@ -17311,8 +17312,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.held_mode(Some(e), mode) != Mode::Val {
             return;
         }
-        let consumed = self.consumes_temporary(e) || self.binds_owned(p);
-        self.require_kept(p, ty, consumed);
+        self.require_kept(p, ty, self.consumes_temporary(e));
     }
 
     /// A constructor temporary can be borrowed for the call, but
@@ -17460,18 +17460,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
         }
         self.check_arms(n, sty, &arms);
-        // a by-value arm consumes a value, and a place when the arm moves
-        // out of it; an arm that moves nothing leaves the place whole, so
-        // its body may still use it (`values.match.move`)
-        let pats: Vec<Node<'r>> = arms
-            .iter()
-            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
-            .collect();
+        // Ownership checks outstanding obligations in the other arms at exit.
         if self.held_mode(inner, mode) == Mode::Val {
-            for p in pats {
-                let consumed =
-                    inner.is_none_or(|e| self.consumes_temporary(e)) || self.binds_owned(p);
-                self.require_kept(p, sty, consumed);
+            let temporary = inner.is_none_or(|e| self.consumes_temporary(e));
+            for p in arms
+                .iter()
+                .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            {
+                self.require_kept(p, sty, temporary);
             }
         }
         match (out, result) {
