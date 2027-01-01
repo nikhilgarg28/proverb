@@ -1,0 +1,17 @@
+{
+  "question": "How should the joint final archive contain its Rust code?",
+  "spec": [
+    "cpack.archive"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"left\"\nversion = \"0.1.0\"\n[dependencies.rust]\nleaf = { path = \"leaf\" }\n[workspace]\nmembers = [\"other\"]\n",
+    "app/src/lib.prvb": "use rust::leaf::value;\npub extern fn left() -> u32 { value(11) }\n",
+    "app/leaf/Cargo.toml": "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/leaf/src/lib.rs": "#[proverb::needs(why = \"returns its argument\")]\npub fn value(n: u32) -> u32 { n }\n",
+    "app/other/Proverb.toml": "[package]\nname = \"right\"\nversion = \"0.1.0\"\n[dependencies.rust]\nleaf = { path = \"../leaf\" }\n",
+    "app/other/src/lib.prvb": "use rust::leaf::value;\npub extern fn right() -> u32 { value(22) }\n",
+    "app/candidate.txt": "Index the Rust members alongside both Proverb objects.\n"
+  }
+}

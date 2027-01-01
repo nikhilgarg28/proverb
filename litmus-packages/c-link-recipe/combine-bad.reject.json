@@ -17,6 +17,6 @@
   },
   "error": {
     "path": "app/plan.txt",
-    "contains": "independently finalized"
+    "contains": "both contain Rust"
   }
 }

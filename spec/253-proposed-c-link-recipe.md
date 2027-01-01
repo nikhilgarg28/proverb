@@ -1,115 +1,144 @@
 # 253. Proposed: Publishing C source and libraries
 
-All choices in [RFC 0253](../design/rfcs/0253-c-link-recipe.md) are open.
+[RFC 0253](../design/rfcs/0253-c-link-recipe.md) · [Decision issue](../issues/c-link-recipe.md)
 
-## Publication
+## What the command writes
+
+r[cpack.command]
+`proverb build ROOT --emit c-bundle --form single|modules|archive -o DIR` publishes the selected targets for one target platform, profile and configuration.
+
+```sh
+proverb build pkg --emit c-bundle --form modules --include-native answer -o dist
+```
+
+Use `pkg.workspace.selection`. Choose the only library or binary where
+unambiguous. Otherwise require `--lib NAME` or `--bin NAME:TARGET` for
+that member. Keep each target's visibility, features and trust approvals.
+Use a new or empty directory. Leave it unchanged on failure. The command
+creates local files. Plain `--emit c` still writes raw C.
+
+r[cpack.publish]
+Reject a selected root with `publish = false` under `pkg.metadata`.
+
+For example, a private application can still build its executable.
 
 r[cpack.form]
-`proverb bundle-c ROOT --form single|modules|archive -o DIR` checks
-the selected roots for one target, profile and configuration. Publish
-into a new or empty directory only after the whole package validates.
-An unsupported target or incomplete publication is an error. Existing
-`build --emit` commands retain their meanings.
+Every form supplies `include/api.h` with exactly the approved C interface of the selected roots under `trust.abi.export` and RFC 0115.
 
-Select packages under `pkg.workspace.selection`, with one `-p NAME` per
-chosen member. Select each member's sole library or binary target. If
-ambiguous, require `--lib NAME` or `--bin NAME:TARGET` for that member,
-where NAME is the package. Each selected target retains its own visibility,
-dependencies, features and trust approvals. This is a publication command
-under `pkg.metadata`. Reject a selected root with `publish = false`.
-Never upload anything. A manifest's publication setting alone gives no
-permission to copy a provider.
+A public `probe` belongs in this header. A private helper, a host `main`
+and the module implementation headers do not. Refuse conflicting names.
 
-Include `include/api.h` for exactly the approved C interface under
-`trust.abi.export` and RFC 0115. No host entry point. Keep implementation
-symbols private and module headers internal. Refuse colliding public names.
-`single` supplies one C11 translation unit, `modules` all the units and
-internal headers for the selected program, and `archive` a target archive
-of compiled code. Each form includes the same public declarations and
-requirements for external callers.
+r[cpack.payload]
+Supply the complete implementation in the requested form.
+
+| Form | Required files in addition to the header and recipe |
+|---|---|
+| `single` | One C11 translation unit |
+| `modules` | All C11 units and their internal headers |
+| `archive` | One indexed archive of target code |
+
+## Publish both C forms with a link recipe
 
 r[cpack.recipe]
-Include a versioned `link.json` with the target and ABI, profile, checked
-input identities, toolchain requirements, ordered argument arrays, files
-and their digests. The plan builds the implementation separately from
-the caller. It specifies the working directory, language modes, target
-flags including stack protection where required, include paths, every
-translation unit or object, archive order and repetitions, runtime and
-system libraries, framework flags and loader requirements. Derive it
-from the same selected inputs as an executable link, for the roots
-actually published. Include everything referenced by emitted bodies.
+The shipped build and link instructions must work after moving the directory to a host with the declared prerequisites.
 
-Generate a directly usable invocation for the supported target driver.
-For the Mac example `link.rsp` contains the C flags, exact generated
-file names and ordered library arguments relative to the bundle root.
-Keep paths relocatable, quote for that driver and never require a build
-cache or shell expansion. Before publication, validate every shipped file,
-including response files, against the inventory. The inventory excludes
-itself. Test the recipe with references to every public symbol so an
-archive cannot pass by supplying no members. Use the selected original
-inputs for any prerequisites the recipient must install. Check those
-prerequisites at the final link. A missing required input, changed digest
-or incompatible target invalidates the recipe. The consumer must use matching inputs.
-A direct C compiler invocation cannot enforce those checks.
+For example, pass `src/program.c` relative to the bundle root. A path
+to the publisher's cache fails this rule. Supply a usable invocation for
+the target driver, with its quoting rules. On the Mac, compile the host
+separately and run `cc caller.o @link.rsp -o host` from that directory.
 
-## Native inputs
+r[cpack.arguments]
+The versioned `link.json` records the ordered inputs and arguments needed by every emitted body for the selected target.
+
+Include the working directory, target and ABI, profile, toolchain,
+compile flags, include paths, units, objects, archives, framework
+flags, runtimes, system libraries and loader requirements. Preserve
+repeated arguments. Use the same selection as a final executable link.
+For example, keep `-lc++` after an archive that needs it on the Mac.
+
+r[cpack.inventory]
+Before publication verify the identity of every input against the checked selection.
+
+Record paths and digests for shipped files including response files,
+excluding the inventory itself. Record external prerequisites separately.
+A substituted archive or a target mismatch invalidates the recipe.
+The consumer must check those inputs again. A direct `cc` call does
+not verify the inventory.
+
+r[cpack.validate]
+Validate the target link with a live reference to every published symbol before releasing the directory.
+
+Use the selected prerequisites. For each declared host symbol supply
+a check-only definition with the checked prototype. Never ship those
+definitions. An empty archive must fail even if a sample caller uses
+none of its members. Refuse a target without a reliable validation step.
+
+## Who supplies each import
 
 r[cpack.providers]
-Apply `pkg.native.providers` and `pkg.native.link` across the selected
-program. Resolve each declared provider once. Record its origin, kind
-and target. Check headers, prototypes and layouts under `trust.import.check`
-and RFC 0115 using the target compiler and the specified search order.
-Use repeated `--include-native ID` to authorize copying a package
-provider and its required headers. Otherwise list exact required package
-artifacts, digests and installation slots to fill before invoking the
-recipe. Never copy a system library. Preserve
-the actual selection, including static archives and dynamic library
-identity. Record runtime search paths and installation requirements.
-Identify system or external prerequisites explicitly. A host-provided
-import requires `--host SYMBOL`, repeatable. Take its prototype from the
-checked import and publish it as a host requirement. Check the target link
-with all selected objects and providers, allowing only declared host
-requirements to remain unresolved. Check references from generated wrappers
-for macros and inline functions, which may require no symbol of their own.
-Reject other unresolved imports and conflicting providers. Never substitute a
-different library or infer a provider from a header.
+Keep the exact provider selected for each native identity under `pkg.native.providers` and `pkg.native.link`.
+
+Record origin, kind, target and runtime installation. A package archive
+cannot be replaced by a system library of the same name. Check headers,
+prototypes and layouts in target search order under `trust.import.check`
+and RFC 0115. Reject conflicting providers before linking.
+
+r[cpack.copy]
+Copy a package provider and its required headers only when the publisher names it with `--include-native ID`.
+
+Repeat the option for more providers. Otherwise identify the exact
+inputs, digests and installation slots. Never copy a system library.
+For example, record `-lz` for the system zlib.
+
+r[cpack.host]
+An imported symbol without a selected provider requires an explicit `--host SYMBOL` and a checked prototype.
+
+`--host native_answer` says the C project defines it. A declaration in
+`answer.h` alone supplies no definition. Check the references from
+generated wrappers for macros and inline functions. They may require
+no external symbol of their own.
 
 r[cpack.sources]
-Only declared providers and explicit host obligations supply imported
-functions. Publishing does not compile adjacent C or C++ sources. A
-`sources` key in a native table remains an error. To use package C or C++,
-build a library for the target first, list it and any required runtime
-in the manifest, and expose a C interface. Exceptions must never cross it.
+Publication compiles no adjacent C or C++ source files.
 
-## Composition
+`sources` in a native table stays an error. Compile `answer.cc` separately
+and declare its library and runtime. Expose C functions. No C++ exception
+may cross that boundary.
+
+## One final link
+
+r[cpack.graph]
+Check all selected roots together under one workspace lock.
+
+Select `-p left -p right` in the same workspace. Resolve each shared
+package once so a shared static has one address. Refuse independent
+locks. Preserve the normal locked and offline modes.
+
+r[cpack.runtime]
+When the selected program uses Rust, build one target bridge from the combined Rust resolution.
+
+Under `rust.resolve` recheck versions, features, layouts and contracts
+against `Proverb.lock`. Require abort and one compatible runtime, panic
+implementation and allocator where needed. A C publication alone
+never adds Rust. Refuse incompatible inputs.
+
+r[cpack.archive]
+Include the target Rust bridge exactly once in the link for any form that needs it.
+
+For either C form, ship the bridge archive and the remaining native
+arguments. For `archive` include its members alongside the Proverb
+objects. A nested archive is invalid. Preserve symbol resolution and
+required members. Keep host, native and system requirements in the recipe.
 
 r[cpack.final]
-All selected Proverb roots for one final C program are checked and built together.
-Multiple roots require one workspace lock under `pkg.lock`. Refuse
-independent workspaces and request a common workspace and joint resolution.
-Never splice lock files. Resolve transitive dependencies once. Deduplicate the same resolved
-package and its storage. Check one combined selection of exports, native
-providers and target runtime. A shared dependency cannot acquire two
-copies of a static. Reject incompatible providers before linking.
+Refuse to combine two separately finished Proverb archives that both contain Rust.
 
-If Rust is present, apply `rust.resolve` to the union. Honor the Cargo
-resolution in `Proverb.lock` and the ordinary lock and offline modes.
-Recheck all affected packages against the actual versions, features,
-layouts, target and contracts. Reject identities Cargo cannot
-represent in that lock. Build one target bridge
-for the combined graph, enforcing abort and one compatible runtime,
-panic implementation and allocator where needed. Never add Rust solely
-because the output is for C.
+```text
+left.a and right.a both contain Rust. Rebuild from both roots together.
+proverb build . -p left -p right --emit c-bundle --form archive -o dist
+```
 
-For either source form, include that bridge archive once and record the
-remaining native link arguments. For archive output, combine the target
-objects and the Rust archive's members into a single indexed archive,
-preserving required objects and symbol resolution. Do not nest archives.
-Keep system, dynamic and separately supplied native dependencies in the
-recipe. Refuse targets that cannot preserve these requirements.
-
-Mark each publication as final for its root set. Reject a request to
-compose independently finalized Rust-bearing publications, an opaque
-second Rust runtime or an incompatible allocator. Name both inputs and
-request their roots in one publication. A foreign linker cannot enforce
-this rule. The C host must disclose and honor runtime requirements.
+Identify the root set and runtime in each publication. The publisher
+can reject known conflicts. A C linker need not detect them. The host
+must disclose a second runtime or incompatible allocator. If the
+original roots are unavailable, the joint build cannot proceed.
