@@ -57,6 +57,19 @@ theorem checkCycle {site b k} {top exit : JoinSummary T L}
     (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k) :
     Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
+-- spec: core.check.loop
+theorem checkCycleShaped {site b k} {top exit : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+    (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved exit.shaped
+      (shapedEntry K D S exit))
+    (body : Checks K D h
+      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved, shaped := exit.shaped}) :: J)
+      (enterFlow K D S top.listed []) b)
+    (rest : Checks K D h J (shapedEntry K D S exit) k) :
+    Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
+
 theorem checkCycleNoExit {site b} {top : JoinSummary T L}
     (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
     (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
@@ -642,7 +655,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
     else if head == some ``cycle then
       let j := bodyArgs.size - 4
       let top ← joinForProof bodyArgs[j]! state false false
-      let exit ← joinForProof bodyArgs[j+1]! state true false
+      let exit ← joinForProof bodyArgs[j+1]! state true true
       pure (mkAppN body.getAppFn ((bodyArgs.set! j top).set! (j+1) exit))
     else if head == some ``cycleNoExit then
       let j := bodyArgs.size - 2
@@ -679,11 +692,24 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
         rotate_left
         · rfl))
-    | some ``cycle => `(tactic| (
-        apply checkCycle
-        · arriveProof
-        · enterProof
-        · enterProof))
+    | some ``cycle =>
+      let exit := body.getAppArgs[body.getAppNumArgs - 3]!
+      let shaped ← mkAppM ``JoinSummary.shaped #[exit]
+      let .ok shaped := Kernel.whnf (← getEnv) (← getLCtx) shaped
+        | throwError "cannot reduce the loop exit shape"
+      if shaped.isAppOf ``List.nil then
+        `(tactic| (
+           apply checkCycle
+           · arriveProof
+           · enterProof
+           · enterProof))
+      else if shaped.isAppOf ``List.cons then
+        `(tactic| (
+           apply checkCycleShaped
+           · arriveProof
+           · enterProof
+           · enterOwnedProof))
+      else throwError "the loop exit shape did not reduce to a list"
     | some ``Stmt.break => `(tactic| (apply Checks.break rfl; arriveProof))
     | some ``Stmt.continue => `(tactic| (apply Checks.continue rfl; arriveProof))
     | some ``split =>

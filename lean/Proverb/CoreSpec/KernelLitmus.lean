@@ -2277,10 +2277,39 @@ def keepCases : List TraitCase := [
   { name := "a variable defined as a value of another type", sig := keepSig,
     body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
 
+/-- Breaks may leave a common partial shape. The checker must infer it
+from the actual breaks and keep the missing field unavailable. -/
+def partialBreakCases : List TraitCase :=
+  let o := loc "o"
+  let first := Place.field o "0"
+  let stop : S := .break "l" []
+  let spend := fun (k : S) => Stmt.assign (loc "r")
+    (.call { callee := .fn "sink" } [.val (.move first)] [] [] []) k
+  let split := fun (other : S) => Stmt.case (.copy (loc "c")) "h"
+    [("true", none, spend stop), ("false", none, other)]
+  let sibling : S := .ret (.copy (.field o "1")) []
+  let test := fun (name : String) (body rest : S) (expect : String)
+      (listed : List (Listed KTm)) => ({
+    name := "partial break " ++ name
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)]
+    bodies := [("pair_get", pairGetBody)]
+    sig := spendSig (.tuple [opt, .bool])
+    body := .var "r" .bool (.loop "l" [] [] [] listed [] (.unpack o body) rest)
+    expect } : TraitCase)
+  [test "keeps a sibling" (spend stop) sibling "ok" [],
+   test "has the same shape on both paths" (split (spend stop)) sibling "ok" [],
+   test "lists a missing field" (spend stop) sibling "core.check.join"
+     [{place := "o", fields := ["0"], var := "claimed"}],
+   test "disagrees without a drop" (split (.assign (loc "r") (.use (.const (.bool true))) stop))
+     sibling "core.check.join" [],
+   test "uses a missing field after exit" (spend stop)
+     (.var "z" .bool (.assign (loc "z")
+       (.call {callee := .fn "sink"} [.val (.move first)] [] [] []) sibling)) "core.check.move" []]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := [
+def joinCases : List TraitCase := partialBreakCases ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),

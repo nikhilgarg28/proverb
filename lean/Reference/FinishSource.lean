@@ -68,7 +68,7 @@ theorem classify_agrees (site : JoinState.Site) (p : ArrivalMerge.Policy)
     (edges : At (Flow T L)) (x : String) (hs : shapes edges x = some xs)
     (h : (shapes edges x).bind (classify site p) = some a) :
     ArrivalMerge.merge p xs = .ok (some a) ∧
-    (site = .top → ∀ b ∈ xs, b = a) ∧ (site = .exit → Atomic a) := by
+    (site = .top → ∀ b ∈ xs, b = a) ∧ (site = .exit → classify .ordinary p xs = some a) := by
   rw [hs,Option.bind_some, classify] at h
   split at h
   · next dst r =>
@@ -85,7 +85,8 @@ theorem classify_agrees (site : JoinState.Site) (p : ArrivalMerge.Policy)
         exact List.forall_mem_cons.mpr ⟨rfl,rest⟩
     · intro exit
       subst site
-      exact JoinState.no_partial ok
+      unfold classify
+      rw [← JoinState.exit_agrees_with_join, r]
   · contradiction
 
 def listedTypes (K : Logic T L) (D : Decls T L) (base : Flow T L) (ls : List (Listed T)) :=
@@ -762,7 +763,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   let node := Node.at .source p "values.open.join"
   let prepared ← edges.mapM fun (tag,t) => do
     let a ← leaveArm rules w (p ++ "." ++ tag) s t
-    let b ← if site == .ordinary then alignFields K w p s edges a else pure a
+    let b ← if site != .top then alignFields K w p s edges a else pure a
     return (tag,b)
   let edges := prepared.map fun (tag,a) => (tag,a.after)
   if partialJoinMismatch refusedPartialJoin w s edges then
@@ -771,7 +772,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   if site = .top && !plainPartials.isEmpty then
     return ← .reject (Node.at .core p "core.check.loop")
   let shaped := s.locals.filterMap fun (x,_) => (uniformPartial edges x).map (x, ·)
-  if site != .ordinary && !shaped.isEmpty then
+  if site == .top && !shaped.isEmpty then
     return ← .blocked node "partial loop arrival"
   let some seen := arrivingShapes w s edges
     | return ← .blocked node "partial arrival"

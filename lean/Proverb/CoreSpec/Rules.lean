@@ -1149,14 +1149,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       J.lookup j = some js → Arrives K D S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
-  head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
+  head's parameters. Breaks agree on the exit shape as at a join. -/
+  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sh Sb Sa} :
       Arrives K D S { listed, params, base := S, unavailable := U } inits →
       Enters K D S listed params U [] [] Sb →
-      Enters K D S exitListed exitParams Ue Me [] Sa →
+      Enters K D S exitListed exitParams Ue Me Sh Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue, moved := Me }) :: J) Sb body →
+                           unavailable := Ue, moved := Me, shaped := Sh }) :: J) Sb body →
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :

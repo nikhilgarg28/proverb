@@ -1991,19 +1991,18 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         -- every arrival at the head that is not moved-out before it.
         let Sb ← enters K D O S listed params U []
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
-        -- the head takes no shapes either: a partly moved local merges as
+        -- the head takes no shapes: a partly moved local merges as
         -- unavailable there (`core.check.loop`)
         let (d0, _, sh) ← takeDiffs l
         let d := d0 ++ sh.map Prod.fst
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
-    let (Ue0, movedE, shapedE) ← takeDiffs (l ++ ".exit")
-    -- a loop's exit takes no shapes: a partly moved local there merges as
-    -- the plain rule says (`core.check.loop`)
-    let Ue := Ue0 ++ shapedE.map Prod.fst
+    -- Breaks reaching this exit agree on partial shapes as at a join.
+    -- Only the final pass contributes, after the head has settled.
+    let (Ue, movedE, shapedE) ← takeDiffs (l ++ ".exit")
     putJumps l outerHead
     putJumps (l ++ ".exit") outerExit
-    let Sa ← enters K D O S exitListed exitParams Ue movedE
+    let Sa ← enters K D O S exitListed exitParams Ue movedE shapedE
     inChild 1 <| checkStmt sig J Sa rest
   | .continue l as => do
     let some js := J.lookup l | throw (err "core.check.loop" s!"no loop {l}")
