@@ -1,0 +1,14 @@
+{
+  "question": "Does a generic function of the program ask for what each of its types needs?",
+  "spec": [
+    "rust.generic.needs"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&mut self) -> u32; }\npub struct Counter(u32);\nimpl Counter { pub fn new(n: u32) -> Self { Counter(n) } }\nimpl Source for Counter { fn next(&mut self) -> u32 { self.0 += 1; self.0 } }\npub struct Fixed(u32);\nimpl Fixed { pub fn new(n: u32) -> Self { Fixed(n) } }\nimpl Source for Fixed { fn next(&mut self) -> u32 { self.0 } }\npub struct Plain(u32);\nimpl Plain { pub fn new(n: u32) -> Self { Plain(n) } }\npub fn pick<S: Source>(s: &mut S) -> u32 { s.next() }\npub fn both<A: Source, B: Source>(a: &mut A, b: &mut B) -> u32 { a.next() + b.next() }\n",
+    "app/src/main.prvb": "use rust::helpers::{Counter, Fixed, Source, both};\nuse rust::prelude::{Rust, Type};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn sum<A: Type + Source, B: Type + Source>(a: &mut A, b: &mut B) -> u32 needs(&Rust, &A::Needs, &B::Needs) { both(a, b) }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut c = Counter::new(1);\n    let mut f = Fixed::new(5);\n    if sum(&mut c, &mut f) == 7 { 0 } else { 1 }\n}\n"
+  }
+}
