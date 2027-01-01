@@ -5915,8 +5915,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               args n #[(.val, .int (if name == "f32" then "u32" else "u64"))]
               expect n r exp
               return r
-        let sc := (← scope)
-        let abstractReceiver := match ← nameOf toks[0]! with
+        let sc : TyScope ← scope
+        let abstractReceiver : Option Ty := match ← nameOf toks[0]! with
           | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
           | .selfType => match sc.selfTy with
             | some t@(.param _) | some t@(.assoc ..) => some t
@@ -5930,8 +5930,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               return .error
           let candidates ← boundMembers receiver (f.text last)
           if candidates.isEmpty then
-            let extra := (← concreteMembers receiver (f.text last) #[] #[] true).filter fun (_, j) =>
-              j.any fun j => w.instances[j]!.application.receiver matches .param _
+            let all : Array (Nat × Option Nat) ← concreteMembers receiver (f.text last) #[] #[] true
+            let extra := all.filter fun choice =>
+              choice.2.any fun j => w.instances[j]!.application.receiver matches .param _
             if let #[choice] := extra then return ← associatedConcreteCall n last receiver choice exp
             report (if extra.isEmpty then "P0203" else "P0219") last
             unknownArgs n
