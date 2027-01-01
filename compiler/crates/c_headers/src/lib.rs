@@ -416,6 +416,15 @@ impl Writer<'_> {
             Kind::FnPtr(params, ret, true) => {
                 Some(function_pointer(&self.callback(generics, at, params, ret)?))
             }
+            // what Rust lends for one of its lifetimes (`rust.references`)
+            Kind::Adt(id, _)
+                if self.lends
+                    && ["ref", "ref_mut"]
+                        .iter()
+                        .any(|lang| self.resolved.world.is_lang(id, lang)) =>
+            {
+                Some("void *".into())
+            }
             _ => self.c_type(ty),
         }
     }
@@ -466,10 +475,24 @@ impl Writer<'_> {
                         .all(|g| g.logical || g.kind == GenericKind::Logical)
                 }) =>
             {
-                format!("struct {}", self.imported_struct(id)?)
+                match self.imported_struct(id) {
+                    Some(name) => format!("struct {name}"),
+                    None => self.c_type(self.held_for_rust(id)?)?,
+                }
             }
             _ => return None,
         })
+    }
+
+    /// What a struct of the bridge to Rust holds in its cell: the bytes of a
+    /// Rust value, which give it its size (`rust.generic.values`).
+    fn held_for_rust(&self, id: ItemId) -> Option<Ty> {
+        let adt = self.sigs.adts.get(&id).filter(|_| self.lends)?;
+        let cell = adt.fields.first()?.ty;
+        match self.sigs.interner.global_kind(cell) {
+            Kind::Adt(_, args) => self.sigs.interner.global_list(args).first().copied(),
+            _ => None,
+        }
     }
 
     /// The C tag of a struct declared in an import block.

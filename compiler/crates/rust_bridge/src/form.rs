@@ -23,17 +23,20 @@ pub enum Form {
         key: Option<String>,
         exclusive: bool,
     },
-    /// A value that stays Rust's, behind a pointer. `rust` is its Rust type.
+    /// A value of a Rust type, which lies in place in Proverb too. `rust` is its
+    /// Rust type.
     Own {
         name: String,
         keys: Vec<String>,
         rust: String,
+        room: Room,
     },
     /// A reference to such a value.
     Lent {
         name: String,
         keys: Vec<String>,
         rust: String,
+        room: Room,
         key: Option<String>,
         exclusive: bool,
     },
@@ -50,6 +53,27 @@ pub enum Form {
         is_enum: bool,
         copy: bool,
     },
+}
+
+/// The size and alignment of a Rust type, as rustc lays it out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub size: u64,
+    pub align: u64,
+}
+
+impl Room {
+    /// The integers that fill it, by their alignment: their type in both
+    /// languages and in C, and how many.
+    pub fn words(self) -> (Element, u64) {
+        let of = match self.align {
+            1 => BYTE,
+            2 => ("u16", "uint16_t"),
+            4 => ("u32", "uint32_t"),
+            _ => ("u64", "uint64_t"),
+        };
+        (of, self.size / self.align.min(8))
+    }
 }
 
 /// What a slice may hold: its name in both languages, and in C.
@@ -99,6 +123,8 @@ pub enum Wire {
     Scalar(&'static str, &'static str),
     /// a struct that holds an array, since C passes no array by value
     Many(Box<Wire>, u64),
+    /// the bytes of a value of a Rust type, by the type's name
+    Bytes(String, Room),
     /// an address of elements
     Slice(Element),
     /// an address of a Rust value
@@ -117,6 +143,7 @@ impl Wire {
         match self {
             Wire::Scalar(t, _) => (*t).into(),
             Wire::Many(..) => self.many(),
+            Wire::Bytes(name, _) => format!("Bytes_{name}"),
             Wire::Slice((t, _)) => format!("*mut {t}"),
             Wire::Value => "*mut c_void".into(),
         }
@@ -124,7 +151,7 @@ impl Wire {
     pub fn proverb(&self) -> String {
         match self {
             Wire::Scalar(t, _) => (*t).into(),
-            Wire::Many(..) => self.many(),
+            Wire::Many(..) | Wire::Bytes(..) => self.many(),
             Wire::Slice((t, _)) => format!("Ptr<{t}>"),
             Wire::Value => "Ptr<c_void>".into(),
         }
@@ -132,7 +159,7 @@ impl Wire {
     pub fn c(&self) -> String {
         match self {
             Wire::Scalar(_, c) => (*c).into(),
-            Wire::Many(..) => format!("struct {}", self.many()),
+            Wire::Many(..) | Wire::Bytes(..) => format!("struct {}", self.many()),
             Wire::Slice((_, c)) => format!("{c} *"),
             Wire::Value => "void *".into(),
         }
@@ -143,6 +170,8 @@ impl Wire {
             (Wire::Scalar("bool", _), _) => "false".into(),
             (Wire::Scalar(..), _) => "0".into(),
             (Wire::Many(w, n), _) => self.hold(lang, &format!("[{}; {n}]", w.nothing(lang))),
+            (Wire::Bytes(..), Rust) => "absent()".into(),
+            (Wire::Bytes(_, room), Proverb) => self.hold(lang, &format!("[0; {}]", room.words().1)),
             (Wire::Slice((t, _)), Rust) => format!("std::ptr::dangling_mut::<{t}>()"),
             (Wire::Value, Rust) => "std::ptr::dangling_mut::<u8>().cast()".into(),
             (Wire::Slice(of), Proverb) => format!("raw::no_{}()", helper(Some(*of))),
@@ -176,7 +205,9 @@ impl Form {
                 of.map(|w| Wire::Many(Box::new(w), *n)).collect()
             }
             Form::Text { of, .. } => vec![Wire::Slice(of.unwrap_or(BYTE)), USIZE],
-            Form::Own { .. } | Form::Lent { .. } => vec![Wire::Value],
+            Form::Own { room, .. } if room.size == 0 => vec![],
+            Form::Own { name, room, .. } => vec![Wire::Bytes(name.clone(), *room)],
+            Form::Lent { .. } => vec![Wire::Value],
             Form::Copied(x) => x.wires(),
             Form::Option(x) => [vec![BOOL], x.wires()].concat(),
             Form::Result(x, y) => [vec![BOOL], x.wires(), y.wires()].concat(),
@@ -217,11 +248,9 @@ impl Form {
                 exclusive,
                 ..
             } => {
-                let name = format!("{name}{}", if *exclusive { "Mut" } else { "Ref" });
-                applied(
-                    &name,
-                    &[vec![key.clone().unwrap_or("?".into())], keys.clone()].concat(),
-                )
+                let by = if *exclusive { "RefMut" } else { "Ref" };
+                let key = key.as_deref().unwrap_or("?");
+                format!("{by}<{key}, {}>", applied(name, keys))
             }
             Form::Copied(x) => x.proverb(),
             Form::Option(x) => format!("Option<{}>", x.proverb()),
@@ -289,16 +318,22 @@ impl Form {
                     format!("(raw::{of}_ptr(&{value}), {value}.len())")
                 }
             },
-            Form::Own { .. } => match lang {
-                Rust => format!("Box::into_raw(Box::new({value})).cast::<c_void>()"),
-                Proverb => format!("{value}.give_up()"),
+            Form::Own { name, room, .. } => match lang {
+                Rust if room.size == 0 => format!("std::mem::forget({value})"),
+                Rust => format!("to_bytes::<_, Bytes_{name}>({value})"),
+                // one without bytes has no destructor
+                Proverb if room.size == 0 => format!("{{ let _gone = {value}; }}"),
+                Proverb => format!("raw::rs_{name}_bytes({value})"),
             },
             Form::Lent {
-                rust, exclusive, ..
+                name,
+                rust,
+                exclusive,
+                ..
             } => match lang {
                 Rust if *exclusive => format!("({value} as *mut {rust}).cast::<c_void>()"),
                 Rust => format!("({value} as *const {rust}).cast_mut().cast::<c_void>()"),
-                Proverb => format!("{value}.raw"),
+                Proverb => format!("raw::rs_{name}_at(&{value})"),
             },
             Form::Copied(x) if lang == Rust => x.lower(lang, &format!("(*{value})"), n),
             Form::Copied(x) => x.lower(lang, value, n),
@@ -416,21 +451,32 @@ impl Form {
                 }
                 Proverb => format!("raw::{}_view({}, {})", helper(*of), w[0], w[1]),
             },
-            Form::Own { name, rust, .. } => match lang {
-                Rust => format!("*Box::from_raw({}.cast::<{rust}>())", w[0]),
-                Proverb => format!("make_{name}({}, true)", w[0]),
+            Form::Own {
+                name, rust, room, ..
+            } => match lang {
+                Rust if room.size == 0 => format!("from_bytes::<{rust}, [u8; 0]>([])"),
+                Rust => format!("from_bytes::<{rust}, _>({})", w[0]),
+                Proverb if room.size == 0 => format!("make_{name}([])"),
+                Proverb => format!("make_{name}({})", w[0]),
             },
             Form::Lent {
                 name,
                 rust,
                 exclusive,
+                keys,
+                key,
                 ..
             } => match lang {
                 Rust if *exclusive => format!("&mut *{}.cast::<{rust}>()", w[0]),
                 Rust => format!("&*{}.cast::<{rust}>()", w[0]),
                 Proverb => {
-                    let of = if *exclusive { "Mut" } else { "Ref" };
-                    format!("{name}{of} {{ it: make_{name}({}, false) }}", w[0])
+                    let by = if *exclusive { "mut" } else { "ref" };
+                    let keys = [key.iter().cloned().collect(), keys.clone()].concat();
+                    format!(
+                        "raw::{}({})",
+                        applied(&format!("rs_{name}_{by}"), &keys),
+                        w[0]
+                    )
                 }
             },
             Form::Copied(x) if lang == Rust => format!("&{{ {} }}", x.lift(lang, w)),

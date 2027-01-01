@@ -1673,3 +1673,15 @@ fn use_leaves(
     }
     prefix.truncate(depth);
 }
+
+/// Whether the compiler made a file for the Rust crates of a program.
+pub fn made_for_rust(path: &str) -> bool {
+    let mut parts = std::path::Path::new(path)
+        .components()
+        .rev()
+        .map(|part| part.as_os_str());
+    parts.any(|part| part == "bridge")
+        && ["rust", "proverb-cache", "target"]
+            .iter()
+            .all(|name| parts.next() == Some(name.as_ref()))
+}

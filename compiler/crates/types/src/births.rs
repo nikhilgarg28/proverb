@@ -87,6 +87,15 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             if i == 0 && returns_box(reader, sigs, f) {
                 continue;
             }
+            // Rust lends a value for one of its lifetimes, which rustc has
+            // checked (`rust.references.checked`).
+            if i == 0
+                && matches!(sigs.interner.global_kind(ty), Kind::Adt(id, _)
+                    if world.is_lang(id, "ref") || world.is_lang(id, "ref_mut"))
+                && proverb_resolve::made_for_rust(&world.file(f.file).path)
+            {
+                continue;
+            }
             if let Some(id) = given.within(f.file, ty, &[]) {
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Give)));
             }

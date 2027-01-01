@@ -1,6 +1,6 @@
 //! What the Proverb program uses of its Rust crates, read from rustc, and how
 //! each function crosses.
-use crate::form::{Form, Variant};
+use crate::form::{Form, Room, Variant};
 use rustc_ast::attr::AttributeExt;
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{CrateNum, DefId, LOCAL_CRATE};
@@ -70,7 +70,7 @@ pub struct Handle {
     /// Its destructor may read what it borrows.
     pub drops: bool,
     pub enters: bool,
-    pub lent: BTreeSet<bool>,
+    pub room: Room,
     pub functions: Vec<Function>,
 }
 
@@ -154,7 +154,6 @@ pub struct Reader<'tcx> {
     named: HashMap<Ty<'tcx>, String>,
     taken: BTreeMap<String, Ty<'tcx>>,
     queue: VecDeque<Ty<'tcx>>,
-    lent: BTreeSet<(String, bool)>,
     keys: Vec<(ty::Region<'tcx>, String)>,
     /// Every public method counts as called, to see how much could cross.
     everything: bool,
@@ -179,7 +178,6 @@ impl<'tcx> Reader<'tcx> {
             named: HashMap::new(),
             taken: BTreeMap::new(),
             queue: VecDeque::new(),
-            lent: BTreeSet::new(),
             keys: vec![],
             traits: vec![],
             crates: HashSet::new(),
@@ -245,6 +243,13 @@ impl<'tcx> Reader<'tcx> {
                     self.crates.extend(t.ty_adt_def().map(|d| d.did().krate));
                     if t.has_non_region_param() {
                         self.facts.wrong.push(wrong(format!("`{name}` has type parameters. Give one instance a name, with `pub type` in a Rust crate")));
+                        continue;
+                    }
+                    if t.is_adt()
+                        && self.mirror(t).is_none()
+                        && let Err(why) = self.room(t)
+                    {
+                        self.facts.wrong.push(wrong(why));
                         continue;
                     }
                     let known = self.name(t, Some(name));
@@ -326,24 +331,6 @@ impl<'tcx> Reader<'tcx> {
             };
             self.members(t);
             self.everything = everything;
-        }
-        let mut rets = Vec::new();
-        for f in self
-            .facts
-            .functions
-            .iter()
-            .chain(self.facts.handles.iter().flat_map(|h| &h.functions))
-        {
-            lends(&f.ret, &mut rets);
-        }
-        self.lent.extend(rets);
-        for h in &mut self.facts.handles {
-            h.lent = self
-                .lent
-                .iter()
-                .filter(|(n, _)| *n == h.name)
-                .map(|(_, x)| *x)
-                .collect();
         }
         self.facts.left_out.sort();
         self.facts.left_out.dedup();
@@ -630,10 +617,16 @@ impl<'tcx> Reader<'tcx> {
                 }
                 ty::Array(..) if m.is_not() => Form::Copied(Box::new(self.form(*x)?)),
                 ty::Adt(..) => match self.form(*x)? {
-                    Form::Own { name, keys, rust } => Form::Lent {
+                    Form::Own {
                         name,
                         keys,
                         rust,
+                        room,
+                    } => Form::Lent {
+                        name,
+                        keys,
+                        rust,
+                        room,
                         key: self.key(*r),
                         exclusive: m.is_mut(),
                     },
@@ -660,9 +653,6 @@ impl<'tcx> Reader<'tcx> {
                     "the type `{t}`, which its crate doesn't name in public"
                 ));
             }
-            ty::Adt(..) if !self.plain(t).is_sized(self.tcx, self.env()) => {
-                return Err(format!("the type `{t}`, which has no fixed size"));
-            }
             ty::Adt(..) => {
                 if let Some(mirror) = self.mirror(t) {
                     return Ok(mirror);
@@ -678,6 +668,7 @@ impl<'tcx> Reader<'tcx> {
                     name: self.name(t, None),
                     keys,
                     rust: self.rust(t),
+                    room: self.room(t)?,
                 }
             }
             _ => return Err(format!("the type `{t}`")),
@@ -689,6 +680,33 @@ impl<'tcx> Reader<'tcx> {
             ));
         }
         Ok(form)
+    }
+
+    /// The bytes that a value of a type takes.
+    fn room(&self, t: Ty<'tcx>) -> Answer<Room> {
+        let plain = self.plain(t);
+        if !plain.is_sized(self.tcx, self.env()) {
+            return Err(format!("the type `{t}`, which has no fixed size"));
+        }
+        let layout = self.tcx.layout_of(self.env().as_query_input(plain));
+        let layout = layout.map_err(|_| format!("the type `{t}`, whose size isn't known"))?;
+        let room = Room {
+            size: layout.size.bytes(),
+            align: layout.align.bytes(),
+        };
+        // C's conventions place a wider one in a way of their own
+        if room.align > 16 {
+            return Err(format!(
+                "the type `{t}`, whose address is a multiple of {}",
+                room.align
+            ));
+        }
+        if room.size == 0 && plain.needs_drop(self.tcx, self.env()) {
+            return Err(format!(
+                "the type `{t}`, which has a destructor and no bytes"
+            ));
+        }
+        Ok(room)
     }
 
     /// A type with nothing hidden and nothing to free is the same type in Proverb.
@@ -904,6 +922,10 @@ impl<'tcx> Reader<'tcx> {
             self.facts.mirrors.push((form, functions, copy));
             return;
         }
+        // its form says why, where a function uses it
+        let Ok(room) = self.room(t) else {
+            return;
+        };
         let whole = self.plain(t);
         let crosses = |x: Symbol| {
             self.tcx
@@ -922,7 +944,7 @@ impl<'tcx> Reader<'tcx> {
             send: crosses(sym::Send) && sync,
             enters: self.in_tokio(self.tcx.crate_name(def.did().krate).as_str()),
             drops: whole.needs_drop(self.tcx, self.env()),
-            lent: BTreeSet::new(),
+            room,
             functions,
         });
     }
@@ -984,10 +1006,16 @@ impl<'tcx> Reader<'tcx> {
             ("&", false)
         };
         let this = |me: &Form| match me.clone() {
-            Form::Own { name, keys, rust } => Form::Lent {
+            Form::Own {
                 name,
                 keys,
                 rust,
+                room,
+            } => Form::Lent {
+                name,
+                keys,
+                rust,
+                room,
                 key: None,
                 exclusive: lent,
             },
@@ -2003,22 +2031,6 @@ fn opaque<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<(DefId, GenericArgs<'t
     };
     let _ = tcx;
     Some((def_id, a.args))
-}
-
-/// The references to Rust values that a result holds.
-fn lends(form: &Form, out: &mut Vec<(String, bool)>) {
-    match form {
-        Form::Lent {
-            name, exclusive, ..
-        } => out.push((name.clone(), *exclusive)),
-        Form::Option(x) => lends(x, out),
-        Form::Result(x, y) => {
-            lends(x, out);
-            lends(y, out);
-        }
-        Form::Tuple(xs) => xs.iter().for_each(|x| lends(x, out)),
-        _ => {}
-    }
 }
 
 /// A borrow inside a value needs a key.

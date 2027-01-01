@@ -1,5 +1,5 @@
 //! The two sides of the bridge: `shim.rs` in Rust, and a Proverb package.
-use crate::facts::{Arg, Callback, Facts, Function, Method};
+use crate::facts::{Arg, Callback, Facts, Function, Handle, Method};
 use crate::form::{Element, Form, Lang, Wire, applied, fresh, helper, lent, slice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -7,6 +7,8 @@ use std::fmt::Write;
 #[derive(Default)]
 struct Out {
     rust: String,
+    /// The C structs that the functions of the header pass.
+    structs: String,
     header: String,
     imports: String,
     api: String,
@@ -19,7 +21,7 @@ struct Out {
 pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
     let mut out = Out {
         rust: RUST.into(),
-        header: HEADER.into(),
+        structs: HEADER.into(),
         ..Out::default()
     };
     // before the functions, whose structs hold them
@@ -29,82 +31,7 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         out.api += &text;
     }
     for h in &facts.handles {
-        let free = format!("free_{}", h.name);
-        let _ = writeln!(out.header, "void {free}(void *x);");
-        let _ = writeln!(
-            out.imports,
-            "    pub trusted \"Rust's destructor\"\n    fn {free}(x: Ptr<c_void>) needs(&Rust);"
-        );
-        let _ = writeln!(
-            out.rust,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {free}(x: *mut c_void) {{ {}drop(unsafe {{ Box::from_raw(x.cast::<{}>()) }}) }}",
-            if h.enters { "let _in = enter(); " } else { "" },
-            h.rust
-        );
-        let me = applied(&h.name, &h.keys);
-        let declared = declare(&h.keys);
-        let alive: Vec<_> = if h.drops {
-            h.keys.iter().map(|k| format!("Alive<{k}>")).collect()
-        } else {
-            vec![]
-        };
-        let needs = if alive.is_empty() {
-            "Rust".into()
-        } else {
-            format!("({}, Rust)", alive.join(", "))
-        };
-        let borrows: String = alive.iter().map(|a| format!("&{a}, ")).collect();
-        let _ = write!(out.api, "
-pub struct {0}{declared} {{ raw: Ptr<c_void>, owned: bool{1} }}
-fn make_{0}{declared}(raw: Ptr<c_void>, owned: bool) -> {me} {{ {0} {{ raw, owned{2} }} }}
-
-impl{declared} Drop for {me} {{
-    type Needs = {needs};
-    type NeedsMut = ();
-    type Gives = ();
-    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ if self.owned {{ raw::{free}(self.raw) }} }}
-}}
-", h.name, if h.send { "" } else { ", stays: std::marker::OneThread" }, if h.send { "" } else { ", stays: std::marker::OneThread {}" });
-        let mut methods = format!(
-            "    fn give_up(self) -> Ptr<c_void> needs({borrows}&Rust) {{ let mut x = self; x.owned = false; x.raw }}\n"
-        );
-        let (mut through, mut changing) = (String::new(), String::new());
-        for f in &h.functions {
-            methods += &out.function(f, Some((&h.name, &h.keys, false)));
-            // the same through a reference that Rust gave
-            if h.lent.contains(&false) && takes_shared(f) {
-                through += &out.function(f, Some((&h.name, &h.keys, true)));
-            }
-            if h.lent.contains(&true) && for_the_call(f) {
-                changing += &out.function(f, Some((&h.name, &h.keys, true)));
-            }
-        }
-        let _ = writeln!(out.api, "impl{declared} {me} {{\n{methods}}}");
-        for exclusive in &h.lent {
-            let name = format!("{}{}", h.name, if *exclusive { "Mut" } else { "Ref" });
-            let keys = [vec!["k0".to_string()], h.keys.clone()].concat();
-            let (declared, of) = (declare(&keys), applied(&name, &keys));
-            let _ = write!(
-                out.api,
-                "
-pub struct {name}{declared} {{ it: {me} }}
-
-impl{declared} Drop for {of} {{
-    type Needs = {needs};
-    type NeedsMut = ();
-    type Gives = ();
-    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ let _it = self.it; }}
-}}
-
-impl{declared} {of} {{
-    pub fn it(&self) -> &{me} needs(&Alive<k0>) {{ &self.it }}
-"
-            );
-            // No `&mut` to the handle inside: a program could move it out, and
-            // use it after the borrow.
-            out.api += if *exclusive { &changing } else { &through };
-            out.api += "}\n";
-        }
+        out.value(h);
     }
     for (form, functions, copy) in &facts.mirrors {
         let Form::Mirror {
@@ -148,7 +75,7 @@ impl{declared} {of} {{
         };
         let methods: String = functions
             .iter()
-            .map(|f| out.function(f, Some((name, &[], false))))
+            .map(|f| out.function(f, Some((name, &[]))))
             .collect();
         if !methods.is_empty() {
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
@@ -197,68 +124,21 @@ impl{declared} {of} {{
             }
         }
     }
-    let suspend = |text: &str| {
-        if text.contains("&mut Suspend") {
-            "use std::thread::Suspend;\n"
-        } else {
-            ""
-        }
-    };
-    files.insert("src/lib.prvb".into(), {
-        let mut api = API.to_string();
-        if !out.api.contains("c_void") {
-            api = api.replace("use std::ffi::c_void;\n", "");
-        }
-        for name in ["RefMut", "Ref"] {
-            if ![" ", "<", "("]
-                .iter()
-                .any(|before| out.api.contains(&format!("{before}{name}<")))
-            {
-                api = api
-                    .replace(&format!(", {name}}}"), "}")
-                    .replace(&format!(", {name},"), ",");
-            }
-        }
-        let api = if !traits.contains("Closed") {
-            api.replace("use std::marker::Closed;\n", "")
-        } else {
-            api
-        };
-        format!(
-            "{MADE}{modules}{}{traits}{}",
-            api.replacen("\nuse ", &format!("\n{}use ", suspend(&out.api)), 1),
-            out.api
-        )
-    });
-    // the roots that some function lists by itself
-    let roots = |text: &str| {
-        [
-            ("Abort", "perm"),
-            ("Heap", "perm"),
-            ("Globals", "perm"),
-            ("Spawn", "thread"),
-            ("Deadlock", "thread"),
-            ("Suspend", "thread"),
-        ]
-        .iter()
-        .filter(|(r, _)| {
-            [",", ")"].iter().any(|end| {
-                text.contains(&format!("&{r}{end}")) || text.contains(&format!("&mut {r}{end}"))
-            })
-        })
-        .map(|(r, of)| format!("use std::{of}::{r};\n"))
-        .collect::<String>()
-    };
-    let raw = if out.imports.contains("&Rust") {
-        RAW.to_string()
-    } else {
-        RAW.replacen("use crate::Rust;\n", "", 1)
-    };
+    let text = format!("{API}{traits}{}", out.api);
+    let uses = uses(&text);
     files.insert(
-        "src/raw.prvb".into(),
-        format!("{MADE}{}{raw}{}}}\n", roots(&out.imports), out.imports),
+        "src/lib.prvb".into(),
+        format!("{MADE}{modules}mod raw;\n\n{uses}\n{text}"),
     );
-    files.insert("src/shim.h".into(), out.header);
+    let text = format!("import c \"shim.h\" {{\n{RAW}{}}}\n", out.imports);
+    let uses = format!("use crate::Rust;\n{}", self::uses(&text));
+    let uses = if text.contains("&Rust") {
+        &uses
+    } else {
+        uses.trim_start_matches("use crate::Rust;\n")
+    };
+    files.insert("src/raw.prvb".into(), format!("{MADE}{uses}\n{text}"));
+    files.insert("src/shim.h".into(), out.structs + &out.header);
     let waits = out.rust.contains("match wait(");
     if waits {
         out.rust += WAIT;
@@ -273,17 +153,28 @@ impl{declared} {of} {{
     (out.rust, files)
 }
 
-/// Whether a method takes `self` by `&`, for the call or for a lifetime.
-fn takes_shared(f: &Function) -> bool {
-    f.method
-        && matches!(f.args.first(), Some(Arg::Plain(p)) if matches!(p.form, Form::Lent { exclusive: false, .. }))
-}
-
-/// Whether a method borrows `self` for the call only. One whose result borrows
-/// from it can't be called through a `&mut`, which would then still be usable.
-fn for_the_call(f: &Function) -> bool {
-    f.method
-        && matches!(f.args.first(), Some(Arg::Plain(p)) if matches!(p.form, Form::Lent { key: None, .. }) && !matches!(f.ret, Form::Text { .. }))
+/// The names of std that a file uses.
+fn uses(text: &str) -> String {
+    let words: BTreeSet<_> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .collect();
+    [
+        ("cell", &["PrimitiveCell"][..]),
+        ("ffi", &["c_void"]),
+        ("lifetime", &["Alive", "Lifetime", "Ref", "RefMut"]),
+        ("marker", &["Closed"]),
+        ("mem", &["Ptr"]),
+        ("perm", &["Abort", "Globals", "Heap"]),
+        ("thread", &["Deadlock", "Spawn", "Suspend"]),
+    ]
+    .iter()
+    .filter_map(|(of, names)| {
+        let used: Vec<_> = (names.iter().copied())
+            .filter(|n| words.contains(n))
+            .collect();
+        (!used.is_empty()).then(|| format!("use std::{of}::{{{}}};\n", used.join(", ")))
+    })
+    .collect()
 }
 
 fn declare(keys: &[String]) -> String {
@@ -297,6 +188,118 @@ fn declare(keys: &[String]) -> String {
 }
 
 impl Out {
+    /// A Rust type. Its value lies in a cell, and the right to the cell is
+    /// gone, so a program knows nothing of what is in it.
+    fn value(&mut self, h: &Handle) {
+        let Handle {
+            name, rust, room, ..
+        } = h;
+        let me = applied(name, &h.keys);
+        let declared = declare(&h.keys);
+
+        let lending = declare(&[vec!["k".to_string()], h.keys.clone()].concat());
+        let ((word, c), many) = room.words();
+        let bytes = if room.size == 0 {
+            "[u8; 0]".into()
+        } else {
+            let _ = writeln!(
+                self.structs,
+                "struct Bytes_{name} {{ {c} v[{many}]; }};\nstruct Bytes_{name} rs_{name}_bytes(struct Bytes_{name} x);"
+            );
+            let _ = writeln!(
+                self.imports,
+                "    pub struct Bytes_{name} {{ v: [{word}; {many}] }}
+    pub trusted \"Rust has the value now\"
+    fn rs_{name}_bytes{declared}(x: crate::{me}) -> Bytes_{name};"
+            );
+            let _ = writeln!(
+                self.rust,
+                "#[repr(C)]
+pub struct Bytes_{name} {{ v: [MaybeUninit<{word}>; {many}] }}
+#[unsafe(no_mangle)]
+pub extern \"C\" fn rs_{name}_bytes(x: Bytes_{name}) -> Bytes_{name} {{ x }}"
+            );
+            format!("raw::Bytes_{name}")
+        };
+        let _ = writeln!(
+            self.header,
+            "void *rs_{name}_at(const void *x);\nvoid *rs_{name}_ref(void *x);\nvoid *rs_{name}_mut(void *x);"
+        );
+        let _ = writeln!(
+            self.imports,
+            "    pub trusted \"the address\"
+    fn rs_{name}_at{declared}(x: &crate::{me}) -> Ptr<c_void>;
+    pub trusted \"Rust lends it for this lifetime\"
+    fn rs_{name}_ref{lending}(x: Ptr<c_void>) -> Ref<k, crate::{me}> needs(&Alive<k>);
+    pub trusted \"Rust lends it for this lifetime, and to no one else\"
+    fn rs_{name}_mut{lending}(x: Ptr<c_void>) -> RefMut<k, crate::{me}> needs(&Alive<k>);"
+        );
+        for what in ["at", "ref", "mut"] {
+            let _ = writeln!(
+                self.rust,
+                "#[unsafe(no_mangle)]\npub extern \"C\" fn rs_{name}_{what}(x: *mut c_void) -> *mut c_void {{ x }}"
+            );
+        }
+        let (stays, one) = if h.send {
+            ("", "")
+        } else {
+            (
+                ", stays: std::marker::OneThread",
+                ", stays: std::marker::OneThread {}",
+            )
+        };
+        // as the only argument of `rs_.._bytes` it is passed like its words
+        let align = match room.align {
+            0..=8 => "",
+            _ => "#[repr(align(16))]\n",
+        };
+        let _ = write!(
+            self.api,
+            "
+{align}pub struct {name}{declared} {{ it: PrimitiveCell<{bytes}>{stays} }}
+fn make_{name}{declared}(bytes: {bytes}) -> {me} {{ let (_, it, _right) = PrimitiveCell::new(bytes); {name} {{ it{one} }} }}
+"
+        );
+        if h.drops {
+            let free = format!("free_{name}");
+            let _ = writeln!(self.header, "void {free}(void *x);");
+            let _ = writeln!(
+                self.imports,
+                "    pub trusted \"Rust's destructor\"\n    fn {free}(x: Ptr<c_void>) needs(&Rust);"
+            );
+            let _ = writeln!(
+                self.rust,
+                "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {free}(x: *mut c_void) {{ {}unsafe {{ std::ptr::drop_in_place(x.cast::<{rust}>()) }} }}",
+                if h.enters { "let _in = enter(); " } else { "" },
+            );
+            let alive: String = h.keys.iter().map(|k| format!("Alive<{k}>, ")).collect();
+            let needs = if alive.is_empty() {
+                "Rust".into()
+            } else {
+                format!("({alive}Rust)")
+            };
+            let _ = write!(
+                self.api,
+                "
+impl{declared} Drop for {me} {{
+    type Needs = {needs};
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ raw::{free}(raw::rs_{name}_at(&self)) }}
+}}
+"
+            );
+        }
+        let methods: String = h
+            .functions
+            .iter()
+            .map(|f| self.function(f, Some((name, &h.keys))))
+            .collect();
+        if !methods.is_empty() {
+            let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
+        }
+    }
+
     /// What the slices that cross need, for each type of element. Text has
     /// the address of bytes.
     /// The struct that an array is passed in.
@@ -391,9 +394,8 @@ impl<k: Lifetime> {0}<k> {{
         }
     }
 
-    fn function(&mut self, f: &Function, on: Option<(&str, &[String], bool)>) -> String {
-        let (_, own, through) = on.unwrap_or(("", &[], false));
-        // the second one of a pair calls the same function of the shim
+    fn function(&mut self, f: &Function, on: Option<(&str, &[String])>) -> String {
+        let (_, own) = on.unwrap_or(("", &[]));
         self.count += 1;
         let id = self.count;
         let shim = format!("rs{id}_{}", f.name);
@@ -415,23 +417,7 @@ impl<k: Lifetime> {0}<k> {{
                         p.name.clone()
                     };
                     // the Proverb parameter, and its value
-                    let value = if is_self && through {
-                        params.push(
-                            if matches!(
-                                p.form,
-                                Form::Lent {
-                                    exclusive: true,
-                                    ..
-                                }
-                            ) {
-                                "&mut self"
-                            } else {
-                                "&self"
-                            }
-                            .into(),
-                        );
-                        "self.it".to_string()
-                    } else if is_self {
+                    let value = if is_self {
                         match (&p.form, p.mode) {
                             (
                                 Form::Lent {
@@ -566,21 +552,6 @@ impl<k: Lifetime> {0}<k> {{
         let mut alive: Vec<String> = keys.iter().map(|k| format!("&Alive<{k}>")).collect();
         let fn_keys: Vec<_> = keys.iter().filter(|k| !own.contains(k)).cloned().collect();
         let mut fn_generics: Vec<_> = fn_keys.iter().map(|k| format!("{k}: Lifetime")).collect();
-        let mut through_ret = f.ret.clone();
-        if through {
-            // the lifetime of `self` is that of the reference here
-            alive.push("&Alive<k0>".into());
-            if let Some(Arg::Plain(p)) = f.args.first()
-                && let Form::Lent { key: Some(k), .. } = &p.form
-            {
-                let k = k.clone();
-                through_ret = rename(&f.ret, &k);
-                alive.retain(|a| *a != format!("&Alive<{k}>"));
-                fn_generics.retain(|a| *a != format!("{k}: Lifetime"));
-            }
-            alive.sort();
-            alive.dedup();
-        }
         let raw_generics: Vec<_> = generics
             .iter()
             .map(|g| g.split(':').next().unwrap().to_string())
@@ -706,7 +677,7 @@ impl<k: Lifetime> {0}<k> {{
         let ret = match &f.ret {
             Form::Unit => String::new(),
             Form::Text { of, key: None, .. } => format!(" -> &{}", slice(*of)),
-            _ => format!(" -> {}", through_ret.proverb()),
+            _ => format!(" -> {}", f.ret.proverb()),
         };
         let call = format!("raw::{shim}({})", calls.join(", "));
         let end = if f.ret == Form::Unit {
@@ -917,58 +888,6 @@ fn more(xs: &[String]) -> String {
     xs.iter().map(|x| format!(", {x}")).collect()
 }
 
-fn rename(f: &Form, from: &str) -> Form {
-    let to = |k: &Option<String>| {
-        k.as_ref().map(|k| {
-            if k == from {
-                "k0".to_string()
-            } else {
-                k.clone()
-            }
-        })
-    };
-    let all = |ks: &[String]| {
-        ks.iter()
-            .map(|k| {
-                if k == from {
-                    "k0".to_string()
-                } else {
-                    k.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-    };
-    match f {
-        Form::Text { of, key, exclusive } => Form::Text {
-            of: *of,
-            key: to(key),
-            exclusive: *exclusive,
-        },
-        Form::Own { name, keys, rust } => Form::Own {
-            name: name.clone(),
-            keys: all(keys),
-            rust: rust.clone(),
-        },
-        Form::Lent {
-            name,
-            keys,
-            rust,
-            key,
-            exclusive,
-        } => Form::Lent {
-            name: name.clone(),
-            keys: all(keys),
-            rust: rust.clone(),
-            key: to(key),
-            exclusive: *exclusive,
-        },
-        Form::Option(x) => Form::Option(Box::new(rename(x, from))),
-        Form::Result(x, y) => Form::Result(Box::new(rename(x, from)), Box::new(rename(y, from))),
-        Form::Tuple(xs) => Form::Tuple(xs.iter().map(|x| rename(x, from)).collect()),
-        f => f.clone(),
-    }
-}
-
 /// `let (a0, a1) = <value taken apart>;`
 fn bind(form: &Form, lang: Lang, value: &str, names: &[String], n: &mut usize) -> String {
     let _ = fresh;
@@ -989,6 +908,19 @@ const MADE: &str = "// Printed by the Proverb compiler from what rustc says. Do 
 const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
 #![allow(dead_code, unused_unsafe, unused_variables, unreachable_code, unreachable_patterns, unused_parens, unused_braces, non_camel_case_types, clippy::all)]
 use std::ffi::c_void;
+use std::mem::{ManuallyDrop, MaybeUninit};
+
+/// A value and its bytes are the same. What is padding in it stays unknown.
+fn to_bytes<T, B>(x: T) -> B {
+    const { assert!(size_of::<T>() == size_of::<B>()) }
+    unsafe { std::mem::transmute_copy(&ManuallyDrop::new(x)) }
+}
+unsafe fn from_bytes<T, B>(x: B) -> T {
+    const { assert!(size_of::<T>() == size_of::<B>()) }
+    unsafe { std::mem::transmute_copy(&ManuallyDrop::new(x)) }
+}
+/// Stands where there is no value. Nobody looks at it.
+fn absent<B>() -> B { unsafe { MaybeUninit::zeroed().assume_init() } }
 
 unsafe fn super_text(p: *mut u8, n: usize) -> &'static str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n)) }
@@ -1052,11 +984,7 @@ void no_value_of_never(void);
 uint32_t to_char(uint32_t c);
 ";
 
-const RAW: &str = "use crate::Rust;
-use std::ffi::c_void;
-use std::mem::Ptr;
-
-import c \"shim.h\" {
+const RAW: &str = "\
     pub trusted \"the same address and length\"
     fn str_view(p: Ptr<u8>, n: usize) -> &str;
     pub trusted \"the address\"
@@ -1069,16 +997,7 @@ import c \"shim.h\" {
     fn to_char(c: u32) -> char;
 ";
 
-const API: &str = "mod raw;
-
-use std::ffi::c_void;
-use std::lifetime::{Alive, Lifetime, Ref, RefMut};
-use std::marker::Closed;
-use std::mem::Ptr;
-use std::perm::{Abort, Globals, Heap};
-use std::thread::{Deadlock, Spawn};
-
-// What any Rust function may do. A signature in Rust says none of it.
+const API: &str = "// What any Rust function may do. A signature in Rust says none of it.
 pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
 
 // Text that Rust lends, as a value.

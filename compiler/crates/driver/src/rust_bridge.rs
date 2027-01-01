@@ -495,15 +495,6 @@ impl Made {
     }
 }
 
-/// Whether the compiler made a file for the Rust crates of a program.
-pub fn is_made(path: &Path) -> bool {
-    let mut parts = path.components().rev().map(|part| part.as_os_str());
-    parts.any(|part| part == "bridge")
-        && ["rust", "proverb-cache", "target"]
-            .iter()
-            .all(|name| parts.next() == Some(name.as_ref()))
-}
-
 /// `proverb-rust-bridge`, which lies beside the compiler.
 fn program() -> Result<PathBuf> {
     let path = std::env::var_os("PROVERB_RUST_BRIDGE").map(PathBuf::from);

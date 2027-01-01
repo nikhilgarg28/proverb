@@ -366,7 +366,7 @@ fn package_interface(
             false => {
                 let mut concern = Concern::of(file);
                 // Rust's types say that the text and the slices are valid
-                concern.lends = crate::rust_bridge::is_made(Path::new(&file.path));
+                concern.lends = proverb_resolve::made_for_rust(&file.path);
                 concern
             }
         })

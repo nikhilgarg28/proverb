@@ -692,3 +692,118 @@ fn a_rust_function_may_never_return() {
     let (output, said) = f.proverb(&["run"]);
     assert_eq!(output.status.code(), Some(8), "{said}");
 }
+
+/// Either language may move, swap or drop a value, which lies in the place
+/// where the program put it (`rust.generic.values`).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_values_lie_in_place() {
+    let rust = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+         static GONE: AtomicU32 = AtomicU32::new(0);
+         pub fn gone() -> u32 { GONE.load(SeqCst) }
+         pub struct Book { words: Vec<String>, n: u8 }
+         impl Drop for Book { fn drop(&mut self) { GONE.fetch_add(1, SeqCst); } }
+         impl Book {
+             pub fn new(n: u8) -> Self { Book { words: vec![], n } }
+             pub fn add(&mut self, w: &str) { self.words.push(w.to_string()) }
+             pub fn count(&self) -> usize { self.words.len() }
+             pub fn n(&self) -> u8 { self.n }
+             pub fn when(self, yes: bool) -> Option<Book> { if yes { Some(self) } else { None } }
+             pub fn seen(&self) -> Option<&Book> { Some(self) }
+         }
+         pub fn swap(a: &mut Book, b: &mut Book) { std::mem::swap(a, b) }
+         pub fn larger<'a>(a: &'a mut Book, b: &'a mut Book) -> &'a mut Book { if a.n > b.n { a } else { b } }
+         pub struct Small(u8, u8, u8);
+         impl Small { pub fn new() -> Self { Small(1, 2, 3) } pub fn sum(&self) -> u8 { self.0 + self.1 + self.2 } }
+         pub struct Empty(());
+         impl Empty { pub fn new() -> Self { Empty(()) } pub fn seven(self) -> u32 { 7 } }
+         pub struct Wide(u128, u8);
+         impl Wide {
+             pub fn new(n: u8) -> Self { Wide(n as u128, n) }
+             pub fn placed(&self) -> bool { (&raw const *self).addr() % 16 == 0 }
+             pub fn same(&self) -> bool { self.0 == self.1 as u128 }
+         }
+         #[repr(align(64))]
+         pub struct Line(u8);
+         impl Line { pub fn new() -> Self { Line(1) } }
+         pub struct Guard(());
+         impl Drop for Guard { fn drop(&mut self) {} }
+         impl Guard { pub fn new() -> Self { Guard(()) } }";
+    let uses = "use rust::helpers::{Book, Empty, Small, Wide, gone, larger, swap};
+use std::mem::{align_of, size_of};
+struct Shelf { a: Book, n: u32, b: Book }
+impl Drop for Shelf {
+    type Needs = rust::Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _a = self.a; let _b = self.b; }
+}
+struct Odd { first: u8, wide: Wide }
+fn books() needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {
+    let mut s = Shelf { a: Book::new(1), n: 5, b: Book::new(2) };
+    s.a.add(\"fig\");
+    swap(&mut s.a, &mut s.b);
+    check(s.a.n() == 2 && s.b.count() == 1 && s.n == 5);
+    std::mem::swap(&mut s.a, &mut s.b);
+    check(s.a.n() == 1 && s.a.count() == 1);
+    let mut moved = s;
+    let n = using (moved.a.lend_mut(), moved.b.lend_mut()) as (a, b) {
+        let mut big = larger(a, b);
+        big.add(\"pear\");
+        let mut c = Book::new(9);
+        std::mem::swap(&mut big.*, &mut c);
+        c.n()
+    };
+    check(n == 2 && moved.b.n() == 9);
+    match Book::new(4).when(true) { Some(x) => check(x.n() == 4), None => abort() }
+    match Book::new(5).when(false) { Some(_) => abort(), None => {} }
+    let t = Book::new(3);
+    let n = using t.lend() as r { match Book::seen(r) { Some(x) => x.n(), None => 0 } };
+    check(n == 3);
+}";
+    let main = "books();
+    // 1, 2 and 9 in the shelf and after it, then 4, 5 and 3
+    check(gone() == 6);
+    check(size_of<Small>() == 3 && Small::new().sum() == 6);
+    check(size_of<Empty>() == 0 && Empty::new().seven() == 7);
+    let odd = Odd { first: 1, wide: Wide::new(200) };
+    check(align_of<Wide>() == 16 && size_of<Wide>() == 32);
+    check(odd.first == 1 && odd.wide.placed() && odd.wide.same());";
+    let f = Fixture::new(rust, uses, main);
+    for backend in ["cranelift", "llvm", "c"] {
+        f.succeeds(&["run", "--backend", backend]);
+    }
+    f.succeeds(&["run", "--profile", "release"]);
+    f.main(uses, &main.replace("gone() == 6", "gone() == 5"));
+    assert!(!f.proverb(&["run"]).0.status.success());
+    f.main(
+        "use rust::helpers::Book;",
+        "let b = Book::new(1); let _ = &b.it;",
+    );
+    f.fails(&["check"], "private");
+    f.main("use rust::helpers::Line;", "let _ = Line::new();");
+    f.fails(&["check"], "whose address is a multiple of 64");
+    f.main("use rust::helpers::Guard;", "let _ = Guard::new();");
+    f.fails(&["check"], "which has a destructor and no bytes");
+}
+
+/// Only the files that the compiler makes may say that C lends a cell.
+#[test]
+fn a_program_cannot_lend_a_cell_from_c() {
+    let f = Fixture(tempfile::tempdir().unwrap());
+    f.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    f.write("src/t.h", "void *lent(void *x);\n");
+    f.write(
+        "src/main.prvb",
+        "use std::cell::PrimitiveCell;
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::mem::Ptr;
+import c \"t.h\" {
+    trusted \"no\" fn lent<k: Lifetime>(x: Ptr<c_void>) -> Ref<k, PrimitiveCell<u32>> needs(&Alive<k>);
+}
+fn main() {}
+",
+    );
+    f.fails(&["check"], "cannot give `Ref`");
+}
