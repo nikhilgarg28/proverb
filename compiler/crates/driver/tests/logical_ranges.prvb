@@ -1,0 +1,70 @@
+// Reference calls for RFC 0189. Each endpoint has one argument position.
+// Omitted endpoints are filled in the callee, so the result of an earlier
+// selection need not be copied into the length comparison at its caller.
+use std::logical::{List, length, take_list, drop_list, view_length, congr, trans};
+
+pub logic fn interval<X: Logical + Copy>(xs: List<X>, lo: Nat, hi: Nat) -> List<X>
+    needs(@(lo <= hi), @(hi <= length(xs)))
+{
+    drop_list(lo, take_list(hi, xs))
+}
+
+pub logic fn prefix<X: Logical + Copy>(xs: List<X>, hi: Nat) -> List<X> needs(@(hi <= length(xs))) {
+    interval(xs, 0, hi)
+}
+
+pub logic fn suffix<X: Logical + Copy>(xs: List<X>, lo: Nat) -> List<X> needs(@(lo <= length(xs))) {
+    interval(xs, lo, length(xs))
+}
+
+// Check the exact width for every element type and all allowed endpoints.
+pub logic fn width<X: Logical + Copy>(
+    xs: List<X>,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    fits: @(hi <= length(xs)),
+) -> @(length(interval(xs, lo, hi)) + lo === hi) {
+    let same: @(interval(xs, lo, hi) === drop_list(lo, take_list(hi, xs))) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(interval)).check();
+    let sizes: @(
+        length(interval(xs, lo, hi)) + lo === length(drop_list(lo, take_list(hi, xs))) + lo
+    ) =
+        congr(same, |ys: List<X>| length(ys) + lo);
+    trans(sizes, view_length(xs, lo, hi, ordered, fits))
+}
+
+// xs[lo..hi]
+logic fn part<X: Logical + Copy>(
+    xs: List<X>,
+    lo: Nat,
+    hi: Nat,
+    order: @(lo <= hi),
+    fits: @(hi <= length(xs)),
+) -> List<X> {
+    interval(xs, lo, hi)
+}
+
+// xs[..], xs[..len], xs[len..]. An unused selection must still fit.
+logic fn ends(xs: List<Nat>) -> List<Nat> {
+    let all = xs;
+    let _prefix = prefix(xs, length(xs));
+    suffix(all, length(all))
+}
+
+// The inner upper bound belongs to the prefix.
+logic fn nested(xs: List<Nat>, hi: Nat, fits: @(hi <= length(xs))) -> List<Nat> {
+    let front = prefix(xs, hi);
+    interval(front, 0, length(front))
+}
+
+// The same middle interval is enough for transitivity.
+logic fn through_page<a: List<Nat>, b: List<Nat>, c: List<Nat>, cut: Nat, n: Nat>(
+    left: @(cut + n <= length(a)),
+    middle: @(n <= length(b)),
+    right: @(cut + n <= length(c)),
+    moved: @(interval(a, cut, cut + n) === prefix(b, n)),
+    restored: @(prefix(b, n) === interval(c, cut, cut + n)),
+) -> @(interval(a, cut, cut + n) === interval(c, cut, cut + n)) {
+    trans(moved, restored)
+}

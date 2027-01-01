@@ -1,0 +1,15 @@
+{
+ "question": "May an implementation give a type with bytes where the trait has the bound `Phantom`?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "trait Rule {\n    type Kept: Phantom;\n}\n\nstruct ByNumber {}\n\nimpl Rule for ByNumber { type Kept = u32; }\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "declared `Phantom`"
+ }
+}

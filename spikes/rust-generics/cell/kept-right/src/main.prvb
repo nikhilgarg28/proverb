@@ -1,0 +1,14 @@
+use std::cell::PrimitiveCell;
+import c "t.h" {
+    trusted "changes it through &" fn rc_set(c: &RCell, n: u32);
+    trusted "reads it" fn rc_get(c: &RCell) -> u32;
+}
+struct RCell { b: PrimitiveCell<u32> }
+fn main() -> u32 {
+    let (_, b, _right) = PrimitiveCell::new(1u32);
+    let c = RCell { b };
+    rc_set(&c, 2);
+    let now = c.b.get(&_right);
+    let _p: @(now === 1u32) = _;          // false: it is 2
+    if now == 2 { 13 } else { 0 }
+}

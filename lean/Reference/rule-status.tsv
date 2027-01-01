@@ -113,6 +113,7 @@ core.check.accessor.pass	outside the fragment
 core.check.alias	outside the fragment
 core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
 core.check.array-loan	outside the fragment
+core.check.array.variant	outside the fragment
 core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
 core.check.bound	outside the fragment
 core.check.call	partly	Proverb.CoreSpec.RValOk.call	Certified for the supported signatures and arguments.
@@ -297,6 +298,7 @@ fn.capture.names	outside the fragment
 fn.capture.storage	outside the fragment
 fn.closure	outside the fragment
 fn.closure.forward	outside the fragment
+fn.closure.function	outside the fragment
 fn.closure.generic	outside the fragment
 fn.closure.generics	outside the fragment
 fn.closure.move	outside the fragment
@@ -557,6 +559,7 @@ logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to t
 logic.if	outside the fragment
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
+logic.index.list.repeated	outside the fragment
 logic.kept	outside the fragment
 logic.kept.deed	outside the fragment
 logic.kept.loop	outside the fragment
@@ -761,12 +764,19 @@ ops.checked.option	outside the fragment
 ops.compare.chain	outside the fragment
 ops.compare.chain.eval	outside the fragment
 ops.deref	outside the fragment
+ops.deref.auto	outside the fragment
+ops.deref.coerce	outside the fragment
 ops.deref.dot	outside the fragment
 ops.deref.explicit	outside the fragment
 ops.deref.index	outside the fragment
+ops.deref.limit	outside the fragment
 ops.deref.logic	outside the fragment
+ops.deref.operand	outside the fragment
+ops.deref.star	outside the fragment
 ops.deref.std	outside the fragment
 ops.deref.trait	outside the fragment
+ops.deref.trait.shows	outside the fragment
+ops.deref.written	outside the fragment
 ops.float.bits	outside the fragment
 ops.float.convert	outside the fragment
 ops.float.env	outside the fragment
@@ -990,6 +1000,48 @@ rt.nested	outside the fragment
 rt.own.loop	outside the fragment
 rt.parts	outside the fragment
 rt.policy	outside the fragment
+rust.async	outside the fragment
+rust.bridge	outside the fragment
+rust.callbacks	outside the fragment
+rust.claims	outside the fragment
+rust.drop	outside the fragment
+rust.generic	outside the fragment
+rust.generic.bounds	outside the fragment
+rust.generic.bytes	outside the fragment
+rust.generic.implement	outside the fragment
+rust.generic.implement.lifetimes	outside the fragment
+rust.generic.instances	outside the fragment
+rust.generic.kept	outside the fragment
+rust.generic.lifetimes	outside the fragment
+rust.generic.needs	outside the fragment
+rust.generic.picked	outside the fragment
+rust.generic.sizes	outside the fragment
+rust.generic.stated	outside the fragment
+rust.generic.type	outside the fragment
+rust.generic.types	outside the fragment
+rust.generic.values	outside the fragment
+rust.instances	outside the fragment
+rust.names	outside the fragment
+rust.never	outside the fragment
+rust.package	outside the fragment
+rust.panic	outside the fragment
+rust.references	outside the fragment
+rust.references.checked	outside the fragment
+rust.references.copied	outside the fragment
+rust.references.mut	outside the fragment
+rust.resolve	outside the fragment
+rust.rights	outside the fragment
+rust.rights.stated	outside the fragment
+rust.threads	outside the fragment
+rust.threads.stay	outside the fragment
+rust.toolchain	outside the fragment
+rust.types	outside the fragment
+rust.types.arrays	outside the fragment
+rust.types.copied	outside the fragment
+rust.types.slices	outside the fragment
+rust.types.wide	outside the fragment
+rust.unsupported	outside the fragment
+rust.waits	outside the fragment
 select.first	outside the fragment
 select.source	outside the fragment
 select.turns	outside the fragment
@@ -1035,6 +1087,7 @@ std.iter.sum	outside the fragment
 std.lock.block	outside the fragment
 std.lock.guard	outside the fragment
 std.lock.order	outside the fragment
+std.lock.when	outside the fragment
 std.sync.own	outside the fragment
 suspend.foreign	outside the fragment
 suspend.primitive	outside the fragment
@@ -1149,6 +1202,7 @@ types.arg.const.hidden	outside the fragment
 types.arg.const.infer	outside the fragment
 types.arg.const.same	outside the fragment
 types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved lengths. Const parameters and representation are deferred.
+types.array.repeat	outside the fragment
 types.borrow.still	outside the fragment
 types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
 types.class.copy.param	outside the fragment
