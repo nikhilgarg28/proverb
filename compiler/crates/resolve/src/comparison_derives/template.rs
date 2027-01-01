@@ -559,11 +559,18 @@ impl Law {
             }
             args.splice(x);
         }
+        // Name each premise before lowering the call. A nested generic
+        // model's law can still be waiting for its signature when the
+        // enclosing relation is elaborated. Its field propositions are
+        // already known from the opened relation.
+        let premise = |i: usize| quote!("prove!(" [xs[i]] "==" [xs[i + 1]] ")");
         match self {
             Law::Refl => quote!("<" [ty] "as" [path] ">::refl(" [args] ")"),
-            Law::Symm => quote!("<" [ty] "as" [path] ">::symm(" [args] ", _)"),
-            Law::Trans => quote!("<" [ty] "as" [path] ">::trans(" [args] ", _, _)"),
-            Law::Exact => quote!("<" [ty] "as" [path] ">::exact(" [args] ", _)"),
+            Law::Symm => quote!("<" [ty] "as" [path] ">::symm(" [args] "," [premise(0)] ")"),
+            Law::Trans => {
+                quote!("<" [ty] "as" [path] ">::trans(" [args] "," [premise(0)] "," [premise(1)] ")")
+            }
+            Law::Exact => quote!("<" [ty] "as" [path] ">::exact(" [args] "," [premise(0)] ")"),
         }
     }
 }

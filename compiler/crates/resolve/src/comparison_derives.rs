@@ -42,6 +42,38 @@ fn model_relation(w: &World, name: &str) -> Option<&'static str> {
 }
 
 pub(super) fn expand(world: &mut World, done: usize) {
+    // Native comparison generation is a fallback. A registration in
+    // the trait's own package reserves the derive for the checked producer.
+    // Only library packages can own these language items. The checker
+    // diagnoses invalid producers and duplicate registrations.
+    if done == 0 {
+        let mut registered = std::collections::BTreeSet::new();
+        for (i, file) in world.files.iter().enumerate() {
+            if !world.in_std(file.module) || !file.text.contains("derive") {
+                continue;
+            }
+            let paths: Vec<_> = file
+                .parsed
+                .tree
+                .root()
+                .children()
+                .filter(|node| node.kind() == K::DeriveItem)
+                .filter_map(|node| node.child(K::PathType))
+                .collect();
+            if paths.is_empty() {
+                continue;
+            }
+            for def in crate::resolve::derive_paths(world, FileId(i as u32), &paths) {
+                if let Def::Item(id) = def
+                    && world.module(world.item(id).module).package
+                        == world.module(file.module).package
+                {
+                    registered.insert(id);
+                }
+            }
+        }
+        world.library_derives = registered;
+    }
     for i in done..world.files.len() {
         expand_file(world, FileId(i as u32));
     }
@@ -158,6 +190,9 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                             .find(|key| world.is_lang(id, key))
                     })
                 {
+                    if world.library_derives.contains(&id) {
+                        continue;
+                    }
                     direct.push((relation, Tokens::capture(path, text), id, b.span()));
                     if b.child(K::DeriveArgs).is_none() {
                         expanded.push(b.index());

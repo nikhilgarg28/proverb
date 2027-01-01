@@ -265,9 +265,24 @@ impl Prefix {
     // The resolver and type tables use the same closed numbering. Publish
     // them together only in the trusted toolchain image, never a project KV.
     fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
+        let guest = self
+            .types
+            .library_macro_runs()?
+            .map(|runs| {
+                proverb_elab::macro_code::checked_guest_image(
+                    self.resolved.resolved(),
+                    self.resolved.target(),
+                    &runs,
+                )
+            })
+            .transpose()?;
         Ok(pair(
             &self.resolved.write_image()?,
-            &self.types.encode_library()?,
+            &postcard::to_allocvec(&(
+                self.types.encode_library()?,
+                proverb_elab::macro_code::checked_prelude_image()?,
+                guest,
+            ))?,
         ))
     }
 
@@ -283,7 +298,8 @@ impl Prefix {
             return None;
         }
         let section = image.section(kind::RESOLVED_PREFIX)?;
-        let (names, signatures) = split_pair(section)?;
+        let (names, tables) = split_pair(section)?;
+        let (signatures, prelude, guest): (&[u8], &[u8], Option<&[u8]>) = decode_table(tables)?;
         let (names, signatures) = trace.join(
             || {
                 trace.measure("restore-resolved", names.len(), || {
@@ -304,7 +320,16 @@ impl Prefix {
         if resolved.target() != target {
             return None;
         }
-        let types = decoded.bind(&resolved)?;
+        let mut types = decoded.bind(&resolved)?;
+        if let Some(data) = guest {
+            types =
+                types.with_toolchain_guest(bytes::Bytes::from_owner(bytes.clone()).slice_ref(data));
+        }
+        // Only this trusted image may supply the checked macro prelude.
+        // Keep its decoding off the path for packages without macros.
+        proverb_elab::macro_code::install_toolchain_prelude(
+            bytes::Bytes::from_owner(bytes.clone()).slice_ref(prelude),
+        );
         Some(Self { resolved, types })
     }
 }

@@ -633,7 +633,7 @@ impl Types<'_> {
             node,
             construct: "a call that takes from several sides of a `Merged`".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,

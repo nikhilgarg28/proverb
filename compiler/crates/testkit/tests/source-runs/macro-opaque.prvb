@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::{Struct, concat};
+
+pub macro fn mirror<S>(s: Struct<S>) -> Struct {
+    `struct $(concat(s.name, "Builder")) {
+        $for f in s.fields {
+            $(f.name): $(f.ty),
+        }
+    }`
+}
+
+fn read(a: ABuilder) -> u32 {
+    a.b.n
+}
+
+#[derive(mirror)] struct A { b: BBuilder }
+#[derive(mirror)] struct B { n: u32 }
+
+#[derive(mirror)] struct Left { right: Ptr<RightBuilder> }
+#[derive(mirror)] struct Right { left: Ptr<LeftBuilder> }
+
+fn main() -> u32 {
+    read(ABuilder { b: BBuilder { n: 43u32 } })
+}

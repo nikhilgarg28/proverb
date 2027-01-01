@@ -1,0 +1,15 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Expr};
+logic fn same_nil() -> @(true <==> true) { _ }
+logic fn other() -> @(false <==> false) { _ }
+logic fn again(k: @(true <==> true)) -> @(true <==> true) { k }
+macro fn witness<S>(s: Struct<S>) -> Impl<S> {
+    let mut law: Expr = `same_nil()`;
+    for field in s.fields { law = `again($law)`; }
+    `impl S { fn valid() -> u32 {
+        prove(true <==> true) by $law;
+        43u32
+    } }`
+}
+#[derive(witness)] struct Pair { x: u32, y: u32 }
+fn main() -> u32 { Pair::valid() }

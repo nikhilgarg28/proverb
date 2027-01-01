@@ -873,6 +873,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
+            // A direct macro invocation declares items. Its requirements
+            // are checked at publication, never as classes of this ADT.
+            if matches!(def, Some(Def::Item(entry)) if self.reader.item(entry).kind == ItemKind::Macro)
+                && b.child(K::Bang).is_none()
+                && b.child(K::Question).is_none()
+            {
+                continue;
+            }
             // Validate the marker's spelling even when this declaration
             // already supplies the logical evidence.
             self.written_bound_at(class_file, b.index(), false, || a.logical)?;
@@ -880,9 +888,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             if let Some(Def::Item(interface)) = def
-                && self
-                    .reader
-                    .represented_derive(self.sigs, class_file, b, interface)
+                && (self.reader.represented_derive(self.sigs, class_file, b, interface)
+                    // A pending trait request adds no data class. Its
+                    // dictionary is available only after publication and
+                    // require_expanded_derives still checks every request.
+                    || (self.sigs.incomplete_members(id)
+                        && self.reader.item(interface).kind == proverb_resolve::ItemKind::Interface
+                        && b.child(K::Bang).is_none()))
             {
                 continue;
             }
@@ -1583,6 +1595,77 @@ pub(crate) fn close_bounds(
     available: &mut Vec<TraitApplication>,
     limit: usize,
 ) -> Result<()> {
+    extend_bounds(&sigs.traits, store, available, limit, |_, _| true)
+}
+
+/// Recover the source slot for an inherited, argument-free dictionary.
+/// Caller bounds are global. A body-local inferred goal is never copied
+/// into the temporary store, even on a replayed body.
+pub(crate) fn supplying_bound(
+    sigs: &Sigs,
+    bounds: &[TraitApplication],
+    goal: &TraitApplication,
+) -> Option<usize> {
+    if let Some(i) = bounds.iter().position(|b| b == goal) {
+        return Some(i);
+    }
+    if !goal.arguments.is_empty() {
+        return None;
+    }
+    bounds.iter().position(|bound| {
+        if bound.receiver != goal.receiver {
+            return false;
+        }
+        let mut applications = vec![bound.clone()];
+        extend_bounds(
+            &sigs.traits,
+            &mut crate::ty::Types::new(&sigs.interner),
+            &mut applications,
+            CLOSURE_LIMIT,
+            |store, parent| matches!(store.kind(parent.receiver), Kind::Param(0)),
+        )
+        .is_ok()
+            && applications.contains(goal)
+    })
+}
+
+/// A macro call disappears before elaboration can project a parent
+/// dictionary. Supply slots for those witnesses in the private signature
+/// so ordinary call checking can select them in the caller's environment.
+/// Keep the written prefix and the same order on both sides of placement.
+pub(crate) fn macro_evidence(sigs: &mut Sigs) {
+    for &i in &sigs.macro_fns {
+        let f = &sigs.fns[i];
+        if f.bounds.is_empty() || !sigs.macro_code.contains_key(&(f.file.0, f.node)) {
+            continue;
+        }
+        let mut bounds = f.bounds.clone();
+        let model = sigs.model_trait;
+        let complete = extend_bounds(
+            &sigs.traits,
+            &mut sigs.interner,
+            &mut bounds,
+            CLOSURE_LIMIT,
+            |store, parent| {
+                Some(parent.interface) != model
+                    && matches!(store.kind(parent.receiver), Kind::Param(0))
+            },
+        );
+        // Leave malformed or cyclic headers to ordinary validation. Never
+        // expose an incomplete evidence layout.
+        if complete.is_ok() && bounds.len() != f.bounds.len() {
+            sigs.fns[i].bounds = bounds;
+        }
+    }
+}
+
+fn extend_bounds<S: Store>(
+    traits: &crate::record::ItemTable<crate::items::TraitSig>,
+    store: &mut S,
+    available: &mut Vec<TraitApplication>,
+    limit: usize,
+    include: impl Fn(&S, &TraitApplication) -> bool,
+) -> Result<()> {
     let mut next = 0;
     while next < available.len() {
         if available.len() > limit {
@@ -1590,11 +1673,16 @@ pub(crate) fn close_bounds(
         }
         let bound = &available[next];
         next += 1;
-        let tr = &sigs.traits[&bound.interface];
+        let tr = traits
+            .get(&bound.interface)
+            .ok_or("unavailable trait header")?;
         let arguments: Vec<_> = std::iter::once(bound.receiver)
             .chain(bound.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
+            if !include(store, parent) {
+                continue;
+            }
             let candidate = parent.instantiate(store, &arguments);
             if !available.contains(&candidate) {
                 available.push(candidate);

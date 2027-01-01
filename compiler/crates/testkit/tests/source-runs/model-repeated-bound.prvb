@@ -1,0 +1,9 @@
+//~ exit 43
+use std::logical::PartialEquiv;
+
+// The model derive requires PartialEq on every parameter. Its generated
+// impl repeats the existing bound after an unrelated obligation.
+#[derive(Model(derive(PartialEquiv)))]
+struct Row<T: Clone + PartialEq> { a: T }
+
+fn main() -> u32 { 43u32 }

@@ -1,0 +1,30 @@
+//~ exit 43
+use std::macros::{Decl, Enum, Items, Name, concat};
+
+fn score(k: MessageKey, state: MessageState, flag: Flag) -> u32 {
+    match flag {
+        Flag::Set => match state {
+            MessageState::Good => 43u32,
+            MessageState::Bad => 40u32,
+        },
+        Flag::Clear => 41u32,
+    }
+}
+
+macro fn entries<S>(s: Decl<S>) -> Items {
+    `struct $(concat(s.name, "Key")) {}
+    enum $(concat(s.name, "State")) { Good, Bad }`
+}
+
+macro fn flags(n: Name) -> Enum {
+    `enum $n { Set, Clear }`
+}
+
+#[derive(entries)]
+enum Message { Stop, Data(u32) }
+
+flags!("Flag");
+
+fn main() -> u32 {
+    score(MessageKey {}, MessageState::Good, Flag::Set)
+}

@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::Type;
+
+macro fn word() -> Type {
+    let t: Type = `u32`;
+    t
+}
+
+macro fn pair() -> Type {
+    `(u32, u32)`
+}
+
+fn both(x: word!(), y: word!()) -> pair!() {
+    (x, y)
+}
+
+fn main() -> u32 {
+    let (a, b) = both(40u32, 3u32);
+    a | b
+}

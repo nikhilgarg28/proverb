@@ -82,6 +82,14 @@ structure PS where
   /-- whether the expression read last is a `let` link, or links joined by
   `&&` one of which is -/
   hadLet : Bool := false
+  /-- The written result or local annotation determines the grammar
+  between backquotes (`macro.template`). -/
+  macroResult : Option String := none
+  inQuote : Bool := false
+  /-- Simple locals and their written categories, newest first. -/
+  codeLocals : List (String × Option String) := []
+  /-- Only a fill at the start of a statement can omit its false arm. -/
+  statementFill : Option Nat := none
 
 abbrev P := ExceptT PErr (StateM PS)
 
@@ -146,12 +154,13 @@ def closerOf (toks : Array Tok) (i : Nat) : Option Nat := Id.run do
   let mut opened : List (Nat × String) := []
   for j in [0:toks.size] do
     let kind := toks[j]!.kind
-    if ["LParen", "LBracket", "LBrace"].contains kind then
+    if ["LParen", "LBracket", "LBrace", "TemplateOpen"].contains kind then
       opened := (j, kind) :: opened
     let opener := match kind with
       | "RParen" => "LParen"
       | "RBracket" => "LBracket"
       | "RBrace" => "LBrace"
+      | "TemplateClose" => "TemplateOpen"
       | _ => ""
     match opened.dropWhile (·.2 != opener) with
     | (k, _) :: rest =>
@@ -285,18 +294,23 @@ def atSpecMod : P Bool := do
 def atImplMod : P Bool := do
   return (← at_ "Impl") && (← atWord 1 "mod") && (← nth 2) == "Ident"
 
+def atDeriveItem : P Bool := do
+  return (← atWord 0 "derive") && ["Ident", "ColonColon"].contains (← nth 1)
+
 def atItemStart : P Bool := do
   return (← atAny itemStart)
     || (← atAny ["Type", "Const", "Extern", "OldInterface", "Import"])
     || (← atAttribute)
-    || ((← atWord 0 "derive") && (← nth 1) == "Impl")
+    || (← atDeriveItem)
+    || (((← atWord 0 "derive") || (← atWord 0 "universal")) && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
     || (← atOpenLogic)
     || (← atSpecMod)
+    || ((← atWord 0 "macro") && (← nth 1) == "Fn")
     || (← wordFromRust).isSome
 
 def atItemInBlock : P Bool := do
-  return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
+  return ((← atWord 0 "macro") && (← nth 1) == "Fn") || (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
       "Static", "Const", "Pub", "OldInterface", "Import"])
     || ((← at_ "Logic") && (← nth 1) == "Fn")
     || ((← atOpenLogic) && (← nth 2) == "Fn")
@@ -333,7 +347,7 @@ def atConstMark : P Bool := do
   return (← at_ "Const") && ["Ident", "SelfUpper", "ColonColon"].contains (← nth 1)
 
 def atTypeStart : P Bool := do
-  return (← atAny ["Ident", "SelfUpper", "Bang", "Amp", "At", "LBracket", "LParen", "Fn",
+  return (← atAny ["Ident", "SelfUpper", "Bang", "Amp", "At", "LBracket", "LParen", "Fn", "Dollar",
       "Extern", "Pipe", "Lt"]) || (← anchored) || (← atConstMark)
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
@@ -353,7 +367,7 @@ def atRangeEndStart (n : Nat) : P Bool := do
   | _ => pure false
 
 def atPatStart : P Bool := do
-  return (← atAny ["Ident", "Underscore", "Int", "Float", "Str", "Char", "True", "False",
+  return (← atAny ["Ident", "Underscore", "Int", "Float", "Str", "Char", "True", "False", "Dollar",
       "Minus", "Mut", "Amp", "LParen", "LBracket", "SelfUpper", "DotDotEq"])
     || ((← at_ "DotDot") && (← atRangeEndStart 1)) || (← anchored)
 
@@ -366,6 +380,7 @@ def atExprStart : P Bool := do
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
       "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
+    || (← atAny ["TemplateOpen", "Dollar"])
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
@@ -537,16 +552,36 @@ def cfgArguments (text : ByteArray) : Bool :=
     kind j == "Eof"
 
 
+def atItemMacro : P Bool := do
+  return (← at_ "Ident") && (← nth 1) == "Bang" && (← nth 2) == "LParen" &&
+    !isBuiltin (← textOf 0)
+
+def templateCategory (name : String) : Option String :=
+  if ["Expr", "Stmts", "Type", "Pat", "Impl", "Items", "Struct", "Enum", "Fn", "Elems", "Field", "Fields", "Inits", "Variant", "Variants", "Generics"].contains name
+  then some name else none
+
+inductive FillPosition where
+  | expression | statements | members
+  deriving BEq
+
 mutual
 
 -- Declarations.
+
+partial def itemMacro : P Unit := do
+  let m ← openN
+  let call ← openN
+  discard <| close call (← bangForm)
+  expectAfter "Semi"
+  discard <| close m "MacroInvocation"
 
 partial def file : P Unit := do
   let m ← openN
   discard <| eat "Shebang"
   discard <| eat "Frontmatter"
   while !(← at_ "Eof") do
-    if ← atItemStart then item
+    if ← atItemStart then item true
+    else if ← atItemMacro then itemMacro
     else if ← atAny ["RBrace", "RParen", "RBracket"] then fail STRAY (← tok 0).start
     else expected
   discard <| close m "File"
@@ -565,7 +600,7 @@ partial def moduleVisibility : P Unit := do
     expect "RParen"
   discard <| close v "Vis"
 
-partial def item : P Unit := do
+partial def item (moduleScope : Bool) : P Unit := do
   let m ← openN
   -- where the declaration's derive list starts
   let mut derives : Option Nat := none
@@ -574,7 +609,7 @@ partial def item : P Unit := do
       if derives.isSome then expected
       derives := some (← tok 0).start
       derive
-    else attr
+    else attr false
   let vis ← at_ "Pub"
   if vis then moduleVisibility
   if (← at_ "Extern")
@@ -608,8 +643,28 @@ partial def item : P Unit := do
     | "Const" | "Static" => constant
     | "Prop" => proposition
     | "Ident" =>
-      if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
+      if ((← atWord 0 "derive") || (← atWord 0 "universal")) && (← nth 1) == "Impl" then
+        if ← atWord 0 "derive" then expected
+        bump
+        implementation
+      else if ← atDeriveItem then
+        let w ← openN
+        bump
+        discard <| close w "DeriveWord"
+        discard tyNoArrow
+        expect "Using"
+        discard tyNoArrow
+        expect "Semi"
+        pure "DeriveItem"
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if (← atWord 0 "macro") && (← nth 1) == "Fn" then
+        if !moduleScope || (← get).inQuote then fail EXPECTED (← tok 0).start
+        -- `macro fn`: the word, then a function (`macro.fn`)
+        let w ← openN
+        bump
+        discard <| close w "MacroWord"
+        discard <| namedFunction true
+        pure "MacroItem"
       else if ← atOpenLogic then function
       else if ← atWord 0 "mod" then
         bump
@@ -630,16 +685,20 @@ partial def item : P Unit := do
 /-- The name and the inline body or `;` of a module declaration. -/
 partial def moduleRest : P Unit := do
   expect "Ident"
-  if ← at_ "LBrace" then discard itemList else expect "Semi"
+  if ← at_ "LBrace" then discard (itemList true) else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
-`#[repr(align(e))]`. -/
-partial def attr : P Unit := do
+`#[decreases(e)]`, for `#[decidable(p)]`, for the alignment of
+`#[repr(align(e))]`, and for the value of a named field attribute. -/
+partial def attr (field : Bool) : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  if field && (← atWord 0 "attr") && (← nth 1) == "LParen" then
+    bumpN 2
+    expr
+    expect "RParen"
   -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
   if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
     bumpN 2
@@ -673,7 +732,7 @@ partial def attr : P Unit := do
   discard <| close m "Attr"
 
 partial def attributes : P Unit := do
-  while ← atAttribute do attr
+  while ← atAttribute do attr false
 
 /-- `#[derive(A, !B)]`, the declaration's `Bounds`. -/
 partial def derive : P Unit := do
@@ -707,12 +766,15 @@ partial def deriveArgs : P Unit := do
   let m ← openN
   bump
   repeat
-    if !(← at_ "Ident") then break
+    if !(← atExprStart) then break
     let a ← openN
-    bump
-    if ← at_ "LParen" then
+    if (← at_ "Ident") && ["Eq", "LParen", "RParen", "Comma"].contains (← nth 1) then
       bump
-      deriveList
+      if ← eat "Eq" then expr
+      else if ← at_ "LParen" then
+        bump
+        deriveList
+    else expr
     discard <| close a "DeriveArg"
     if !(← eat "Comma") then break
   expect "RParen"
@@ -722,7 +784,7 @@ partial def deriveArgs : P Unit := do
 partial def foreignBlock : P String := do
   expect "Ident"
   expect "Str"
-  if ← at_ "LBrace" then discard itemList else expected
+  if ← at_ "LBrace" then discard (itemList false) else expected
   return "ForeignBlock"
 
 partial def useItem : P String := do
@@ -754,14 +816,36 @@ partial def useTree (depth : Nat) (hasParent : Bool) : P Unit := do
   discard <| close m "UseTree"
 
 /-- `{ declarations }`. -/
-partial def itemList : P String := do
+partial def itemList (moduleItems : Bool) : P String := do
   let m ← openN
   let o ← tok 0
   bump
   repeat
     if ← eat "RBrace" then break
     if ← at_ "Eof" then unclosed o
-    if ← atItemStart then item
+    if ← atItemStart then item moduleItems
+    else if moduleItems && (← atItemMacro) then itemMacro
+    else if (← at_ "Dollar") && (← nth 1) == "For" then
+      let hole ← openN
+      let fill ← openN
+      bumpN 2
+      patTop
+      expect "In"
+      headExpr
+      let branch ← openN
+      unless ← at_ "LBrace" do expected
+      discard (itemList false)
+      discard <| close branch "TemplateExpr"
+      discard <| close fill "ForExpr"
+      discard <| close hole "Splice"
+    else if !moduleItems && (← get).macroResult.isSome && (← at_ "Dollar") && (← nth 1) == "If" then
+      let hole ← openN
+      let fill ← openN
+      fillIf .members
+      discard <| close fill "IfExpr"
+      discard <| close hole "Splice"
+    else if !moduleItems && (← get).macroResult.isSome && (← at_ "Dollar") then
+      discard splice
     else if ← at_ "DotDot" then
       let e ← openN
       bump
@@ -778,7 +862,19 @@ partial def trustedNote : P Unit := do
   expect "Str"
   discard <| close m "TrustedNote"
 
-partial def function : P String := do
+partial def function : P String := namedFunction false
+
+partial def namedFunction (entry : Bool) : P String := do
+  -- a template is read by the result this function writes; a function
+  -- inside it starts over
+  let outer := (← get).macroResult
+  let locals := (← get).codeLocals
+  modify fun s => { s with macroResult := none, codeLocals := [] }
+  let kind ← functionParts entry
+  modify fun s => { s with macroResult := outer, codeLocals := locals }
+  return kind
+
+partial def functionParts (entry : Bool) : P String := do
   if ← at_ "Trusted" then trustedNote
   if ← atOpenLogic then
     let m ← openN
@@ -786,10 +882,45 @@ partial def function : P String := do
     discard <| close m "OpenMark"
   if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
-  expect "Ident"
+  if ← at_ "Dollar" then discard splice else expect "Ident"
+  if !entry && (← at_ "Dollar") then
+    -- The second splice supplies the complete signature. A statement
+    -- repetition in this block still belongs to the outer template.
+    let signature ← openN
+    discard splice
+    discard <| close signature "Params"
+    modify fun s => { s with macroResult := some "Stmts" }
+    if ← at_ "LBrace" then discard block else expected
+    return "FnItem"
   if ← at_ "Lt" then generics
-  if ← at_ "LParen" then params "RParen" else expected
-  if ← eat "Arrow" then ret
+  let hasInput := (← at_ "LParen") && (← nth 1) != "RParen"
+  if ← at_ "LParen" then functionParams "RParen" entry else expected
+  if ← eat "Arrow" then
+    -- a written result of a code type gives the templates in the body
+    -- their category, in a `macro fn` or in a function that builds code
+    let name ← textOf 0
+    let category := templateCategory name
+    modify fun s => { s with macroResult := category }
+    if (entry || hasInput) && (← atWord 0 "Impl") && (← nth 1) == "Lt" &&
+        (← nth 2) == "Ident" && (← nth 3) == "Colon" then
+      -- An ordinary helper can also receive the subject of an indexed result.
+      let result ← openN
+      let path ← openN
+      let seg ← openN
+      bump
+      let args ← openN
+      bump
+      let pred ← openN
+      discard tyNoArrow
+      expect "Colon"
+      bounds
+      discard <| close pred "WherePred"
+      expect "Gt"
+      discard <| close args "GenericArgs"
+      discard <| close seg "PathSeg"
+      discard <| close path "PathType"
+      discard <| close result "Ret"
+    else ret
   repeat
     if ← at_ "Where" then whereClause
     else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
@@ -851,14 +982,18 @@ partial def contract : P Unit := do
   discard <| close m kind
 
 /-- `(` parameters `)`, or between bars for a closure's type. -/
-partial def params (c : String) : P Unit := do
-  list c "Params" (return (← atAny ["Ident", "SelfLower", "Amp", "Mut"]) || (← atAttribute)) do
+partial def params (c : String) : P Unit := functionParams c false
+
+partial def functionParams (c : String) (entry : Bool) : P Unit := do
+  let quoted := !entry && c == "RParen"
+  list c "Params" (return (← atAny ["Ident", "SelfLower", "Amp", "Mut"]) ||
+      (quoted && (← at_ "Dollar")) || (entry && (← at_ "DotDot")) || (← atAttribute)) do
     let m ← openN
     attributes
     if ← at_ "Amp" then
       bump
       discard <| eat "Mut"
-      expect "SelfLower"
+      if quoted && (← at_ "Dollar") then discard splice else expect "SelfLower"
       discard <| close m "SelfParam"
       return
     if ← at_ "SelfLower" then
@@ -866,8 +1001,14 @@ partial def params (c : String) : P Unit := do
       if ← eat "Colon" then ty
       discard <| close m "SelfParam"
       return
-    discard <| eat "Mut"
-    expect "Ident"
+    if !entry || !(← at_ "DotDot") then discard <| eat "Mut"
+    else bump
+    if quoted && (← at_ "Dollar") then
+      discard splice
+      if !(← at_ "Colon") then
+        discard <| close m "SelfParam"
+        return
+    else expect "Ident"
     expect "Colon"
     ty
     -- `gen.param.default`: only a generic parameter has a default
@@ -875,8 +1016,22 @@ partial def params (c : String) : P Unit := do
     discard <| close m "Param"
 
 partial def generics : P Unit := do
-  list "Gt" "Generics" (return (← atAny ["Ident", "Const"]) || (← atAttribute)) do
-    let m ← openN
+  let m ← openN
+  listEntries "Gt" atGenericEntry genericEntry
+  discard <| close m "Generics"
+
+partial def atGenericEntry : P Bool := do
+  return (← atAny ["Ident", "Const"]) || (← atAttribute) ||
+    ((← get).inQuote && (← at_ "Dollar"))
+
+partial def genericEntry : P Bool := do
+  let mut m := 0
+  if (← get).inQuote && (← at_ "Dollar") then
+    let name ← splice
+    unless ← atAny ["Colon", "Eq"] do return true
+    m ← openBefore name
+  else
+    m ← openN
     attributes
     if ← eat "Const" then
       expect "Ident"
@@ -884,11 +1039,12 @@ partial def generics : P Unit := do
       ty
       genericDefault
       discard <| close m "ConstParam"
-      return
-    bump
-    if ← eat "Colon" then bounds
-    genericDefault
-    discard <| close m "GenericParam"
+      return false
+    expect "Ident"
+  if ← eat "Colon" then bounds
+  genericDefault
+  discard <| close m "GenericParam"
+  return false
 
 partial def genericDefault : P Unit := do
   if ← eat "Eq" then
@@ -934,7 +1090,9 @@ partial def header (indices : Bool) : P Bool := do
   let cls := !(← at_ "Trait") && !(← at_ "OldInterface")
   let keyword ← tok 0
   bump
-  expect "Ident"
+  if (← at_ "Dollar") && ["Struct", "Enum"].contains keyword.kind then
+    discard splice
+  else expect "Ident"
   if ← at_ "Lt" then generics
   if indices && (← at_ "LParen") && keyword.kind == "Struct" && !(← atIndexedList) then
     tupleFields
@@ -978,38 +1136,89 @@ partial def fieldVisibility : P Unit := do
   if ← at_ "Pub" then moduleVisibility
 
 /-- `{ name: Type, .. }` -/
-partial def fields : P Unit := do
-  list "RBrace" "FieldList"
-      (return (← atAny ["Ident", "Pub", "DotDot"]) || (← atAttribute)) do
-    if ← at_ "DotDot" then
-      let m ← openN
-      bump
-      discard <| close m "Elided"
-      return
-    let m ← openN
-    while ← at_ "Hash" do attr
-    fieldVisibility
-    expect "Ident"
-    expect "Colon"
-    ty
-    discard <| close m "Field"
+partial def fields : P Unit := dataList "Field"
 
 partial def enumeration : P String := do
   let kind := if ← at_ "Enum" then "EnumItem" else "UnionItem"
   discard <| header false
-  if ← at_ "LBrace" then
-    list "RBrace" "VariantList" (return (← at_ "Ident") || (← atAttribute)) do
-      let m ← openN
-      attributes
-      expect "Ident"
-      if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
-      discard <| close m "Variant"
-  else expected
+  if ← at_ "LBrace" then dataList "Variant" else expected
   return kind
+
+partial def dataList (entry : String) : P Unit := do
+  if entry == "FieldInit" then
+    listEntries "RBrace" (atDataEntry entry) (dataEntry entry)
+    return
+  let m ← openN
+  listEntries "RBrace" (atDataEntry entry) (dataEntry entry)
+  discard <| close m (if entry == "Field" then "FieldList" else "VariantList")
+
+partial def atDataEntry (entry : String) : P Bool := do
+  if entry == "FieldInit" then
+    return (← at_ "Ident") || (← atAttribute) || ((← get).inQuote && (← at_ "Dollar"))
+  if (← at_ "Ident") || ((← at_ "Dollar") && (← get).macroResult.isSome) then return true
+  if entry == "Field" && (← atAny ["Pub", "DotDot"]) then return true
+  atAttribute
+
+partial def repeatEntries (body : P Unit) : P Unit := do
+  let hole ← openN
+  let fill ← openN
+  bumpN 2
+  patTop
+  expect "In"
+  headExpr
+  let branch ← openN
+  unless ← at_ "LBrace" do expected
+  body
+  discard <| close branch "TemplateExpr"
+  discard <| close fill "ForExpr"
+  discard <| close hole "Splice"
+
+partial def elementEntry : P Bool := do
+  if (← get).inQuote && (← at_ "Dollar") && (← nth 1) == "For" then
+    repeatEntries (listEntries "RBrace" atExprStart elementEntry)
+    return true
+  expr
+  return false
+
+partial def dataEntry (entry : String) : P Bool := do
+  let mut m := 0
+  if (← at_ "Dollar") && (← nth 1) == "For" then
+    repeatEntries (dataList entry)
+    return true
+  else if entry == "FieldInit" then
+    let f ← openN
+    attributes
+    let hole := (← get).inQuote && (← at_ "Dollar")
+    if hole then discard splice else expect "Ident"
+    let hasValue ← eat "Colon"
+    if hasValue then expr
+    discard <| close f "FieldInit"
+    return hole && !hasValue
+  else if ← at_ "Dollar" then
+    let name ← splice
+    unless ← at_ (if entry == "Field" then "Colon" else "LParen") do return true
+    m ← openBefore name
+  else
+    m ← openN
+    if entry == "Field" then
+      if ← eat "DotDot" then
+        discard <| close m "Elided"
+        return false
+      while ← at_ "Hash" do attr true
+      fieldVisibility
+    else attributes
+    if (← at_ "Dollar") && (← get).macroResult.isSome then discard splice
+    else expect "Ident"
+  if entry == "Field" then
+    expect "Colon"
+    ty
+  else if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
+  discard <| close m entry
+  return false
 
 partial def interface : P String := do
   discard <| header false
-  if ← at_ "LBrace" then discard itemList else expected
+  if ← at_ "LBrace" then discard (itemList false) else expected
   return "TraitItem"
 
 partial def implementation : P String := do
@@ -1018,7 +1227,7 @@ partial def implementation : P String := do
   discard tyNoArrow
   if ← eat "For" then discard tyNoArrow
   if ← at_ "Where" then whereClause
-  if ← at_ "LBrace" then discard itemList else expected
+  if ← at_ "LBrace" then discard (itemList false) else expected
   return "ImplItem"
 
 partial def typeItem : P String := do
@@ -1107,6 +1316,9 @@ partial def list (c kind : String) (atElem : P Bool) (elem : P Unit) : P Unit :=
 /-- The same without a node of its own. The current token is the opening
 bracket. -/
 partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := do
+  listEntries c atElem (do elem; return false)
+
+partial def listEntries (c : String) (atElem : P Bool) (elem : P Bool) : P Unit := do
   let o ← tok 0
   bump
   -- inside brackets, `{` after a path is a struct literal again
@@ -1115,10 +1327,11 @@ partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := 
     if ← eat c then break
     if ← atElem then
       let before := (← get).pos
-      elem
+      let run ← elem
       if (← get).pos == before then skip
       if ← at_ c then continue
       if ← eat "Comma" then continue
+      if run then continue
       if ← atElem then fail EXPECTED (← prevEnd)
     if (← givesUpList c) || (← at_ "LBrace") then unclosed o
     expected
@@ -1193,8 +1406,22 @@ partial def closureEntry : P Unit := do
     while ← eat "Plus" do bound
     discard <| close m "Bounds"
 
+/-- The surrounding node records the required category. The operand
+is a normal use or splice and has the same argument grammar. -/
+partial def macroOperand : P Bool := do
+  if ← at_ "Dollar" then
+    discard splice
+    return true
+  if (← at_ "Ident") && (← nth 1) == "Bang" && (← nth 2) == "LParen" &&
+      !isBuiltin (← textOf 0) then
+    let inner ← openN
+    discard <| close inner (← bangForm)
+    return true
+  return false
+
 partial def tyNoArrow : P Nat := do
   let m ← openN
+  if ← macroOperand then return ← close m "MacroType"
   let kind ← match ← nth 0 with
     | "Bang" => bump; pure "NeverType"
     | "Amp" =>
@@ -1415,6 +1642,7 @@ partial def positionalPatterns (close_ : String) : P Bool := do
 
 partial def patInner : P (Nat × String) := do
   let m ← openN
+  if ← macroOperand then return (← close m "MacroPat", "MacroPat")
   let k ← do if ← anchored then pure "Ident" else nth 0
   let kind ← match k with
     | "Underscore" => bump; pure "WildPat"
@@ -1522,6 +1750,7 @@ partial def exprBp (min : Nat) : P Nat := do
   -- a `let` link stands at the top of a condition, or after `&&` there
   let link := (← get).link
   modify fun s => { s with link := false }
+  let first := (← get).pos
   let mut hasLet ← at_ "Let"
   let mut lhs ← if hasLet then letLink link else prefixExpr
   repeat
@@ -1548,9 +1777,17 @@ partial def exprBp (min : Nat) : P Nat := do
       lhs ← comparisons m op min
       continue
     let plainAssign := op.cls == "Assign" && (← at_ "Eq")
+    let outer := (← get).macroResult
+    if op.cls == "Assign" && (← get).pos == first + 1 && (← tokBefore).kind == "Ident" &&
+        (← atAny ["Eq", "PlusEq"]) then
+      let t ← tokBefore
+      let name := (String.fromUTF8? ((← get).src.extract t.start t.stop)).getD ""
+      if let some (_, cat) := (← get).codeLocals.find? (·.1 == name) then
+        modify fun s => { s with macroResult := cat <|> outer }
     bumpN op.tokens
     modify fun s => { s with link := link && and_ }
     let rhs ← exprBp op.right
+    modify fun s => { s with macroResult := outer }
     hasLet := hasLet || (and_ && (← get).hadLet)
     if op.cls == "Assign" then
       -- `x = e by p` proves `e`; `x += e by p` proves the `+=` (`ops.by.target`)
@@ -1696,6 +1933,9 @@ partial def postfixExpr : P Nat := do
       else if ← at_ "Int" then
         bump
         lhs ← close m "FieldExpr"
+      else if ← at_ "Dollar" then
+        discard splice
+        lhs ← close m "FieldExpr"
       else expected
     | "DotStar" =>
       -- the place that the value leads to (`ops.deref`)
@@ -1762,6 +2002,8 @@ partial def atom : P Nat := do
   | "Int" | "Float" | "Str" | "Char" | "True" | "False" => bump; close m "Lit"
   | "Underscore" => bump; close m "Hole"
   | "FormatStart" => abandon; formatLiteral
+  | "TemplateOpen" => abandon; template
+  | "Dollar" => abandon; splice
   | "Ident" =>
     if (← nth 1) == "Bang" then
       let kind ← bangForm
@@ -1783,11 +2025,11 @@ partial def atom : P Nat := do
       expr
       kind := "NamedCond"
     else if !(← at_ "RParen") then
-      expr
-      kind := if ← at_ "Comma" then "TupleExpr" else "ParenExpr"
-      while ← eat "Comma" do
+      let mut run ← elementEntry
+      kind := if run || (← at_ "Comma") then "TupleExpr" else "ParenExpr"
+      while (← eat "Comma") || run do
         if !(← atExprStart) then break
-        expr
+        run ← elementEntry
     if !(← eat "RParen") then
       if ← atExprStart then fail EXPECTED (← prevEnd)
       unclosed o
@@ -1800,14 +2042,15 @@ partial def atom : P Nat := do
     let ns ← enterBrackets
     let mut kind := "ArrayExpr"
     if !(← at_ "RBracket") then
-      expr
-      if ← eat "Semi" then
+      let mut run ← elementEntry
+      if !run && (← at_ "Semi") then
+        bump
         expr
         kind := "RepeatExpr"
       else
-        while ← eat "Comma" do
+        while (← eat "Comma") || run do
           if !(← atExprStart) then break
-          expr
+          run ← elementEntry
     if !(← eat "RBracket") then unclosed o
     leaveBrackets ns
     close m kind
@@ -1816,7 +2059,7 @@ partial def atom : P Nat := do
   | "Match" =>
     bump
     headExpr
-    if ← at_ "LBrace" then matchArms else expected
+    if ← at_ "LBrace" then matchArms false else expected
     close m "MatchExpr"
   | "While" =>
     bump
@@ -1879,11 +2122,181 @@ partial def atom : P Nat := do
     close m "ProveExpr"
   | _ => abandon; expected
 
+/-- At the backquote that opens a template (`macro.template`). The lexer
+pairs the backquotes, so one left open is its error. -/
+partial def template : P Nat := do
+  let m ← openN
+  bump
+  let b ← enterBrackets
+  let nested := (← get).inQuote
+  modify fun s => {s with inQuote := true}
+  let fill := (← get).macroResult.isSome && (← at_ "Dollar")
+  let mut kind := "TemplateExpr"
+  if (← get).macroResult == some "Impl" then
+    if ← at_ "Impl" then
+      let decl ← openN
+      let k ← implementation
+      discard <| close decl k
+    else
+      expected
+  else if (← get).macroResult == some "Generics" then
+    repeat
+      if ← atAny ["TemplateClose", "Eof"] then break
+      unless ← atGenericEntry do expected
+      let run ← genericEntry
+      if !(← eat "Comma") && !run && !(← at_ "TemplateClose") then fail EXPECTED (← prevEnd)
+  else if (← get).macroResult == some "Elems" then
+    repeat
+      if ← atAny ["TemplateClose", "Eof"] then break
+      unless ← atExprStart do expected
+      let run ← elementEntry
+      if !(← eat "Comma") && !run && !(← at_ "TemplateClose") then fail EXPECTED (← prevEnd)
+  else if ["Field", "Fields", "Inits", "Variant", "Variants"].contains ((← get).macroResult.getD "") then
+    let category := (← get).macroResult.getD ""
+    let entry := if category == "Inits" then "FieldInit"
+      else if ["Field", "Fields"].contains category then "Field" else "Variant"
+    repeat
+      if ← atAny ["TemplateClose", "Eof"] then break
+      unless ← atDataEntry entry do expected
+      let run ← dataEntry entry
+      if !(← eat "Comma") && !run && !(← at_ "TemplateClose") then fail EXPECTED (← prevEnd)
+  else if (← get).macroResult == some "Items" then
+    repeat
+      if ← atAny ["TemplateClose", "Eof"] then break
+      if ← at_ "Dollar" then discard splice
+      else if ← atItemStart then item false
+      else expected
+  else if ["Fn", "Struct", "Enum"].contains ((← get).macroResult.getD "") then
+    if ← at_ "Dollar" then discard splice
+    else if ← atItemStart then item false
+    else expected
+  else if (← get).macroResult == some "Type" then
+    ty
+  else if (← get).macroResult == some "Pat" then
+    patTop
+  else if (← get).macroResult == some "Stmts" then
+    let locals := (← get).codeLocals
+    let statements ← openN
+    repeat
+      if ← atAny ["TemplateClose", "Eof"] then break
+      let before := (← get).pos
+      stmt
+      if (← get).pos == before then expected
+    modify fun s => { s with codeLocals := locals }
+    discard <| close statements "Block"
+  else if fill && (← nth 1) == "If" then
+    kind := "IfExpr"
+    fillIf .expression
+  else if fill && (← nth 1) == "Match" then
+    kind := "MatchExpr"
+    fillMatch
+  else if (← get).macroResult.isSome then
+    if !(← at_ "TemplateClose") then expr
+  else
+    -- what it holds is not known here: its tokens stand as they are
+    repeat
+      if (← at_ "TemplateClose") || (← at_ "Eof") then break
+      if ← at_ "Dollar" then discard splice
+      else if ← at_ "TemplateOpen" then discard template
+      else bump
+  modify fun s => {s with inQuote := nested}
+  leaveBrackets b
+  if !(← eat "TemplateClose") then expected
+  close m kind
+
+/-- When a fill occupies a whole expression, its condition is macro code
+and each branch supplies a separate expression template. Retain the actual
+delimiters and token positions for diagnostics. -/
+partial def fillIf (position : FillPosition) : P Unit := do
+  bumpN 2
+  condition
+  fillBranch position
+  if ← eat "Else" then
+    if (← at_ "Dollar") && (← nth 1) == "If" then
+      let other ← openN
+      fillIf position
+      discard <| close other "IfExpr"
+    else fillBranch position
+  else if position == .expression then expected
+
+partial def fillMatch : P Unit := do
+  bumpN 2
+  headExpr
+  if ← at_ "LBrace" then matchArms true else expected
+
+partial def fillValue : P Unit := do
+  let branch ← openN
+  if (← at_ "Dollar") && (← nth 1) == "If" then
+    fillIf (if (← get).statementFill == some (← get).pos then .statements else .expression)
+    discard <| close branch "IfExpr"
+  else if (← at_ "Dollar") && (← nth 1) == "Match" then
+    fillMatch
+    discard <| close branch "MatchExpr"
+  else
+    expr
+    discard <| close branch "TemplateExpr"
+
+partial def fillBranch (position : FillPosition) : P Unit := do
+  let m ← openN
+  if position != .expression then
+    let stmt ← openN
+    let branch ← openN
+    if position == .members then
+      unless ← at_ "LBrace" do expected
+      discard (itemList false)
+    else body
+    discard <| close branch "TemplateExpr"
+    discard <| close stmt "ExprStmt"
+    discard <| close m "Block"
+    return
+  let o ← tok 0
+  expect "LBrace"
+  let ns ← enterBrackets
+  let stmt ← openN
+  fillValue
+  discard <| close stmt "ExprStmt"
+  if !(← eat "RBrace") then unclosed o
+  leaveBrackets ns
+  discard <| close m "Block"
+
+/-- At `$` in a template: `$name` or `$(e)`, with nothing between `$` and
+`(` (`macro.template.splice`). -/
+partial def splice : P Nat := do
+  let m ← openN
+  if (← get).macroResult.isSome && (← at_ "Dollar") && ["If", "Match"].contains (← nth 1) then
+    fillValue
+    return ← close m "Splice"
+  bump
+  if ← at_ "Ident" then
+    let path ← openN
+    let seg ← openN
+    bump
+    discard <| close seg "PathSeg"
+    discard <| close path "PathExpr"
+  else if (← at_ "LParen") && (← tokBefore).stop == (← tok 0).start then
+    let o ← tok 0
+    bump
+    let b ← enterBrackets
+    expr
+    leaveBrackets b
+    if !(← eat "RParen") then unclosed o
+  else expected
+  close m "Splice"
+
 /-- `name!(..)` with a bare name: its kind. The caller opened the node. -/
 partial def bangForm : P String := do
   let name ← textOf 0
-  bumpN 2
-  let (kind, arguments) := match forms.find? (·.1 == name) with
+  let form := forms.find? (·.1 == name)
+  if form.isNone then
+    -- not a form of chapter 20: the name of a macro (`macro.use.call`), a path
+    let path ← openN
+    let seg ← openN
+    bump
+    discard <| close seg "PathSeg"
+    discard <| close path "PathExpr"
+    bump
+  else bumpN 2
+  let (kind, arguments) := match form with
     | some (_, k, a) => (k, a)
     | none => ("BangExpr", Args.exprs 0 1000000000)
   if !(← at_ "LParen") then expected
@@ -1915,7 +2328,12 @@ partial def bangForm : P String := do
     modify fun s => { s with count := 0 }
     listHere "RParen" atExprStart do
       modify fun s => { s with count := s.count + 1 }
-      expr
+      if kind == "BangExpr" && (← at_ "Ident") && (← nth 1) == "Eq" then
+        let option ← openN
+        bumpN 2
+        expr
+        discard <| close option "MacroOption"
+      else expr
     let count := (← get).count
     modify fun s => { s with count := outer }
     if count < lo || count > hi then fail EXPECTED o.start
@@ -2031,7 +2449,7 @@ partial def ifExpr : P Unit := do
       discard <| close m "IfExpr"
     else body
 
-partial def matchArms : P Unit := do
+partial def matchArms (filling : Bool) : P Unit := do
   let o ← tok 0
   bump
   let ns ← enterBrackets
@@ -2050,7 +2468,7 @@ partial def matchArms : P Unit := do
     if ← at_ "Arrow" then expected
     expect "FatArrow"
     let blockLike ← at_ "LBrace"
-    expr
+    if filling then fillValue else expr
     discard <| close m "MatchArm"
     if !(← eat "Comma") then
       if !(← at_ "RBrace") && !blockLike && (← atPatStart) then fail EXPECTED (← prevEnd)
@@ -2098,15 +2516,11 @@ partial def pathExpr (m : Nat) : P Nat := do
   let fieldsHere := !(← noStruct) && (← at_ "LBrace")
     && ((← nth 1) == "RBrace"
       || ((← nth 1) == "Hash" && (← nth 2) == "LBracket")
+      || ((← get).inQuote && (← nth 1) == "Dollar")
       || ((← nth 1) == "Ident" && ["Colon", "Comma", "RBrace"].contains (← nth 2)))
   if !fieldsHere then return path
   let s ← openBefore path
-  listHere "RBrace" (return (← at_ "Ident") || (← atAttribute)) do
-    let f ← openN
-    attributes
-    expect "Ident"
-    if ← eat "Colon" then expr
-    discard <| close f "FieldInit"
+  dataList "FieldInit"
   close s "StructExpr"
 
 /-- At a `<` after a name: type arguments if they read as such and one of
@@ -2120,6 +2534,7 @@ partial def tryGenericArgs (after : List String) : P Bool := do
 
 /-- `{ statements }` -/
 partial def block : P Nat := do
+  let locals := (← get).codeLocals
   let m ← openN
   let o ← tok 0
   bump
@@ -2133,12 +2548,13 @@ partial def block : P Nat := do
       if ← atAny ["RParen", "RBracket"] then fail STRAY (← tok 0).start
       expected
   leaveBrackets ns
+  modify fun s => { s with codeLocals := locals }
   close m "Block"
 
 partial def stmt : P Unit := do
   if ← eat "Semi" then return
   if (← atItemInBlock) || (← attributePrecedesItem) then
-    item
+    item false
     return
   let m ← openN
   attributes
@@ -2149,11 +2565,28 @@ partial def stmt : P Unit := do
   match ← nth 0 with
   | "Let" =>
     bump
-    patTop
+    let offset := if ← at_ "Mut" then 1 else 0
+    let binding ← textOf offset
+    let simple := (← nth offset) == "Ident"
+    let after := (← get).pos + offset + 1
+    if (← nth offset) == "Dollar" then
+      let pat ← openN
+      if offset == 1 then bump
+      discard splice
+      discard <| close pat "IdentPat"
+    else patTop
+    let binds := simple && (← get).pos == after
     if ← eat "Hash" then entryNames
-    if ← eat "Colon" then ty
+    let mut localCode : Option String := none
+    if ← eat "Colon" then
+      let name ← textOf 0
+      localCode := templateCategory name
+      ty
     if ← eat "Eq" then
+      let outer := (← get).macroResult
+      modify fun s => { s with macroResult := localCode <|> outer }
       expr
+      modify fun s => { s with macroResult := outer }
       -- `let p = e else { .. };` (`ops.match.let-else`); a value ending
       -- with `}` is written in brackets
       if ← at_ "Else" then
@@ -2162,13 +2595,42 @@ partial def stmt : P Unit := do
         body
       else if named then fail EXPECTED nameAt
     else if named then fail EXPECTED nameAt
+    if binds then
+      modify fun s => { s with codeLocals := (binding, localCode) :: s.codeLocals }
     endOfStmt
     discard <| close m "LetStmt"
   | "OldRewrite" => fail OLD_SPELLING (← tok 0).start
   | _ =>
-    if ← atExprStart then
-      let blockLike ← atBlockLike
-      if blockLike then discard atom else expr
+    if (← at_ "Dollar") && (← get).macroResult.isSome && (← nth 1) == "For" then
+      let hole ← openN
+      let fill ← openN
+      bumpN 2
+      patTop
+      expect "In"
+      headExpr
+      let branch ← openN
+      body
+      discard <| close branch "TemplateExpr"
+      discard <| close fill "ForExpr"
+      discard <| close hole "Splice"
+      discard <| close m "ExprStmt"
+    else if ← atExprStart then
+      -- A discarded quote has no expected category. In particular
+      -- the surrounding function result applies only to a tail.
+      if (← at_ "TemplateOpen") && (← get).macroResult.isSome then
+        let s ← get
+        if let some last := closerOf s.toks s.pos then
+          if s.toks[last + 1]?.map (·.kind) == some "Semi" then
+            fail EXPECTED (← tok 0).start
+      let mut blockLike ← atBlockLike
+      if blockLike then discard atom
+      else if (← at_ "Dollar") && (← get).macroResult.isSome then
+        modify fun s => { s with statementFill := some s.pos }
+        let root ← exprBp 0
+        blockLike := match (← get).evs[root]! with
+          | .op "Splice" _ => true
+          | _ => false
+      else expr
       if !(← eat "Semi") then
         if !(← at_ "RBrace") && !blockLike then endOfStmt
       discard <| close m "ExprStmt"

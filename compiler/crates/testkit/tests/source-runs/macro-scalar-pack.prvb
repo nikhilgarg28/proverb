@@ -1,0 +1,39 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+
+fn tail(xs: ConstArray<u32>) -> u32 {
+    match xs.rev().get(0usize) {
+        Some(value) => value,
+        None => 0u32,
+    }
+}
+
+macro fn bits(base: u32, ..xs: ConstArray<u32>) -> Expr<u32> {
+    `$(base | tail(xs))`
+}
+
+macro fn enabled(..flags: ConstArray<bool>) -> Expr<bool> {
+    match flags.get(0usize) {
+        Some(active) => `$active`,
+        None => `false`,
+    }
+}
+
+macro fn pick<T>(fallback: Expr<T>, ..xs: ConstArray<Expr<T>>) -> Expr<T> {
+    match xs.get(0usize) {
+        Some(e) => e,
+        None => fallback,
+    }
+}
+
+fn main() -> u32 {
+    let a = bits!(1u32);
+    let b = bits!(0u32, 8u32, 2u32);
+    let c = bits!(0u32, 2u32, 8u32);
+    let d = bits!(0u32, 2u32, 8u32 | 0u32);
+    if enabled!(true, false) && !enabled!() {
+        a | b | c | d | pick!(0u32, 32u32, 4u32)
+    } else {
+        0u32
+    }
+}

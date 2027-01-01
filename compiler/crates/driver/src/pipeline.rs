@@ -110,10 +110,6 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
-    pub fn source(&self) -> (&proverb_syntax::Tree, &proverb_syntax::SourceText) {
-        (&self.parsed.tree, &self.text)
-    }
-
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.parsed.tree.node(node).span()
     }
@@ -145,6 +141,7 @@ pub struct ForeignEntry {
 }
 #[derive(Default)]
 pub struct Chapter13Source {
+    pub derive_sites: proverb_types::items::DeriveSites,
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
@@ -1138,6 +1135,41 @@ fn manifest_prefix(
         .then(|| timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)))
 }
 
+fn resolve_client(
+    inputs: proverb_resolve::Inputs,
+    std: Option<&proverb_sysroot::Prefix>,
+    threads: usize,
+) -> proverb_resolve::Resolved {
+    if let Some(prefix) = std
+        && let Some(resolved) = proverb_elab::macro_code::resolve_records(
+            &prefix.resolved,
+            &prefix.types,
+            &inputs,
+            threads,
+        )
+    {
+        return resolved;
+    }
+    inputs.resolve(std.map(|p| &p.resolved), threads)
+}
+
+/// Until generated type headers participate in a session's declaration
+/// delta, rebuild the written index and publish a complete fresh batch.
+fn resolve_live_client(
+    session: &mut proverb_resolve::ResolutionSession,
+    inputs: proverb_resolve::Inputs,
+    std: &proverb_sysroot::Prefix,
+    threads: usize,
+) -> (std::sync::Arc<proverb_resolve::Resolved>, bool) {
+    if let Some(resolved) =
+        proverb_elab::macro_code::resolve_records(&std.resolved, &std.types, &inputs, threads)
+    {
+        *session = Default::default();
+        return (std::sync::Arc::new(resolved), false);
+    }
+    session.resolve(&std.resolved, inputs, threads)
+}
+
 pub fn resolve_manifest(
     options: &Options,
     package: PackageInput<'_>,
@@ -1162,9 +1194,7 @@ pub fn resolve_manifest(
             &mut [],
             &mut Trace::default(),
         )? {
-            Expanded::Ready(inputs) => {
-                inputs.resolve(prefix.as_deref().map(|p| &p.resolved), options.threads)
-            }
+            Expanded::Ready(inputs) => resolve_client(inputs, prefix.as_deref(), options.threads),
             Expanded::Rejected(resolved) => *resolved,
             Expanded::Resolved(_) => unreachable!("there is no session"),
         },
@@ -1415,10 +1445,10 @@ pub fn load_in(
         };
         let expanding = start.elapsed().saturating_sub(spent);
         timings.add("expand-callbacks", expanding.as_secs_f64() * 1000.0);
-        let resolved = match (ready, session.as_mut(), prefix.as_deref()) {
+        let (resolved, reused) = match (ready, session.as_mut(), prefix.as_deref()) {
             // The rejected signatures were already resolved. The session
             // keeps the last clean revision for the next request.
-            (Expanded::Rejected(resolved), ..) => std::sync::Arc::from(resolved),
+            (Expanded::Rejected(resolved), ..) => (std::sync::Arc::from(resolved), false),
             (Expanded::Resolved(outcome), ..) => {
                 let Outcome {
                     resolved,
@@ -1433,16 +1463,16 @@ pub fn load_in(
                     usize::from(!reused),
                 );
                 rejected = reports;
-                resolved
+                (resolved, reused)
             }
             (Expanded::Ready(inputs), Some((_, state)), Some(std)) => {
                 let again = options.verify_incremental.then(|| inputs.clone());
                 let (resolved, reused) = timings.measure("resolve", || {
-                    (state.resolution).resolve(&std.resolved, inputs, pass_threads)
+                    resolve_live_client(&mut state.resolution, inputs, std, pass_threads)
                 });
                 if let Some(mut inputs) = again {
                     state.resolution.address(&mut inputs);
-                    let fresh = || inputs.resolve(Some(&std.resolved), 1);
+                    let fresh = || resolve_client(inputs, Some(std), 1);
                     independent = Some(timings.measure("verify-resolution", fresh));
                 }
                 timings.reuse(
@@ -1459,14 +1489,28 @@ pub fn load_in(
                 {
                     return Err(Failure::mismatch("resolution"));
                 }
-                resolved
+                (resolved, reused)
             }
-            (Expanded::Ready(inputs), _, prefix) => {
+            (Expanded::Ready(inputs), _, prefix) => (
                 std::sync::Arc::new(timings.measure("resolve", || {
-                    inputs.resolve(prefix.map(|p| &p.resolved), options.threads)
-                }))
-            }
+                    resolve_client(inputs, prefix, options.threads)
+                })),
+                false,
+            ),
         };
+
+        // Resolution already accounts for the time. A retained world
+        // carries its construction counts, not work for this request.
+        if !reused && (options.timings || options.timings_json.is_some()) {
+            let work = resolved.world.function_inputs;
+            if work.requests != 0 {
+                timings.stages.push(serde_json::json!({
+                    "stage": "function-inputs", "ms": 0.0,
+                    "requests": work.requests, "signatures": work.signatures,
+                    "files_scanned": work.files_scanned, "items_visited": work.items_visited,
+                }));
+            }
+        }
         (resolved, inputs)
     } else {
         let (resolved, inputs) =
@@ -1514,7 +1558,7 @@ pub fn load_in(
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
         // A one-shot build has no future revision to consume these results.
         let Some((_, state)) = session.as_ref() else {
-            let (checked, reuse) = proverb_types::check_for_export(
+            let (checked, reuse) = proverb_elab::macro_code::BACKEND.check_for_export(
                 prefix,
                 &resolved,
                 pass_threads,
@@ -1576,6 +1620,20 @@ pub fn load_in(
             reuse.signatures.recomputed,
         );
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        let work = reuse.macros;
+        if (options.timings || options.timings_json.is_some())
+            && work != proverb_types::MacroWork::default()
+        {
+            // Counters only. The typecheck timer already covers this work.
+            timings.stages.push(serde_json::json!({
+                "stage": "macro-work", "ms": 0.0,
+                "private_bodies": work.private_bodies,
+                "local_executable_hits": work.local_executable_hits,
+                "evaluations": work.evaluations,
+                "placements": work.placements,
+                "placed_functions": work.placed_functions,
+            }));
+        }
         if options.timings {
             let (shared, local) = checked.sigs.identities.item_counts();
             timings.stages.push(serde_json::json!({
@@ -1795,6 +1853,7 @@ pub fn load_in(
             proverb_elab::entry::Refused
         })
     };
+    let derive_sites = checked.sigs.derive_sites();
     use proverb_elab::from_source::{OverrideError, chapter13_override};
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
@@ -1817,11 +1876,12 @@ pub fn load_in(
         Ok(p) => Ok(p),
         Err(OverrideError::Source(stop)) => Err(stop),
         Err(OverrideError::Check(error, origins)) => {
-            let (file, diagnostic) =
-                proverb_elab::diagnostics::rejection(&error, &origins, |file| {
-                    let f = resolved.world.files.get(file as usize)?;
-                    Some((&f.parsed.tree, &f.text))
-                })?;
+            let (file, diagnostic) = proverb_elab::diagnostics::rejection_with_derives(
+                &error,
+                &origins,
+                &resolved.world.files,
+                &derive_sites,
+            )?;
             let at = [(file as usize, &diagnostic)];
             report(&resolved.world.files, at, options.json);
             return Err(Failure::reported());
@@ -1836,12 +1896,13 @@ pub fn load_in(
     {
         timings.measure("verify-elaboration", || {
             let reference_source = independent.as_ref().unwrap_or(&resolved);
-            let fresh = proverb_types::check_with_prefix(
+            let fresh = proverb_types::check_with_prefix_using(
                 &prefix.types,
                 reference_source,
                 1,
                 true,
                 options.target,
+                Some(proverb_elab::macro_code::prepare),
             );
             if fresh.errors() != 0 {
                 return Err(Failure::mismatch("type check"));
@@ -1871,7 +1932,7 @@ pub fn load_in(
         })?;
     }
     let (program, mut origins, logic) = elaborated.map_err(|stop| {
-        match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+        match proverb_elab::diagnostics::elaboration_with_derives(&stop, &resolved, &derive_sites) {
             Ok((file, d)) => {
                 report(&resolved.world.files, [(file as usize, &d)], options.json);
                 Failure::reported()
@@ -1960,6 +2021,7 @@ pub fn load_in(
             program,
             logic,
             source: Chapter13Source {
+                derive_sites,
                 trust_origins,
                 entries,
                 headers,

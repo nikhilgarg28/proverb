@@ -1,0 +1,35 @@
+//~ exit 43
+use std::macros::{Decl, Generics, Impl, Var, Expr};
+
+trait Arity { fn arity(&self) -> usize; }
+derive Arity using attach;
+
+fn params<S>(s: Decl<S>) -> Generics {
+    let mut out: Generics = ``;
+    for p in s.generics { out = `$out $(p.name),`; }
+    out
+}
+
+macro fn attach<S>(s: Decl<S>) -> Impl<S: Arity> {
+    let gens = params(s);
+    let me: Var<S> = Var::receiver();
+    let n = match s.as_struct() {
+        Some(record) => record.fields.len(),
+        None => match s.as_enum() {
+            Some(e) => if e.variants.len() == 2usize { 3usize } else { 4usize },
+            None => 9usize,
+        },
+    };
+    let body: Expr<usize> = `$n`;
+    `impl<$gens> Arity for S { fn arity(&$me) -> usize { $body } }`
+}
+
+#[derive(Arity)]
+struct Pair<A> { x: A, y: bool }
+#[derive(Arity)]
+enum Maybe<T> { Just(T), Missing }
+fn main() -> u32 {
+    let a = Pair { x: 12u32, y: true };
+    let b = Maybe::Just(true);
+    if a.arity() == 2usize && b.arity() == 3usize { 43u32 } else { 0u32 }
+}

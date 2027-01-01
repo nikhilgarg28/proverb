@@ -426,6 +426,14 @@ fn structural_model(
             let l = models(store, l)?;
             Some(store.mk(Kind::Tuple(l)))
         }
+        // Text has the model of its UTF-8 bytes (text.str). In particular
+        // an array of Static<str> projects to List<List<Nat>>.
+        Kind::Str => {
+            let list = sigs.list_adt?;
+            let byte = store.mk(Kind::Nat);
+            let args = Store::mk_list(store, &[byte]);
+            Some(store.mk(Kind::Adt(list, args)))
+        }
         Kind::Array(e, _) | Kind::Slice(e) => {
             let list = sigs.list_adt?;
             let e = model_of(sigs, store, own, depth, member, e)?;

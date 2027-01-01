@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+macro fn shape<S>(s: Struct<S>) -> Impl<S> {
+    if s.fields.is_empty() { `impl S {}` }
+    else {
+        `impl S {
+            fn answer() -> u32 { 40u32 }
+            fn extra() -> u32 { 3u32 }
+        }`
+    }
+}
+
+#[derive(shape)]
+struct Full { x: u32 }
+#[derive(shape)]
+struct Empty {}
+fn main() -> u32 { Full::answer().wrapping_add(Full::extra()) }

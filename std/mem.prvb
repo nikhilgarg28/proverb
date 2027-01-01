@@ -12,17 +12,6 @@ pub use std::inline::INLINE;
 pub use std::mem_block::MemBlock;
 pub use std::static_mut::{StaticCell, StaticMut};
 
-// A `Static<T>` leads to a value of the compiled program, which exists for the
-// whole run and is never written (`types.static.read`). The compiler makes one
-// where a constant, a text or the name of a static stands for it. `Static` is
-// declared by rule, as `Ptr` is.
-impl<T: Literal> Static<T> {
-    // The value. Reading it takes no permission, and the place does not borrow
-    // the handle.
-    #[attr(Lang { item: "mem.static_get" })]
-    pub fn get(self) -> (r: &T) gives(@(snap!(r) === snap!(self)));
-}
-
 impl<T: Literal> Deref for Static<T> {
     type Target = T;
 

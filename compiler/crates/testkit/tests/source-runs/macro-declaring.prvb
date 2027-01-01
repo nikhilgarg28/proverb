@@ -1,0 +1,36 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+fn seed() -> u32 {
+    43u32
+}
+
+fn read(a: Alpha, b: Beta) -> u32 {
+    if b.flag() {
+        a.value()
+    } else {
+        0u32
+    }
+}
+
+#[derive(attach)]
+struct Alpha {}
+
+#[derive(attach)]
+struct Beta {}
+
+macro fn attach<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        pub fn value(&self) -> u32 {
+            seed()
+        }
+
+        pub fn flag(&self) -> bool {
+            true
+        }
+    }`
+}
+
+fn main() -> u32 {
+    read(Alpha {}, Beta {})
+}

@@ -1,0 +1,39 @@
+//~ exit 43
+use std::macros::{Field, Fields, Struct, Impl, concat};
+
+trait Tag { fn tag(&self) -> u32; }
+
+macro fn tag<S>(s: Struct<S>) -> Impl<S: Tag> {
+    let n = s.fields.len();
+    `impl Tag for S {
+        fn tag(&self) -> u32 { $(if n <= 4294967295usize { n as u32 } else { 0u32 }) }
+    }`
+}
+
+derive Tag using tag;
+
+fn slots<S>(s: Struct<S>) -> Fields {
+    let mut fields: Fields = ``;
+    for f in s.fields {
+        let slot: Field = `$(concat("slot_", f.name)): Option<$(f.ty)>,`;
+        fields += slot;
+    }
+    fields
+}
+
+fn record<S>(s: Struct<S>, fields: Fields) -> Struct {
+    `#[derive(Tag)] struct $(concat(s.name, "View")) { active: bool, $fields }`
+}
+
+macro fn mirror<S>(s: Struct<S>) -> Struct { record(s, slots(s)) }
+
+#[derive(mirror)]
+struct Pair { x: u32, y: bool }
+#[derive(mirror)]
+struct Empty {}
+
+fn main() -> u32 {
+    let e = EmptyView { active: true };
+    let p = PairView { active: e.active, slot_x: Some(43u32), slot_y: Some(false) };
+    if p.tag() == 3u32 && e.tag() == 1u32 { 43u32 } else { 1u32 }
+}

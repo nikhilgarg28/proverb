@@ -1,0 +1,16 @@
+//~ exit 43
+use std::macros::{Error, Expr, concat};
+
+fn check(e: Expr<u32>, allow: bool) -> Result<Expr<u32>, Error> {
+    let error = Error::at(e, concat("expected ", "an allowed argument"));
+    if allow { Ok(e) } else { Err(error) }
+}
+
+macro fn accept(e: Expr<u32>, allow: bool) -> Result<Expr<u32>, Error> {
+    let value = check(e, allow)?;
+    Ok(value)
+}
+
+fn main() -> u32 {
+    accept!(3u32, true) | accept!(40u32, true)
+}

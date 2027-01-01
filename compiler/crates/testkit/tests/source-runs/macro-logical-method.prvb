@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+trait Law {
+    logic fn forward(a: Snap<Self>, b: Snap<Self>, h: @(a === b)) -> @(a === b);
+}
+derive Law using attach;
+macro fn attach<S>(_s: Struct<S>) -> Impl<S: Law> {
+    `impl Law for S {
+        logic fn forward(a: Snap<Self>, b: Snap<Self>, h: @(a === b)) -> @(a === b) { h }
+    }`
+}
+#[derive(Law)]
+struct Record { value: u32 }
+logic fn use_law(a: Snap<Record>, b: Snap<Record>, h: @(a === b)) -> @(a === b) {
+    Record::forward(a, b, h)
+}
+fn main() -> u32 { 43 }

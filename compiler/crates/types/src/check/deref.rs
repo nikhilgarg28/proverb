@@ -455,7 +455,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// of a trait to import counts, and its call says so.
     fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
-        if sigs.derived_methods.contains_key(name) {
+        if sigs.universal_methods.contains_key(name) {
             return true;
         }
         let ty = self.zonk(ty);

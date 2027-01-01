@@ -1,0 +1,34 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv, ModelOf, subst};
+#[derive(Model(derive(PartialEquiv, Equiv)))]
+enum Value { A, B(u32) }
+logic fn yes() -> @(true <==> true) { _ }
+logic fn no() -> @(false <==> false) { _ }
+logic fn lift<T: Model>(a: Snap<T>, b: Snap<T>, x: Snap<T>, y: Snap<T>, r: bool,
+    l: @(a === x), k: @(b === y), h: @(r <==> <T as Model>::model(x) == <T as Model>::model(y))
+) -> @(r <==> <T as Model>::model(a) == <T as Model>::model(b)) where ModelOf<T>: PartialEquiv {
+    let left: @(x === a) = _;
+    let right: @(y === b) = _;
+    let one = subst(left, |p: Snap<T>| r <==> <T as Model>::model(p) == <T as Model>::model(y), h);
+    subst(right, |q: Snap<T>| r <==> <T as Model>::model(a) == <T as Model>::model(q), one)
+}
+fn same(a: &Value, b: &Value) -> (r: bool) gives(@(r <==> a == b)) {
+    match &a {
+        Value::A => match &b {
+            Value::A => true # (lift<Value>(snap!(a), snap!(b), Value::A, Value::A, true, _, _, yes())),
+            Value::B(y) => false # (lift<Value>(snap!(a), snap!(b), Value::A, Value::B(snap!(y)), false, _, _, no())),
+        },
+        Value::B(x) => match &b {
+            Value::A => false # (lift<Value>(snap!(a), snap!(b), Value::B(snap!(x)), Value::A, false, _, _, no())),
+            Value::B(y) => {
+                let ok # h = x.eq(&y);
+                ok # (lift<Value>(snap!(a), snap!(b), Value::B(snap!(x)), Value::B(snap!(y)), ok, _, _, h))
+            },
+        },
+    }
+}
+fn main() -> u32 {
+    if same(&Value::B(3), &Value::B(3)) && !same(&Value::B(3), &Value::B(7))
+        && !same(&Value::B(3), &Value::A) && !same(&Value::A, &Value::B(7))
+        && same(&Value::A, &Value::A) { 43 } else { 0 }
+}

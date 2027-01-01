@@ -8,7 +8,6 @@ const DOWNSTREAM: &[&str] = &[
     "backend_llvm",
     "codegen",
     "driver",
-    "erase",
     "package",
     "testkit",
 ];

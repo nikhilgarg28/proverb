@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Struct, Items, concat};
+
+macro fn containers<T>(s: Struct<T>) -> Items {
+    `struct $(concat(s.name, "Box")) { inner: T }
+    struct $(concat(s.name, "Pair")) { both: (T, T) }`
+}
+
+struct T {}
+fn wrap(p: P) -> PBox { PBox { inner: p } }
+#[derive(containers)]
+struct P { x: u32 }
+#[derive(containers)]
+struct Q { y: u32 }
+
+fn main() -> u32 {
+    let p = wrap(P { x: 40u32 });
+    let q = QPair { both: (Q { y: 1u32 }, Q { y: 2u32 }) };
+    let (a, b) = q.both;
+    p.inner.x.wrapping_add(a.y).wrapping_add(b.y)
+}

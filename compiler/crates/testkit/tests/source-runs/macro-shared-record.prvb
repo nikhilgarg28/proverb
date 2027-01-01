@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+struct Packet { active: bool, count: Option<u32> }
+fn make(active: bool) -> Packet { Packet { active, count: None } }
+fn forward() -> Packet { make(true) }
+
+macro fn flags<S>(_s: Struct<S>) -> Impl<S> {
+    let p = forward();
+    `impl S { fn empty() -> bool { $(p.active && p.count.is_none()) } }`
+}
+
+#[derive(flags)]
+struct User {}
+fn main() -> u32 {
+    let p = make(false);
+    if User::empty() && !p.active { 43u32 } else { 47u32 }
+}

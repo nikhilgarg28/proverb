@@ -1,0 +1,19 @@
+//~ exit 43
+
+use std::macros::{Struct, Impl, Var, Stmts};
+
+fn start(x: bool) -> (r: bool) gives(@(r <==> x)) { x }
+fn keep(x: bool, h: @(x <==> true)) -> (r: bool) gives(@(r <==> true)) {
+    return x # (h);
+}
+
+macro fn build<S: ?Discard>(_s: Struct<S>) -> Impl<S> {
+    let v: Var<bool> = Var::new("value");
+    let p: Var<Any> = Var::new("proof");
+    let begin: Stmts = `let $v # h = start(true); let $p = h;`;
+    let step: Stmts = `let $v # h = keep($v, $p); let $p = h;`;
+    `impl S { fn result() -> bool { $begin; $step; $step; keep($v, $p) } }`
+}
+
+#[derive(build)] struct Row {}
+fn main() -> u32 { if Row::result() { 43u32 } else { 7u32 } }

@@ -1,0 +1,29 @@
+//~ exit 43
+use std::macros::{Expr, Struct, Impl};
+
+fn next(v: u8) -> u8 { v.wrapping_add(18u8) }
+
+macro fn direct() -> Expr<u8> {
+    let n = 255u8.wrapping_add(18u8);
+    `$n`
+}
+
+macro fn through_helper() -> Expr<u8> { `$(next(255u8))` }
+
+fn issue<T: ?Discard>(s: Struct<T>) -> Impl<T> {
+    let n = s.fields.len();
+    `impl T { fn value() -> usize { $(n.wrapping_mul(9usize).wrapping_sub(1usize)) } }`
+}
+macro fn attach<S: ?Discard>(s: Struct<S>) -> Impl<S> { issue(s) }
+
+#[derive(attach)] struct Pair { left: u32, right: bool }
+#[derive(attach)] struct One { value: u32 }
+
+fn main() -> u32 {
+    if next(255u8) != 17u8 { return 1u32; }
+    if direct!() != next(255u8) { return 2u32; }
+    if through_helper!() != direct!() { return 3u32; }
+    if Pair::value() != 17usize { return 4u32; }
+    if One::value() != 8usize { return 5u32; }
+    43u32
+}

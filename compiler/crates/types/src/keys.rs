@@ -210,7 +210,9 @@ impl<'a> Current<'a> {
     /// The function a key names, if it names one now.
     pub fn function(&self, key: &Key) -> Option<FnId> {
         let Key::Fn(identity) = key else { return None };
-        self.function_at(self.identities().locate(identity)?)
+        self.sigs
+            .generated_function_at(identity)
+            .or_else(|| self.function_at(self.identities().locate(identity)?))
     }
 
     pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
@@ -247,6 +249,12 @@ impl<'a> Current<'a> {
         &self.revisions.identities
     }
 
+    pub(crate) fn function_identity(&self, id: FnId, at: (FileId, u32)) -> Option<Identity> {
+        self.sigs
+            .generated_fn(id)
+            .or_else(|| self.identities().of(at.0, at.1))
+    }
+
     /// A recorded dependency by identity; none for a declaration that has
     /// no identity, whose result is then not stored.
     pub(crate) fn key(&self, dep: Dep) -> Option<Key> {
@@ -257,12 +265,16 @@ impl<'a> Current<'a> {
             Dep::Whole => Key::Whole,
             Dep::Fn(id) => {
                 let f = self.sigs.fns.original(id.0 as usize)?;
-                Key::Fn(identities.of(f.file, f.node)?)
+                Key::Fn(self.function_identity(id, (f.file, f.node))?)
             }
             Dep::Item(id) => Key::Item(item(id)?),
             Dep::Impl(id) => {
                 let d = self.sigs.impls.unrecorded().get(id.0 as usize)?;
-                Key::Impl(identities.of(d.file, d.node)?)
+                Key::Impl(
+                    self.sigs
+                        .generated_impl(id)
+                        .or_else(|| identities.of(d.file, d.node))?,
+                )
             }
             Dep::ImplsOf(id) => Key::ImplsOf(item(id)?),
             Dep::ImplsOfTrait(id) => Key::ImplsOfTrait(item(id)?),
@@ -430,6 +442,30 @@ impl<'a> Current<'a> {
         match key {
             Key::Whole => Some(*self.whole.get_or_init(|| self.whole())),
             Key::Fn(identity) | Key::Item(identity) | Key::Impl(identity) => {
+                if let Some(generated) = self.sigs.generated_source(identity) {
+                    let header = self.declaration(generated.file, generated.node)?;
+                    if generated.projects {
+                        // A projected result type belongs to the interface.
+                        // The template's own text can stay identical.
+                        let item = self.resolved.world.item(generated.subject);
+                        let subject = self.declaration(item.file, item.node)?;
+                        if let Some(id) = self.sigs.generated_impl_at(identity) {
+                            // Member names, signatures and selected fields
+                            // can change solely through a helper edit.
+                            let methods = &self.sigs.impls.unrecorded()[id.0 as usize].methods;
+                            let rows = methods
+                                .iter()
+                                .map(|&f| {
+                                    let key = self.sigs.generated_fn(f)?;
+                                    Some((key, self.revision(&Key::Fn(key))?))
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                            return Some(hash(&(header, subject, rows)));
+                        }
+                        return Some(hash(&(header, subject)));
+                    }
+                    return Some(header);
+                }
                 let (file, node) = identities.locate(identity)?;
                 self.declaration(file, node)
             }
@@ -489,6 +525,9 @@ impl<'a> Current<'a> {
             .flatten()
             .map(|id| {
                 let d = &self.sigs.impls.unrecorded()[id.0 as usize];
+                if let Some(key) = self.sigs.generated_impl(*id) {
+                    return (Some(key), self.revision(&Key::Impl(key)));
+                }
                 (
                     identities.of(d.file, d.node),
                     self.declaration(d.file, d.node),
@@ -560,7 +599,7 @@ impl<'a> Current<'a> {
             _ => {
                 let mut all: Vec<_> = self
                     .sigs
-                    .derived_methods()
+                    .universal_methods()
                     .filter_map(|(name, id)| {
                         let f = self.sigs.fns.original(id.0 as usize)?;
                         Some((name, identities.of(f.file, f.node)))

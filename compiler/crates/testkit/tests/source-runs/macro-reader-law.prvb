@@ -1,0 +1,75 @@
+//~ exit 43
+use std::proof::search;
+use std::logical::{Equiv, PartialEquiv};
+
+// A local trait. Its law relates arbitrary snapshots through their model.
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+
+impl Faithful for u32 {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) {
+        prove!(_) by search
+    }
+}
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+struct Pair<A, B> { left: A, right: B }
+
+impl<A: Faithful, B: Faithful> Faithful for Pair<A, B> {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) {
+        let fields: @(
+            <A as Model>::model(a.left) == <A as Model>::model(b.left) &&
+            <B as Model>::model(a.right) == <B as Model>::model(b.right)
+        ) = h;
+        let l: @(<A as Model>::model(a.left) == <A as Model>::model(b.left)) = _;
+        let r: @(<B as Model>::model(a.right) == <B as Model>::model(b.right)) = _;
+        let p = A::separate(a.left, b.left, l);
+        let q = B::separate(a.right, b.right, r);
+        match a {
+            Pair { .. } => match b {
+                Pair { .. } => _,
+            },
+        }
+    }
+}
+
+logic fn reuse<T: Faithful>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) {
+    T::separate(a, b, h)
+}
+
+type Record = Pair<Pair<u32, u32>, u32>;
+
+logic fn nested(a: Snap<Record>, b: Snap<Record>,
+    h: @(<Record as Model>::model(a) == <Record as Model>::model(b))
+) -> @(a === b) {
+    reuse<Record>(a, b, h)
+}
+
+fn main() -> u32 {
+    let a = Pair { left: Pair { left: 1u32, right: 2u32 }, right: 3u32 };
+    let b = Pair { left: Pair { left: 1u32, right: 4u32 }, right: 3u32 };
+    if a == a && a != b { 43 } else { 7 }
+}
+
+impl<T: Literal + Faithful> Faithful for Static<T> {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) {
+        T::separate(a, b, h)
+    }
+}
+
+logic fn through_handle(a: Snap<Static<u32>>, b: Snap<Static<u32>>,
+    h: @(<Static<u32> as Model>::model(a) == <Static<u32> as Model>::model(b))
+) -> @(a === b) {
+    reuse<Static<u32>>(a, b, h)
+}

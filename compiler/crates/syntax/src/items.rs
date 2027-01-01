@@ -18,7 +18,9 @@ impl P<'_> {
         self.eat(Frontmatter);
         while !self.at(Eof) {
             if self.at_item_start() {
-                self.item();
+                self.item(true);
+            } else if self.at(Ident) && self.at_macro_call() {
+                self.item_macro();
             } else if self.at_any(&[RBrace, RParen, RBracket]) {
                 self.stray_closer();
             } else {
@@ -46,8 +48,10 @@ impl P<'_> {
         self.at_any(ITEM_START)
             || self.at_any(&[Type, Const, Extern, OldInterface, Import])
             || (self.at(Hash) && self.nth(1) == LBracket)
-            || (self.at_word(0, "derive") && self.nth(1) == Impl)
+            || ((self.at_word(0, "derive") || self.at_word(0, "universal")) && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_macro_item()
+            || self.at_derive_item()
             || self.at_open_logic()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
@@ -77,7 +81,7 @@ impl P<'_> {
     fn module_rest(&mut self) {
         self.expect(Ident, "the module name");
         if self.at(LBrace) {
-            self.item_list();
+            self.item_list(true);
         } else {
             self.expect(Semi, "`;` or a module body");
         }
@@ -144,7 +148,8 @@ impl P<'_> {
             Pub,
             OldInterface,
             Import,
-        ]) || (self.at(Logic) && self.nth(1) == Fn)
+        ]) || self.at_macro_item()
+            || (self.at(Logic) && self.nth(1) == Fn)
             || (self.at_open_logic() && self.nth(2) == Fn)
     }
 
@@ -173,7 +178,7 @@ impl P<'_> {
     }
 
     /// One declaration, with the current token one that starts one.
-    pub(crate) fn item(&mut self) {
+    pub(crate) fn item(&mut self, module_scope: bool) {
         let m = self.open();
         // where the declaration's derive list is written
         let mut derives: Option<Span> = None;
@@ -194,7 +199,7 @@ impl P<'_> {
                 derives.get_or_insert(Span::new(start, self.tok(2).span().end));
                 self.derive();
             } else {
-                self.attr();
+                self.attr(false);
             }
         }
         let vis = self.at(Pub);
@@ -304,7 +309,7 @@ impl P<'_> {
                 self.trusted_note();
                 self.structure()
             }
-            Trusted | Logic | Extern | Fn => self.function(),
+            Trusted | Logic | Extern | Fn => self.function(false),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
             Trait => self.interface(),
@@ -328,12 +333,44 @@ impl P<'_> {
             Type => self.type_item(),
             Const | Static => self.constant(),
             Prop => self.proposition(),
-            Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
+            Ident
+                if (self.at_word(0, "derive") || self.at_word(0, "universal"))
+                    && self.nth(1) == Impl =>
+            {
+                if self.at_word(0, "derive") {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "`derive impl` is no longer supported",
+                            p.tok(0).span(),
+                            "this spelling has been retired",
+                        )
+                        .help("write an ordinary `impl`, or register a derive macro with `derive Trait using name;`")
+                    });
+                }
                 self.bump();
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
-            Ident if self.at_open_logic() => self.function(),
+            Ident if self.at_macro_item() => {
+                if !module_scope || self.in_quote {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            if p.in_quote {
+                                "a template cannot declare a macro"
+                            } else {
+                                "a macro is declared at the top level of a module"
+                            },
+                            p.tok(0).span(),
+                            "move this declaration to module scope",
+                        )
+                    });
+                }
+                self.macro_item()
+            }
+            Ident if self.at_derive_item() => self.derive_item(),
+            Ident if self.at_open_logic() => self.function(false),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();
@@ -382,7 +419,7 @@ impl P<'_> {
                 self.bump();
                 self.eat(Ident);
                 if self.at(LBrace) {
-                    self.item_list();
+                    self.item_list(false);
                 } else {
                     self.eat(Semi);
                 }
@@ -406,7 +443,7 @@ impl P<'_> {
 
     pub(crate) fn attributes(&mut self) {
         while self.at_attribute() {
-            self.attr();
+            self.attr(false);
         }
     }
 
@@ -434,13 +471,20 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
-    /// `#[repr(align(e))]`.
-    fn attr(&mut self) {
+    /// `#[decreases(e)]`, for `#[decidable(p)]`, for the alignment of
+    /// `#[repr(align(e))]`, and for the value of a named field attribute.
+    fn attr(&mut self, field: bool) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // Field metadata is an expression. Preserve the separate token
+        // grammars of the library annotations on declarations.
+        if field && self.at_word(0, "attr") && self.nth(1) == LParen {
+            self.bump_n(2);
+            self.expr();
+            self.expect(RParen, "`)`");
+        }
         // `#[decreases(e)]`: the measure is an expression of the function's
         // parameters (logic.fn.total), so it is parsed as one.
         if self.at_word(0, "decreases") && self.nth(1) == LParen {
@@ -545,17 +589,23 @@ impl P<'_> {
         self.expect(RParen, "`)`");
     }
 
-    /// `(derive(A, B))`: the arguments of a derive, each a name with an
-    /// optional list of derives.
+    /// A named option takes an expression. A nested derive takes a list.
     fn derive_args(&mut self) {
         let m = self.open();
         self.bump(); // (
-        while self.at(Ident) {
+        while self.at_expr_start() {
             let a = self.open();
-            self.bump();
-            if self.at(LParen) {
+            if self.at(Ident) && matches!(self.nth(1), Eq | LParen | RParen | Comma) {
                 self.bump();
-                self.derive_list();
+                if self.eat(Eq) {
+                    self.expr();
+                } else if self.at(LParen) {
+                    self.bump();
+                    self.derive_list();
+                }
+            } else {
+                // Preserve positional expressions for a diagnostic at the argument.
+                self.expr();
             }
             self.close(a, DeriveArg);
             if !self.eat(Comma) {
@@ -571,7 +621,7 @@ impl P<'_> {
     fn foreign_block(&mut self) -> Kind {
         self.expect(Str, "a header in quotes");
         if self.at(LBrace) {
-            self.item_list();
+            self.item_list(false);
         } else {
             self.expected("`{` and the declarations taken from the header");
         }
@@ -674,7 +724,7 @@ impl P<'_> {
     }
 
     /// `{ declarations }`, with the current token the `{`.
-    fn item_list(&mut self) -> Kind {
+    pub(crate) fn item_list(&mut self, module_items: bool) -> Kind {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
@@ -687,7 +737,39 @@ impl P<'_> {
                 break;
             }
             if self.at_item_start() {
-                self.item();
+                self.item(module_items);
+            } else if module_items && self.at(Ident) && self.at_macro_call() {
+                self.item_macro();
+            } else if self.at(Dollar) && self.nth(1) == For {
+                // As with a statement fill, only the head runs when
+                // building the template. Its body holds declarations.
+                let hole = self.open();
+                let fill = self.open();
+                self.bump_n(2);
+                self.pat_top();
+                self.expect(In, "`in` and what to go through");
+                self.head_expr();
+                let branch = self.open();
+                if self.at(LBrace) {
+                    self.item_list(false);
+                } else {
+                    self.expected("the declarations to repeat in braces");
+                }
+                self.close(branch, TemplateExpr);
+                self.close(fill, ForExpr);
+                self.close(hole, Splice);
+            } else if !module_items
+                && self.macro_result.is_some()
+                && self.at(Dollar)
+                && self.nth(1) == If
+            {
+                let hole = self.open();
+                let fill = self.open();
+                self.fill_if(crate::macros::FillPosition::Members);
+                self.close(fill, IfExpr);
+                self.close(hole, Splice);
+            } else if !module_items && self.macro_result.is_some() && self.at(Dollar) {
+                self.splice();
             } else if self.at(DotDot) {
                 // `..` stands for declarations that do not matter here
                 let e = self.open();
@@ -711,7 +793,18 @@ impl P<'_> {
         self.close(m, TrustedNote);
     }
 
-    fn function(&mut self) -> Kind {
+    pub(crate) fn function(&mut self, entry: bool) -> Kind {
+        // a template is read by the result this function writes; a
+        // function inside it starts over
+        let outer = self.macro_result.take();
+        let locals = std::mem::take(&mut self.macro_locals);
+        let kind = self.function_parts(entry);
+        self.macro_locals = locals;
+        self.macro_result = outer;
+        kind
+    }
+
+    fn function_parts(&mut self, entry: bool) -> Kind {
         if self.at(Trusted) {
             self.trusted_note();
         }
@@ -727,17 +820,50 @@ impl P<'_> {
         if !self.expect(Fn, "`fn`") {
             return Error;
         }
-        self.expect(Ident, "the name of the function");
+        if self.at(Dollar) {
+            self.splice();
+        } else {
+            self.expect(Ident, "the name of the function");
+        }
+        // The lexer emits Dollar only directly inside a template.
+        if !entry && self.at(Dollar) {
+            // A whole signature occupies the parameter position. Nest it
+            // so name splices remain direct children of the declaration.
+            // The ordinary parameter walk resolves the source handle.
+            let signature = self.open();
+            self.splice();
+            self.close(signature, Params);
+            if !self.at(LBrace) {
+                self.expected("the body after a complete signature splice");
+            } else {
+                // No written result selects the category here. The block
+                // still contains the enclosing template's statement fills.
+                self.macro_result = Some(crate::macros::Category::Stmts);
+                self.block();
+            }
+            return FnItem;
+        }
         if self.at(Lt) {
             self.generics();
         }
+        // A helper can receive the subject of an indexed Impl too.
+        // Its parameter types are resolved during declaration checking.
+        let has_input = self.at(LParen) && self.nth(1) != RParen;
         if self.at(LParen) {
-            self.params(RParen);
+            self.function_params(RParen, entry);
         } else {
             self.expected("`(` and the function's parameters");
         }
         if self.eat(Arrow) {
-            self.ret();
+            // a written result of a code type gives the templates in the
+            // body their category, in a `macro fn` or in a function that
+            // builds code (`macro.fn`)
+            self.macro_result = self.written_result();
+            if (entry || has_input) && self.at_trait_result() {
+                self.trait_result();
+            } else {
+                self.ret();
+            }
         }
         loop {
             if self.at(Where) {
@@ -881,18 +1007,31 @@ impl P<'_> {
 
     /// `(` parameters `)`, or between bars for a closure's type.
     pub(crate) fn params(&mut self, close: Kind) {
+        self.function_params(close, false);
+    }
+
+    // Only macro entry points have a positional pack (macro.use.variadic).
+    // The type of a following parameter determines whether it is options.
+    fn function_params(&mut self, close: Kind, entry: bool) {
+        // The lexer emits Dollar only inside a quote. A receiver
+        // handle binds a value even when it has no written type.
+        let quoted = !entry && close == RParen;
         self.list(
             close,
             Params,
             "the parameters",
-            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]) || p.at_attribute(),
+            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]) || (quoted && p.at(Dollar)) || (entry && p.at(DotDot)) || p.at_attribute(),
             |p| {
                 let m = p.open();
                 p.attributes();
                 if p.at(Amp) {
                     p.bump();
                     p.eat(Mut);
-                    p.expect(SelfLower, "`self`");
+                    if quoted && p.at(Dollar) {
+                        p.splice();
+                    } else {
+                        p.expect(SelfLower, "`self`");
+                    }
                     p.close(m, SelfParam);
                     return;
                 }
@@ -904,8 +1043,18 @@ impl P<'_> {
                     p.close(m, SelfParam);
                     return;
                 }
-                p.eat(Mut);
-                p.expect(Ident, "the name of the parameter");
+                if !entry || !p.eat(DotDot) {
+                    p.eat(Mut);
+                }
+                if quoted && p.at(Dollar) {
+                    p.splice();
+                    if !p.at(Colon) {
+                        p.close(m, SelfParam);
+                        return;
+                    }
+                } else {
+                    p.expect(Ident, "the name of the parameter");
+                }
                 p.expect(Colon, "`:` and the parameter's type");
                 p.ty();
                 if p.at(Eq) {
@@ -932,30 +1081,49 @@ impl P<'_> {
     }
 
     pub(crate) fn generics(&mut self) {
-        self.list(
+        let m = self.open();
+        self.list_entries(
             Gt,
-            Generics,
             "the generic parameters",
-            |p| p.at_any(&[Ident, Const]) || p.at_attribute(),
-            |p| {
-                let m = p.open();
-                p.attributes();
-                if p.eat(Const) {
-                    p.expect(Ident, "the name of the constant parameter");
-                    p.expect(Colon, "`:` and the parameter's type");
-                    p.ty();
-                    p.generic_default();
-                    p.close(m, ConstParam);
-                    return;
-                }
-                p.bump();
-                if p.eat(Colon) {
-                    p.bounds();
-                }
-                p.generic_default();
-                p.close(m, GenericParam);
-            },
+            Self::at_generic_entry,
+            Self::generic_entry,
         );
+        self.close(m, Generics);
+    }
+
+    pub(crate) fn at_generic_entry(&self) -> bool {
+        self.at_any(&[Ident, Const]) || self.at_attribute() || (self.in_quote && self.at(Dollar))
+    }
+
+    /// An entire sequence owns its separators. A spliced name with
+    /// bounds or a default introduces one parameter.
+    pub(crate) fn generic_entry(&mut self) -> bool {
+        let m = if self.in_quote && self.at(Dollar) {
+            let name = self.splice();
+            if !self.at_any(&[Colon, Eq]) {
+                return true;
+            }
+            self.open_before(name)
+        } else {
+            let m = self.open();
+            self.attributes();
+            if self.eat(Const) {
+                self.expect(Ident, "the name of the constant parameter");
+                self.expect(Colon, "`:` and the parameter's type");
+                self.ty();
+                self.generic_default();
+                self.close(m, ConstParam);
+                return false;
+            }
+            self.expect(Ident, "the generic parameter's name");
+            m
+        };
+        if self.eat(Colon) {
+            self.bounds();
+        }
+        self.generic_default();
+        self.close(m, GenericParam);
+        false
     }
 
     /// `= default` after a generic parameter (`gen.param.default`).
@@ -1028,7 +1196,11 @@ impl P<'_> {
         let class = !self.at(Trait) && !self.at(OldInterface);
         let keyword = self.tok(0);
         self.bump();
-        self.expect(Ident, what);
+        if self.at(Dollar) && matches!(keyword.kind, Struct | Enum) {
+            self.splice();
+        } else {
+            self.expect(Ident, what);
+        }
         if self.at(Lt) {
             self.generics();
         }
@@ -1185,72 +1357,172 @@ impl P<'_> {
 
     /// `{ name: Type, .. }`: the fields of a struct or of a permission record.
     fn fields(&mut self) {
-        self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
-            if p.at(DotDot) {
-                let m = p.open();
-                p.bump();
-                p.close(m, Elided);
-                return;
-            }
-            let m = p.open();
-            while p.at(Hash) {
-                p.attr();
-            }
-            p.field_visibility();
-            p.expect(Ident, "the name of the field");
-            p.expect(Colon, "`:` and the field's type");
-            p.ty();
-            p.close(m, Field);
-        });
-    }
-
-    fn at_field(&self) -> bool {
-        // `pub` starts a field here, where elsewhere it starts a declaration
-        self.at_any(&[Ident, Pub, DotDot]) || (self.at(Hash) && self.nth(1) == LBracket)
+        self.data_list(Field);
     }
 
     fn enumeration(&mut self) -> Kind {
         let kind = if self.at(Enum) { EnumItem } else { UnionItem };
         let _ = self.header("the name of the type", false);
         if self.at(LBrace) {
-            self.list(
-                RBrace,
-                VariantList,
-                "the variants",
-                |p| p.at(Ident) || p.at_attribute(),
-                |p| {
-                    let m = p.open();
-                    p.attributes();
-                    p.expect(Ident, "the variant name");
-                    if p.at(LParen) {
-                        p.list(
-                            RParen,
-                            TupleType,
-                            "the variant's contents",
-                            P::at_type_element,
-                            P::type_element,
-                        );
-                    }
-                    p.close(m, Variant);
-                },
-            );
+            self.data_list(Variant);
         } else {
             self.expected("`{` and the variants");
         }
         kind
     }
 
+    pub(crate) fn data_list(&mut self, entry: Kind) {
+        if entry == FieldInit {
+            // Initializers are direct children of the struct expression.
+            self.list_entries(
+                RBrace,
+                "the fields",
+                |p| p.at_data_entry(FieldInit),
+                |p| p.data_entry(FieldInit),
+            );
+            return;
+        }
+        let m = self.open();
+        let (what, list) = if entry == Field {
+            ("the fields", FieldList)
+        } else {
+            ("the variants", VariantList)
+        };
+        self.list_entries(
+            RBrace,
+            what,
+            |p| p.at_data_entry(entry),
+            |p| p.data_entry(entry),
+        );
+        self.close(m, list);
+    }
+
+    pub(crate) fn at_data_entry(&self, entry: Kind) -> bool {
+        if entry == FieldInit {
+            return self.at(Ident) || self.at_attribute() || (self.in_quote && self.at(Dollar));
+        }
+        self.at(Ident)
+            || (self.at(Dollar) && self.macro_result.is_some())
+            || if entry == Field {
+                self.at_any(&[Pub, DotDot]) || (self.at(Hash) && self.nth(1) == LBracket)
+            } else {
+                self.at_attribute()
+            }
+    }
+
+    fn repeat_entries(&mut self, body: impl FnOnce(&mut Self)) {
+        let hole = self.open();
+        let fill = self.open();
+        self.bump_n(2);
+        self.pat_top();
+        self.expect(In, "`in` and what to go through");
+        self.head_expr();
+        let branch = self.open();
+        if self.at(LBrace) {
+            body(self);
+        } else {
+            self.expected("the entries to repeat in braces");
+        }
+        self.close(branch, TemplateExpr);
+        self.close(fill, ForExpr);
+        self.close(hole, Splice);
+    }
+
+    /// Returns true for a sequence that owns its separators.
+    pub(crate) fn element_entry(&mut self) -> bool {
+        if self.in_quote && self.at(Dollar) && self.nth(1) == For {
+            self.repeat_entries(|p| {
+                p.list_entries(RBrace, "the elements", P::at_expr_start, P::element_entry)
+            });
+            true
+        } else {
+            self.expr();
+            false
+        }
+    }
+
+    pub(crate) fn data_entry(&mut self, entry: Kind) -> bool {
+        let m = if self.at(Dollar) && self.nth(1) == For {
+            self.repeat_entries(|p| p.data_list(entry));
+            return true;
+        } else if entry == FieldInit {
+            let init = self.open();
+            self.attributes();
+            let hole = self.in_quote && self.at(Dollar);
+            if hole {
+                self.splice();
+            } else {
+                self.expect(Ident, "the field name");
+            }
+            let value = self.eat(Colon);
+            if value {
+                self.expr();
+            }
+            self.close(init, FieldInit);
+            // `$f: value` is a single initializer. Only a sequence splice
+            // can supply the separator before the next entry.
+            return hole && !value;
+        } else if self.at(Dollar) {
+            let name = self.splice();
+            if !self.at(if entry == Field { Colon } else { LParen }) {
+                return true;
+            }
+            self.open_before(name)
+        } else {
+            let m = self.open();
+            if entry == Field {
+                if self.eat(DotDot) {
+                    self.close(m, Elided);
+                    return false;
+                }
+                while self.at(Hash) {
+                    self.attr(true);
+                }
+                self.field_visibility();
+            } else {
+                self.attributes();
+            }
+            if self.at(Dollar) && self.macro_result.is_some() {
+                self.splice();
+            } else {
+                self.expect(
+                    Ident,
+                    if entry == Field {
+                        "the name of the field"
+                    } else {
+                        "the variant name"
+                    },
+                );
+            }
+            m
+        };
+        if entry == Field {
+            self.expect(Colon, "`:` and the field's type");
+            self.ty();
+        } else if self.at(LParen) {
+            self.list(
+                RParen,
+                TupleType,
+                "the variant's contents",
+                P::at_type_element,
+                P::type_element,
+            );
+        }
+        self.close(m, entry);
+        false
+    }
+
     fn interface(&mut self) -> Kind {
         let _ = self.header("the name of the trait", false);
         if self.at(LBrace) {
-            self.item_list();
+            self.item_list(false);
         } else {
             self.expected("`{` and the trait's functions");
         }
         TraitItem
     }
 
-    fn implementation(&mut self) -> Kind {
+    pub(crate) fn implementation(&mut self) -> Kind {
         self.bump();
         if self.at(Lt) {
             self.generics();
@@ -1263,7 +1535,7 @@ impl P<'_> {
             self.where_clause();
         }
         if self.at(LBrace) {
-            self.item_list();
+            self.item_list(false);
         } else {
             self.expected("`{` and the functions implemented");
         }
@@ -1430,6 +1702,21 @@ impl P<'_> {
         at_elem: impl std::ops::Fn(&Self) -> bool,
         mut elem: impl FnMut(&mut Self),
     ) {
+        self.list_entries(close, what, at_elem, |p| {
+            elem(p);
+            false
+        });
+    }
+
+    /// A splice can supply a run including its separators. A computed
+    /// field name, on the other hand, still needs its own separator.
+    fn list_entries(
+        &mut self,
+        close: Kind,
+        what: &str,
+        at_elem: impl std::ops::Fn(&Self) -> bool,
+        mut elem: impl FnMut(&mut Self) -> bool,
+    ) {
         let open = self.tok(0);
         self.bump();
         // inside brackets, `{` after a path is a struct literal again
@@ -1440,7 +1727,7 @@ impl P<'_> {
             }
             if at_elem(self) {
                 let (before, trouble) = (self.pos, self.trouble);
-                elem(self);
+                let run = elem(self);
                 if self.pos == before {
                     self.skip();
                 }
@@ -1448,7 +1735,7 @@ impl P<'_> {
                     // the rest of a broken element says nothing new
                     self.skip_until(|p| p.at(Comma) || p.at(close) || p.gives_up_list(close));
                 }
-                if self.at(close) || self.eat(Comma) {
+                if self.at(close) || self.eat(Comma) || (run && self.trouble == trouble) {
                     continue;
                 }
                 if at_elem(self) {

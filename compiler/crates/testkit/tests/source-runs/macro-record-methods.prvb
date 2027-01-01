@@ -1,0 +1,28 @@
+//~ exit 43
+use std::macros::{Struct, Items, ConstArray, Trait, concat};
+
+fn methods() -> Items {
+    `fn answer(&self) -> u32 { 43u32 }`
+}
+
+fn make<S>(s: Struct<S>, ts: ConstArray<Trait>) -> Struct {
+    `#[derive($ts)] struct $(concat(s.name, "View")) { active: bool }`
+}
+
+fn attach(b: Struct, ms: Items) -> Items {
+    `impl $(b.ty) { $ms fn other(&self) -> bool { true } }`
+}
+
+macro fn wrap<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {
+    let b = make(s, derive);
+    let functions = attach(b, methods());
+    `$functions $b`
+}
+
+#[derive(wrap(derive(Copy)))]
+struct P {}
+fn main() -> u32 {
+    let p = PView { active: true };
+    let q = p;
+    if q.other() { p.answer() } else { 1u32 }
+}

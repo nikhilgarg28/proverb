@@ -443,6 +443,9 @@ structure TraitInstance where
   application : TraitApplication
   file : Nat := 0
   node : Nat := 0
+  /-- The consumed derive bound in the subject file, distinct from
+  the implementation template in the producer file. -/
+  deriveSite : Option (Nat × Nat) := none
   deriving Inhabited
 
 /-- A bound's binding `Tr<N = U>`: the projection `<X as Tr<..>>::N` is
@@ -496,6 +499,9 @@ structure FnSig where
   does not have; `implementedTrait` names the trait it does have -/
   implementsTrait : Bool := false
   implementedTrait : Option String := none
+  /-- A macro promises to emit this implementation. It is not evidence
+  available while checking the producer or its generated methods. -/
+  outputTrait : Option TraitApplication := none
   unusedIndices : Nat := 0
   traitContext : Option TraitApplication := none
   bounds : Array TraitApplication := #[]
@@ -824,7 +830,7 @@ def derivable (w : World) (bang : Bool) : RDef → Bool
   | .planned module name =>
     !bang && [("iter", "Iterate"), ("iter", "IterateMut"), ("hash", "Hash"),
       ("fmt", "Debug"), ("logical", "ModelOf")].contains (module, name)
-  | .item key => !bang && w.kinds[key]? == some "TraitItem"
+  | .item key => !bang && (w.kinds[key]? == some "TraitItem" || w.kinds[key]? == some "MacroItem")
   | _ => false
 
 /-- The entries of a derive list, and of the lists in their arguments, whose
@@ -855,7 +861,8 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations) ||
+      w.instances.any fun i => i.deriveSite == some (fi,b) && i.application.key == key
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)
@@ -984,7 +991,7 @@ partial def soleExpr (f : SFile) (n : Nat) : Nat :=
   else n
 
 def isType (k : String) : Bool :=
-  ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
+  ["PathType", "MacroType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
 def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
@@ -1473,17 +1480,160 @@ def declaredAssociated (w : World) (key : String) : Array String := Id.run do
   let members := ((f.child decl "ItemList").map f.nodes).getD #[]
   return (members.filter (f.kind · == "TypeItem")).filterMap fun m => (f.child m "Ident").map f.text
 
+-- In an expression or variable handle the bare prelude name Any is an index,
+-- distinct from the existential type constructor Any<|...| -> ...>.
+def erasedCodeType (w : World) (tf : TFile) (decl : RDef) (args : Option Nat) : Option Ty := do
+  let .item key := decl | none
+  guard (some key == w.lang["macros.expr"]? || (args.isSome && some key == w.lang["macros.var"]?))
+  if args.isSome then
+    let #[arg] := argNodes tf.src args | none
+    guard (tf.src.kind arg == "PathType")
+    let (path, more) := segments tf.src arg
+    let tok ← path.back?
+    guard (more.isNone && tf.names[tok]? == some (.builtin "any" "Any"))
+  let marker ← w.lang["macros.any"]?
+  return .adt key [.adt marker []]
+
+def erasedIndex (w : World) : Ty → Bool
+  | .adt key [] => w.lang["macros.any"]? == some key
+  | _ => false
+
+def erasedHandle (w : World) : Ty → Bool
+  | .adt key [x] => w.lang["macros.expr"]? == some key && erasedIndex w x
+  | _ => false
+
+/-- A closed type template depends only on declarations from its defining
+file. The result marker is a language item. A local named Type grants no
+authority to place a type in a signature. -/
+def typeMarker (w : World) (tf : TFile) (n : Nat) : Bool := Id.run do
+  let f := tf.src
+  let some t := f.child n "PathType" | return false
+  let (path, args) := segments f t
+  let some tok := path.back? | return false
+  let some (.item key) := tf.names[tok]? | return false
+  return args.isNone && !f.has t "ValueArgs" && w.lang["macros.type"]? == some key
+
+def typeEntry (w : World) (tf : TFile) (n : Nat) : Bool :=
+  tf.src.kind n == "MacroItem" && ((tf.src.child n "Ret").any (typeMarker w tf))
+
+private partial def closedType (tf : TFile) (n : Nat) : Bool := Id.run do
+  let f := tf.src
+  if f.kind n == "TupleType" then return (f.nodes n).all (closedType tf)
+  if f.kind n != "PathType" || f.has n "ValueArgs" then return false
+  let (#[tok], none) := segments f n | return false
+  let some (.builtin "prim" _) := tf.names[tok]? | return false
+  return true
+
+/-- Recognize a quoted type and typed local forwarding. The latter must
+return exactly the binding introduced by the let. -/
+private def fixedQuote (tf : TFile) (n : Nat) (marker : Nat → Bool) : Option Nat := do
+  let f := tf.src
+  guard (f.kind n == "MacroItem" && (f.child n "Ret").any marker)
+  guard (!["Attr", "Generics", "WhereClause", "Needs", "Gives"].any (f.has n ·))
+  guard ((f.nodes (← f.child n "Params")).isEmpty)
+  let body := f.nodes (← f.child n "Block")
+  let finalStmt ← body.back?
+  guard (f.kind finalStmt == "ExprStmt" && !f.has finalStmt "Semi")
+  let quote ← match body with
+    | #[s] => f.child s "TemplateExpr"
+    | #[binding, tail] => do
+      guard (f.kind binding == "LetStmt" && marker binding)
+      let pat ← f.child binding "IdentPat"
+      guard (!f.has pat "Mut" && !f.has binding "Mut")
+      let name ← f.child pat "Ident"
+      let path ← f.child tail "PathExpr"
+      let (#[tok], none) := segments f path | none
+      let .loc decl _ ← tf.names[tok]? | none
+      guard (name == decl)
+      f.child binding "TemplateExpr"
+    | _ => none
+  let #[target] := f.nodes quote | none
+  return target
+
+def fixedType (w : World) (fi n : Nat) : Option Nat := do
+  let tf := w.files[fi]!
+  let target ← fixedQuote tf n (typeMarker w tf)
+  guard (closedType tf target)
+  return target
+
+private def fixedCallee (w : World) (tf : TFile) (n : Nat) : Option (Nat × Nat) := do
+  let f := tf.src
+  let call ← f.child n "BangExpr"
+  let #[callee] := f.nodes call | none
+  let (#[tok], none) := segments f callee | none
+  let .item key ← tf.names[tok]? | none
+  w.locate key
+
+def placedType (w : World) (tf : TFile) (n : Nat) : Option (Nat × Nat) := do
+  let (fi, decl) ← fixedCallee w tf n
+  return (fi, ← fixedType w fi decl)
+
+/-- The same placed pattern is used for coverage and for execution. -/
+inductive BoolPattern where
+  | wild
+  | lit (value : Bool)
+  deriving Inhabited, BEq
+
+def BoolPattern.accepts : BoolPattern → Bool → Bool
+  | .wild, _ => true
+  | .lit b, x => x == b
+
+theorem BoolPattern.complete (x : Bool) :
+    ((BoolPattern.lit true).accepts x || (BoolPattern.lit false).accepts x) = true := by cases x <;> decide
+
+theorem BoolPattern.disjoint (x : Bool) :
+    ((BoolPattern.lit true).accepts x && (BoolPattern.lit false).accepts x) = false := by cases x <;> decide
+
+def patMarker (w : World) (tf : TFile) (n : Nat) : Bool := Id.run do
+  let f := tf.src
+  let some t := f.child n "PathType" | return false
+  let (path, some args) := segments f t | return false
+  let some tok := path.back? | return false
+  let some (.item key) := tf.names[tok]? | return false
+  let #[arg] := f.nodes args | return false
+  let (#[prim], none) := segments f arg | return false
+  return !f.has t "ValueArgs" && w.lang["macros.pat"]? == some key &&
+    tf.names[prim]? == some (.builtin "prim" "bool")
+
+def patEntry (w : World) (tf : TFile) (n : Nat) : Bool :=
+  tf.src.kind n == "MacroItem" && (tf.src.child n "Ret").any (patMarker w tf)
+
+def fixedPat (w : World) (fi n : Nat) : Option BoolPattern := do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let target ← fixedQuote tf n (patMarker w tf)
+  if f.kind target == "WildPat" then return .wild
+  guard (f.kind target == "LitPat" && !f.has target "Minus")
+  if f.has target "True" then return .lit true
+  guard (f.has target "False")
+  return .lit false
+
+def placedPat (w : World) (tf : TFile) (n : Nat) : Option BoolPattern := do
+  let (fi, decl) ← fixedCallee w tf n
+  fixedPat w fi decl
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
   let f := tf.src
   match f.kind n with
   | "NeverType" => .never
+  | "MacroType" =>
+    match placedType w tf n with
+    | none => .error
+    | some (fi, t) => readTy w {file := fi, generics := #[], selfTy := none} t busy
   | "PathType" =>
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
-    if declaration == .builtin "any" "Any" then anyTy w { sc with someAt := .no } n busy
+    if let some code := erasedCodeType w tf declaration generics then code
+    else if declaration == .builtin "any" "Any" then anyTy w { sc with someAt := .no } n busy
     else if declaration == .builtin "any" "Some" then someTy w sc n busy
+    else if isLang w declaration "macros.some" then
+      -- Same binder scope and alpha-equivalence as Any. The outer
+      -- handle distinguishes static evidence from a runtime package.
+      match declaration, anyTy w sc n busy with
+      | .item key, payload@(.any ..) => .adt key [payload]
+      | _, _ => .error
     else match f.child n "ValueArgs" with
       | some args =>
         -- a type without value indices takes its logical arguments
@@ -1847,7 +1997,8 @@ def anyFormOf (w : World) (fi n : Nat) : Option Nat := do
   let f := tf.src
   guard (f.kind n == "PathType")
   let last ← (segments f n).1.back?
-  guard (tf.names[last]? == some (.builtin "any" "Any"))
+  let d ← tf.names[last]?
+  guard (d == .builtin "any" "Any" || isLang w d "macros.some")
   let written ← (segments f n).2
   let [form] := (f.nodes written).toList | none
   guard (f.kind form == "ClosureType")
@@ -1892,6 +2043,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
   let mut out := (notTypes w fi n).map ("P0209", ·)
   let rec walk (scope : Option TyScope) (n : Nat) : Array (String × Nat) := Id.run do
     let mut acc := #[]
+    if f.kind n == "MacroType" && (placedType w tf n).isNone then
+      return #[("P0272", f.line n)]
     if f.kind n == "PathType" then
       let (segs, gargs) := segments f n
       if let some last := segs.back? then
@@ -1915,7 +2068,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               | some g => (f.nodes g).size
               | none => 0
             let required := (a.generics.filter (·.default.isNone)).size
-            if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
+            let omitted := gargs.isNone && (erasedCodeType w tf (.item key) gargs).isSome
+            if !omitted && (given > a.generics.size || given < required) then acc := acc.push ("P0201", n)
             for (g, node) in a.generics.zip (argNodes f gargs) do
               if g.kind == .const then acc := acc ++ countError w fi node scope
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
@@ -2280,6 +2434,29 @@ def constantFn (f : SFile) (fi n : Nat) (generics : Array Generic) (ty : Ty) : F
   { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics,
     receiver := none, params := #[], ret := ty, retMode := .val, logic := true, owner := none }
 
+/-- Read the predicate inside a macro result separately from the
+declaration's bounds. A helper passes the indexed type to its caller. -/
+private def implementationResult (w : World) (sc : TyScope) (n : Nat) :
+    Option (Ty × TraitApplication) := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  guard (f.kind n == "MacroItem" || f.kind n == "FnItem")
+  let ret ← f.child n "Ret"
+  let path ← f.child ret "PathType"
+  let (names, args) := segments f path
+  let .item key ← tf.names[← names.back?]? | none
+  guard (w.lang["macros.impl"]? == some key)
+  let #[pred] := f.nodes (← args) | none
+  guard (f.kind pred == "WherePred")
+  let subject ← f.child pred "PathType"
+  let receiver := readTy w sc subject
+  let #[b] := f.nodes (← f.child pred "Bounds") | none
+  guard (!f.has b "Question")
+  let traitPath ← f.child b "PathType"
+  guard ((segments f traitPath).2.isNone && !f.has traitPath "ValueArgs")
+  let output ← boundApplication w sc receiver b
+  return (.adt key [receiver, .trait output.key []], output)
+
 /-- The type parameters the `Some` types in a function's parameters make
 (`gen.some.param`), after its written ones: each binder of each, in the
 order written. -/
@@ -2360,13 +2537,13 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
   if let some ps := f.child n "Params" then
     for p in f.nodes ps do
       if f.kind p == "SelfParam" then
-        let tok := (f.child p "SelfLower").getD p
+        let tok := (f.child p "SelfLower" <|> f.child p "Splice").getD p
         let m := if f.has p "Amp" then (if f.has p "Mut" then Mode.mut else .shr) else .val
         receiver := some (m, tok)
         unless f.has n "Logic" && (m != .val || f.has p "RefType") do
           writtenReceiver := ((f.nodes p).find? (fun c => isType (f.kind c))).map (readTy w sc ·)
       else
-        let some tok := f.child p "Ident" | continue
+        let some tok := f.child p "Ident" <|> f.child p "Splice" | continue
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
         let (m, ty) := modeTy w psc t
         params := params.push { name := f.text tok, decl := tok, mode := m, ty, mutable := f.has p "Mut" }
@@ -2378,9 +2555,11 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     if values.length > 1 && modes.all (· != .val) then
       (if modes.all (· == .mut) then .mut else .shr, .tuple (values.map Prod.snd), modes)
     else (.val, .tuple (values.map Prod.snd), [])
-  let (retMode, ret, retPlaces) := match f.child n "Ret" with
-    | none => (Mode.val, unit, [])
-    | some r => match f.child r "NamedRet" with
+  let implementation := implementationResult w sc n
+  let (retMode, ret, retPlaces) := match implementation, f.child n "Ret" with
+    | some (ty, _), _ => (Mode.val, ty, [])
+    | none, none => (Mode.val, unit, [])
+    | none, some r => match f.child r "NamedRet" with
       | some nr =>
         let parts := (f.nodes nr).filterMap fun p =>
           (f.nodes p).find? (fun c => isType (f.kind c))
@@ -2416,20 +2595,23 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
       maybeLinear := flags &&& hiddenLinear != 0, maybeLocal := flags &&& hiddenLocal != 0, logical := flags &&& hiddenLogical != 0 : OpaqueSig }
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext, outputTrait := implementation.map Prod.snd,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
            equalities := declarationEqualities w sc n, opaques, someParams := made.size, somes }
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
+  ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/
 partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Array Nat := Id.run do
   let mut out := #[]
   for child in f.nodes n do
+    -- A quoted implementation introduces methods in the generated
+    -- implementation, never local functions in the producer.
+    if f.kind n == "TemplateExpr" && f.kind child == "ImplItem" then continue
     if inside && f.kind child == "FnItem" then out := out.push child
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
@@ -2443,6 +2625,42 @@ private def implHead (tf : TFile) (n : Nat) : String × List String × Array Str
   for i in [n:(f.child n "ItemList").getD n] do
     if f.isToken i then tokens := tokens.push (f.text i)
   return (tf.pkg, f.dirs, tokens)
+
+def macroScalar : Ty → Bool
+  | .bool | .char | .int _ => true
+  | _ => false
+
+-- The shape is known from the parameter. A tuple of values has the
+-- standard structural equality only through arity twelve.
+partial def macroConstant : Ty → Bool
+  | .tuple parts => parts.length <= 12 && parts.all macroConstant
+  | t => macroScalar t
+
+-- A final written record takes named fields. Inspect the declaration
+-- before projecting Expr<Record> to its index.
+def macroOptions (w : World) (s : FnSig) : Option Adt := do
+  let last ← s.params.back?
+  let .adt key [] := last.ty | none
+  guard (w.lang["macros.name"]? != some key && w.lang["macros.error"]? != some key)
+  let a ← w.adts[key]?
+  guard (w.files[a.file]!.src.kind a.node == "StructItem")
+  return a
+
+-- An error is a possible result of evaluation, never a branch of
+-- the value the generated expression computes.
+def macroSuccess (w : World) : Ty → Option Ty
+  | .adt key [ok@(.adt expr [_]), .adt error []] =>
+    if w.lang["result"]? == some key && w.lang["macros.expr"]? == some expr &&
+        w.lang["macros.error"]? == some error then some ok else none
+  | _ => none
+
+def optionPayload (w : World) : Ty → Option Ty
+  | .adt key [t] => if w.lang["option"]? == some key then some t else none
+  | _ => none
+
+-- The final positional parameter can stand before the options record.
+def macroRest (f : SFile) (n : Nat) : Bool :=
+  (f.child n "Params").any fun ps => (f.nodes ps).any fun p => f.has p "DotDot"
 
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
@@ -2554,7 +2772,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     let f := tf.src
     for n in f.nodes 0 do
       match f.kind n with
-      | "FnItem" =>
+      | "FnItem" | "MacroItem" =>
+        -- Store the declared types for all bodies, including a single quote.
         w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
                       fns := w.fns.push (collectFn w fi n #[] none) }
       | "TraitItem" =>

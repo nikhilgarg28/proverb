@@ -363,7 +363,9 @@ fn compare(from: Slot<'_>, before: &SourceText, to: Slot<'_>, after: &SourceText
     };
     let head = |slot: Slot<'_>, block: Node<'_>| Span::new(slot.text().start, block.span().start);
     let declares = |block: Node<'_>| block.subtree().any(|n| identity::is_declaration(n.kind()));
-    if !from.before(x).same_nodes(to.before(y))
+    if (from.node().kind() == Kind::MacroItem
+        && !crate::macros::has_expression_body(from.node(), before))
+        || !from.before(x).same_nodes(to.before(y))
         || !same(head(from, x), head(to, y))
         || declares(x)
         || declares(y)
@@ -379,7 +381,7 @@ fn compare(from: Slot<'_>, before: &SourceText, to: Slot<'_>, after: &SourceText
 /// The block that a function ends with.
 fn body(item: Node<'_>) -> Option<Node<'_>> {
     let block = item.child(Kind::Block)?;
-    (item.kind() == Kind::FnItem && block.ends(item)).then_some(block)
+    (matches!(item.kind(), Kind::FnItem | Kind::MacroItem) && block.ends(item)).then_some(block)
 }
 
 #[cfg(test)]
@@ -405,6 +407,59 @@ impl T for S { fn e(&self) { } }   struct S { x: u32 }fn g() { h() }
         let mut tree = parse_direct_captures(text).tree;
         tree.address_functions();
         tree
+    }
+
+    #[test]
+    fn an_expression_macro_edit_keeps_the_signature_and_following_declarations() {
+        let text =
+            "macro fn add(x: Expr<u32>) -> Expr<u32> { `$x + 1u32` }\nfn f() -> u32 { add!(2) }";
+        let old = numbered(text);
+        let at = old.root().child(Kind::MacroItem).unwrap().index();
+        let caller = old.root().child(Kind::FnItem).unwrap().index();
+        for replacement in ["99u32", "($x + 1u32)"] {
+            let edited = text.replace("1u32", replacement);
+            let (tree, change) = follow(&old, text, &edited).unwrap();
+            assert!(change.keeps_declarations());
+            assert_eq!(change.bodies(), &[at]);
+            assert_eq!(tree.node(caller).text(&edited), old.node(caller).text(text));
+            let raw = parse_direct_captures(text);
+            let changed = reparse_module(text, &raw, &edited).unwrap();
+            let fresh = parse_direct_captures(&edited);
+            assert!(changed.diags.is_empty());
+            assert!(
+                changed
+                    .tree
+                    .all()
+                    .map(|n| (n.kind(), n.span(), n.end_index()))
+                    .eq(fresh
+                        .tree
+                        .all()
+                        .map(|n| (n.kind(), n.span(), n.end_index())))
+            );
+        }
+        let (_, signature) = follow(&old, text, &text.replace("u32", "u64")).unwrap();
+        assert!(!signature.keeps_declarations());
+        assert!(signature.bodies().is_empty());
+    }
+
+    #[test]
+    fn closed_macro_edits_replace_a_declaration_even_at_equal_width() {
+        for (result, before, after) in [("Pat<bool>", "true", "1u32"), ("Type", "bool", "&u32")] {
+            let src = format!("macro fn m() -> {result} {{ `{before}` }}");
+            let original = numbered(&src);
+            let edited = src.replace(&format!("`{before}`"), &format!("`{after}`"));
+            let (tree, delta) = follow(&original, &src, &edited).unwrap();
+            let (_, repair) = follow(&tree, &edited, &src).unwrap();
+            for change in [delta, repair] {
+                assert!(!change.moves());
+                assert!(!change.keeps_declarations());
+                assert!(change.bodies().is_empty());
+            }
+        }
+        let text = "macro fn m() -> Result<Expr<u32>, Error> { Ok(`1u32`) }";
+        let (_, change) = follow(&numbered(text), text, &text.replace("1u32", "2u32")).unwrap();
+        assert!(change.keeps_declarations());
+        assert_eq!(change.bodies().len(), 1);
     }
 
     #[test]

@@ -1656,7 +1656,12 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
   | p :: ps, (ex, U) :: cs => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.accessor.pass" "a yielded place is not whole")
-    need (O.convTy S.logic [] T U) (err "core.check.accessor.pass" "a yielded place has another type")
+    -- Text and its bytes have the same descriptor and snapshot. The original
+    -- place remains held. An exclusive view could invalidate UTF-8.
+    let bytes := match ex, T, U with
+      | false, .str, .slice (.int 8 false false) => true
+      | _, _, _ => false
+    need (bytes || O.convTy S.logic [] T U) (err "core.check.accessor.pass" "a yielded place has another type")
     let hs1 ← rooted sig S (S.holds.length + 1) rp ex
     if ex then
       need (!(← depended K D O S p))

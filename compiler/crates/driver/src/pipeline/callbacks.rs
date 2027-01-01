@@ -403,9 +403,11 @@ impl<'a> Binders<'a> {
     /// The arguments of a closure's type (`mach.type`): the run-time types,
     /// and of the types and values of the logic those that `code` or a bound
     /// of another argument mentions.
-    fn mentioned(self, code: &[&Tokens]) -> Self {
+    /// During expansion even ordinary type parameters can be opaque
+    /// template indices. Do not close over an unused index.
+    fn mentioned(self, code: &[&Tokens], computing: bool) -> Self {
         let mut kept: Vec<bool> = (self.each.iter())
-            .map(|p| !p.logical || code.iter().any(|t| t.mentions(&p.name)))
+            .map(|p| (!computing && !p.logical) || code.iter().any(|t| t.mentions(&p.name)))
             .collect();
         loop {
             let more = (0..kept.len()).find(|&i| {
@@ -561,7 +563,13 @@ fn callback(
         file: file_id,
     };
     let path = |id| site.item(id);
-    let prefix = names.fresh("ProverbCallback", owner, closure.index());
+    let computing = sigs.computing_at(resolved, owner, closure.index());
+    let kind = if computing {
+        proverb_resolve::macro_code::GUEST_CALLBACK
+    } else {
+        "ProverbCallback"
+    };
+    let prefix = names.fresh(kind, owner, closure.index());
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
     children.next_if(|n| n.kind() == K::CaptureList);
@@ -1007,6 +1015,8 @@ fn callback(
     if let Some(gives) = declaration.child(K::Gives) {
         contract.splice(&restated(gives)?);
     }
+    // A guest environment may contain opaque handles. It is validated
+    // when imported and is never an ordinary Literal implementation.
     let derive = if copy {
         quote!("#[derive(Copy)]")
     } else {
@@ -1028,7 +1038,7 @@ fn callback(
     ];
     let borrowed = loans.shared.0.iter().chain(&loans.exclusive.0);
     code.extend(borrowed.map(|loan| &loan.ty));
-    let mut scope = scope.mentioned(&code);
+    let mut scope = scope.mentioned(&code, computing);
     let held = indices.named.values().any(|i| i.held);
     if held {
         let mut args = Tokens::default();

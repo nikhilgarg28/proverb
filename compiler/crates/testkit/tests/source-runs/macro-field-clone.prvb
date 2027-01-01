@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Var, Inits, FieldOf};
+struct Part { n: u32 }
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) { Part { n: self.n } }
+}
+macro fn cloner<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let mut inits: Inits = ``;
+    for field in s.fields {
+        let f: Some<|T: Clone| -> FieldOf<S, T>> = field.require();
+        inits += `$field: $me.$f.clone(),`;
+    }
+    `impl S { fn cloned(&$me) -> Self { S { $inits } } }`
+}
+#[derive(cloner)] struct P { x: Part, y: Part }
+fn main() -> u32 {
+    let p = P { x: Part { n: 42u32 }, y: Part { n: 43u32 } };
+    let q = p.cloned();
+    if q.x.n == p.x.n { q.y.n } else { 1u32 }
+}

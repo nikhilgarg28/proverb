@@ -127,6 +127,9 @@ pub enum ItemKind {
     Static,
     Prop,
     Perm,
+    /// `macro fn` (`macro.fn`): in the namespace of functions, used as
+    /// `name!(..)`
+    Macro,
 }
 
 impl ItemKind {
@@ -142,6 +145,7 @@ impl ItemKind {
             Kind::StaticItem => ItemKind::Static,
             Kind::PropItem => ItemKind::Prop,
             Kind::PermItem => ItemKind::Perm,
+            Kind::MacroItem => ItemKind::Macro,
             _ => return None,
         })
     }
@@ -149,6 +153,7 @@ impl ItemKind {
     pub fn noun(self) -> &'static str {
         match self {
             ItemKind::Fn => "function",
+            ItemKind::Macro => "macro",
             ItemKind::Struct => "struct",
             ItemKind::Enum => "enum",
             ItemKind::Union => "union",
@@ -381,12 +386,39 @@ impl PackageSource {
     }
 }
 
+/// Work done when resolving `Fn` inputs to module macros in one batch.
+/// A visit is a top-level item examined to find an input's imports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FunctionInputWork {
+    pub requests: usize,
+    pub signatures: usize,
+    pub files_scanned: usize,
+    pub items_visited: usize,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct World {
+    /// Counts for this construction of the world, not subsequent uses.
+    #[serde(skip)]
+    pub function_inputs: FunctionInputWork,
     /// Each package's manifest edges, by package: none for the standard
     /// library, and none at all for packages loaded without a manifest.
     crate_edges: Vec<Option<crate::CrateEdges>>,
     pub(crate) imports: crate::imports::ImportIndex,
+    /// Re-enter the module header phase on a non-body edit.
+    #[serde(skip)]
+    pub(crate) module_macros: bool,
+    /// Written-only stage. The caller checks these entries as computations
+    /// before any of their output names are visible.
+    #[serde(skip)]
+    pub(crate) record_inputs: FastSet<(FileId, u32)>,
+    /// Library trait owners that supply a derive. Retain their resolved
+    /// identities in the prefix so client files need no library scan.
+    pub(crate) library_derives: std::collections::BTreeSet<ItemId>,
+    /// Resolved type names in module templates, relative to the final
+    /// suffix. They move with it during a body edit.
+    #[serde(skip)]
+    pub(crate) module_scopes: FastMap<FileId, crate::module_macros::Scope>,
     /// Organized module declarations carry visibility at their parent binding.
     pub organized_modules: FastMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
@@ -455,6 +487,25 @@ fn declared(input: &ModuleInput, first: u32) -> Option<(FileId, Span)> {
     Some((FileId(first + entry as u32), at))
 }
 
+/// The language item for each sequence position of a template. Callers
+/// check the resolved declaration too, since these names are not reserved.
+pub fn fragment_alias_tag(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Fields" => "macros.fields",
+        "Inits" => "macros.inits",
+        "Variants" => "macros.variants",
+        "Arms" => "macros.arms",
+        "Stmts" => "macros.stmts",
+        "Items" => "macros.items",
+        "Elems" => "macros.elems",
+        "Params" => "macros.params",
+        "Args" => "macros.args",
+        "Generics" => "macros.generics",
+        "Bounds" => "macros.bounds",
+        _ => return None,
+    })
+}
+
 impl World {
     /// Take where each module of the files from `first` on is declared now.
     /// They are the same modules as before, in the same files.
@@ -486,6 +537,15 @@ impl World {
     }
     pub fn file(&self, id: FileId) -> &File {
         &self.files[id.0 as usize]
+    }
+    /// The declaration batch is the final suffix of a file. Other source
+    /// transformations, including the built-in derives, can precede it.
+    pub fn module_output(&self, id: FileId, at: Span) -> bool {
+        self.module_macros
+            && self
+                .module_scopes
+                .get(&id)
+                .is_some_and(|scope| at.start >= self.file(id).text.len() as u32 - scope.len)
     }
     pub fn item(&self, id: ItemId) -> &Item {
         &self.items[id.0 as usize]
@@ -1109,6 +1169,9 @@ impl World {
         for id in lists.flatten() {
             *id = number(*id);
         }
+        for scope in self.module_scopes.values_mut() {
+            scope.renumber(number);
+        }
         let declarations = std::mem::take(&mut self.spec_declarations);
         self.spec_declarations = (declarations.into_iter())
             .map(|(id, at)| (number(id), at))
@@ -1175,7 +1238,7 @@ impl World {
         let file = &self.files[id.0 as usize];
         let module = file.module;
         let mut found = Vec::new();
-        collect(file.parsed.tree.root(), &file.text, &mut found);
+        self.module_macros |= collect(file.parsed.tree.root(), &file.text, &mut found);
         let implementation = self
             .spec_blocks
             .get(&id)
@@ -1258,6 +1321,30 @@ impl World {
                 .entry(item.name.clone())
                 .or_default()
                 .push(item_id);
+            self.items.push(item);
+        }
+    }
+
+    /// Install just the new top-level items. Written declarations and
+    /// their addresses have already been entered by `declare`.
+    pub(crate) fn declare_suffix(&mut self, id: FileId, start: u32) {
+        let file = self.file(id);
+        let added = file
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|n| n.span().start >= start)
+            .filter_map(|n| Some(self.item_of(id, name_of(n)?, n, ItemKind::of(n.kind())?)))
+            .collect::<Vec<_>>();
+        for item in added {
+            let key = ItemId(self.items.len() as u32);
+            self.modules[item.module.0 as usize]
+                .names
+                .entry(item.name.clone())
+                .or_default()
+                .push(key);
+            self.by_name.entry(item.name.clone()).or_default().push(key);
             self.items.push(item);
         }
     }
@@ -1544,17 +1631,23 @@ pub(crate) fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
         .collect()
 }
 
-fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
-    let _ = text;
+fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) -> bool {
+    let mut pending = false;
     for item in root.children() {
         if let Some(kind) = ItemKind::of(item.kind()) {
+            if kind == ItemKind::Macro {
+                pending |= crate::module_macros::candidate(item, text);
+            }
             out.push((item.index(), kind));
+        } else if item.kind() == Kind::MacroInvocation {
+            pending = true;
         } else if item.kind() == Kind::ForeignBlock
             && let Some(list) = item.child(Kind::ItemList)
         {
             collect(list, text, out);
         }
     }
+    pending
 }
 
 /// `#[attr(Lang { item: "name" })]` among a declaration's attributes: the

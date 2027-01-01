@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr, Stmts};
+
+fn join(a: Stmts, b: Stmts) -> Stmts {
+    a + b
+}
+
+macro fn apply(..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let mut all: Stmts = Stmts::new();
+    for x in xs {
+        all += `let item = $x; let _ = item;`;
+    }
+    let mut empty: Stmts = all;
+    empty = ``;
+    let result = join(empty, all);
+    `{ $result 40u32 }`
+}
+
+fn main() -> u32 {
+    let mut value = 0u32;
+    let zero = apply!();
+    let all = apply!({ value = 1u32; value }, { value = value | 2u32; value });
+    if zero != all { 0u32 } else { all | value }
+}

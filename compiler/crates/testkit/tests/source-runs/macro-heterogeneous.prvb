@@ -1,0 +1,25 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+
+fn is_true(e: Expr) -> bool {
+    e.source == "true"
+}
+
+macro fn typed(e: Expr<bool>) -> Expr<u32> {
+    if is_true(e) { `1u32` } else { `0u32` }
+}
+
+macro fn read(e: Expr<Any>) -> Expr<u32> {
+    if is_true(e) { `2u32` } else { `8u32` }
+}
+
+macro fn group(..args: ConstArray<Expr>) -> Expr<u32> {
+    if args.len() == 3usize { `32u32` } else { `0u32` }
+}
+
+fn main() -> u32 {
+    let mut ran = false;
+    let a = group!(true, 5u32, ('x', false));
+    let b = group!(1u32, true, { ran = true; 2u32 });
+    if ran || a != b { 0u32 } else { typed!(true) | read!(true) | read!(5u32) | a }
+}

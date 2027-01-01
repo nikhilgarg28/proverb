@@ -226,16 +226,19 @@ impl<'r> Fcx<'_, 'r> {
                 arguments: Vec::new(),
             };
             match crate::founded::relation_evidence(sigs, &mut self.tys, &self.f, &goal) {
-                Some(by) => out.push(Decided {
+                Ok(by) => out.push(Decided {
                     node,
                     member,
                     ty,
                     by,
                 }),
-                None => self.refused_field(node, |this, _, field| {
-                    (this.compared_model(field) == ty)
-                        .then(|| "which has no `DecidableEq`".to_string())
-                }),
+                Err(crate::founded::RelationFailure::Unpublished) => continue,
+                Err(crate::founded::RelationFailure::Missing) => {
+                    self.refused_field(node, |this, _, field| {
+                        (this.compared_model(field) == ty)
+                            .then(|| "which has no `DecidableEq`".to_string())
+                    })
+                }
             }
         }
         out

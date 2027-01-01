@@ -282,3 +282,39 @@ fn a_signature_has_no_cfg() {
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
     assert!(parsed.tree.dump(text).contains("IfExpr"));
 }
+
+#[test]
+fn a_wrapper_on_a_function_points_to_a_module_generator() {
+    use proverb_syntax::{Source, render_text};
+    for (attribute, declaration, advise) in [
+        ("wrap(traced)", "fn add() {}", true),
+        ("cfg_attr(true, wrap(traced))", "fn add() {}", true),
+        ("other(traced)", "fn add() {}", false),
+        ("wrap(traced)", "struct A {}", false),
+    ] {
+        let text = format!("#[{attribute}]\n{declaration}");
+        let parsed = select(parse_module(&text), &text, &configuration(&[]));
+        assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+        let d = &parsed.diags[0];
+        let shown = render_text(&Source::new("test.prvb", &text), d);
+        assert!(
+            shown.starts_with("error[P0020]: unknown attribute"),
+            "{shown}"
+        );
+        let span = d.primary.span;
+        let name = &text[span.start as usize..span.end as usize];
+        assert_eq!(
+            name,
+            if attribute.starts_with("other") {
+                "other"
+            } else {
+                "wrap"
+            }
+        );
+        assert_eq!(
+            shown.contains("help: use a function generator at module scope"),
+            advise,
+            "{shown}"
+        );
+    }
+}

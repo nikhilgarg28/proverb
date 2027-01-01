@@ -129,6 +129,14 @@ pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
 /// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
 /// type a proof (nothing is inferred at a join)
 pub const HOLE_NOT_PROOF: Code = Code(270);
+/// A value crosses the boundary between a template and its macro.
+pub const MACRO_STAGE: Code = Code(271);
+/// A form outside the supported fixed expression subset.
+pub const MACRO_UNSUPPORTED: Code = Code(272);
+/// A template would exit a surrounding function or loop.
+pub const MACRO_EXIT: Code = Code(273);
+/// A macro needs `!`, and an ordinary function cannot take it.
+pub const MACRO_USE: Code = Code(274);
 /// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
 /// determines, in a logic body
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
@@ -254,6 +262,10 @@ pub const ALL: &[Code] = &[
     LOGIC_REFERENCE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
+    MACRO_STAGE,
+    MACRO_UNSUPPORTED,
+    MACRO_EXIT,
+    MACRO_USE,
     UNDETERMINED_PARAMETER,
     UNDETERMINED_TYPE,
     IGNORED_VALUE,

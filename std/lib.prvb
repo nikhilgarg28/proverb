@@ -29,6 +29,8 @@ impl mod boxed;
 
 pub mod marker;
 
+pub mod macros;
+
 pub mod clone;
 
 pub mod cmp;

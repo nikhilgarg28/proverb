@@ -1,0 +1,26 @@
+//~ exit 43
+use std::macros::Expr;
+
+macro fn include_if(x: Expr<u32>, on: bool) -> Expr<u32> {
+    `{
+        let mut result = 0u32;
+        $match on {
+            true => {
+                let piece = $x;
+                result = piece;
+            },
+        }
+        $match on {}
+        result
+    }`
+}
+
+fn main() -> u32 {
+    let piece = 3u32;
+    let mut ran = false;
+    let mut skipped = false;
+    let a = include_if!({ ran = !ran; piece }, true);
+    let b = include_if!({ skipped = true; 4u32 }, false);
+    let c = include_if!(40u32, true);
+    if !ran || skipped || b != 0u32 { 0u32 } else { a | b | c }
+}

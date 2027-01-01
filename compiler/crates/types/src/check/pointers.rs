@@ -202,7 +202,7 @@ impl<'r> Fcx<'_, 'r> {
                 continue;
             }
             let (mode, ty) = self.lent(need);
-            self.check_parameter_argument(arg, name, ("", mode, ty, n.span(), self.file));
+            self.check_parameter_argument(arg, name, ("", mode, ty, n.span(), self.file), false);
         }
     }
 

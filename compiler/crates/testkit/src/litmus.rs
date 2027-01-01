@@ -192,7 +192,7 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    let checked = crate::checked::check_client(&prefix.types, &resolved, 1, target);
     for (i, types) in checked.files.iter().enumerate() {
         out.front_end.extend(
             types
@@ -267,6 +267,7 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
             message: e.message,
         })
     };
+    let derive_sites = checked.sigs.derive_sites();
     match verify(&resolved, checked, target, 1, |checked| {
         erase.then(|| erasure(checked)).flatten()
     }) {
@@ -275,7 +276,11 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
         Err(Rejection::Instances(d)) => out.elaboration.push(reported(*d)),
         Err(Rejection::Elaboration(stop)) => {
             out.elaboration
-                .push(reported(diagnostics::elaboration(&stop, &resolved)));
+                .push(reported(diagnostics::elaboration_with_derives(
+                    &stop,
+                    &resolved,
+                    &derive_sites,
+                )));
         }
         Err(Rejection::Core(e, origins)) => {
             out.core = Some(reported(diagnostics::rejection(&e, &origins, |file| {

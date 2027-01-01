@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Struct, concat};
+
+pub macro fn builder<S>(s: Struct<S>) -> Struct {
+    `struct $(concat(s.name, "Builder")) {
+        $for f in s.fields {
+            $(f.name): Option<$(f.ty)>,
+        }
+    }`
+}
+
+fn read(a: ABuilder) -> u32 {
+    match a.b {
+        Some(b) => match b.n { Some(v) => v, None => 0u32 },
+        None => 1u32,
+    }
+}
+
+#[derive(builder)] struct A { b: BBuilder }
+#[derive(builder)] struct B { n: u32 }
+
+#[derive(builder)] struct Left { right: Ptr<RightBuilder> }
+#[derive(builder)] struct Right { left: Ptr<LeftBuilder> }
+
+fn main() -> u32 {
+    read(ABuilder { b: Some(BBuilder { n: Some(43u32) }) })
+}

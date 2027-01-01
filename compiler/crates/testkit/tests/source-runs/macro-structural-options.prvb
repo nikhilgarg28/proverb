@@ -1,0 +1,38 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+enum Case { Snake, Camel }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Opts { prefixes: [u32; 2], case: Option<Case> }
+
+logic fn same(a: Snap<Opts>, b: Snap<Opts>,
+    h: @(<Opts as Model>::model(a) == <Opts as Model>::model(b))
+) -> @(a === b) { Opts::identical(a, b, h) }
+
+macro fn pick<S>(_s: Struct<S>, o: Opts) -> Impl<S> {
+    let value = match o.case {
+        Some(Case::Snake) => o.prefixes[0],
+        Some(Case::Camel) => o.prefixes[1],
+        None => 0u32,
+    };
+    `impl S { fn selected() -> u32 { $value } }`
+}
+
+#[derive(pick(prefixes = [7u32, 43u32], case = Case::Camel))]
+struct Right {}
+#[derive(pick(case = Case::Snake, prefixes = [7u32, 43u32]))]
+struct Left {}
+#[derive(pick(prefixes = [7u32, 43u32]))]
+struct Absent {}
+
+fn main() -> u32 {
+    let a = Opts { prefixes: [7u32, 43u32], case: Some(Case::Camel) };
+    let b = Opts { prefixes: [7u32, 43u32], case: Some(Case::Snake) };
+    let c = Opts { prefixes: [7u32, 47u32], case: Some(Case::Camel) };
+    if a == a && a != b && a != c && Left::selected() == 7 && Absent::selected() == 0 {
+        Right::selected()
+    } else { 0 }
+}

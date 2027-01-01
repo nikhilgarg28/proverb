@@ -702,6 +702,21 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
             2,
             "use opt::Option; use std::option as opt; fn f(x: Option<bool>) {}",
         ),
+        (
+            "renamed expression",
+            1,
+            "use std::macros::Expr as Code; macro fn same(e: Code<u32>) -> Code<u32> { `$e` }",
+        ),
+        (
+            "renamed expression in a block",
+            0,
+            "fn f() { use std::macros::Expr as Code; }",
+        ),
+        (
+            "renamed statements in a block",
+            0,
+            "fn f() { use std::macros::{Stmts as Code}; }",
+        ),
         ("missing", 1, "use std::option::Absent; fn f(x: Absent) {}"),
         (
             "clash",
@@ -740,6 +755,15 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
             "{name}: {}",
             whole.render()
         );
+        if name.starts_with("renamed ") {
+            for result in [&whole, &beside] {
+                assert!(
+                    result.render().contains("is not renamed"),
+                    "{}",
+                    result.render()
+                );
+            }
+        }
         assert_eq!(whole.import_work(), (0, library + leaves));
         assert_eq!(beside.import_work(), (library, leaves));
         for (i, (clean, reused)) in whole.files.iter().zip(&beside.files).enumerate() {

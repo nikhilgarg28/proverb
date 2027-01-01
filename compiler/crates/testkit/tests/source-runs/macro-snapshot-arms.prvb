@@ -1,0 +1,45 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv, refute};
+use std::macros::{Enum, Impl, Arms, Var};
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+logic fn contra<T>(a: Snap<T>, b: Snap<T>, h: @(false)) -> @(a === b) {
+    let g: @(a === b) = unreachable(refute(h));
+    g
+}
+macro fn attach<S: Eq + DerivedModel>(e: Enum<S>) -> Impl<S: Faithful> {
+    let l: Var<Snap<S>> = Var::new("a");
+    let r: Var<Snap<S>> = Var::new("b");
+    let mut cases: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants {
+            let b = w.bind();
+            if v.name == w.name {
+                let yes: Arms = `$(b.pat) => { let x: @($l === $r) = _; x },`;
+                rhs = `$rhs $yes`;
+            } else {
+                let no: Arms = `$(b.pat) => { contra($l, $r, _) },`;
+                rhs = `$rhs $no`;
+            }
+        }
+        let arm: Arms = `$(a.pat) => { let p: @($l === $r) = match $r { $rhs }; p },`;
+        cases = `$cases $arm`;
+    }
+    `impl Faithful for S {
+        logic fn separate(left: Snap<Self>, right: Snap<Self>,
+            h: @(<S as Model>::model(left) == <S as Model>::model(right))
+        ) -> @(left === right) {
+            let $l = left;
+            let $r = right;
+            match left { $cases }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, attach)]
+enum Tag { First, Last }
+fn main() -> u32 { 43 }

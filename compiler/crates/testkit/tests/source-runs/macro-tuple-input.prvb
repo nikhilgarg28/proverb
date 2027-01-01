@@ -1,0 +1,22 @@
+//~ exit 43
+use std::macros::Expr;
+
+const INPUT: (bool, (u32, u32)) = (false, (1u32, 8u32));
+
+macro fn selected(pair: (bool, (u32, u32))) -> Expr<u32> {
+    let (flag, (x, y)) = pair;
+    if flag { `$x` } else { `$y` }
+}
+
+macro fn opaque(pair: Expr<(u32, bool)>) -> Expr<(u32, bool)> {
+    `$pair`
+}
+
+fn main() -> u32 {
+    let mut seen = false;
+    let a = selected!(INPUT);
+    let b = selected!((false, (1u32, 4u32 | 8u32)));
+    let c = selected!((true, (32u32, 1u32)));
+    let (d, flag) = opaque!(({ seen = true; 3u32 }, true));
+    if seen && flag && b == 12u32 { a | c | d } else { 0u32 }
+}

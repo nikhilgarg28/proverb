@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+macro fn field_count<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        fn count() -> usize {
+            $(s.fields.len())
+        }
+    }`
+}
+
+#[derive(field_count)]
+struct Alpha {
+    x: u32,
+    y: u32,
+}
+
+#[derive(field_count)]
+struct Beta {}
+
+fn main() -> u32 {
+    if Alpha::count() == 2usize && Beta::count() == 0usize {
+        43u32
+    } else {
+        0u32
+    }
+}

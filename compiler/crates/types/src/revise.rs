@@ -185,6 +185,10 @@ pub(crate) struct Changes<'a> {
     /// Those to collect again, or for the first time.
     pub collect: Vec<Declared>,
     pub gone: Vec<Declared>,
+    /// Only client free functions changed outside the retained code graph.
+    pub free_functions: bool,
+    /// A validated permutation with unchanged generated signatures.
+    pub reordered: Option<ImplId>,
     pub is_generated: IsGenerated,
 }
 
@@ -261,7 +265,7 @@ impl ImplSig {
             methods: Vec::new(),
             associated: Vec::new(),
             inherited: Vec::new(),
-            derived: false,
+            universal: false,
             consts: Vec::new(),
         }
     }
@@ -388,6 +392,17 @@ impl Sigs {
         resolved: &Resolved,
         threads: usize,
     ) -> Option<Revised> {
+        // Separately allocated methods are outside the ordinary rows.
+        // Module outputs instead go through the existing revision of
+        // written declarations, including layout and coherence checks.
+        let outputs = self.declaring_templates && self.independent_module_outputs();
+        if self.declaring_templates
+            && changes.reordered.is_none()
+            && !outputs
+            && !changes.free_functions
+        {
+            return None;
+        }
         let reader = Reader::new(resolved);
         let mut revised = Revised::default();
         let old = self.rows_of(positions, known.iter().chain(&changes.gone))?;
@@ -405,7 +420,7 @@ impl Sigs {
         // Everything that finds an implementation reads its old row.
         for id in old.impls.values() {
             let i = id.0 as usize;
-            if self.impls.unrecorded()[i].derived {
+            if self.impls.unrecorded()[i].universal {
                 return None;
             }
             revised.reaches(self.sets_of(i), generated(self, i));
@@ -443,7 +458,10 @@ impl Sigs {
         // A few are done before another thread has started.
         let threads = if changes.files.len() < 8 { 1 } else { threads };
         let part = self.collect_again(&reader, &changes.collect, threads);
-        if !part.diags.is_empty() || part.impls.unrecorded().iter().any(|imp| imp.derived) {
+        if part.declaring_templates
+            || !part.diags.is_empty()
+            || part.impls.unrecorded().iter().any(|imp| imp.universal)
+        {
             return None;
         }
         let known_values = self.interner.written.len();
@@ -555,6 +573,11 @@ impl Sigs {
         }
         let found = self.examine(&reader, known_values, threads);
         self.pending = None;
+        if outputs && found {
+            // Constructor bounds and the signatures of called functions
+            // can change even when the macro's own source did not.
+            self.refresh_module_templates(resolved, &[])?;
+        }
         found.then_some(revised)
     }
 

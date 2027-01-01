@@ -1,0 +1,30 @@
+//~ exit 43
+
+use std::macros::{Struct, Impl, Var, Stmts};
+
+trait Read {
+    fn read(&self, other: &Self) -> (r: u32) gives(@(r == 43u32));
+}
+
+logic fn answer() -> @(43u32 == 43u32) { _ }
+
+macro fn build<S>(s: Struct<S>) -> Impl<S: Read> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let value: Var<u32> = Var::new("value");
+    let steps: Stmts = `let $value = 43u32;`;
+    `impl Read for S {
+        fn read(&$me, $other: &Self) -> (r: u32) gives(@(r == 43u32)) {
+            $steps;
+            $value # (answer())
+        }
+    }`
+}
+
+#[derive(build)]
+struct Row {}
+
+fn main() -> u32 {
+    let a = Row {};
+    a.read(&a)
+}

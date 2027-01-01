@@ -6,6 +6,24 @@ use proverb_resolve::{PackageSource, parse_all, resolve_beside};
 use proverb_store::terms::Store;
 use proverb_target::Target;
 
+/// Retain the client bodies for independent elaboration. The evaluator
+/// is needed earlier too, to publish computed methods before lookup.
+pub(crate) fn check_client(
+    prefix: &proverb_types::TypesPrefix,
+    resolved: &proverb_resolve::Resolved,
+    workers: usize,
+    target: Target,
+) -> proverb_types::Checked {
+    proverb_types::check_beside_prefix_using(
+        prefix,
+        resolved,
+        workers,
+        true,
+        target,
+        Some(proverb_elab::macro_code::prepare),
+    )
+}
+
 pub fn with_program<R>(
     source: &str,
     target: Target,
@@ -69,7 +87,7 @@ fn with_resolved<I, R>(
     if resolved.errors() != 0 {
         return Err(resolved.render());
     }
-    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, workers, true, target);
+    let typed = check_client(&prefix.types, &resolved, workers, target);
     if typed.errors() != 0 {
         return Err(typed.render(&resolved));
     }
@@ -92,7 +110,7 @@ pub fn elaborated(source: &str, target: Target) -> Result<(Store, Program), Stri
     if resolved.errors() != 0 {
         return Err(resolved.render());
     }
-    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    let typed = check_client(&prefix.types, &resolved, 1, target);
     if typed.errors() != 0 {
         return Err(typed.render(&resolved));
     }
@@ -113,7 +131,7 @@ pub fn finished(
     if resolved.errors() != 0 {
         return Err(resolved.render());
     }
-    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    let typed = check_client(&prefix.types, &resolved, 1, target);
     if typed.errors() != 0 {
         return Err(typed.render(&resolved));
     }

@@ -1,0 +1,39 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Expr};
+use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Offset { z: u32, a: u32, delta: Option<u32> }
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Style { base: Offset, extra: Option<Offset> }
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Config { style: Style }
+const STEP: Offset = Offset { a: 3u32, delta: Some(5u32), z: 10u32 };
+const NORMAL: Style = Style { extra: None, base: STEP };
+fn value(c: &Config) -> u32 {
+    let n = c.style.base.z;
+    let d = match c.style.base.delta { Some(x) => x, None => 0u32 };
+    let m = match c.style.extra { Some(v) => v.a, None => 0u32 };
+    n.wrapping_add(d).wrapping_add(m)
+}
+macro fn part(o: Config) -> Expr<u32> {
+    let n = value(&o);
+    `$n`
+}
+macro fn sum<S>(s: Struct<S>, o: Config) -> Impl<S> {
+    let mut n = value(&o);
+    for f in s.fields {
+        match f.attrs.get<Config>() {
+            Some(v) => { n = n.wrapping_add(value(&v)); },
+            None => {}
+        }
+    }
+    `impl S { fn answer() -> u32 { $n } }`
+}
+#[derive(sum(style = NORMAL))]
+struct Row {
+    #[attr(Config { style: Style { base: STEP, extra: Some(STEP) } })] x: u32,
+}
+fn main() -> u32 {
+    Row::answer().wrapping_add(part!(style = Style {
+        extra: None, base: Offset { delta: None, z: 10u32, a: 1u32 }
+    }))
+}

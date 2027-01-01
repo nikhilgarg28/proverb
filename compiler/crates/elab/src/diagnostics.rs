@@ -182,6 +182,67 @@ fn range_proof() -> Failure {
     )
 }
 
+fn rejected_decl(e: &CoreError) -> &str {
+    match &e.cause {
+        Some(Cause::ErasedCycle(caller)) => caller,
+        _ => &e.decl,
+    }
+}
+
+/// Keep the written proof as the primary location. The request can
+/// be in a different package and can move independently of the proof.
+pub fn rejection_with_derives(
+    e: &CoreError,
+    origins: &[FnOrigins],
+    files: &[impl std::borrow::Borrow<proverb_resolve::package::File>],
+    sites: &proverb_types::items::DeriveSites,
+) -> Result<(u32, Diagnostic), Failure> {
+    let (file, diagnostic) = rejection(e, origins, |index| {
+        let f = files.get(index as usize)?.borrow();
+        Some((&f.parsed.tree, &f.text))
+    })?;
+    let decl = rejected_decl(e);
+    let path = origins
+        .iter()
+        .find(|f| f.contract.as_ref().is_some_and(|c| c.name == decl))
+        .map_or(decl, |f| f.name.as_str());
+    Ok((file, with_request(diagnostic, path, files, sites)))
+}
+
+pub fn elaboration_with_derives(
+    stop: &crate::from_source::Stop,
+    resolved: &proverb_resolve::Resolved,
+    sites: &proverb_types::items::DeriveSites,
+) -> Result<(u32, Diagnostic), Failure> {
+    let (file, diagnostic) = elaboration(stop, resolved)?;
+    let Some(path) = stop.declaration.as_deref() else {
+        return Ok((file, diagnostic));
+    };
+    Ok((
+        file,
+        with_request(diagnostic, path, &resolved.world.files, sites),
+    ))
+}
+
+fn with_request(
+    mut diagnostic: Diagnostic,
+    path: &str,
+    files: &[impl std::borrow::Borrow<proverb_resolve::package::File>],
+    sites: &proverb_types::items::DeriveSites,
+) -> Diagnostic {
+    if let Some((request, node)) = sites.request(path)
+        && let Some(f) = files.get(request.0 as usize)
+    {
+        let f = f.borrow();
+        diagnostic = diagnostic.related(
+            &f.source(),
+            f.parsed.tree.node(node).span(),
+            "implementation requested here",
+        );
+    }
+    diagnostic
+}
+
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
@@ -199,10 +260,7 @@ pub fn rejection<'a>(
         }
         Some(Why::Strategy(_)) | None => {}
     }
-    let decl = match &e.cause {
-        Some(Cause::ErasedCycle(caller)) => caller,
-        _ => &e.decl,
-    };
+    let decl = rejected_decl(e);
     let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
         for f in origins {
             if let Some(contract) = &f.contract
@@ -245,6 +303,18 @@ pub fn rejection<'a>(
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
+    }
+    // Match the full admission path. A failed argument may be in a
+    // nested call, so only blame the tail for a failed result.
+    if e.rule == Rule::SyntaxDecls
+        && e.detail.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
+        && let Some((tree, text)) = file(f.file)
+    {
+        let error = crate::from_typed::rejected_argument(f.file);
+        return Ok((
+            f.file,
+            source_error(&error, tree.node(f.decl.0), tree, text),
+        ));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()

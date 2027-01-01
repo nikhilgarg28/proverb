@@ -721,6 +721,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
     for i in sigs.pending_impls() {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
+        let mut report = |d| out.push(sigs.impl_diagnostic(reader, i, (imp.file, d)));
         let Some(app) = imp.application() else {
             continue;
         };
@@ -772,13 +773,19 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
             if gave_up {
                 let at = header(reader, imp.file, imp.node);
-                out.push((imp.file, endless(&format!("`{shown}`"), at)));
+                report(endless(&format!("`{shown}`"), at));
+                continue;
+            }
+            // A failed producer stops the entire declaration batch. Absence
+            // of a requested header is then a consequence of that diagnostic.
+            // Never supply solver evidence for an unpublished implementation.
+            if let Kind::Adt(subject, _) = store.kind(goal.receiver)
+                && sigs.unpublished_trait(subject, goal.interface)
+            {
                 continue;
             }
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
-            out.push((
-                imp.file,
-                Diagnostic::new(
+            report(Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("this implementation of `{trait_name}` needs `{shown}`, which no bound or implementation gives"),
                     header(reader, imp.file, imp.node),
@@ -786,7 +793,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 )
                 .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
-            ));
+            );
         }
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
@@ -823,8 +830,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     show(is)
                 )
             };
-            out.push((
-                imp.file,
+            report(
                 Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     message,
@@ -835,7 +841,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     "`{trait_name}` requires `{written}` of every type that implements it"
                 ))
                 .help("define the associated type as the trait requires"),
-            ));
+            );
         }
     }
     out
@@ -870,6 +876,8 @@ struct Solver<'s> {
     depth: u32,
     /// the bounds counted since the search began
     spent: u32,
+    /// A failed declaration batch withheld a prerequisite of this search.
+    unpublished: bool,
     /// the search was given up: it went past a limit
     endless: bool,
     /// The requirements met while counting, each with what met it, the
@@ -897,6 +905,7 @@ impl<'s> Solver<'s> {
             counting: false,
             depth: 0,
             spent: 0,
+            unpublished: false,
             endless: false,
             counted: HashMap::new(),
         }
@@ -1179,6 +1188,7 @@ impl<'s> Solver<'s> {
         store: &mut crate::ty::Types<'_>,
         goal: &TraitApplication,
     ) -> Option<crate::check::CallImpl> {
+        self.unpublished = false;
         (self.spent, self.endless) = (0, false);
         self.meet(store, goal).0
     }
@@ -1312,6 +1322,14 @@ impl<'s> Solver<'s> {
                 break;
             }
         }
+        // Record the failed prerequisite for diagnostics only. In particular,
+        // a relation on a projected model may depend on a component's trait.
+        if goal.arguments.is_empty()
+            && let Kind::Adt(subject, _) = receiver
+            && sigs.unpublished_trait(subject, goal.interface)
+        {
+            self.unpublished = true;
+        }
         (None, 0, 0)
     }
 }
@@ -1361,6 +1379,11 @@ pub(crate) fn requirement_in(
     })
 }
 
+pub(crate) enum RelationFailure {
+    Missing,
+    Unpublished,
+}
+
 /// Logical relations can have structural models as receivers. Resolve
 /// those by the same rules as the trait's model requirements.
 pub(crate) fn relation_evidence(
@@ -1368,21 +1391,28 @@ pub(crate) fn relation_evidence(
     store: &mut crate::ty::Types<'_>,
     scope: &crate::items::FnSig,
     goal: &TraitApplication,
-) -> Option<crate::check::CallImpl> {
+) -> Result<crate::check::CallImpl, RelationFailure> {
     let mut solver = Solver::new(sigs, scope.owner);
     solver.assume(store, &scope.bounds);
     if let Some(found) = solver.evidence(store, goal) {
-        return Some(found);
+        return Ok(found);
+    }
+    if solver.unpublished && !solver.endless {
+        return Err(RelationFailure::Unpublished);
     }
     // A missing prerequisite of the enclosing implementation is reported
     // once at its header by requirements(), even if its contract uses it.
-    let owner = sigs.impls[scope.owner?.0 as usize].application()?;
+    let id = scope.owner.ok_or(RelationFailure::Missing)?;
+    let owner = sigs.impls[id.0 as usize]
+        .application()
+        .ok_or(RelationFailure::Missing)?;
     solver.assume(store, &[owner]);
     let goal = solver.normal(store, goal);
     solver
         .assumed
         .contains(&goal)
         .then_some(crate::check::CallImpl::Bound(goal))
+        .ok_or(RelationFailure::Missing)
 }
 
 /// A trait's parameters are its receiver then its own, of which an

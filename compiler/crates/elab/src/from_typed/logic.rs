@@ -1098,7 +1098,7 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1217,7 +1217,7 @@ impl Types<'_> {
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
-            t::Ty::Array { .. } | t::Ty::Slice(_) => self.model_type(node, ty),
+            t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Static(u) => self.type_term(node, *u),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
@@ -1555,7 +1555,7 @@ impl Types<'_> {
                         "a `match` with no arms on a proof of a proposition other than `False`"
                             .into(),
                     internal: false,
-                    file: None,
+                    origin: None,
                     diagnostic: Some(super::SourceError {
                         file: self.d.file,
                         code: crate::codes::NOT_EXHAUSTIVE.0,
@@ -4221,6 +4221,15 @@ impl Types<'_> {
                 }),
             };
         }
+        if let Some(iface) = self.env.interfaces.get(tr)
+            && let Some(law) = iface.reader_laws.get(n)
+        {
+            return Ok(iface.law_at(
+                law,
+                type_vars(a).map(|x| t_::var(&x)),
+                &iface.super_dicts_at(self.env, a),
+            ));
+        }
         // Core fixes the receiver snapshot to the runtime parameter
         // itself (see `bound_on`). Projecting a fresh associated
         // model here would give a forwarded postcondition a different
@@ -4355,8 +4364,33 @@ impl Types<'_> {
             };
             meets.push(self.where_meet(node, r, w)?);
         }
+        // what meets each supertrait whose dictionary the interface takes
+        // (`core.check.trait`)
+        let mut supers = vec![];
+        for (s, _) in &iface.supers {
+            let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
+                return unsupported(
+                    node,
+                    "an implementation not known to meet its trait's supertraits",
+                );
+            };
+            supers.push(self.met_by(node, i.self_ty, r)?);
+        }
         let mut assocs = vec![];
         for n in &iface.assocs {
+            if let Some(law) = iface.reader_laws.get(n) {
+                // A law about models can apply even when the receiver has
+                // no known layout, e.g. Static<T> with an unsized target.
+                let vars = type_vars("Self");
+                let instantiated = if law.any_var(&|x| vars[3..].iter().any(|v| x == v)) {
+                    iface.law_at(law, self.type_arg_terms(node, i.self_ty)?, &supers)
+                } else {
+                    let (model, _) = self.model_args(node, i.self_ty)?;
+                    iface.law_at(law, model, &supers)
+                };
+                assocs.push(instantiated);
+                continue;
+            }
             if n == super::RECEIVER_SNAPSHOT {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
                 continue;
@@ -4417,17 +4451,7 @@ impl Types<'_> {
             }
         }
         args.extend(assocs.iter().cloned());
-        // what meets each supertrait whose dictionary the interface takes
-        // (`core.check.trait`)
-        for (s, _) in &iface.supers {
-            let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
-                return unsupported(
-                    node,
-                    "an implementation not known to meet its trait's supertraits",
-                );
-            };
-            args.push(self.met_by(node, i.self_ty, r)?);
-        }
+        args.extend(supers);
         let mut fields = vec![];
         for (m, _) in &iface.members {
             if let Some(k) = (0..iface.wheres.len()).find(|k| super::where_field(*k) == *m) {
@@ -4649,6 +4673,7 @@ impl Types<'_> {
                 };
                 for n in iface.assocs.iter().filter(|n| {
                     !fixed.contains(n)
+                        && !iface.reader_laws.contains_key(*n)
                         && super::argument_snapshot(n).is_none()
                         && super::assoc_snapshot(n).is_none()
                         && super::super_assoc(n).is_none()
@@ -5310,7 +5335,7 @@ impl PartialWitness<'_, '_> {
                     .join(", ");
                 return Err(super::Unsupported {
                     node: self.node,
-                    file: None,
+                    origin: None,
                     construct: "a circular logical default".into(),
                     diagnostic: Some(super::SourceError {
                         file: self.tys.d.file,
@@ -5444,6 +5469,21 @@ pub(super) fn project_interface(
 }
 
 impl super::Interface {
+    /// The same proposition at a concrete implementation and at a bound.
+    /// Substitute under the law's binders, including the evidence selected
+    /// for every supertrait used in the statement.
+    fn law_at<const N: usize>(
+        &self,
+        law: &c::TmTree,
+        args: [c::TmTree; N],
+        supers: &[c::TmTree],
+    ) -> c::TmTree {
+        let mut vars: Vec<_> = type_vars("Self").into_iter().zip(args).collect();
+        let names = &self.params[self.params.len() - self.supers.len()..];
+        vars.extend(names.iter().cloned().zip(supers.iter().cloned()));
+        super::holes::subst_under(law, &vars)
+    }
+
     /// The member `at` of the witness `w` of the interface at `args`: its
     /// projection over the interface's parameters, made once, at `args`.
     pub(super) fn projection(
@@ -5678,12 +5718,22 @@ impl Types<'_> {
                     K::Model(p) => &**p,
                     _ => base,
                 };
-                let t::Ty::Array { elem, len } = self.d.ty(place.ty) else {
+                let (array, at) = match self.d.ty(place.ty) {
+                    t::Ty::Snap(array) => (*array, self.term(place, s)?),
+                    _ => (place.ty, self.snapshot(place, s)?),
+                };
+                if name == "array.snapshots" && matches!(self.d.ty(array), t::Ty::Str) {
+                    return Ok(t_::slice_list(
+                        self.env.pointer_width,
+                        t_::int_ty(8, false),
+                        at,
+                    ));
+                }
+                let t::Ty::Array { elem, len } = self.d.ty(array) else {
                     return unsupported(e.node, "the snapshot of a non-array");
                 };
                 let elem = self.snapshot_type(e.node, *elem)?;
                 let n = len_tm(len);
-                let at = self.snapshot(place, s)?;
                 Ok(if name == "array.size" {
                     t_::apps(
                         t_::c("PSigma.snd", &[1, 0]),
@@ -8830,7 +8880,7 @@ impl Types<'_> {
             };
             return Err(super::Unsupported {
                 node: at,
-                file: None,
+                origin: None,
                 construct: "a mismatched proof parameter".into(),
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
@@ -9926,6 +9976,7 @@ impl Types<'_> {
                         .zip(assocs)
                         .filter(|(n, _)| {
                             !fixed.contains(n)
+                                && !iface.reader_laws.contains_key(*n)
                                 && super::argument_snapshot(n).is_none()
                                 && super::super_assoc(n).is_none()
                         })
@@ -10097,6 +10148,10 @@ impl Types<'_> {
                     // image, and the fn takes no binder for it.
                     if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
                         args.push(self.image(node, *u)?);
+                        continue;
+                    }
+                    if iface.reader_laws.contains_key(n) {
+                        args.push(self.assoc_term(node, &q.name, tr, &b.args, n)?);
                         continue;
                     }
                     // nor for a logical parameter's snapshot type, which is
@@ -10570,7 +10625,7 @@ impl Types<'_> {
             node,
             construct: "a proposition with no decider".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(why.error(self.d.file)),
         };
         s.deciding = true;
@@ -11428,7 +11483,7 @@ impl Types<'_> {
         {
             return Err(super::Unsupported {
                 node,
-                file: None,
+                origin: None,
                 construct: "a circular logical default".into(),
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
@@ -11590,7 +11645,7 @@ impl Types<'_> {
         let name = self.d_fn_local(node, locals[p])?.name;
         Err(super::Unsupported {
             node,
-            file: None,
+            origin: None,
             construct: "a recursive call that is not structural".into(),
             diagnostic: Some(super::SourceError {
                 file: self.d.file,
@@ -13142,6 +13197,17 @@ impl Types<'_> {
     /// parameter stands for its model: it is the first three, its function the
     /// identity.
     fn type_arg_values(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
+        let ([snapshot, model, reader], known) = self.model_args(node, a)?;
+        let layout = match known {
+            Some(t) => t,
+            None => self.layout(node, a)?,
+        };
+        Ok([snapshot, model, reader, layout])
+    }
+
+    /// The snapshot, model and reader, plus a layout only if the binder
+    /// already supplies one. No concrete layout is needed to read a model.
+    fn model_args(&self, node: t::NodeId, a: t::TyId) -> R<([c::TmTree; 3], Option<c::TmTree>)> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -13149,15 +13215,13 @@ impl Types<'_> {
                     domain: Arc::new(var(n.clone())),
                     body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([
-                    var(n.clone()),
-                    var(n.clone()),
-                    id,
-                    layout::logical(self.env.pointer_width),
-                ]);
+                return Ok((
+                    [var(n.clone()), var(n.clone()), id],
+                    Some(layout::logical(self.env.pointer_width)),
+                ));
             }
             let [snapshot, model, reader, layout, ..] = type_vars(n).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            return Ok(([snapshot, model, reader], Some(layout)));
         }
         self.model_made(node, a)?;
         let snapshot = self.snapshot_type(node, a)?;
@@ -13170,9 +13234,8 @@ impl Types<'_> {
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
             let [snapshot, model, reader, layout, ..] = type_vars(x).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            return Ok(([snapshot, model, reader], Some(layout)));
         }
-        let layout = self.layout(node, a)?;
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
@@ -13196,7 +13259,7 @@ impl Types<'_> {
                     r: Arc::new(model.clone()),
                 }),
             };
-            return Ok([snapshot, model, f, layout]);
+            return Ok(([snapshot, model, f], None));
         }
         // a logical type is its own model (`types.logical.model`)
         let body = match self.model_of(node, a, c::TmTree::Bound { i: 0 }) {
@@ -13208,7 +13271,7 @@ impl Types<'_> {
             domain: Arc::new(snapshot.clone()),
             body: Arc::new(body),
         };
-        Ok([snapshot, model, f, layout])
+        Ok(([snapshot, model, f], None))
     }
 
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,

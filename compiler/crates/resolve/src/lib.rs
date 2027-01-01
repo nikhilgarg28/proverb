@@ -21,6 +21,9 @@ pub use inputs::{CrateInput, Inputs};
 mod uses;
 pub use uses::Uses;
 mod imports;
+pub mod macro_code;
+mod module_macros;
+pub use module_macros::records;
 pub mod names;
 pub mod organization;
 pub mod package;
@@ -265,6 +268,17 @@ impl StdPrefix {
         StdPrefix::alone(resolved, target)
     }
 
+    /// Resolve a host library with replacement sources, e.g. to exercise
+    /// a library change and its clients without changing the embedded std.
+    pub fn from_library_sources(foundation: PackageSource, standard: PackageSource) -> StdPrefix {
+        assert!(foundation.standard && foundation.name == "foundation");
+        assert!(standard.standard && standard.name == "std");
+        Self::alone(
+            resolve(vec![foundation, standard]),
+            proverb_target::Target::host(),
+        )
+    }
+
     fn alone(mut resolved: Resolved, target: proverb_target::Target) -> StdPrefix {
         // what is reported of the library only when it is alone: its
         // unused imports (U1), which are not reported beside a program
@@ -374,10 +388,20 @@ pub fn resolve_organized(
 }
 
 fn resolve_world(
+    world: World,
+    threads: usize,
+    prefix: Option<&Resolved>,
+    last: Option<&World>,
+) -> Resolved {
+    resolve_using(world, threads, prefix, last, None)
+}
+
+fn resolve_using(
     mut world: World,
     threads: usize,
     prefix: Option<&Resolved>,
     last: Option<&World>,
+    evaluator: Option<&mut dyn records::Evaluator>,
 ) -> Resolved {
     // what the prefix's files and modules already have
     let (done_files, done_modules) =
@@ -388,13 +412,28 @@ fn resolve_world(
     // Each index extends the one the prefix resolved.
     let previous = std::mem::take(&mut world.imports);
     if !world.organized_modules.is_empty()
-        && world.files[done_files..]
-            .iter()
-            .any(|f| f.text.contains("derive"))
+        && (world.module_macros
+            || world.files[done_files..]
+                .iter()
+                .any(|f| f.text.contains("derive")))
     {
         world.imports = previous.clone().extend(&world, done_files).0;
     }
     comparison_derives::expand(&mut world, done_files);
+    let installing = evaluator.is_some();
+    let generated = module_macros::expand(&mut world, done_files, evaluator);
+    if installing {
+        // The typed pass replays only producers that supplied an actual
+        // implementation. Ordinary header-only outputs are complete.
+        world.record_inputs.clear();
+        for i in done_files..world.files.len() {
+            for output in world.attached_implementations(FileId(i as u32)).to_vec() {
+                let item = world.item(output.request.entry);
+                let key = (item.file, item.node);
+                world.record_inputs.insert(key);
+            }
+        }
+    }
     if let Some(last) = last {
         world.number_as(last, prefix.map_or(0, |p| p.world.items.len()));
     }
@@ -423,6 +462,24 @@ fn resolve_world(
     }
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
+    }
+    for (file, d) in generated {
+        let diags = &mut files[file.0 as usize].diags;
+        // The ordinary pass already reports an unresolved input path.
+        // Retain other uses of that name and explain why this one failed.
+        if d.code == codes::UNRESOLVED
+            && let Some(missing) = diags
+                .iter_mut()
+                .find(|other| other.code == d.code && other.primary.span == d.primary.span)
+        {
+            missing.primary.text = d.primary.text;
+            missing.secondary.extend(d.secondary);
+            missing.related.extend(d.related);
+            missing.help.extend(d.help);
+            missing.notes.extend(d.notes);
+        } else {
+            diags.push(d);
+        }
     }
     // each glob is one error, offering the named import of what its
     // module uses from there (`mod.use.glob`)
