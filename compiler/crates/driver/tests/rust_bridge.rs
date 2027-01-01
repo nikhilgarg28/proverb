@@ -805,7 +805,15 @@ import c \"t.h\" {
 fn main() {}
 ",
     );
-    f.fails(&["check"], "cannot give `Ref`");
+    // it has no Rust crates, so it needs no bridge
+    let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+        .arg("check")
+        .current_dir(f.0.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("cannot give `Ref`"), "{said}");
 }
 
 /// Gives the number of the first thing that is wrong, or 0.
