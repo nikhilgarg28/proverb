@@ -6558,7 +6558,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let mut asked = i.type_params.clone();
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
                 let bounds = (u.bounds.iter()).map(|b| b.subst_all(st, &types, &[])).collect();
-                asked.push(TyParam { name: v.name.clone(), bounds, ..u.clone() });
+                asked.push(TyParam { name: v.name, bounds, ..u.clone() });
             }
             let exp = k.scoped(asked).subst_sig(
                 st,
@@ -6696,7 +6696,7 @@ fn entries_convert(
             .map(|b| b.subst_all(st, &[], &rename))
             .collect();
         asked.push(TyParam {
-            name: q.name.clone(),
+            name: q.name,
             bounds,
             ..r.clone()
         });
