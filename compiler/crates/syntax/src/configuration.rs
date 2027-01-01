@@ -471,7 +471,8 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr" | "instruction" => {
+            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr"
+            | "instruction" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
