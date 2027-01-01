@@ -267,6 +267,9 @@ gen-impl/nat-models-impl-identity-variant-2.reject.prvb:16 P0312: reported
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-impl/overrides-agree-variant-2.reject.prvb:4 P0200: reported
 gen-impl/overrides-agree.reject.prvb:4 P0200: reported
+gen-impl/snapshot-head-overlap.reject.prvb:11 P0235: reported
+gen-impl/snapshot-head-overlap.reject.prvb:16 P0235: reported
+gen-impl/snapshot-head-overlap.reject.prvb:21 P0235: reported
 gen-impl/std-dictionary-selection-variant-2.reject.prvb:4 P0103: reported
 gen-impl/std-dictionary-selection.reject.prvb:4 P0103: reported
 gen-impl/std-member-contracts-variant-2.reject.prvb:4 P0103: reported

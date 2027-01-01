@@ -1,0 +1,17 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::Slot;
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+#[attr(Erase)] fn show<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(get: Snap<X> -> Snap<A>, put: Snap<X> -> Snap<B>)
+    needs(h: @(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x)))) gives(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x)))) {}
+#[attr(Erase)] fn show1<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: Snap<A>, y: Snap<B>) needs(@(reinterprets<A, B>(x, y))) gives(@(reinterprets<A, B>(x, y))) {}
+#[repr(C)] struct Point { x: u32, y: u64 }
+#[repr(C)] struct PointPartial { x: Slot<u32>, y: Slot<u64> }
+#[attr(Erase)] fn im() needs(a: @(forall |v: Snap<u32>| reinterprets<Slot<u32>, u32>(Slot::Init(v), v))) gives(@(forall |v: Snap<Point>| reinterprets<PointPartial, Point>(PointPartial { x: Slot::Init(v.x), y: Slot::Init(v.y) }, v))) {
+  show<Point, PointPartial, Point>(|v: Snap<Point>| PointPartial { x: Slot::Init(v.x), y: Slot::Init(v.y) }, |v: Snap<Point>| v); }
+fn main() {}
