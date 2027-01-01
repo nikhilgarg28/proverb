@@ -196,8 +196,19 @@ assigning a whole value. Where the shapes agree, the local retains the
 common shape under the ordinary join rules. An owned local that is not plain, with no outstanding
 borrow, may also be whole on some paths and moved-out on others: each
 path that has it whole drops it at its end, before the paths meet, and it
-is unavailable after the merge. Other nonplain places, and borrowed
-places, still require agreement. There are no run-time drop flags.
+is unavailable after the merge.
+
+At the same merges, this path-end drop also applies to a whole field
+of an owned struct or tuple that may be opened, including a nested
+field. Drop only the parts whole on this path and moved out on another.
+Visit them in declaration order within each local, descending into each
+product before its next sibling. Other fields retain their common state.
+Every such drop must be permitted there, with its permissions available
+and no conflicting borrow. A remaining linear field cannot be discarded.
+Loop exits merge this way, but a back edge or `continue` must satisfy
+the loop head. Other nonplain places and borrowed places, including
+fields behind `&mut`, still require agreement. There are no run-time
+drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
@@ -263,6 +274,14 @@ When an owned, whole value of a type that is not `Copy` and not linear goes
 out of scope, it is dropped: if its type implements `Drop`, its `drop`
 method runs, and then its fields are dropped in declaration order. Locals
 are dropped newest first.
+
+When a successful pattern takes an owned enum apart, its bindings
+end as locals. Then drop the remaining ignored fields in declaration
+order, visiting a nested field before the next sibling of its parent.
+Fields covered by `..` count as ignored. A name such as `_b` binds.
+Skip values already moved away. This order applies on every exit from
+the binding scope, including early exits, and also to successful
+`if let`, `while let` and `let … else` patterns.
 
 r[values.drop.trait]
 `trait Drop { fn drop(&mut self); }`

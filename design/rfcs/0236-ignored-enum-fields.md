@@ -1,0 +1,74 @@
+# RFC 0236: Drop order in a partially binding enum pattern
+
+- **Status:** proposed
+- **Issue:** issues/ignored-enum-fields.md
+- **Supersedes:** none
+
+## Summary
+
+When a pattern takes an owned enum apart, end the named parts as locals,
+then drop the ignored fields in declaration order. This makes the order
+observable even when an arm binds only one part. It leaves borrowed
+patterns to RFC 0227.
+
+## Motivation
+
+Suppose each guard prints its letter when dropped. For `F::X(A, B, C)`,
+the pattern `F::X(_, _b, _)` should print `BAC`. The compiler prints
+`BCA`. In the two-field example `E::X(a, _)`, the model drops the
+ignored field first. [The decision on #1243](https://github.com/nikhilgarg28/proverb/issues/1243#issuecomment-8272920042)
+settles which behavior to specify.
+
+## Design
+
+A successful pattern introduces its bindings as usual. When their scope
+ends, ordinary local cleanup runs newest first. Then visit the ignored
+parts of the consumed value in declaration order, descending into a
+partly matched field before visiting its next sibling. A whole ignored
+field drops by its own ordinary rule. A field covered by `..` counts as
+ignored. A name starting with an underscore still binds.
+
+| Pattern on X(A, B, C) | Cleanup at scope exit |
+|---|---|
+| `F::X(_, _b, _)` | B, A, C |
+| `F::X(a, _, c)` | C, A, B |
+| `F::X(a, _, c)` after moving c away | A, B |
+| `F::X(a, ..)` | A, B, C |
+| `F::X(_, _, _)` when consumed | A, B, C |
+
+For `F::X(P { a, b: _ }, _)` with two outer fields, end a, then
+drop the ignored b inside P, then the second outer field. Reordering
+the written record fields does not reorder ignored fields.
+
+The same cleanup applies on fallthrough, `return`, `break`, `continue`
+and an early exit through `?`. For `if let` and `while let`, the scope
+is the successful body, once per successful iteration. For `let … else`
+it is the surrounding binding scope. A failed test creates no bindings.
+A guard that falls through has not committed the move.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `values.drop` | `litmus-packages/owned-drop-order/partial.accept.json` |
+
+This is an ordering change with no new rejection. The example is a
+design fixture. The build will compare actual traces in both C profiles
+and the Lean model, including the two-field example from #1243.
+
+## Interactions
+
+`values.match.move` determines whether the value is taken apart. No new
+permission to discard a linear field follows. Each destructor still needs
+its permissions at its own call. Core ownership checking alone does not
+distinguish two legal sequences of independent drops.
+
+## Alternatives
+
+Registering all fields as locals reverses ignored fields. Dropping ignored
+parts immediately can release a resource before a named part that uses it.
+
+## Unresolved questions
+
+The [decision issue](../../issues/ignored-enum-fields.md) asks for approval
+of the wording, including the nested example. No change to borrowed patterns.
