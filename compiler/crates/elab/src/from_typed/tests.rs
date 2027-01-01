@@ -4650,6 +4650,16 @@ thread_local! {
 /// Core misses every discarded pass over the nested joins.
 #[test]
 fn nested_join_work() {
+    check_join_work(false, true);
+}
+
+#[test]
+fn nested_stale_join_work() {
+    check_join_work(true, false);
+    check_join_work(true, true);
+}
+
+fn check_join_work(stale: bool, drops: bool) {
     use crate::from_source::{chapter13_program_after, std_library};
     use proverb_resolve::{PackageSource, resolve};
     use proverb_types::check_with_locals;
@@ -4663,16 +4673,33 @@ fn nested_join_work() {
             fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
         }
         fn take(g: G) {}
+        fn k(m: u32, h: @(m < 9u32)) {}
         fn f(a: u32",
     );
-    for i in 0..links {
-        text.push_str(&format!(", x{i}: G"));
+    if drops {
+        for i in 0..links {
+            text.push_str(&format!(", x{i}: G"));
+        }
     }
     text.push_str(") { ");
-    for i in 0..links {
-        text.push_str(&format!("if a == {i} {{ take(x{i}); }} else "));
+    if stale {
+        text.push_str("let mut m = 5u32; let mut h: @(m < 9u32) = _; ");
     }
-    text.push_str("{} }");
+    for i in 0..links {
+        text.push_str(&format!("if a == {i} {{ "));
+        if drops {
+            text.push_str(&format!("take(x{i}); "));
+        }
+        if stale {
+            text.push_str("m = 6u32; h = _; m = 7u32; ");
+        }
+        text.push_str("} else ");
+    }
+    text.push_str("{} ");
+    if stale {
+        text.push_str("m = 1u32; h = _; k(m, h); ");
+    }
+    text.push('}');
     let resolved = resolve(PackageSource::from_example(&text));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_with_locals(&resolved, 1);

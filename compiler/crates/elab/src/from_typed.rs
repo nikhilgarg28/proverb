@@ -11417,6 +11417,14 @@ enum DropSite {
     Pattern(t::NodeId, bool),
 }
 
+struct JoinPlan {
+    site: DropSite,
+    names: Vec<String>,
+    // Only the sources to snapshot. Proofs and saved values belong to
+    // the current path and must be built anew on every replay.
+    stale: Stale,
+}
+
 #[derive(Default)]
 struct JoinDrops {
     names: Vec<String>,
@@ -11477,7 +11485,7 @@ struct Body<'a> {
     /// (`values.open.join`, owner decision 2026-12-09).
     doomed: BTreeMap<String, JoinDrops>,
     drop_visit: usize,
-    drop_plans: BTreeMap<usize, (DropSite, Vec<String>)>,
+    drop_plans: BTreeMap<usize, JoinPlan>,
     /// The depth each match being lowered ends to: an arm reached on one
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
@@ -15676,21 +15684,36 @@ impl<'a> Body<'a> {
             .iter()
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
-        // An enclosing join is replaying the same subtree. Try its
-        // previous inner drops first. Never reuse stale proofs or flows.
-        if let Some((old, names)) = self.drop_plans.get(&visit)
-            && *old == site
-            && names.iter().all(|x| scope.contains(x))
+        let frames = self.seg.frames.len();
+        let mut prior = None;
+        if let Some(plan) = self.drop_plans.get(&visit)
+            && plan.site == site
+            && plan.names.iter().all(|x| scope.contains(x))
+            && plan.stale.values().flatten().all(|source| match source {
+                Source::Place(x) => scope.contains(x),
+                Source::Value(_) => true,
+            })
         {
             self.doomed.insert(
                 j.to_string(),
                 JoinDrops {
-                    names: names.clone(),
+                    names: plan.names.clone(),
                     ..Default::default()
                 },
             );
+            if !plan.stale.is_empty() {
+                let stale = plan.stale.clone();
+                prior = Some(self.bases.clone());
+                self.join_stale.insert(j.to_string(), stale.clone());
+                for h in stale.keys() {
+                    self.save_reads(*h)?;
+                }
+            }
         }
         let (out, arrivals) = paths(self)?;
+        if let Some(bases) = prior {
+            self.bases = bases;
+        }
         let applied = self.doomed.remove(j);
         let doomed = self.doomed_at(scope, &arrivals);
         let stale = self.stale_at(j)?;
@@ -15699,7 +15722,13 @@ impl<'a> Body<'a> {
                 .iter()
                 .all(|x| plan.whole.contains(x) && plan.moved.contains(x))
         });
-        if valid && doomed.is_empty() && stale.is_empty() {
+        // Recompute the exact sources from this pass's edges, even if
+        // the prediction required no drops.
+        let same_reads = match self.join_stale.get(j) {
+            Some(predicted) => *predicted == stale,
+            None => stale.is_empty(),
+        };
+        if valid && doomed.is_empty() && same_reads {
             return Ok((out, arrivals));
         }
         self.drop_visit = visit + 1;
@@ -15711,13 +15740,20 @@ impl<'a> Body<'a> {
         }
         if applied.is_some() {
             // A changed path or proof needs the ordinary discovery pass.
+            self.join_stale.remove(j);
+            self.seg.frames.truncate(frames);
             self.drop_plans.remove(&visit);
             self.drop_visit = visit;
             return self.with_drops(site, j, scope, paths);
         }
-        if stale.is_empty() {
-            self.drop_plans.insert(visit, (site, doomed.clone()));
-        }
+        self.drop_plans.insert(
+            visit,
+            JoinPlan {
+                site,
+                names: doomed.clone(),
+                stale: stale.clone(),
+            },
+        );
         self.join_stale.insert(j.to_string(), stale.clone());
         // a path that proves none of them again has the proof from here,
         // whose saved values are in scope only up to the join point
