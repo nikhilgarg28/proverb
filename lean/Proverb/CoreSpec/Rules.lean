@@ -982,7 +982,9 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
   | cons {S p rp T U t ex ps cs ts rps hs1 hs} :
-      PlaceOk K D S p rp T (.whole t) → K.convTy S.logic [] T U → Rooted sig S rp ex hs1 →
+      PlaceOk K D S p rp T (.whole t) →
+      (K.convTy S.logic [] T U ∨ (ex = false ∧ T = .str ∧ U = .slice (.int 8 false false))) →
+      Rooted sig S rp ex hs1 →
       (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
       (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
         l.content.sharedOpenOn rp.path = false) →
