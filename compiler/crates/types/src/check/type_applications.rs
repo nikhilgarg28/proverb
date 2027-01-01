@@ -52,14 +52,47 @@ impl Fcx<'_, '_> {
         }
     }
 
+    /// The types that need no check here: an implementation's own, which its
+    /// header is asked about.
+    fn checked_types(&self) -> Vec<Ty> {
+        self.f.owner.and(self.f.self_ty).into_iter().collect()
+    }
+
     pub(super) fn signature_arguments(&mut self) {
-        let mut visited = Vec::new();
+        let mut visited = self.checked_types();
         for i in 0..self.f.params.len() {
             let p = &self.f.params[i];
             self.type_application(p.ty, p.span, &mut visited);
         }
         if let Some(span) = self.f.ret_span {
             self.type_application(self.f.ret, span, &mut visited);
+        }
+    }
+
+    /// Keep the type `ty`, which the body writes or makes a value of at
+    /// `span`, for [`Self::body_applications`]. Logic takes a type for its
+    /// model, which every value has, whatever its class.
+    pub(super) fn applies(&mut self, ty: Ty, span: Span) {
+        if self.logic || self.f.logic {
+            return;
+        }
+        if !matches!(self.tys.kind(ty), Kind::Adt(_, l) if self.tys.len(l) == 0) {
+            self.applied.push((ty, span));
+        }
+    }
+
+    /// The types that the body writes and makes values of, now that their
+    /// arguments are known: each argument must meet the bounds of the
+    /// parameter that it is given for (`core.check.instance`).
+    pub(super) fn body_applications(&mut self) {
+        let mut visited = self.checked_types();
+        for (ty, span) in std::mem::take(&mut self.applied) {
+            let ty = self.final_type(ty);
+            let mut open = Vec::new();
+            self.open_parts(ty, &mut open);
+            if open.is_empty() {
+                self.type_application(ty, span, &mut visited);
+            }
         }
     }
 
@@ -110,9 +143,7 @@ impl Fcx<'_, '_> {
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
-        if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
-        {
+        if data.generics.len() != self.tys.len(list) {
             return;
         }
         let actual = self.tys.list(list).to_vec();
