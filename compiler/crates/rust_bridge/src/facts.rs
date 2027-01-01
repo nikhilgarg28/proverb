@@ -94,7 +94,9 @@ impl TypeParam {
         if !self.send {
             bounds.push("?Send");
         }
-        if self.closed {
+        // Rust may run an implementation whenever it likes, and nothing says yet
+        // that what a value borrows is still there
+        if self.closed || !self.traits.is_empty() {
             bounds.push("Closed");
         }
         bounds.extend(self.traits.iter().map(|t| t.0.as_str()));

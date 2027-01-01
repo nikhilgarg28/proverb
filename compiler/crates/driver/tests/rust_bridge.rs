@@ -982,13 +982,38 @@ struct P { a: u32 }";
         uses,
         "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
     );
-    f.fails(&["check"], "`P` does not satisfy `rust_Eq`");
+    f.fails(&["check"], "`P` does not satisfy `rust_");
     // and only Rust can
     f.main(
         &format!("{uses}\nimpl rust::rust_Hash for P {{}}\nimpl rust::rust_Eq for P {{}}"),
         "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
     );
     f.fails(&["build"], "Hash");
+}
+
+/// Rust reads a key when it likes, and a borrow in it may have ended.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn what_borrows_has_no_bounds_by_rust_traits() {
+    let f = Fixture::new(
+        "#[derive(PartialEq)]
+         pub struct Part<'a>(&'a str);
+         pub struct Text(String);
+         impl Text { pub fn part(&self) -> Part<'_> { Part(&self.0) } }
+         pub struct Keep<T> { x: T }
+         impl<T: PartialEq> Keep<T> { pub fn same(&self) -> bool { self.x == self.x } }",
+        "use rust::helpers::Keep;
+fn later(x: &Keep<u32>) -> bool needs(&rust::Rust) { x.same() }",
+        "",
+    );
+    f.succeeds(&["check"]);
+    f.main(
+        "use rust::helpers::{Keep, Part};
+use std::lifetime::Lifetime;
+fn later<k: Lifetime>(x: &Keep<Part<k>>) -> bool needs(&rust::Rust) { x.same() }",
+        "",
+    );
+    f.fails(&["check"], "`Closed`");
 }
 
 #[test]
