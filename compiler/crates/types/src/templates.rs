@@ -1856,8 +1856,8 @@ pub(crate) fn before_lookup(
     } else {
         Vec::new()
     };
-    let mut remaining = sigs.member_requests().to_vec();
     let mut obligations = crate::items::members::Obligations::default();
+    let mut remaining = sigs.member_requests().to_vec();
     let mut found = vec![];
     let mut valid = true;
     if !code.is_empty() {
@@ -1992,6 +1992,32 @@ pub(crate) fn before_lookup(
         let failed = diagnostics.iter().any(|(_, d)| !d.is_warning());
         sigs.diags.extend(diagnostics);
         if !failed {
+            // Attributes are read on the subject, so checking a producer's
+            // own body may succeed without needing their implementations.
+            // Publish the independent inputs before evaluating a reader
+            // that can reject its subject and stop the rest of the batch.
+            let (inputs, remaining): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|req| {
+                !code.is_empty()
+                    && req.origin.0 < sigs.done_files
+                    && sigs.adts[&req.subject].literal
+                    && matches!(
+                        req.output,
+                        Some(crate::items::members::Output::Trait { .. })
+                    )
+            });
+            if !inputs.is_empty() {
+                sigs.publish_members(
+                    resolved,
+                    &templates,
+                    evaluation.counts,
+                    inputs,
+                    &mut obligations,
+                    false,
+                );
+                if sigs.diags.iter().any(|(_, d)| !d.is_warning()) {
+                    return None;
+                }
+            }
             sigs.publish_members(
                 resolved,
                 &templates,
