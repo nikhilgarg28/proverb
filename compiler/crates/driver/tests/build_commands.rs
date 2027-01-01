@@ -14463,6 +14463,12 @@ fn using_period_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("using-period", &pending), 13);
 }
 
+/// RFC 0231: a lock taken once a condition on its value holds.
+#[test]
+fn lock_when_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("lock-when", &[]), 12);
+}
+
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
 #[test]
 fn whole_view_packages_reach_their_verdicts() {
@@ -18563,5 +18569,25 @@ fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
     assert!(
         log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
         "{log}"
+    );
+}
+
+/// RFC 0231, with threads that fill and empty a line of bounded length, each
+/// waiting with a closure: a lost wake would leave them asleep.
+#[test]
+fn threads_wait_for_conditions_of_a_lock() {
+    returns_42_everywhere(
+        "bounded_line",
+        include_str!("../../elab/tests/lock-when-bounded-line.prvb"),
+    );
+}
+
+/// RFC 0231, with threads that wait for different conditions, so that freeing
+/// the lock passes over the first, and one that uses `try_lock`.
+#[test]
+fn freeing_a_lock_wakes_the_one_whose_condition_holds() {
+    returns_42_everywhere(
+        "turns",
+        include_str!("../../elab/tests/lock-when-turns.prvb"),
     );
 }

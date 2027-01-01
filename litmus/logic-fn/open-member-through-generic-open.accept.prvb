@@ -1,0 +1,19 @@
+//~ question: Does proof search see an open trait member that a generic open fn calls, once the implementation is known?
+//~ spec: logic.fn.open
+use std::logical::ModelOf;
+
+pub trait Limit { open logic fn within(c: ModelOf<Self>, v: ModelOf<u32>) -> Prop; }
+
+pub struct Below { pub limit: u32 }
+
+impl Limit for Below {
+    open logic fn within(c: ModelOf<Self>, v: ModelOf<u32>) -> Prop { v < c.limit }
+}
+
+open logic fn fits<C: Limit>(c: ModelOf<C>, v: ModelOf<u32>) -> Prop { C::within(c, v) }
+
+fn f(c: &Below, most: u32, v: u32) needs(@(c.limit === most), @(fits<Below>(c, v))) {
+    let _less: @(v < most) = _;
+}
+
+fn main() {}
