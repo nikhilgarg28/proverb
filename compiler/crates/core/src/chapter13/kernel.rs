@@ -2329,7 +2329,7 @@ pub fn static_mut_value(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
-    founded: std::sync::OnceLock<super::check::Chk<()>>,
+    founded: std::sync::OnceLock<super::check::Chk<super::founded::Graph>>,
     body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
@@ -2404,17 +2404,30 @@ impl LibraryKernel {
     }
 
     pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
-        // A client can close a return path through a library impl.
-        if client.impls.len() != self.prefix.impls.len()
-            || client.traits.len() != self.prefix.traits.len()
-            || !client.impls.starts_with(&self.prefix.impls)
-            || !client.traits.starts_with(&self.prefix.traits)
+        let base = &self.prefix;
+        if !client.impls.starts_with(&base.impls)
+            || !client.traits.starts_with(&base.traits)
+            || base.scope_trait != client.scope_trait
+            || base.scope_trait_mut != client.scope_trait_mut
+            || drop_trait(base).map(|t| &t.name) != drop_trait(client).map(|t| &t.name)
         {
             return super::founded::founded_ok(st, client);
         }
-        self.founded
-            .get_or_init(|| super::founded::founded_ok(st, &self.prefix))
+        let graph = self
+            .founded
+            .get_or_init(|| {
+                let mut graph = super::founded::Graph::default();
+                graph.extend(st, base, 0, 0)?;
+                Ok(graph)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if client.impls.len() == base.impls.len() && client.traits.len() == base.traits.len() {
+            return Ok(());
+        }
+        graph
             .clone()
+            .extend(st, client, base.traits.len(), base.impls.len())
     }
 
     /// Only for an extension accepted by `prefix`. The index is derived

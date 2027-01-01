@@ -839,7 +839,15 @@ pub(crate) fn bound_at(
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     let mut dependencies = Vec::new();
-    for i in sigs.pending_impls() {
+    // A changed requirement can return through unchanged witnesses.
+    // Follow just their transitive closure, visiting each impl once.
+    let mut todo = std::collections::VecDeque::from(sigs.pending_impls());
+    let mut seen = HashSet::new();
+    while let Some(i) = todo.pop_front() {
+        if !seen.insert(i) {
+            continue;
+        }
+        let start = dependencies.len();
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
@@ -993,8 +1001,21 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .help("define the associated type as the trait requires"),
             ));
         }
+        todo.extend(dependencies[start..].iter().map(|edge| edge.1));
     }
-    if let Some(path) = proverb_work::graph::marked_cycle(&dependencies) {
+    if let Some(mut path) = proverb_work::graph::marked_cycle(&dependencies) {
+        // Present the cycle from its first declaration even when the
+        // edit made us enter it through another witness.
+        let start = path
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &edge)| {
+                let imp = &sigs.impls[dependencies[edge].0];
+                (imp.file.0, imp.node)
+            })
+            .expect("a cycle has an edge")
+            .0;
+        path.rotate_left(start);
         let index = dependencies[path[0]].0;
         let imp = &sigs.impls[index];
         let names = std::iter::once(index)
@@ -2206,4 +2227,30 @@ pub(crate) fn matches(
         }
         _ => pattern == actual,
     }
+}
+
+/// Exercise the incremental pass even if a particular source edit makes
+/// the driver discard its signature cache and start again.
+#[test]
+fn only_one_requirement_is_pending() {
+    let source = "struct W<T> { x:T } trait A where W<Self>: X {} trait X: Y {} trait Y {}
+        impl A for u8 {} impl X for W<u8> {} impl<T:A> Y for W<T> {}";
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    let reader = Reader::new(&resolved);
+    let mut sigs = crate::items::collect(&resolved, 1);
+    let i = sigs
+        .impls
+        .unrecorded()
+        .iter()
+        .position(|imp| imp.interface.as_ref().is_some_and(|(_, name)| name == "X"))
+        .unwrap();
+    sigs.pending = Some(crate::revise::Pending {
+        impls: vec![i],
+        ..Default::default()
+    });
+    assert!(
+        requirements(&reader, &sigs)
+            .iter()
+            .any(|(_, d)| d.code == codes::TRAIT_REQUIRES_ITSELF)
+    );
 }

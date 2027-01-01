@@ -10769,7 +10769,7 @@ impl Session {
                 .iter()
                 .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
             {
-                super::founded::founded_ok(st, p).ok()?;
+                library?.founded_ok(st, p).ok()?;
             }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
