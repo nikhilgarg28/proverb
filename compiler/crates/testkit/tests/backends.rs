@@ -1019,8 +1019,14 @@ pub fn main() -> u32 {
         .position(|s| s.name.ends_with("MixedZero"))
         .unwrap_or_else(|| panic!("no MixedZero in {:?}", ir.structs));
     let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
+    let slot = ir
+        .types
+        .iter()
+        .position(|t| *t == proverb_erase::Type::Struct(mixed))
+        .unwrap();
+    let ty = proverb_backend_c::c_type(&ir, proverb_erase::TypeId(slot));
     let checks = format!(
-        "_Static_assert(sizeof(pv_s{mixed}) == sizeof(uint32_t), \"zero-sized fields took storage\");\n_Static_assert(_Alignof(pv_s{mixed}) == _Alignof(uint32_t), \"zero-sized fields changed alignment\");\nint main(void) {{ return 0; }}\n"
+        "_Static_assert(sizeof({ty}) == sizeof(uint32_t), \"zero-sized fields took storage\");\n_Static_assert(_Alignof({ty}) == _Alignof(uint32_t), \"zero-sized fields changed alignment\");\nint main(void) {{ return 0; }}\n"
     );
     let c = c + &proverb_backend_c::namespace_types(&ir, &checks);
     assert_eq!(run_c(&c, false, true).unwrap(), "");

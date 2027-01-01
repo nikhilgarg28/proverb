@@ -564,9 +564,9 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     assert!(t["emit"].is_null());
     assert!(t["artifact"].is_null());
     assert!(!w.0.join("target").exists());
-    for artifact in ["c", "header"] {
+    for (artifact, output) in [("c", "lib.c"), ("c", "lib-c"), ("header", "header")] {
         success(
-            w.command(&["build", "main.prvb", "--emit", artifact, "-o", artifact])
+            w.command(&["build", "main.prvb", "--emit", artifact, "-o", output])
                 .env("CC", "/no/such/compiler")
                 .output()
                 .unwrap(),
@@ -574,8 +574,14 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     }
     let header = fs::read_to_string(w.0.join("header")).unwrap();
     assert!(header.contains("answer"));
-    let source = fs::read_to_string(w.0.join("c")).unwrap();
+    let source = fs::read_to_string(w.0.join("lib.c")).unwrap();
     assert!(!source.contains("int main("));
+    for source in fs::read_dir(w.0.join("lib-c")).unwrap() {
+        let path = source.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "c") {
+            assert!(!fs::read_to_string(path).unwrap().contains("int main("));
+        }
+    }
     for backend in backends() {
         success(w.run(&[
             "build",
@@ -7878,7 +7884,7 @@ fn main() -> u32 {
     // evaluated before the call. Its type number depends on erasure.
     assert!(
         c.lines()
-            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&((*pv_l0).f0));")),
+            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&(s->r));")),
         "{c}"
     );
     assert!(c.contains("(pv_arg0);"), "{c}");
@@ -18223,6 +18229,156 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+#[test]
+fn readable_c_modules_keep_exports_in_their_source_module() {
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "pub mod helpers;\npub extern fn readable_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    w.write(
+        "src/helpers.prvb",
+        "/// The input survives this call.\n\
+         pub fn identity(value: u32) -> (answer: u32) gives(@(answer === value)) { value }\n\
+         pub extern fn readable_value(value: u32) -> u32 { identity(value) }\n",
+    );
+    let emit = [
+        "build",
+        ".",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "bundle",
+    ];
+    success(w.run(&emit));
+    let path = w.0.join("bundle");
+    let module = path.join("module_readable_helpers.c");
+    let source = fs::read_to_string(&module).unwrap();
+    assert!(source.contains("The input survives this call."), "{source}");
+    assert!(source.contains("Gives: answer === value"), "{source}");
+    assert!(source.contains("readable_value("), "{source}");
+    assert!(!path.join("exports.c").exists());
+    success(w.run(&emit));
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+    let other = Workspace::new();
+    fs::create_dir(other.0.join("src")).unwrap();
+    other.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    other.write("src/lib.prvb", "pub mod helpers;\npub extern fn other_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    other.write(
+        "src/helpers.prvb",
+        "pub fn readable_value(value: u32) -> u32 { value.wrapping_add(1) }\n",
+    );
+    success(other.run(&emit));
+    w.write("caller.c", "#include <stdint.h>\nuint32_t readable_root(uint32_t);\nuint32_t other_root(uint32_t);\nint main(void) { return readable_root(41) != 41 || other_root(41) != 42; }\n");
+    let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    cc.current_dir(&w.0).args(proverb_backend_c::COMPILER_FLAGS);
+    for bundle in [path, other.0.join("bundle")] {
+        for entry in fs::read_dir(bundle).unwrap() {
+            let entry = entry.unwrap().path();
+            if entry.extension().is_some_and(|ext| ext == "c") {
+                cc.arg(entry);
+            }
+        }
+    }
+    success(cc.args(["caller.c", "-o", "caller"]).output().unwrap());
+    success(Command::new(w.0.join("caller")).output().unwrap());
+    w.write("bundle/notes.txt", "keep these notes");
+    let refused = w.run(&emit);
+    assert!(
+        !refused.status.success() && text(&refused).contains("contains other files"),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+#[test]
+fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn b(n: u32) -> bool {
+    let mut i = n;
+    let mut go = true;
+    while go { i = i.wrapping_mul(3u32); go = i != 0u32; }
+    true
+}
+
+fn main() -> u32 { if b(1u32) { 7 } else { 8 } }
+",
+    );
+    let mut build = w.command(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "-o",
+        "app",
+    ]);
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|v| v.status.success())
+    {
+        build.env("CC", "clang");
+    }
+    success(build.output().unwrap());
+
+    let mut child = Command::new(w.0.join("app")).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(500) {
+        assert_eq!(child.try_wait().unwrap(), None, "the loop returned");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // Check the portable C contract even on a compiler that happens to
+    // leave the loop alone when its condition is not constant.
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let source = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(
+        source.contains("while (true) {"),
+        "missing constant loop condition"
+    );
+    assert!(!source.contains("while (go) {"), "variable loop condition");
+}
+
+#[test]
+fn c_uses_the_receiver_name_for_primitive_impl_methods() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { 7u32.wrapping_mul(3u32) }\n",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(c.contains("_u32_wrapping_mul("), "{c}");
+    assert!(!c.contains("_impl_"), "{c}");
 }
 
 /// `type Part: Source<Item = Self::Item>` holds of every implementation, so a

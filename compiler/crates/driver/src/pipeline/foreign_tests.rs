@@ -217,7 +217,12 @@ fn check_named_exports(backend: &str) {
         .iter()
         .position(|f| f.name == "example::proverb_identity")
         .unwrap();
-    build.write("bad.c", &format!("#include <stdint.h>\nextern uint32_t pv_f{id}(void);\nint main(void) {{ return (int)pv_f{id}(); }}\n"));
+    let internal = if backend == "c" {
+        proverb_backend_c::c_function(&ir, id)
+    } else {
+        format!("pv_f{id}")
+    };
+    build.write("bad.c", &format!("#include <stdint.h>\nextern uint32_t {internal}(void);\nint main(void) {{ return (int){internal}(); }}\n"));
     build.cc(
         &["-std=c11", "bad.c", "library.o", "-o", "bad"],
         "private-link",
