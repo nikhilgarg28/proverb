@@ -9618,7 +9618,8 @@ written in a `where` clause. A member of a trait or of its implementation has
 this for its own type parameters alone, since an implementation's bound can't
 fix something to an associated type (`core.check.impl.founded`). No trait is
 followed inside itself: `type Child: Node<Item = Self::Item>` in `Node` has
-no end. -/
+no end. A bound on an associated type that is fixed to another type isn't
+brought, since it would fix something of one type under two names. -/
 def impliedBindings (w : World) (tb : Founded.Tables) : World := Id.run do
   let mut of : Std.HashMap String (Nat × Array (TraitApplication × Array Equality)) := {}
   for (k, _) in tb.traits.toList do
@@ -9652,6 +9653,7 @@ def impliedBindings (w : World) (tb : Founded.Tables) : World := Id.run do
       let mut more := (tb.traits.getD b.key #[]).toList.map (Founded.substApp head)
       for (m, eqs) in members do
         let m := Founded.substApp head m
+        if own.any (·.projection == m.receiver) then continue
         if !eqs.isEmpty && !bounds.contains m then bounds := bounds.push m
         for e in eqs do
           let e := {e with projection := e.projection.subst head, value := e.value.subst head}

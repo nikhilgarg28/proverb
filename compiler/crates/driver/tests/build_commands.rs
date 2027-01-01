@@ -18111,7 +18111,55 @@ fn main() -> u32 {
     0
 }
 "#;
-    for source in [serializer, others] {
+    // `Ok` has a bound that fixes something in both traits, and is one type
+    let drops = r#"
+pub type Rust = std::perm::Abort;
+trait SStruct: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), Self::Error> needs(&Rust);
+    fn end(self) -> Result<Self::Ok, Self::Error> needs(&Rust);
+}
+trait Serializer: ?Send {
+    type Ok: ?Discard + ?Send + Lose;
+    type Error: ?Discard + ?Send + Lose;
+    type Struct: ?Discard + ?Send + Lose + SStruct<Ok = Self::Ok, Error = Self::Error>;
+    fn int(self, x: u32) -> Result<Self::Ok, Self::Error> needs(&Rust);
+    fn structure(self, name: Static<str>, n: usize) -> Result<Self::Struct, Self::Error> needs(&Rust);
+}
+trait Ser: ?Send {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust);
+}
+impl Ser for u32 { fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) { s.int(self) } }
+struct Point { x: u32, y: u32 }
+impl Ser for Point {
+    fn ser<S: ?Discard + ?Send + Lose + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust) {
+        let mut st = s.structure("Point", 2)?;
+        st.field("x", &self.x)?;
+        st.field("y", &self.y)?;
+        st.end()
+    }
+}
+pub struct POk { at: u32 } pub struct PErr { at: u32 } pub struct PSt { at: u32 } pub struct PS { at: u32 }
+impl Drop for POk { type Needs = Rust; DROP }
+impl Drop for PErr { type Needs = Rust; DROP }
+impl Drop for PSt { type Needs = Rust; DROP }
+impl Drop for PS { type Needs = Rust; DROP }
+impl SStruct for PSt { type Ok = POk; type Error = PErr;
+    fn field<T: Ser>(&mut self, name: Static<str>, t: &T) -> Result<(), PErr> needs(&Rust) { self.at = self.at.wrapping_add(1); Ok(()) }
+    fn end(self) -> Result<POk, PErr> needs(&Rust) { let n = self.at; Ok(POk { at: n }) } }
+impl Serializer for PS { type Ok = POk; type Error = PErr; type Struct = PSt;
+    fn int(self, x: u32) -> Result<POk, PErr> needs(&Rust) { Ok(POk { at: x }) }
+    fn structure(self, name: Static<str>, n: usize) -> Result<PSt, PErr> needs(&Rust) { Ok(PSt { at: 40 }) } }
+fn go() -> u32 needs(&Rust) {
+    match (Point { x: 1, y: 2 }).ser(PS { at: 0 }) { Ok(a) => a.at, Err(_) => 1 }
+}
+fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
+"#;
+    let drops = drops
+        .replace("Lose", "Drop<Needs = Rust, NeedsMut = (), Gives = ()>")
+        .replace("DROP", "type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}");
+    for source in [serializer, others, &drops] {
         w.write("src/main.prvb", source);
         for backend in backends() {
             let output = w.run(&["run", "--backend", backend]);

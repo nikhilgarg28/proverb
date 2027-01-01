@@ -2410,14 +2410,19 @@ fn declaration_reports(
 /// has this for its own type parameters alone, since an implementation's bound
 /// can't fix something to an associated type (`core.check.impl.founded`). No
 /// trait is followed inside itself, since
-/// `type Child: Node<Item = Self::Item>` in `Node` has no end.
+/// `type Child: Node<Item = Self::Item>` in `Node` has no end. A bound on an
+/// associated type that is fixed to another type isn't brought, since it would
+/// fix something of one type under two names.
 fn implied_bindings(sigs: &mut items::Sigs) {
     use ty::Store;
     if (sigs.traits.values()).all(|tr| tr.associated_equalities.is_empty()) {
         return;
     }
     type Implied = (Vec<items::TraitApplication>, Vec<items::Equality>);
-    let implied = |sigs: &mut items::Sigs, bounds: &[items::TraitApplication]| -> Implied {
+    let implied = |sigs: &mut items::Sigs,
+                   bounds: &[items::TraitApplication],
+                   known: &[items::Equality]|
+     -> Implied {
         let (mut found, mut fixed): Implied = Default::default();
         let mut todo: Vec<_> = bounds.iter().map(|b| (b.clone(), vec![])).collect();
         while let Some((b, mut path)) = todo.pop() {
@@ -2446,6 +2451,10 @@ fn implied_bindings(sigs: &mut items::Sigs) {
             );
             for b in tr.associated.iter().flat_map(|a| &a.bounds) {
                 let whole = at(&mut sigs.interner, b);
+                let same = |e: &items::Equality| e.projection == whole.receiver;
+                if fixed.iter().chain(known).any(same) {
+                    continue;
+                }
                 let fixes = |e: &&items::Equality| match sigs.interner.kind(e.projection) {
                     Kind::Associated(of, _, l, _) => {
                         let parts = (0..sigs.interner.len(l)).map(|i| sigs.interner.at(l, i));
@@ -2483,7 +2492,8 @@ fn implied_bindings(sigs: &mut items::Sigs) {
             continue;
         }
         let (written, methods) = (imp.bounds.clone(), imp.methods.clone());
-        let (found, fixed) = implied(sigs, &written);
+        let known = imp.equalities.clone();
+        let (found, fixed) = implied(sigs, &written, &known);
         if fixed.is_empty() {
             continue;
         }
@@ -2516,7 +2526,8 @@ fn implied_bindings(sigs: &mut items::Sigs) {
         let bounds: Vec<_> = (f.bounds.iter().filter(|b| own(b.receiver)))
             .cloned()
             .collect();
-        let (found, fixed) = implied(sigs, &bounds);
+        let known = f.equalities.clone();
+        let (found, fixed) = implied(sigs, &bounds, &known);
         if let Some(f) = sigs.fns.original_mut(i) {
             f.bounds.extend(found);
             add_equalities(&mut f.equalities, &fixed);
