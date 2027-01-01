@@ -975,8 +975,20 @@ pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
     }
 }
 
+/// Whether one of the changed files, given from the repository's root, is
+/// part of the case: its file, a file under its folder, or for the standard
+/// library alone, a file of `std`.
+fn from_one_of(case: &str, changed: &[String]) -> bool {
+    let path = case.split('#').next().unwrap_or(case);
+    changed.iter().any(|file| {
+        file.strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it, and `pointer_bits` one of the two widths that
+/// whose name contains it, `changed` only those one of these files is part
+/// of, and `pointer_bits` one of the two widths that
 /// type checking is compared for.
 pub fn compare(
     root: &Path,
@@ -984,6 +996,7 @@ pub fn compare(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: Option<u32>,
+    changed: Option<&[String]>,
 ) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
@@ -997,12 +1010,12 @@ pub fn compare(
         let mut agree = true;
         for bits in [32, 64] {
             if pointer_bits.is_none_or(|only| only == bits) {
-                agree &= compare_target(root, stage, filter, verbose, bits);
+                agree &= compare_target(root, stage, filter, verbose, bits, changed);
             }
         }
         agree
     } else {
-        compare_target(root, stage, filter, verbose, 64)
+        compare_target(root, stage, filter, verbose, 64, changed)
     }
 }
 
@@ -1016,6 +1029,7 @@ fn compare_target(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: u32,
+    changed: Option<&[String]>,
 ) -> bool {
     let stage = match stage {
         "resolve" => Stage::Resolve,
@@ -1031,6 +1045,9 @@ fn compare_target(
         return false;
     }
     let mut cases = corpus(root);
+    if let Some(changed) = changed {
+        cases.retain(|c| from_one_of(&c.name, changed));
+    }
     if let Some(f) = filter {
         cases.retain(|c| c.name.contains(f));
     }
