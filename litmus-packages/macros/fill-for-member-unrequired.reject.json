@@ -12,8 +12,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn lens<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn total(&self) -> usize { let mut n = 0usize; $for f in s.fields { n = n.wrapping_add(self.$f.len()); } n } }`\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

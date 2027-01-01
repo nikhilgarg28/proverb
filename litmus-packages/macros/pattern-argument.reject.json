@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "use std::macros::Expr;\nmacro fn is_it(e: Expr<Option<u32>>, shape: Expr<Option<u32>>) -> Expr<bool> { `$e == $shape` }\n\nfn f(o: Option<u32>) -> bool { is_it!(o, Some(_)) }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "a hole can only stand for a proof"

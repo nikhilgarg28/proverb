@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::{ConstArray, Expr};\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct VecOpts { cap: usize }\n\nmacro fn within(..elems: ConstArray<Expr<u32>>, o: VecOpts) -> Expr<bool> {\n    if elems.len() <= o.cap { `true` } else { `false` }\n}\nfn f() -> bool { within!(1u32, 2u32, 3u32, cap = 16usize) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

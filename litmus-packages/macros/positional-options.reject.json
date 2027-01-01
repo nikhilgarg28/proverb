@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "the options of limits are given by name"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

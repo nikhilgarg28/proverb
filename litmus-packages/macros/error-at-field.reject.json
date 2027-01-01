@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "a skipped field is not renamed"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::mem::size_of;\nuse std::macros::{Struct, Items};\nfn sz<T>() -> usize { size_of<T>() }\n\nmacro fn width<S>(s: Struct<S>) -> Items {\n    let n = sz<S>();\n    `const W: usize = $n;`\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

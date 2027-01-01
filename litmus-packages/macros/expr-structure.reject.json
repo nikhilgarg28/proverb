@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`Expr<i64>` has no field `operands`"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

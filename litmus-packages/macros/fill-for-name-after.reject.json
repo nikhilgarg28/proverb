@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn last<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn last(&self) { $for f in s.fields { let seen = &self.$f; } let again = seen; } }`\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

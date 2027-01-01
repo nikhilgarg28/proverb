@@ -9,9 +9,6 @@
   "files": {
     "app/main.prvb": "use std::macros::{Fn, Name};\nfn opaque<T: ?Discard + ?Send>(value: T) -> T { value }\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) { opaque($f($(f.arguments))) }`\n}\nfn id(x: u32) -> (r: u32) gives(@(r === x)) { x }\nforward!(\"other\", id);\n"
   },
-  "unparsed": {
-    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "postcondition"

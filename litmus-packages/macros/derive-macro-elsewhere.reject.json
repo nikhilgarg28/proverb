@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "only the package of `Describe` may register its derive macro"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0016 macro declaration syntax awaits implementation on main."
   }
 }

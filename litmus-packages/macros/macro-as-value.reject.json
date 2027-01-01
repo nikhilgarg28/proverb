@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "`square` is a macro and cannot be used as a value"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }
