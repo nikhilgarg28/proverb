@@ -8785,7 +8785,7 @@ impl Types<'_> {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
-        value.update(c::print::datum(&init).as_bytes());
+        value.update(c::print::datum(st, &init).as_bytes());
         let name = format!("{PLACED}{}", value.finalize());
         if placed.iter().all(|d| d.name != name) {
             placed.push(c::StaticDecl {

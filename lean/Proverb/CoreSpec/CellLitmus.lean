@@ -344,7 +344,7 @@ def madePrograms (base : Program) : List (String × Program) :=
                       bodies := (body.toList.map fun b => ("probe", b)) ++ p.2.bodies })
   let via := let_ "out" u32 (call "probe" [] []) makeLog
   let probe : Sg := { ret := .owned u32 }
-  let ptr := Ty.fnPtr [] [] u32
+  let ptr : Ty := .fnPtr [] [] u32
   let address : Operand KTm KTy := .fnAddr "probe" [] [] []
   let load := withRight <| atLog <| .release "l" [] <| endRight <| zero32
   let forbidden := test "shared access through a helper" make via logData
@@ -361,14 +361,15 @@ def madePrograms (base : Program) : List (String × Program) :=
   let callback := (callback.1, { callback.2 with
     fns := ("log", { logSig with ret := .places [(false, content ptr)] }) :: callback.2.fns })
   let right := fun (n lang : String) =>
-    let ty := Ty.named "Right" [] [] []
+    let ty : Ty := .named "Right" [] [] []
     let q := test n { make with params := [("r", .shr, ty)] } makeLog logData
     (q.1, { q.2 with structs := { name := "Right", fields := [], phantom := true,
                                   sealed := some "authority", root := some lang } :: q.2.structs })
   let one := test "a non Send value" { ret := .owned localTy } makeLog localDatum
-  let holder : Ty := .named "Holder" [] [] []
+  let holder : Ty := .named "RunProofHolder" [] [] []
   let impossible := c "False"
-  let holderDecl : StructDecl := { name := "Holder", plain := true, proofs := ["h"],
+  let holderDecl : StructDecl := {
+    name := "RunProofHolder", plain := true, proofs := ["h"]
     fields := [("c", content u32), ("h", .logical (.ty impossible) .plain)] }
   let holderData := Datum.fields [.fields [.const (.int 7 32 false false)], .absent]
   let build := fun (h : KTm) => newU32 "c" 7 <|
@@ -387,20 +388,35 @@ def madePrograms (base : Program) : List (String × Program) :=
   let erasedSig : Sg := { erased := true, gives := [("p", .ty impossible)] }
   let erasedBody := withRight <| atLog <| .ret (.const .unit) [.term (.field (.var "l") "h")]
   let through := sharedProgram base [{ logStatic with init := .run "make" logData }] logSig zero32
-  let atBound := withRight <| let_ "tag" u32 (.call { callee := .fn "tag_of", types := [u32],
-      evidence := [.impl "where_u32" [] [] []] } [.shr (loc "r")] [] [] []) <| endRight <| makeLog
-  let thread := { plain with statics := [{ name := "LOCAL", ty := u32, thread := true,
-    init := .run "start" (.const (.int 0 32 false false)) }],
+  let atBound := withRight <| let_ "tag" u32 (.call { callee := .fn "tag_of", types := [u32], evidence := [.impl "where_u32" [] [] []] } [.shr (loc "r")] [] [] []) <| endRight <| makeLog
+  let thread := { plain with
+    statics := [{ name := "LOCAL", ty := u32, thread := true, init := .run "start" (.const (.int 0 32 false false)) }],
     fns := ("start", probe) :: plain.fns, bodies := ("start", zero32) :: plain.bodies }
   let readLocal := let_ "h" (.static u32) (.use (.staticAddr (.stat "LOCAL"))) zero32
   let missing := test "a missing initializer" make makeLog logData
   let bounded : Sg := { typeParams := [{ name := "T", bounds := ["Where"] }], erased := true }
-  let byBound := let_ "out" unit (.call { callee := .fn "probe", types := [u32],
-      evidence := [.impl "where_u32" [] [] []] } [] [] []) makeLog
+  let byBound := let_ "out" unit (.call { callee := .fn "probe", types := [u32], evidence := [.impl "where_u32" [] [] []] } [] [] [] []) makeLog
+  let reads : TraitDecl := { name := "Reads", interface := .lam (.sort 1) boolTy, members := [("read", erasedSig)] }
+  let readsImpl : Impl := { name := "reads_u32", ty := u32, trait := "Reads", witness := star, members := [("read", "probe")] }
+  let throughErased := proofCase "an erased member reads the proof" make
+    (let_ "out" unit (.call { callee := .fn "via", types := [u32], evidence := [.impl "reads_u32" [] [] []] }
+      [] [] ["h"] []) (build (.var "h")))
+  let viaSig : Sg := { erasedSig with typeParams := [{ name := "T", bounds := ["Reads"] }] }
+  let viaBody := let_ "out" unit (.call { callee := .member "Reads" [T] "read", evidence := [.bound T 0 []] }
+      [] [] ["h"] []) (.ret (.const .unit) [.term (.var "h")])
+  let viaProgram := (extra throughErased erasedSig (some erasedBody)).2
+  let callbackType : Ty := .any [([("Invoke", [], [])], false)] [] u32
+  let invoke : TraitDecl := { name := "Invoke", interface := .lam (.sort 1) boolTy, members := [("apply", probe)] }
+  let impl : Impl := { name := "invoke_u32", ty := u32, trait := "Invoke", witness := star, members := [("apply", "probe")] }
+  let dynBody := let_ "obj" callbackType (.anyMk callbackType [u32] [] [.impl "invoke_u32" [] [] []] (int 0 32 false)) <|
+    .openAny (loc "obj") callbackType ["X"] [] <|
+    let_ "out" u32 (.call { callee := .member "Invoke" [.param "X"] "apply", evidence := [.bound (.param "X") 0 []] }
+        [] [] [] []) makeLog
+  let dynCall := extra (test "a trait value call" make dynBody logData) probe (some zero32)
   [test "cell with checked contents" make makeLog logData,
    test "data that omits a cell" make makeLog .absent,
    test "data that omits a number" make makeLog (.fields [.absent, .fields [.const (.int 7 32 false false)]]),
-   test "forged nested run" make (.fields [.run "make" .absent, .fields [.const (.int 7 32 false false)]]),
+   test "forged nested run" make makeLog (.fields [.run "make" .absent, .fields [.const (.int 7 32 false false)]]),
    test "unwritten number" make makeLog (.fields [.unwritten, .fields [.const (.int 7 32 false false)]]),
    test "out of range content" make makeLog (.fields [.const (.int 1 32 false false), .fields [.const (.int (-1) 32 false false)]]),
    test "a different result type" probe zero32 logData,
@@ -411,6 +427,10 @@ def madePrograms (base : Program) : List (String × Program) :=
    proofCase "a false entry" { make with needs := [⟨"h", .ty impossible⟩] } (build (.var "h")),
    proofCase "reads its own proof" make readProof,
    extra erased erasedSig (some erasedBody),
+   (throughErased.1, { viaProgram with
+       traits := viaProgram.traits ++ [reads], impls := viaProgram.impls ++ [readsImpl]
+       fns := ("via", viaSig) :: viaProgram.fns, bodies := ("via", viaBody) :: viaProgram.bodies }),
+   (dynCall.1, { dynCall.2 with traits := dynCall.2.traits ++ [invoke], impls := dynCall.2.impls ++ [impl] }),
    ("made statics, shared access through a parameter bound", { through with
        fns := ("make", make) :: through.fns, bodies := ("make", atBound) :: through.bodies }),
    ("made statics, bodyless bound names shared access", { through with
@@ -435,7 +455,8 @@ def madePrograms (base : Program) : List (String × Program) :=
          .ret (.move (loc "c")) []) :: plain.bodies }),
    extra (typed "callback with no body" ptr address (.pointer address)) probe none,
    extra (typed "callback of another type" ptr address (.pointer (.fnAddr "make" [] [] []))) probe (some zero32),
-   (one.1, { one.2 with statics := [{ logStatic with ty := localTy, init := .run "make" localDatum }],
+   (one.1, { one.2 with
+       statics := [{ logStatic with ty := localTy, init := .run "make" localDatum }],
        fns := one.2.fns.filter (·.1 != "log") })]
 
 def programs (base : Program) : List (String × Program) :=

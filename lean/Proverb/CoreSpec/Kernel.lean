@@ -8815,22 +8815,29 @@ def targets (P : Program) (t : Target KTm KTy) : List String :=
       | _ => none
     members P I m known
 
+/-- A bound of a type introduced by open dispatches through a trait value.
+A declared type parameter instead denotes every matching implementation. -/
+def dynamic (params : List String) (f : Target KTm KTy) : Bool :=
+  match f.callee, f.evidence with
+  | .member .., .bound recv .. :: _ => (tyParamsOf recv).any (!params.contains ·)
+  | _, _ => false
+
 /-- In this Core a proof term cannot name a runtime declaration. The only
 access to a shared static is its sharedStatic primitive. A static mut place
 alone denotes its key. Function addresses carry no body dependency. -/
-partial def calls (P : Program) : Stmt KTm KTy → Option (List String)
+partial def calls (P : Program) (params : List String) : Stmt KTm KTy → Option (List String)
   | .assign _ (.callPtr ..) _ => none
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s =>
-    (calls P s).map (targets P f ++ ·)
+    if dynamic params f then none else (calls P params s).map (targets P f ++ ·)
   | .enter _ f _ _ _ s =>
     let exit := (scopeExitOf P f []).toList.flatMap (targets P)
-    (calls P s).map ((targets P f ++ exit) ++ ·)
+    if dynamic params f then none else (calls P params s).map ((targets P f ++ exit) ++ ·)
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .openAny _ _ _ _ s => calls P s
-  | .case _ _ arms => (arms.mapM fun a => calls P a.2.2).map List.flatten
-  | .casePlace _ _ _ arms => (arms.mapM fun a => calls P a.2).map List.flatten
-  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => do return (← calls P b) ++ (← calls P s)
+  | .hold _ _ _ _ s | .release _ _ s | .openAny _ _ _ _ s => calls P params s
+  | .case _ _ arms => (arms.mapM fun a => calls P params a.2.2).map List.flatten
+  | .casePlace _ _ _ arms => (arms.mapM fun a => calls P params a.2).map List.flatten
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => do return (← calls P params b) ++ (← calls P params s)
   | .ret .. | .retPlaces .. | .jump .. | .continue .. | .break .. | .absurd _ => some []
 
 partial def independent (P : Program) (seen : List String) : List String → Bool
@@ -8841,7 +8848,7 @@ partial def independent (P : Program) (seen : List String) : List String → Boo
     if sig.cAbi then return false
     let body := P.bodies.lookup g <|> ((P.erasedFns.lookup g).bind (·.2))
     if let some b := body then
-      let some next := calls P b | return false
+      let some next := calls P (sig.typeParams.map (·.name)) b | return false
       return independent P (g :: seen) (next ++ todo)
     if !(sig.intrinsic.elim sig.erased supplied) then return false
     return independent P (g :: seen) (boundMembers P sig ++ todo)
@@ -8885,14 +8892,16 @@ partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
     unless o matches .fnAddr .. | .staticAddr _ do return false
     return (Kernel.checkFn P { ret := .owned T } (.ret o [])).toOption.isSome
   | .fields xs => return (storedOf P T).any fun fs => each (fs.map (·.2)) xs
-  | .variant v xs => return ((variantsOf P T).bind (·.lookup v)).any (each · xs)
+  | .variant v xs =>
+    unless T matches .named .. do return false
+    return ((variantsOf P T).bind (·.lookup v)).any (each · xs)
   | .array xs =>
     let .array u (.lit n) := T | return false
     return n == xs.length && xs.all (shape P u)
   | .repeated x =>
     let .array u (.lit _) := T | return false
     return shape P u x
-  | .null | .empty => return T matches .ptr _
+  | .null | .empty => return (T matches .ptr _)
   | .unwritten => return (slotOf P T).isSome
   | .within .. | .run .. | .proof _ | .absent => return false
 

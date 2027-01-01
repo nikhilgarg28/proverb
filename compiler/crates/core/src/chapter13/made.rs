@@ -131,7 +131,7 @@ fn target(k: &Kernel<'_>, st: &mut Store, f: &Target, todo: &mut Vec<String>) {
 
 /// Include cleanup on leaving a scope and calls in arms that never execute.
 /// A function address by itself introduces no edge to the function body.
-fn calls(k: &Kernel<'_>, st: &mut Store, body: &Stmt, todo: &mut Vec<String>) -> bool {
+fn calls(k: &Kernel<'_>, st: &mut Store, sig: &FnSig, body: &Stmt, todo: &mut Vec<String>) -> bool {
     let mut blocks = vec![body];
     while let Some(s) = blocks.pop() {
         match s {
@@ -146,6 +146,19 @@ fn calls(k: &Kernel<'_>, st: &mut Store, body: &Stmt, todo: &mut Vec<String>) ->
             }
             | Stmt::HoldCall { f, rest, .. }
             | Stmt::Enter { f, rest, .. } => {
+                // A bound supplied by opening a trait value uses dynamic dispatch.
+                if matches!(f.callee, Callee::Member { .. })
+                    && let Some(Ev::Bound { recv, .. }) = f.evidence.first()
+                {
+                    let mut params = Vec::new();
+                    super::kernel::ty_params_of(recv, &mut params);
+                    if params
+                        .iter()
+                        .any(|n| !sig.type_params.iter().any(|q| q.name == *n))
+                    {
+                        return false;
+                    }
+                }
                 target(k, st, f, todo);
                 if matches!(s, Stmt::Enter { .. })
                     && let Some(exit) = k.exit_of(f, &[])
@@ -201,7 +214,7 @@ fn independent(k: &Kernel<'_>, st: &mut Store, f: &str, seen: &mut HashSet<Strin
             return false;
         }
         if let Some((_, body)) = row.body {
-            if !calls(k, st, &body.read(), &mut todo) {
+            if !calls(k, st, sig, &body.read(), &mut todo) {
                 return false;
             }
         } else {

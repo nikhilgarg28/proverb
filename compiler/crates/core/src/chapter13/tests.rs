@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 2143;
+const CORPUS_SIZE: usize = 2145;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -40,6 +40,8 @@ fn made_statics() {
         ("bodyless-bound-names-shared-access", Some(CheckRun)),
         ("shared-access-through-a-parameter-bound", Some(CheckRun)),
         ("a-function-pointer-call", Some(CheckRun)),
+        ("a-trait-value-call", Some(CheckRun)),
+        ("an-erased-member-reads-the-proof", Some(CheckRun)),
         ("a-machine-query", Some(CheckRun)),
         ("a-c-call", Some(CheckRun)),
         ("an-open-type-marked-closed", Some(CheckRun)),
