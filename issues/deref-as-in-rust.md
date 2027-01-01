@@ -1,7 +1,8 @@
 # Following a type to its value as Rust does
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** `design/decisions/rfc-0229-accepted.md`
 - **Blocks:** writing `*x`, and the spelling of [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192)
 - **Rules:** `ops.deref.star`, `ops.deref.written`, `ops.deref.auto`, `ops.deref.coerce`, `ops.deref.limit`, `ops.deref.trait.shows`
 
@@ -43,3 +44,7 @@ A second look found that a `let` may keep what a computed value leads to, as in 
 "All look good", to a list with the alternatives: an argument is followed, and arithmetic takes the number that a reference leads to ([decision](../design/decisions/deref-as-in-rust.md)). The second is now the rule `ops.deref.operand`, for one shared reference to a built-in number, as in Rust. Accepting the RFC is still open.
 
 A session that didn't write the new rule read it. It left out the other operand, so an operator that a type implements for `&u32` would have been missed. The rule now asks that both operands are built-in. No example shows this, since an implementation of an operator needs several model traits.
+
+### 2027-01-01, accepted
+
+"Yes I do, start the impl." The owner accepted this RFC and RFC 0227, and the rewriting of about 1,900 decided programs to the new syntax.

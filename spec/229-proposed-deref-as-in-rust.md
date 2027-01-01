@@ -1,10 +1,10 @@
 # 229. Proposed: following a type as Rust does (RFC 0229)
 
-**Every rule in this chapter is proposed by
-[RFC 0229](../design/rfcs/0229-deref-as-in-rust.md). None binds until the
-owner accepts it.** Until then chapter 148 holds.
+**Every rule in this chapter is from
+[RFC 0229](../design/rfcs/0229-deref-as-in-rust.md). which the
+owner accepted on 2027-01-01. They are being built.** Until they are, chapter 148 holds, and after that too where this chapter doesn't change it.
 
-It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), by which a name of type `&T` is a reference. The rules and the examples here assume that. They can't be accepted without it.
+It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), by which a name of type `&T` is a reference. The rules and the examples here assume that.
 
 r[ops.deref.star]
 `*x` is the place that `x` leads to. The type of `x` is a reference or implements `Deref`. It takes the place of `x.*` in

@@ -1,8 +1,8 @@
 # RFC 0229: Following a type as Rust does
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/deref-as-in-rust.md
-- **Supersedes:** none
+- **Supersedes:** RFC 0148
 
 ## Summary
 
@@ -11,9 +11,9 @@ reference would be followed at an argument, so `width(&b)` works for a `Box<Poin
 
 The owner asked for this on 2026-12-31: "we should move over to rust syntax for pointer dereference and broader deref trait - so it reads more like rust.
 No point in keeping separate spelling." It reverses
-[the decision of 2026-12-25](../decisions/deref-as-in-zig.md) to do what Zig does. If accepted, it would supersede [RFC 0148](0148-deref.md), which is accepted and partly built.
+[the decision of 2026-12-25](../decisions/deref-as-in-zig.md) to do what Zig does, and supersedes [RFC 0148](0148-deref.md), which was partly built. What that RFC says and this one doesn't change stays.
 
-On 2027-01-01 the owner also agreed to following at an argument, and to arithmetic on references to numbers ([decision](../decisions/deref-as-in-rust.md)). The RFC itself isn't accepted yet. The new rules haven't run.
+On 2027-01-01 the owner also agreed to following at an argument, and to arithmetic on references to numbers ([decision](../decisions/deref-as-in-rust.md)). The owner accepted the RFC the same day ([decision](../decisions/rfc-0229-accepted.md)). The new rules haven't run.
 
 It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), and should be accepted and built with it. Today a parameter `n: &u32` is a name for the place and not a reference, so `*n` would be an error, and for a
 `b: &Box<Point, Malloc>` the meaning of `*b` would change when RFC 0227 comes.
@@ -114,7 +114,7 @@ Rust's [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html), its
 
 ## Unresolved questions
 
-None but whether to accept the RFC, which goes with RFC 0227.
+None.
 
 The build goes in this order: the Lean model of the type checker, the parser with both spellings, the rewriting of existing code, the removal of `.*`, then the dot, the index and the
 argument.
