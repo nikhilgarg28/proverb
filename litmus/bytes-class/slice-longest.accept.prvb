@@ -1,0 +1,13 @@
+//~ question: Are bytes a slice of bytes up to the longest length?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{FromBytes, TryFromBytes};
+use std::logical::len;
+
+logic fn longest(b: List<Snap<u8>>, n: @(len(b) === usize::MAX)) -> @(<[u8] as TryFromBytes>::valid(b)) {
+    <[u8] as FromBytes>::any(b, _)
+}
+
+fn main() {}

@@ -23,3 +23,11 @@ fn skipped() {}
 
 #[cfg_attr(false, inline)]
 fn g() {}
+
+struct BadCheck {
+    #[check(false)]
+    value: u8,
+    #[check(true)]
+    #[check(true)]
+    h: @(1 === 1),
+}

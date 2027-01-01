@@ -9,6 +9,8 @@
 //! | `{T}` | the type |
 //! | `{W}`, `{W1}` | its width in bits, and one less |
 //! | `{BYTES}` | its width in bytes |
+//! | `{BYTE_SUM}` | the weighted sum of its bytes in target byte order |
+//! | `{MODULUS}` | two to the power of its width |
 //! | `{U}`, `{S}` | the unsigned and the signed type of its width |
 //! | `{MIN}`, `{MAX}` | its least and greatest values |
 //! | `{LOW}` | its least value without the sign |

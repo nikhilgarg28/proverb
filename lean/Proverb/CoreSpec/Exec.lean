@@ -277,6 +277,8 @@ def through : CTy Tm LT → List (RProj Tm) → Bool
     match elemTy T with
     | some U => through U π
     | none => false
+  | .slice U, .fixed n _ :: π => through (.array U n) π
+  | _, .fixed .. :: _ => false
   | T, .range _ _ :: π =>
     match elemTy T with
     | some U => through (.slice U) π
@@ -438,6 +440,22 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     | .tuple ts _ =>
       ts.any (· matches .ptr _) && (ts.filter fun t => !phantom t).length == 1
     | _ => false
+  if op == .grantsAligned then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 1 && unit sig.ret &&
+    match ps with
+    | [(.shr, g)] => phantom g
+    | _ => false
+  else
+  -- A change of records has no run-time arguments or result. Recasting
+  -- also takes and returns the description of the carve.
+  if op == .coerceCells || op == .recast then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 2 && byVal &&
+    match op, ps, sig.ret with
+    | .coerceCells, [(_, g)], .owned h => phantom g && phantom h
+    | .recast, [(_, g), (_, s)], .owned (.tuple [h, r] []) =>
+      phantom g && phantom s && phantom h && phantom r
+    | _, _, _ => false
+  else
   !sig.erased && !sig.cAbi &&
   if let some ok := viaShare then ok else
   match op, sig.typeParams.map (·.name), ps with
@@ -478,6 +496,37 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
     (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
+  | .zeroed, [T], [] => match sig.ret with | .owned r => isParam T r | _ => false
+  | .sliceBound, [T], [(.shr, .slice t)] => isParam T t && unit sig.ret
+  | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
+  | .coerceRef, [T, U], [(.shr, p)]
+  | .view, [T, U], [(.shr, p)] =>
+    isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+  | .coerceMut, [T, U], [(.mut, p)]
+  | .viewMut, [T, U], [(.mut, p)] =>
+    isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
+  | .common, [T, U], [(.shr, p), (.val, i)] =>
+    isParam T p && usize i && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned r => isParam U r | _ => false
+  | .coerce, [T, U], [(.val, p)]
+  | .transmute, [T, U], [(.val, p)] | .transmute, [T, U], [(.shr, p)] =>
+    isParam T p && (match sig.ret with | .owned r => isParam U r | _ => false)
+  | .tagSet, [T, M], [(.val, .named "foundation::option::Option" [p] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && ptr T p && usize n &&
+      (match sig.ret with
+       | .owned (.named "foundation::mem::Tagged" [t, .const (.param m)] _ _) => isParam T t && m == M
+       | _ => false)
+  | .tagClear, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned (.named "foundation::option::Option" [p] _ _) => ptr T p | _ => false)
+  | .tagBits, [T, M], [(.val, .named "foundation::mem::Tagged" [t, .const (.param m)] _ _), (.val, n)] =>
+    sig.typeParams.map (·.const) == [false, true] && isParam T t && m == M && usize n &&
+      (match sig.ret with | .owned r => usize r | _ => false)
+  | .ptrAddress, [], [(.shr, .slice (.int 8 false false))] =>
+    match sig.ret with | .owned n => usize n | _ => false
+  | .ptrAddress, [T], [(.val, p)] =>
+    ptr T p && (match sig.ret with | .owned n => usize n | _ => false)
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
   -- An offset and a borrow take the claim that justifies them by loan. It
@@ -500,7 +549,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
     isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
-  | .sizeOf, [_], [] | .alignOf, [_], [] =>
+  | .sameType, [_, _], [] => (sig.ret matches .owned .bool)
+  | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
@@ -814,6 +864,17 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let pr ← termHere K O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
+  | .fixed p n pr => do
+    let (rp, .slice U, .whole t) ← place S p
+      | throw (err "core.check.array-loan" "an array loan needs a whole slice")
+    let sized := match n with
+      | .lit k => decide (k < 2 ^ D.usize)
+      | .param a => O.hasType S.logic (K.constParam a) (K.snap (.int D.usize false true))
+    need sized (err "core.check.array-loan" "the width does not fit usize")
+    let goal := K.widthEq (K.count (.slice U) t) n
+    let proof ← termHere K O S pr goal
+    need (O.hasType S.logic proof goal) (err "core.check.array-loan" "the length is not the array width")
+    pure (rp.push (.fixed n proof), .array U n, .whole (K.fixed U t n proof))
   | .range p o1 o2 pr => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.element" "a range of a place that is not whole")
@@ -862,13 +923,19 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     pure (T, t, S')
   | .const c => do
     let T ← constTy c
-    need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
+    need (!D.unsized T) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
   | .param n => do
     let T : CTy Tm LT := .int D.usize false true
     need (O.hasType S.logic (K.constParam n) (K.snap T))
       (err "core.check.const" s!"{n} is not a const parameter in scope")
     pure (T, K.constParam n, S)
+  | .offsetOf record field => do
+    let T := CTy.int D.usize false true
+    let some v := K.offsetOf record field
+      | throw (err "core.check.const" "no such record field")
+    need (O.hasType S.logic v (K.snap T)) (err "core.check.const" "invalid field offset")
+    pure (T, v, S)
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
@@ -1056,14 +1123,21 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 /-- `LArgsOk`. -/
-def largs (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (loan : Option (String × String × String)) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M Tm LT (Inst Tm LT)
   | [], [], σ => pure σ
   | .term t :: as, q :: qs, σ => do
-    let t ← termHere K O S t (K.subst σ q.ty)
-    need (O.hasType S.logic t (K.subst σ q.ty))
+    let A := K.subst σ q.ty
+    let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
+    let condition := K.partsEntry bound S.module S.logic σ A
+    let (premise, intro) := K.partsNeed σ A condition
+    let localScope := S.imageScope K σ premise intro
+    let t ← termHere K O localScope t premise
+    -- A checked proof at the declared proposition needs no comparison
+    -- evidence. Check it in the caller's original scope.
+    need (O.hasType localScope.logic t premise || O.hasType S.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
-    largs S as qs (σ.bind q.name t)
+    largs loan S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
 
 /-- `GivesOk`. -/
@@ -1072,7 +1146,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
   | σ, [], [] => pure (S, σ)
   | σ, x :: xs, (w, A) :: gs => do
     need (decide (x ∉ S.names)) (err "core.check.call" s!"the name {x} is not fresh")
-    gives (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs
+    gives (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw (err "core.check.call" "the names bound differ in number from the gives block")
 
 /-- The message for a callee with no signature (`core.check.call`,
@@ -1105,7 +1179,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
-  let σ2 ← largs K O S1 ls fs.needs σ1
+  let σ2 ← largs K O (partsLoan fs) S1 ls fs.needs σ1
   apartAll K O S used us
   pure (fs, σ2, S1, ws, held)
 
@@ -1537,6 +1611,14 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
     | _ => throw (err "core.check.release" "a yielded component is not whole")
   | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
+/-- `AccessorValues`. A record with one initialized field may still
+have outstanding dependencies or an enclosing destruction obligation. -/
+def accessorValues (l : Local Tm LT) : Chk (List Tm) :=
+  match l.access, l.content with
+  | .yielded _, c => yieldedWhole c
+  | _, .whole t => pure [t]
+  | _, _ => throw (err "core.check.release" "the yielded place is not whole")
+
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
 def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
@@ -1552,7 +1634,7 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State 
     let .whole t := l.content | throw (err "core.check.release" "the held place is not whole")
     writes K D O (S.dropHold x) rp (.whole t)
   | .accessor σ finals ws res, _ => do
-    let ts ← yieldedWhole l.content
+    let ts ← accessorValues l
     let S1 ← writesAll K D O (S.dropHold x) ws
     let (S2, _) ← gives K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals
     pure S2
@@ -1659,7 +1741,7 @@ def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
       | some fs => fs.any fun (_, U) => mentionsName K U (fieldName f)
       | none => false
     if mentioned then pure true else depended S q
-  | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
+  | .elem q _ _ | .fixed q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
@@ -2233,12 +2315,14 @@ it as `checkFn` does, resolving each where it stands, and list what each
 id resolved to. Elaboration writes these in, and the program it then
 gives is checked with none left. -/
 def fillFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk (List (Nat × Tm)) := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   let ((), g) ← (checkStmt K D O sig [] (entryState K sig) body).run { filling := true }
     |>.mapError CoreError.here
   pure g.fills
 
 /-- `FnChecks`. -/
 def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
+  need (D.sizedSignature sig) (err "core.ctx.unsized" "an unsized argument or result by value")
   if sig.erased then
     erasedSig O sig
     erasedBody D O body

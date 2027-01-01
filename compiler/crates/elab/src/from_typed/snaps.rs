@@ -173,7 +173,7 @@ impl Env {
         for p in ps {
             for (key, iface, bound) in self.slots(p) {
                 let slots = self.adt_slots(&iface.name);
-                let start = iface.types();
+                let start = iface.assocs_at();
                 for (j, n) in iface.assocs.iter().enumerate() {
                     if slots.contains(&(start + j))
                         && !bound.is_some_and(|b| b.bindings.iter().any(|(x, _)| x == n))

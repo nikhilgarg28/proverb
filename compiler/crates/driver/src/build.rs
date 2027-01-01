@@ -279,7 +279,7 @@ pub(crate) fn chapter13_rejection(
         );
     }
     let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
-        loaded.files.get(index as usize).map(|file| file.source())
+        loaded.files.get(index as usize).map(|file| &**file)
     });
     match result {
         Ok((file, diagnostic)) => {
@@ -629,7 +629,7 @@ fn chapter13_report(
         .iter()
         .enumerate()
         .flat_map(|(input, file)| {
-            let (tree, text) = file.source();
+            let (tree, text) = (&file.parsed.tree, file.text.as_str());
             tree.all()
                 .filter(|n| n.kind() == proverb_syntax::Kind::StructItem)
                 .filter_map(move |n| {

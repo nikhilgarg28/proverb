@@ -1,0 +1,17 @@
+//~ question: May a type parameter of an ordinary function stand for text, if it has a byte class?
+//~ spec: bytes.class, types.static
+//~ rfc: 0111
+
+use foundation::mem::{layout_size, IntoBytes};
+
+fn raw<T: IntoBytes>(x: &T) -> (b: &[u8])
+    gives(@(b.len() === layout_size<T>()))
+{
+    x.view()
+}
+
+fn text(s: &str) -> usize {
+    raw<str>(s).len() //~ error[P0263]: `str` is unsized
+}
+
+fn main() {}

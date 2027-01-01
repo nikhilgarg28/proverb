@@ -1,0 +1,14 @@
+//~ question: Does a common range of arbitrary bytes establish validity for bool?
+//~ spec: layout.repr.common
+
+#[repr(C)]
+union Data {
+    Raw([u8; 4]),
+    Value(u32),
+}
+
+fn read(d: &Data) -> bool {
+    d.common(0) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -1,0 +1,13 @@
+//~ question: Is a value of any type with `IntoBytes` viewed as a slice of its bytes?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::{layout_size, IntoBytes};
+
+fn raw<T: IntoBytes>(x: &T) -> (b: &[u8])
+    gives(@(b.len() === layout_size<T>()))
+{
+    x.view()
+}
+
+fn main() {}

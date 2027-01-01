@@ -41,6 +41,9 @@ fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
 }
 
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
+    if let Operand::OffsetOf { record, .. } = o {
+        f(Written::Ty(record));
+    }
     if let Operand::FnAddr { g, types, .. } = o {
         type_arguments(g, types, f);
     }

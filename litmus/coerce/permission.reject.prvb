@@ -1,0 +1,18 @@
+//~ question: Does a coercion make a permission that the newtype holds?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+use std::heap::Heap;
+
+#[repr(transparent)]
+struct Holder {
+    n: u32,
+    h: Heap,
+}
+
+fn forge(n: &u32) -> &Holder {
+    n.coerce_ref() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

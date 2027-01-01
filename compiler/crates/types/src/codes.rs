@@ -111,8 +111,9 @@ pub const WRITTEN_MODEL: Code = Code(261);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
-/// `types.static`, `perm.merged`, `foreign.object.foreign`: an unsized type,
-/// or one of unknown size, where a value would stand
+/// `types.static`, `perm.merged`, `foreign.object.foreign`,
+/// `layout.repr.transparent`: an unsized type, or one of unknown size, where
+/// a value would stand
 pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
@@ -156,6 +157,12 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
 /// reported where the attribute is read.
 pub const REPR: Code = proverb_syntax::codes::REPR;
+/// A byte class declaration or proof field test (bytes.class.derive).
+pub const BYTE_DERIVE: Code = proverb_syntax::codes::BYTE_DERIVE;
+/// A duplicate, out-of-range or misplaced variant tag (`layout.repr.tag`).
+pub const VARIANT_TAG: Code = Code(342);
+/// An offset requires a visible field of a fixed layout.
+pub const OFFSET: Code = Code(329);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// A `Some` type written against `gen.some.type` or `gen.some.position`
@@ -269,6 +276,9 @@ pub const ALL: &[Code] = &[
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,
+    BYTE_DERIVE,
+    VARIANT_TAG,
+    OFFSET,
     WITNESS_ESCAPES,
     PROOF_PARTS,
     UNSIZED,

@@ -528,6 +528,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             maybe_linear: marks.maybe_linear,
             maybe_local: marks.maybe_local,
             copy: false,
+            byte_extent: false,
             phantom: false,
             any_level: false,
             maybe_foreign: false,
@@ -1159,6 +1160,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         maybe_linear: b.1.maybe_linear,
                         maybe_local: b.1.maybe_local,
                         copy: false,
+                        byte_extent: false,
                         phantom: false,
                         maybe_foreign: false,
                     }));
