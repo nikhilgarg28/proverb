@@ -15919,7 +15919,11 @@ impl<'a> Body<'a> {
         // A computed head gets its own storage via the ordinary value
         // fallback in place(). That local predates every entry and is
         // dropped only after the scope holds have been released.
+        // A block nested in this head must not release a previous head's
+        // hold merely because its own block ends.
+        let outer_level = mem::replace(&mut self.level, level);
         let p = self.place(&head.place);
+        self.level = outer_level;
         self.in_head = outer;
         self.at = at;
         let p = p?;

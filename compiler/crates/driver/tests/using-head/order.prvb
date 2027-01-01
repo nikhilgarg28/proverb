@@ -58,7 +58,7 @@ fn result(ok: bool) -> Result<Gate, u8> {
 }
 
 fn pair(a: bool, b: bool) -> Option<i32> {
-    using (left(a)?, right(b)?) as (x, _y) {
+    using (left(a)?, ({ right(b) })?) as (x, _y) {
         mark(33);
         Some(x)
     }
