@@ -12,9 +12,6 @@ core.check.array.made	0243
 core.check.call-pointer	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address.lifetime	0227	The build comes in steps, and none has finished this rule.
-core.check.hold.exit	0227	The build comes in steps, and none has finished this rule.
-core.check.join	0227	The build comes in steps, and none has finished this rule.
-core.check.join.release	0227	The build comes in steps, and none has finished this rule.
 core.check.run	0243	
 core.check.static.made	0243	
 core.syntax.static.made	0243	
