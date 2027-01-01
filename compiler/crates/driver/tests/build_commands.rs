@@ -17283,18 +17283,12 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "one-thread-object-anywhere.reject.json",
         "one-thread-object-on-its-thread.accept.json",
     ];
-    // `kind`, `search` and two providers in `[native.<name>]`
-    let declarations = [
-        "native-absolute-path.reject.json",
-        "native-library.accept.json",
-        "native-outside-the-package.reject.json",
-        "native-two-providers.reject.json",
-        "native-without-link.reject.json",
-    ];
+    // `headers` in `[native.<name>]`
+    let declarations = ["native-library.accept.json"];
     let pending = [&results[..], &threads, &library, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        118
+        122
     );
 }
 
@@ -17650,6 +17644,53 @@ fn a_native_library_is_linked_for_the_package_that_names_it_and_its_users() {
 }
 
 #[test]
+fn a_static_library_is_found_in_the_directories_its_package_names() {
+    let w = native_workspace(
+        "",
+        "[native.level]\nlink = \"level\"\nkind = \"static\"\nsearch = [\"vendor\"]\n",
+    );
+    native_library(&w, "level", 42);
+    fs::create_dir_all(w.0.join("level/vendor")).unwrap();
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    // No `LIBRARY_PATH`: the manifest says where the archive is.
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+    success(w.run(&["test", "--manifest-path", "level/Proverb.toml"]));
+    // Another archive at the same path is linked in the next build.
+    native_library(&w, "level", 43);
+    fs::rename(
+        w.0.join("native/liblevel.a"),
+        w.0.join("level/vendor/liblevel.a"),
+    )
+    .unwrap();
+    for backend in backends() {
+        let out = w.run(&["run", "app", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(43), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_static_library_without_search_is_taken_from_the_linkers_directories() {
+    let w = native_workspace("", "[native.level]\nlink = \"level\"\nkind = \"static\"\n");
+    native_library(&w, "level", 42);
+    for backend in backends() {
+        let out = w
+            .command(&["run", "app", "--backend", backend])
+            .env("LIBRARY_PATH", w.0.join("native"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(42), "{backend}\n{}", text(&out));
+    }
+}
+
+#[test]
 fn a_test_runner_is_linked_again_when_its_native_library_changes() {
     let w = native_workspace("", NATIVE_LEVEL);
     native_library(&w, "level", 42);
@@ -17686,7 +17727,7 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     };
     let table = |fields: &str| format!("[native.level]\n{fields}\n");
     for (fields, expected) in [
-        ("", "`native.level` needs `link`"),
+        ("", "`native.level` has no `link`"),
         ("link = 3", "`link` must be a string"),
         (
             "link = \"\"",
@@ -17699,12 +17740,16 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
             "`native.level.kind` must be \"dynamic\" or \"static\"",
         ),
         (
-            "link = \"level\"\nkind = \"static\"",
-            "does not support `kind = \"static\"` in `native.level` yet",
+            "link = \"level\"\nsearch = \"native\"",
+            "`native.level.search` must be a list of directories",
         ),
         (
-            "link = \"level\"\nsearch = [\"native\"]",
-            "does not support `search` in `native.level` yet",
+            "link = \"level\"\nsearch = [\"/usr/lib\"]",
+            "`/usr/lib` is outside the package",
+        ),
+        (
+            "link = \"level\"\nsearch = [\"native/../..\"]",
+            "`native/../..` is outside the package",
         ),
         (
             "link = \"level\"\nheaders = [\"include\"]",
@@ -17727,8 +17772,8 @@ fn native_library_tables_are_checked_before_anything_is_linked() {
     let out = w.run(&["build", "app"]);
     assert!(!out.status.success());
     for expected in [
-        "two packages of this build name different libraries for `native.level`",
-        "\"level\" here, and \"loud\" in",
+        "two providers of the native library `level`",
+        "level/Proverb.toml",
     ] {
         assert!(text(&out).contains(expected), "{}", text(&out));
     }

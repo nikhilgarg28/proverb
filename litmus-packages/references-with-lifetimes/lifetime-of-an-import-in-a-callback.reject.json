@@ -1,0 +1,20 @@
+{
+  "question": "May a callback's type name a lifetime of the import around it?",
+  "spec": [
+    "refs.fn-pointer.extern"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/c.h": "#include <stdint.h>\nvoid start(const uint32_t *x, void (*work)(const uint32_t *));\n",
+    "app/main.prvb": "import c \"c.h\" {\n    trusted \"calls work with x\"\n    fn start<'a>(x: &'a u32, work: extern fn(&'a u32));\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`'a`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
