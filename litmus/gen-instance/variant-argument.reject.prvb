@@ -1,0 +1,9 @@
+//~ question: Does an enum variant demand the class that the enum asks of its parameter?
+//~ spec: core.check.instance
+
+struct Plain { n: u32 }
+enum Two<T: Copy> { No, Yes(T) }
+
+fn main() {
+    let _s = Two::Yes(Plain { n: 1 }); //~ error[P0225]: Plain is not Copy
+}
