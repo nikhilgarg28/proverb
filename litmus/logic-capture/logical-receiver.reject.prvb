@@ -1,0 +1,14 @@
+//~ question: Is a borrowed logic receiver still rejected on a logical type?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+#[derive(Logical)]
+struct View { v: Nat }
+
+impl View {
+    logic fn read(&self) -> Nat { self.v } //~ error[P0269]: takes a reference
+}
+
+fn main() {}
+
+//~ if-run: The method would receive a runtime borrow in logic.

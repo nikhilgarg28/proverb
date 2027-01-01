@@ -1,0 +1,19 @@
+{
+  "question": "May a dependency bring in Rust's own library without approval?",
+  "spec": [
+    "rust.std",
+    "rust.package"
+  ],
+  "rfc": "0249",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nnear = { path = \"../near\" }\n",
+    "app/src/main.prvb": "use near::one;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    match one() { 1 => 0, _ => 1 }\n}\n",
+    "near/Proverb.toml": "manifest-version = 1\n[package]\nname = \"near\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "near/src/lib.prvb": "use rust::std::vec::Vec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\npub fn one() -> usize needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {\n    let mut v = Vec<u32>::new();\n    v.push(3);\n    v.len()\n}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "trusted"
+  }
+}

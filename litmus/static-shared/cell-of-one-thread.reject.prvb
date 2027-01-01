@@ -1,0 +1,5 @@
+//~ question: may a static hold a `Cell`, which stays on its thread?
+//~ spec: static.shared.class
+use std::cell::Cell;
+
+static COUNT: Cell<u32> = Cell::new(0); //~ error[P0225]: every thread can use a static
