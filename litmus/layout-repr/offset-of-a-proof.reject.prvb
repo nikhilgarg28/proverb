@@ -1,0 +1,13 @@
+//~ question: Has a field with no bytes an offset?
+//~ spec: layout.offset, const.expr
+//~ rfc: 0111
+
+#[repr(C)]
+struct Even {
+    n: u32,
+    h: @(n % 2 === 0),
+}
+
+fn main() -> usize {
+    offset_of!(Even, h) //~ error[P0329]: `h` has no bytes
+}

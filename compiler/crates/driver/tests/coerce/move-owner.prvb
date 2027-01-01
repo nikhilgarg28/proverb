@@ -1,0 +1,31 @@
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+#[derive(!Discard)]
+#[repr(C)]
+struct Local<T: ?Discard> {
+    p: T,
+    n: u32,
+    h: Nat,
+}
+
+#[derive(!Discard)]
+#[repr(C)]
+struct Wire<T: ?Discard> {
+    p: T,
+    n: u32,
+}
+
+fn send<T: ?Discard>(x: Local<T>) -> (y: Wire<T>)
+    gives(@(snap!(x).p === snap!(y).p), @(snap!(x).n === snap!(y).n))
+{
+    let Local { p, n, h: _h } = x;
+    Wire { p, n }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let Wire { p, n: _n } = send(Local { p: b, n: 9, h: 100 });
+    p.into_inner()
+}

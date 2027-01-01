@@ -56,6 +56,13 @@ pub logic fn typeid<T: ?Discard + ?Send + Typed>() -> TypeId {
     <T as Typed>::id()
 }
 
+// Known at specialization. A type with a lifetime or another logical
+// argument does not have a key, even inside a type argument.
+#[attr(Lang { item: "marker.same_type" })]
+pub trusted "The machine compares the two structural keys of Typed"
+fn same_type<T: ?Discard + ?Send + Typed, U: ?Discard + ?Send + Typed>() -> (b: bool)
+    gives(@(b <==> typeid<T>() === typeid<U>()));
+
 // Whether two keys are equal, for logical code that branches on it
 // (`decide!` decides numbers only).
 pub logic fn id_eq(a: TypeId, b: TypeId) -> bool {

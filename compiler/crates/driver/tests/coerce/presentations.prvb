@@ -1,0 +1,87 @@
+use foundation::mem::Coerce;
+use std::lifetime::{Lifetime, Ref};
+
+#[repr(C)]
+struct Inner {
+    n: u32,
+}
+
+#[repr(C)]
+struct Other {
+    bits: u32,
+}
+
+#[repr(C)]
+struct Local {
+    tag: u8,
+    h: Inner,
+}
+
+#[repr(C)]
+struct Wire {
+    kind: u8,
+    g: Other,
+}
+
+#[repr(transparent)]
+struct Id {
+    n: u32,
+}
+
+#[repr(transparent)]
+struct Outer {
+    id: Id,
+}
+
+#[repr(C)]
+struct Plain {
+    x: u32,
+}
+
+#[repr(C)]
+struct Wrapped {
+    value: Outer,
+}
+
+#[repr(C)]
+struct L<k: Lifetime> {
+    p: Ref<k, u32>,
+    n: u32,
+}
+
+#[repr(C)]
+struct W<k: Lifetime> {
+    p: Ref<k, u32>,
+    n: u32,
+}
+
+fn change(x: Local) -> (y: Wire)
+    gives(@(snap!(y).g.bits === snap!(x).h.n), @(snap!(y).kind === snap!(x).tag))
+{
+    x.coerce()
+}
+
+fn borrow(x: &Wire) -> (y: &Local) gives(@(snap!(y).h.n === snap!(x).g.bits)) {
+    x.coerce_ref()
+}
+
+fn wrap(x: Plain) -> (y: Wrapped) gives(@(snap!(y).value.id.n === snap!(x).x)) {
+    x.coerce()
+}
+
+fn carry<k: Lifetime>(x: L<k>) -> (y: W<k>)
+    gives(@(snap!(x).p === snap!(y).p), @(snap!(x).n === snap!(y).n))
+{
+    x.coerce()
+}
+
+fn main() -> u32 {
+    let y = change(Local { tag: 3, h: Inner { n: 42 } });
+    let z = &borrow(&y);
+    if z.tag != 3 {
+        return 1;
+    }
+    let b = wrap(Plain { x: z.h.n });
+    let a: Plain = b.coerce();
+    a.x
+}

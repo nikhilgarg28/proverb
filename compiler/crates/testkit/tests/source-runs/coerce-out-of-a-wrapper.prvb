@@ -1,0 +1,19 @@
+//~ exit 42
+// An owner moves out of a transparent wrapper by `coerce`, and is dropped
+// once. A snapshot literal may name the wrapper in ordinary code.
+#[repr(transparent)]
+struct W<T: ?Discard> {
+    v: T,
+}
+
+fn out(w: W<Vec<u32, Malloc>>) -> Vec<u32, Malloc> {
+    w.coerce()
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    let _ = v.push(3);
+    let _v = out(W { v: v });
+    let _seen: Snap<W<u32>> = W { v: 1 };
+    42
+}
