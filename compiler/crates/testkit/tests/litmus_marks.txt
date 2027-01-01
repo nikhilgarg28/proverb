@@ -69,7 +69,6 @@ coerce/empty-vec-size.reject.prvb:12 P0312: reported
 coerce/newtype-mut-proof.reject.prvb:14 P0312: reported
 coerce/newtype-without-proof.reject.prvb:14 P0312: reported
 coerce/other-type.reject.prvb:8 P0312: reported
-coerce/parameter-not-copy.reject.prvb:10 P0225: reported
 coerce/permission.reject.prvb:15 P0312: reported
 coerce/regroup-count.reject.prvb:8 P0312: reported
 coerce/regroup-empty.reject.prvb:8 P0312: reported

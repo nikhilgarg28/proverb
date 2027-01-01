@@ -799,6 +799,24 @@ fn main() {}
     }
 }
 
+/// A conversion can't build a newtype that its own bounds refuse:
+/// the content here isn't `Copy`, and a copied `Box` is freed twice.
+#[test]
+fn a_newtype_s_own_bounds_hold_after_a_conversion() {
+    runs::refused(
+        r#"
+#[repr(transparent)]
+struct Twice<T: Copy> { value: T }
+fn wrap(x: Box<u32, Malloc>) -> Twice<Box<u32, Malloc>> {
+    x.coerce()
+}
+fn main() {}
+"#,
+        "P0225",
+        "does not satisfy `Copy`",
+    );
+}
+
 #[test]
 fn the_checked_library_move_does_not_generate_an_array_thunk() {
     let w = workspace::Workspace::new();
