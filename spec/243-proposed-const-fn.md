@@ -3,7 +3,7 @@
 **The rules in this chapter are from [RFC 0243](../design/rfcs/0243-const-fn.md), which is a draft.**
 Rules marked "revised" add to their namesakes in chapters [3](03-values-and-places.md),
 [128](128-proposed-static-mut.md), [134](134-proposed-threads.md), [138](138-proposed-constants.md) and
-[222](222-proposed-repeated-variants.md), which keep their text until the build. The chapter builds on the draft
+[222](222-proposed-repeated-variants.md), which keep their text until the build. The chapter builds on
 RFC 0241, by which a shared static is the value itself and not a handle to it.
 
 ## The mark
@@ -110,6 +110,7 @@ Atomics, locks, `Once` and `Lazy` are made by their `new`, which is a `const fn`
 
 `static.thread` stays: a `ThreadLocal<T>` is written as a `T`. That `T` may be made by a call now, as in
 `static SEEN: ThreadLocal<Atomic<u64>> = Atomic::new(0);`, or be a literal as before, as in `static DEPTH: ThreadLocal<u32> = 0;`.
+`T` is a type that may be dropped without a permission.
 
 ## Arrays
 
@@ -136,7 +137,7 @@ r[core.syntax.static.made]
 The content of a made static in the core (`core.syntax.decls`) is `run f = d`. It says that `f`, run by itself, returned the data `d`:
 
 ```
-d ::= number | bool | char | S { d.. } | S::V(d..) | [d..] | [d; n]
+d ::= number | bool | char | S { d.. } | S::V(d..) | (d..) | [d..] | [d; n]
     | &static p | fn g<a..> | null | empty | unwritten | absent
 ```
 
@@ -149,7 +150,7 @@ A `static mut` is used as before (`static.mut.handle`, `core.check.static-mut`).
 
 r[core.check.run]
 `run f<a..> = d` occurs in two places: as the content of a static that is made, and as the element of an array (`core.check.array.made`), which is the value of a statement
-and not a term. It doesn't occur in an erased function or an erased member of a trait. The core accepts it only if `f` *stands on its own*:
+and not a term. It doesn't occur in an erased function, an erased member of a trait, or the function of a constant (`core.syntax.const.item`). The core accepts it only if `f` *stands on its own*:
 
 1. **It asks for nothing.** `f` has no parameters, and no entry but `&Abort`, which is lent for the run only. It has no `gives` and no logical result. Its one result is owned, and the
    type of the result reaches no root permission.
@@ -165,7 +166,7 @@ runs, is erased or is logical. These points make it exact:
 - To take the address of a function is not to rest on it, but only on what its signature names. In return, neither `f` nor anything that it rests on calls a function through a pointer, also
   one that is passed as a closure, or through a trait value.
 - To name a function without a body is also to name every member of the implementations that its bounds ask for. `f` rests only on these functions without a body: the primitive operations
-  (`core.check.prim`), functions that are erased, and those of the list below. So it rests on no C function, no `thread::start`, no `has_avx2` and no step on a cell that may be shared.
+  (`core.check.prim`), functions that are erased, and those of the list below. So it rests on no C function, no `thread::start`, no `has_avx2` and no step on a cell that may be shared. Neither `f` nor anything that it rests on has an assembly block.
 - Type arguments are not told apart: `g::<A>` and `g::<B>` are one declaration.
 
 The list, which a later function of std can join if it runs nothing of the program and tells nothing of the machine or of an address:
@@ -181,7 +182,7 @@ So all runs of a program can be put in an order in which each rests only on earl
 
 r[core.check.static.made]
 For the content `run f = d` of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the static (for a `ThreadLocal<T>`, `T`).
-It checks itself that the type of the static is one that `static.class`, `static.shared.class` or `static.thread` allows. So the type of a shared static has to be `Send`, since a run makes the value in no
+It checks itself that the type of the static is allowed: by `static.shared.class` for a shared static and a `static mut`, and by `static.thread` for a `ThreadLocal`. So the type of a shared static has to be `Send`, since a run makes the value in no
 particular thread. It also checks that `d` has the
 shape of that type:
 

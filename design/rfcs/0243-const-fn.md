@@ -19,8 +19,8 @@ const CRC: [u32; 256] = table();                // a loop fills it
 The compiler runs the call and keeps the result as data. With this, no type needs a special way to be written in a static, so
 `static NEXT: Atomic<u64> = 0;` goes.
 
-It goes together with the draft [RFC 0241](https://github.com/nikhilgarg28/proverb/tree/claude/rfc-0241-statics), by which a shared static is the value
-itself. 0241 says what such a static is, and this RFC what stands after the `=`.
+It goes together with [RFC 0241](https://github.com/nikhilgarg28/proverb/tree/claude/rfc-0241-statics), by which a shared static is the value
+itself. Nikhil accepted 0241 on 2027-01-01. It says what such a static is, and this RFC what stands after the `=`.
 
 It changes two decisions. RFC 0058 had no mark and let a constant call any function, and RFC 0138 then left calls out
 ("calls no function") because they were to come as a proposal of their own. This is that proposal. Nikhil decided on 2027-01-01 that
@@ -217,7 +217,7 @@ The build adds these programs to the Lean model's examples first, and then to th
 - An `f` that calls a function through a pointer, where that function has the block (while writing the rule).
 - An `f` that calls an erased member of a type parameter, whose implementation reads the static (while writing the rule).
 
-And it has to accept `Lazy::new(table)`, and a static with an atomic and a pointer to a function that reads this static, as `static H: Handler = Handler::new(on_signal);`.
+And it has to accept `Lazy::new(table)`, and a static with an atomic and a pointer to a function that reads this static, as `static H: Handler = Handler::new(on_key);`.
 
 ### What was run
 
@@ -245,7 +245,7 @@ that, so the build should prepare each function once for all of them. The times 
 | C interoperability | An `extern fn` and a function of C can't be `const`. A constant made by a call can be exported as any other. |
 | Diagnostics | New errors for each part of `const.fn` and `const.fn.bounds`. The message "a constant cannot call a function" adds: that is not `const`. |
 | Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values (one of them only a use of a constant for each element) and the check of `core.check.run`, in Lean first. |
-| RFC 0241 | It says what a shared static is, and changes the examples that used `= 0`. The two are accepted together. |
+| RFC 0241 | It says what a shared static is, and changes the examples that used `= 0`. It is accepted. |
 
 ## Alternatives
 
