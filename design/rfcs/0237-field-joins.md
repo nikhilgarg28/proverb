@@ -52,7 +52,12 @@ consumed. A field behind `&mut` must agree on both paths. An outstanding
 borrow that prevents the drop or an absent permission needed by `drop`
 also makes the merge invalid. No new way to open a product is introduced.
 
-The exits of a loop merge as for whole locals. For example, two breaks,
+The proposed exit rule covers both loops and `try` blocks. Elaboration
+lowers a `try` block to a loop that runs once. A failing `?` and normal
+completion reach the same exit. Whether to allow partial products there
+and at other loop exits awaits the owner’s decision.
+
+Under this proposal, exits merge as for whole locals. For example, two breaks,
 one after taking a and one leaving it whole, require a drop on the latter
 exit. An implicit loop exit participates when it reaches that same merge.
 A `continue` or ordinary back edge must instead satisfy the loop head,
