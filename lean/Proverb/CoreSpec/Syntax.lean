@@ -434,6 +434,9 @@ inductive RVal (Tm LT : Type) where
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
   | repeated (o : Operand Tm LT) (n : Len)
+  /-- `[S::V; n]` for a variant without fields: `n` elements that are each
+  made new, so that `S` need not be `Copy` (`core.check.array.variant`). -/
+  | repeatedVariant (ty : CTy Tm LT) (v : String) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -483,8 +486,10 @@ inductive Stmt (Tm LT : Type) where
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
-  /-- `select p as V using t; s` -/
-  | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `select p as V using t as h; s`: `t` fixes that the union at `p` is
+  `V`, and `h` names its payload as an arm of a `case` on the tag of a place
+  does. -/
+  | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/

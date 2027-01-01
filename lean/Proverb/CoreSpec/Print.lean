@@ -260,6 +260,7 @@ def rval : RVal KTm KTy → String
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
+  | .repeatedVariant t v n => "[" ++ ty t ++ "::" ++ v ++ "; " ++ len n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
@@ -299,7 +300,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
-  | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .select p v t h s =>
+    line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
       term t ++ " as " ++ h ++ ";") s

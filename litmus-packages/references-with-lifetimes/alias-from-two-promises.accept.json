@@ -1,0 +1,12 @@
+{
+  "question": "May a generic function promise `alias!` from what two calls promise?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Put {\n    fn put(&mut self) gives(@(alias!(final!(self), self)));\n}\n\nfn twice<W: Put>(w: &mut W) gives(@(alias!(final!(w), w))) { w.put(); w.put(); }\n"
+  }
+}

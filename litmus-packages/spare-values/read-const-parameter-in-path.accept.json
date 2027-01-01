@@ -1,0 +1,13 @@
+{
+  "question": "May a const parameter stand in the path of a constant that is a bound?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct Ring<const N: usize> { bytes: [u8; N] }\nimpl<const N: usize> Ring<N> { const LAST: usize = N; }\nstruct At<const N: usize> { i: usize, ok: @(i <= Ring<N>::LAST) }\n\nlogic fn maybe() -> @(layout_size<Option<At<16>>>() === layout_size<usize>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

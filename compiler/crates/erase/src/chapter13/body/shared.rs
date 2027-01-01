@@ -1016,7 +1016,7 @@ impl Fx<'_, '_> {
     }
 
     /// A union type (`types.union`): an enum that stores no tag.
-    fn is_union(&self, t: &Ty) -> bool {
+    pub(super) fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
             if declared(&self.cx.p.enums, name).is_some_and(|d| d.union))
     }
@@ -1272,6 +1272,7 @@ impl Fx<'_, '_> {
         self.arg(CMode::Val, t, a, &mut out)?;
         match out.as_slice() {
             [Arg::Value(o)] => Ok(o.clone()),
+            [Arg::Moved(p)] => Ok(Operand::Read(p.clone())),
             _ => Err(unsupported("an argument with no runtime value")),
         }
     }

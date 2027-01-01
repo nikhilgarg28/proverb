@@ -1,0 +1,17 @@
+{
+  "question": "Is an implementation refused if the law does not hold for its const parameter?",
+  "spec": [
+    "core.check.trait",
+    "types.param.const"
+  ],
+  "rfc": "0220",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Window<const N: usize> {\n    logic fn start(i: Nat) -> Nat;\n    logic fn inside(i: Nat, h: @(i < N)) -> @(Self::start(i) < N);\n}\nstruct Next {}\nimpl<const N: usize> Window<N> for Next {\n    logic fn start(i: Nat) -> Nat { i + 1 }\n    logic fn inside(i: Nat, h: @(i < N)) -> @(i + 1 < N) { _ }\n}\nfn main() -> u32 { 0 }\n"
+  }
+}

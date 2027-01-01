@@ -71,6 +71,9 @@ deriving instance BEq for Hold
 structure Oracle (Tm LT : Type) where
   /-- Both images of each argument fit its parameter (core.level.check). -/
   writtenLevelsOk : List (String × LT) → Stmt Tm LT → Bool
+  /-- Each argument of a type that the statement writes has the classes its
+  parameter asks for (`core.check.instance`). -/
+  writtenClassesOk : Stmt Tm LT → Bool := fun _ => true
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
@@ -860,8 +863,6 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
-    need (!(sig.cAbi && sig.params.any fun q => O.lendable q.2.2))
-      (err "core.check.fn-address" "the function needs a right")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
     closedArgs K S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
@@ -1462,6 +1463,12 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, t, S1) ← operand K D O S o
     need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
     pure (.array T n, K.repeated T t n, S1)
+  | .repeatedVariant ty v n => do
+    need (ty != .bool) (err "core.check.array.variant" "a bool is a constant")
+    let some Us := payloadOf D ty v | throw (err "core.check.array.variant" s!"no variant {v}")
+    -- a field that is erased could be a permission, of which there is one
+    need Us.isEmpty (err "core.check.array.variant" s!"the variant {v} has fields")
+    pure (.array ty n, K.repeated ty (K.variant ty v []) n, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
@@ -1758,12 +1765,14 @@ def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => t
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
     need (O.writtenLevelsOk S.logic (.var x T s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.var x T s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!O.unsized T) (err "core.ctx.unsized" "a local of an unsized type")
     need (!O.lentOnly T) (err "core.check.merged" "a local of a type that is only lent")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
     need (O.writtenLevelsOk S.logic (.assign p r s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.assign p r s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
@@ -1865,6 +1874,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       inRest <| checkStmt sig J S1 s
   | .openAny p T names lnames body => do
     need (O.writtenLevelsOk S.logic (.openAny p T names lnames body)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.openAny p T names lnames body)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (rp, T', c) ← place K D O S p
     let .whole t := c | throw (err "core.any.open" "the place is not whole")
     need (O.convTy S.logic [] T' T) (err "core.any.open" "the place is not of the type the open writes")
@@ -1936,21 +1946,20 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
           omega
         omega
       let some Us := vs.lookup a.1.1 | throw (err "core.check.case" "no such variant")
-      let ys := payloadNames h Us.length
-      need (ys.all fun y => decide (y ∉ S.names))
+      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names))
         (err "core.check.case" s!"the payload names of {h} are not fresh")
-      let S2 := S.addLogic (armFacts K T t h a.1.1 Us)
-      inChild i <| checkStmt sig J
-        { S2 with known := (rp, a.1.1) :: S2.known
-                  payloads := (rp, a.1.1, K.variant T a.1.1 (ys.map K.var)) :: S2.payloads } a.1.2
+      inChild i <| checkStmt sig J (inVariant K S rp T t h a.1.1 Us) a.1.2
       i := i + 1
-  | .select p v pr s => do
+  | .select p v pr h s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.select" "the place is not whole")
     let some vs := D.union T | throw (err "core.check.select" "not a union")
-    need ((vs.map Prod.fst).contains v) (err "core.check.select" s!"no variant {v}")
+    let some Us := vs.lookup v | throw (err "core.check.select" s!"no variant {v}")
     need (O.hasType S.logic pr (K.isVariant T t v)) (err "core.check.select" "the proof does not fix the variant")
-    inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
+    need (decide (h ∉ S.names)) (err "core.check.select" s!"the name {h} is not fresh")
+    need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names))
+      (err "core.check.select" s!"the payload names of {h} are not fresh")
+    inRest <| checkStmt sig J (inVariant K S rp T t h v Us) s
   | .selectVal o v pr h xs s => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.union T | throw (err "core.check.select" "not a union")
@@ -2016,6 +2025,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     arrives K D O S (l ++ ".exit") js as
   | .ret o gs => do
     need (O.writtenLevelsOk S.logic (.ret o gs)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.ret o gs)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
     -- the logical results come first, and the result's type names them
@@ -2087,6 +2097,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
     need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.holdCall x f as ls ys us s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
@@ -2110,6 +2121,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J S1 s
   | .enter v f x as bs s => do
     need (O.writtenLevelsOk S.logic (.enter v f x as bs s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.enter v f x as bs s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement a scope trait's enter")
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
@@ -2156,7 +2168,7 @@ def noStatic (b : Bool) : Chk Unit :=
 
 /-- `ErasedRVal`. -/
 def erasedRVal : RVal Tm LT → Chk Unit
-  | .term _ => pure ()
+  | .term _ | .repeatedVariant .. => pure ()
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
     let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
@@ -2179,7 +2191,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
   | .clear p s | .bind _ p s => do noStatic p.noStatic; erasedBody s
-  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
+  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
   | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s

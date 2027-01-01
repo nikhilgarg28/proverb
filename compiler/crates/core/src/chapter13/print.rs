@@ -633,6 +633,9 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             )
         }
         RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
+        RVal::RepeatedVariant { ty: t, v, n } => {
+            format!("[{}::{v}; {}]", ty(st, t), const_arg(n))
+        }
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),
@@ -759,8 +762,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
-            Stmt::Select { p, v, proof, rest } => (
-                format!("select {} as {v} using {};", place(st, p), term(st, proof)),
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => (
+                format!(
+                    "select {} as {v} using {} as {h};",
+                    place(st, p),
+                    term(st, proof)
+                ),
                 rest,
             ),
             Stmt::SelectVal {

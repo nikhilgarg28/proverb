@@ -355,6 +355,7 @@ impl Emit<'_> {
             .map(|(i, (a, _))| match a {
                 a if self.copied(a).is_some() => format!("pv_arg{i}"),
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
             })
             .collect::<Vec<_>>()
@@ -369,8 +370,9 @@ impl Emit<'_> {
     /// through that pointer is taken to change nothing. They read a copy
     /// `t = *in; *out = f(t)` correctly, and it costs no instructions.
     fn copied<'a>(&self, a: &'a Arg) -> Option<(TypeId, &'a Place)> {
-        let Arg::Value(Operand::Read(p)) = a else {
-            return None;
+        let p = match a {
+            Arg::Value(Operand::Read(p)) | Arg::Moved(p) => p,
+            _ => return None,
         };
         let ty = self.p.place_ty(self.f, p);
         let structure = matches!(
@@ -648,7 +650,7 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
                 self.operand(o)
@@ -735,6 +737,40 @@ impl Emit<'_> {
         }
     }
 }
+/// Whether `t` is an array, at any depth, of a union without a run-time tag.
+fn union_array(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Array(elem, _) => {
+            matches!(p.types[elem.0], Type::Enum(e) if p.enums[e].untagged) || union_array(p, elem)
+        }
+        _ => false,
+    }
+}
+/// Clear `unwritten` for each local that is written as a whole on every path
+/// before anything reads it: by a statement that comes before the first branch
+/// or loop. The answer is whether control goes straight on after `id`.
+fn written_first(f: &Function, id: StmtId, unwritten: &mut [bool], read: &mut [bool]) -> bool {
+    let s = &f.statements[id.0];
+    match s {
+        Stmt::Block(ids) => ids.iter().all(|&s| written_first(f, s, unwritten, read)),
+        Stmt::Assign(to, _) => {
+            s.for_each_operand(|o| {
+                if let Operand::Read(q) = o
+                    && let Root::Local(x) = q.root
+                {
+                    read[x.0] = true;
+                }
+            });
+            if let Some(x) = to.as_local()
+                && !read[x.0]
+            {
+                unwritten[x.0] = false;
+            }
+            true
+        }
+        _ => false,
+    }
+}
 pub(super) fn function(p: &Program, id: usize) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
@@ -749,6 +785,13 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         }
     }
     let slots = proverb_codegen::slots::Plan::new(p, f);
+    let mut unwritten: Vec<bool> = (f.locals.iter())
+        .map(|local| union_array(p, local.ty))
+        .collect();
+    if unwritten.contains(&true) {
+        let mut read = vec![false; f.locals.len()];
+        written_first(f, f.body.unwrap(), &mut unwritten, &mut read);
+    }
     let mut e = Emit {
         slots: &slots,
         p,
@@ -770,6 +813,15 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         }
         if !f.params.iter().any(|p| p.local.0 == id) {
             e.line(format!("{} pv_l{id};", c_type(local.ty)));
+            // `[S::V; n]` of a union writes nothing, so that a whole array may
+            // be read before anything is stored in it. C calls that a read of
+            // an uninitialized value. An empty output constraint gives the
+            // array some bytes, and costs no instruction.
+            if unwritten[id] {
+                e.line("#if defined(__GNUC__) || defined(__clang__)");
+                e.line(format!(r#"__asm__("" : "=m"(pv_l{id}));"#));
+                e.line("#endif");
+            }
         }
         // sizeof is a use without reading uninitialized storage.
         e.line(format!("(void)sizeof(pv_l{id});"));

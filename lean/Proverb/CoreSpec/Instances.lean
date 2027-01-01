@@ -162,7 +162,7 @@ def rvalNeeds : RVal KTm KTy → List Need
   | .struct _ fields _ => fields.flatMap (operandNeeds ·.2)
   | .variant _ _ os _ | .tuple os .. | .array _ os => os.flatMap operandNeeds
   | .anyMk ty witnesses _ evidence o => .trait ty witnesses evidence :: operandNeeds o
-  | .term _ | .len _ => []
+  | .term _ | .len _ | .repeatedVariant .. => []
 
 /-- What a body asks for, whether or not it can run. -/
 partial def needs : Stmt KTm KTy → List Need
@@ -175,7 +175,7 @@ partial def needs : Stmt KTm KTy → List Need
   | .ret o _ => operandNeeds o
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .openAny _ _ _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .openAny _ _ _ _ s | .select _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => needs s
   | .jump .. | .continue .. | .break .. | .retPlaces .. | .absurd .. => []
 

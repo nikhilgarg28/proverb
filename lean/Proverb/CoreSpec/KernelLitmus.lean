@@ -3346,6 +3346,9 @@ def classCases : List TraitCase :=
         (.ret (.copy (loc "a")) [])), expect }
   -- `impl<T> Give for Hold<T>`, called at `Hold<A>`
   let through (name : String) (A : Ty) (expect : String) (mark : TyParam := { name := "T" }) : TraitCase :=
+    -- the struct takes any type, so that only the evidence can be wrong
+    let structs := structs.map fun d =>
+      if d.name == "Hold" then { d with typeParams := [{ name := "T", maybeLinear := true, maybeLocal := true }] } else d
     { name, structs, enums, oneThread := some "OneThread", traits := [give]
       impls := [flagImpl, { name := "give_hold", typeParams := [mark], ty := s1 "Hold" T, trait := "Give", witness := star
                             assocTys := [("Out", .bool)], members := [("get", "hold_get")] }]
@@ -3373,7 +3376,66 @@ def classCases : List TraitCase :=
         (.call { callee := .member "Last" [A] "last", evidence := [.impl "last_it" [] [] []] } [.val (take A)] [] [] [])
         (.ret (match take A with | .copy _ => .copy (loc "r") | _ => .move (loc "r")) [])), expect }
   let any : TyParam := { name := "T", maybeLinear := true, maybeLocal := true }
-  [ at_ "a type parameter at a type with Send" send .bool "ok",
+  let copied : TyParam := { name := "T", copy := true }
+  -- `impl<T> Give for Loose<T> { type Out = bool; }`, for no `T` that is linear
+  let loosely : Impl :=
+    { name := "give_loose", typeParams := ps, ty := s1 "Loose" T, trait := "Give", witness := star
+      assocTys := [("Out", .bool)], members := [("get", "loose_get")] }
+  let outOfLoose (A : Ty) : Ty := .named "OutOf" [s1 "Loose" A] [] [.impl "give_loose" [A] [] []]
+  -- `struct Twice<T: Copy> { v: T }` and `struct Loose<T: ?Discard> { v: T }`
+  let bounded : List StructDecl :=
+    [ { name := "Twice", typeParams := [copied], fields := [("v", T)], plain := true },
+      { name := "Loose", typeParams := [{ name := "T", maybeLinear := true }], fields := [("v", T)], plain := true } ]
+  let within (name : String) (A : Ty) (expect : String) (scope : List TyParam := []) : TraitCase :=
+    let t := at_ name any A expect scope
+    { t with structs := t.structs ++ bounded }
+  let met (name : String) (A : Ty) (expect : String) : TraitCase :=
+    let t := at_ name any (outOfLoose A) expect (impls := [flagImpl, loosely])
+    { t with structs := t.structs ++ bounded
+             fns := t.fns ++ [("loose_get", { typeParams := ps, params := [("x", .shr, s1 "Loose" T)], ret := .owned .bool })]
+             bodies := t.bodies ++ [("loose_get", retBool true)] }
+  -- `fn main() -> bool { let x: A; true }`
+  let local_ (name : String) (A : Ty) (expect : String) : TraitCase :=
+    { name, structs := structs ++ bounded, enums, oneThread := some "OneThread"
+      sig := callerSig, body := .var "x" A (retBool true), expect }
+  -- `trait Keep { fn keep(x: &Hold<Self>) -> bool where Self: Discard { true } }`,
+  -- where the default says what the member asks of `Self`
+  let keeps (name : String) (default : Option Bool) (expect : String) : TraitCase :=
+    let S : Ty := .param "Self"
+    let params : List (String × Mode × Ty) := [("x", .shr, s1 "Hold" S)]
+    let self (maybeLinear : Bool) : TyParam := { name := "Self", bounds := ["Keep"], maybeLinear }
+    { name, structs, enums, oneThread := some "OneThread", impls := [], sig := callerSig, body := retBool true, expect
+      traits := [{ name := "Keep", interface := .lam (.sort 1) boolTy, members := [("keep", { params, ret := .owned .bool })]
+                   defaults := if default.isSome then [("keep", "dflt_keep")] else [] }]
+      fns := default.toList.map fun l => ("dflt_keep", { typeParams := [self l], params, ret := .owned .bool })
+      bodies := default.toList.map fun _ => ("dflt_keep", retBool true) }
+  -- `Any<|S| Ptr<D<S>>>`
+  let anyOf (D : String) (marks : BinderMarks) : Ty := .any [([], marks)] [] (.ptr (s1 D (.param (anyBinder 0 0))))
+  [ within "a struct's Copy parameter at a Copy type" (s1 "Twice" .bool) "ok",
+    within "a struct's Copy parameter at a type that isn't Copy" (s1 "Twice" tok) no,
+    within "a struct's Copy parameter at a linear type" (s1 "Twice" linTok) no,
+    within "a struct's Copy parameter at a type parameter that isn't Copy" (s1 "Twice" T) no [send],
+    within "a struct's Copy parameter at a Copy type parameter" (s1 "Twice" T) "ok" [copied],
+    within "a struct's parameter at a linear type" (s1 "Hold" linTok) no,
+    within "a struct's parameter marked ?Discard at a linear type" (s1 "Loose" linTok) "ok",
+    within "a struct's parameter at a type without Send" (s1 "Hold" stay) no,
+    within "an enum's parameter at a linear type" (s1 "Maybe" linTok) no,
+    within "a pointer to a struct whose argument isn't Copy" (.ptr (s1 "Twice" tok)) no,
+    within "a tuple with a struct whose argument isn't Copy" (.tuple [.bool, s1 "Twice" tok]) no,
+    within "a struct's argument whose own argument isn't Copy" (s1 "Loose" (s1 "Twice" tok)) no,
+    met "a struct's bound met by an implementation for types with Discard" .bool "ok",
+    met "a struct's bound met by an implementation at a linear type" linTok no,
+    within "a hidden type that isn't Copy as a struct's argument" (anyOf "Twice" {}) no,
+    local_ "a hidden type as a struct's argument" (anyOf "Behind" {}) "ok",
+    within "a hidden type that may be linear as a struct's argument" (anyOf "Hold" { maybeLinear := true }) no,
+    local_ "a variable of a struct whose argument is Copy" (s1 "Twice" .bool) "ok",
+    local_ "a variable of a struct whose argument isn't Copy" (s1 "Twice" tok) no,
+    { local_ "a second variable, of a struct whose argument isn't Copy" (s1 "Twice" tok) no with
+      body := .var "y" .bool (.var "x" (s1 "Twice" tok) (retBool true)) },
+    keeps "a member's struct at Self, whose default asks Self for Discard" (some false) "ok",
+    keeps "a member's struct at Self, whose default asks nothing of Self" (some true) no,
+    keeps "a member's struct at Self, with no default" none no,
+    at_ "a type parameter at a type with Send" send .bool "ok",
     at_ "a type parameter at OneThread" send one no,
     at_ "a type parameter at a struct that holds a OneThread" send stay no,
     at_ "a type parameter marked ?Send at a struct that holds a OneThread" lent stay "ok",
@@ -4733,11 +4795,14 @@ def foreignCases : List TraitCase :=
     { name, fields, plain := true, phantom := true, sealed := some "std" }
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
+     { right "Here" [("_seal", .tuple [])] with indices := [("t", .ty (c "Nat"))] },
      { right "Open" [("_open", .tuple [])] with sealed := none },
      { right "Claim" [("claim", .logical (.ty (c "False")) .plain)] with proofs := ["claim"] },
      { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] },
      { name := "Generic", typeParams := [{ name := "T" }], fields := [("value", .param "T")] }]
   let named (name : String) : Ty := .named name [] [] []
+  -- a right that names something, as a thread's `Current` does
+  let here : Ty := .named "Here" [] [c "Nat.zero"] []
   let taking (ps : List (Mode × Ty)) : Sig :=
     { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
   let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign")
@@ -4777,7 +4842,8 @@ def foreignCases : List TraitCase :=
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   -- one pointer that may be null, and enums that are not
   let maybe : EnumDecl :=
-    { name := "Maybe", typeParams := [{ name := "T" }], variants := [("Some", [.param "T"]), ("None", [])] }
+    { name := "Maybe", typeParams := [{ name := "T", maybeLinear := true }]
+      variants := [("Some", [.param "T"]), ("None", [])] }
   let orNull (name : String) (t : Ty) (maybe := maybe) (expect := "core.check.foreign") (mode := Mode.val) :
       TraitCase :=
     let T : Ty := .named "Maybe" [t] [] []
@@ -4786,7 +4852,7 @@ def foreignCases : List TraitCase :=
       with structs := pair :: own :: box :: list :: rights, enums := [maybe] }
   -- results that C sees as a tag and a union
   let either : EnumDecl :=
-    { name := "Either", typeParams := [{ name := "T" }, { name := "E" }],
+    { name := "Either", typeParams := [{ name := "T", maybeLinear := true }, { name := "E" }],
       variants := [("Ok", [.param "T"]), ("Err", [.param "E"])] }
   let enums (maybe either : EnumDecl) (t : TraitCase) : TraitCase :=
     { t with structs := pair :: own :: box :: list :: rights, enums := [maybe, either] }
@@ -4821,7 +4887,11 @@ def foreignCases : List TraitCase :=
     case_ "lent rights" (taking [(.shr, .slice u8), (.shr, named "Abort"), (.shr, named "Heap")])
       pair "ok",
     case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
-    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
+    -- `Suspend` is lent so, and Core does not tell it from another right
+    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]) (expect := "ok"),
+    case_ "a right that names something, lent" (taking [(.shr, here)]) pair "ok",
+    case_ "a right that names something, by value" (taking [(.val, here)]),
+    case_ "a right that names something, lent with `&mut`" (taking [(.mut, here)]),
     case_ "a right of its own" (taking [(.val, named "Abort"), (.shr, named "Heap")]) (expect := "ok"),
     case_ "a right of its own and lent" (taking [(.val, named "Abort"), (.shr, named "Abort")]),
     case_ "a right given back" { taking [(.val, named "Abort")] with ret := .owned (named "Abort") }
@@ -6240,10 +6310,12 @@ def slotDecl (plain : Bool) : EnumDecl :=
     plain, union := true }
 def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 
+def slotShape (A : KTm) : Shape := .named "Slot" (.ofList [A])
+
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
 def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .named "Slot" (.ofList [A])
+  let shape := slotShape A
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
@@ -6527,11 +6599,18 @@ def unionCases : List TraitCase :=
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
   [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
-      (.select (loc "s") "Full" (v "h") read) "ok",
+      (.select (loc "s") "Full" (v "h") "g" read) "ok",
+    case_ "what a union in place holds, known from the select" (slotDecl true)
+      { readSig "Full" with gives := [("k", .ty (eq (.shapeTy (slotShape boolTy)) (v "s")
+          (.variant (slotShape boolTy) "Full" (.ofList [v "result"]))))] }
+      (.select (loc "s") "Full" (v "h") "g"
+        (.ret (.copy (.field (.payload (loc "s") "Full") "0")) [.term (v "g")])) "ok",
+    case_ "a select in place that names its fact as another" (slotDecl true) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") "h" read) "core.check.select",
     case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
       "core.check.select",
     case_ "a union's variant fixed by a proof of another variant" (slotDecl true) (readSig "Empty")
-      (.select (loc "s") "Full" (v "h") read) "core.check.select",
+      (.select (loc "s") "Full" (v "h") "g" read) "core.check.select",
     case_ "a case on a union" (slotDecl true) (readSig "Full")
       (.case (.move (loc "s")) "g" [("Empty", none, retBool true), ("Full", some ["x"], retBool true)])
       "core.check.case",
@@ -6549,14 +6628,56 @@ def unionCases : List TraitCase :=
       "core.check.select",
     case_ "a union with a payload that is not plain dropped" (slotDecl true)
       { takeSig with ret := .owned (.tuple []) }
-      (.select (loc "s") "Full" (v "h") (.var "u" (.tuple [])
+      (.select (loc "s") "Full" (v "h") "g" (.var "u" (.tuple [])
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
+
+/-- `[S::V; n]` for a variant without fields (`core.check.array.variant`):
+of any type and any length, and only for such a variant. -/
+def repeatedVariantCases : List TraitCase :=
+  let N : TyParam := { name := "N", const := true }
+  let T : Ty := .param "T"
+  let arrays (U : Ty) (n : Len) (ps : List TyParam) : Sig :=
+    { typeParams := ps, params := [], ret := .owned (.array U n) }
+  /- `var a: [U; n]; a := r; return move a` -/
+  let build (U : Ty) (n : Len) (r : RVal KTm KTy) : S :=
+    .var "a" (.array U n) (.assign (loc "a") r (.ret (.move (loc "a")) []))
+  let case_ (name : String) (decl : EnumDecl) (U : Ty) (n : Len) (r : RVal KTm KTy) (expect : String)
+      (ps : List TyParam := []) : TraitCase :=
+    { name, enums := [decl], sig := arrays U n ps, body := build U n r, expect }
+  let optDecl : EnumDecl := { plainOpt with plain := false }
+  /- An element is the variant: `var a: [Slot<u32>; 3]; a := [Slot::Empty; 3];
+  y := copy a[1]; return copy y # refl` -/
+  let element (want : String) (expect : String) : TraitCase :=
+    { name := s!"an element of repeated variants is {want}", enums := [{ slotDecl true with copy := true }], expect
+      sig := { params := [], ret := .owned (slot u32)
+               gives := [("pf", slotIs (intTy 32 false) (v "result") want)] }
+      body := .var "a" (.array (slot u32) (.lit 3)) (.assign (loc "a") (.repeatedVariant (slot u32) "Empty" (.lit 3))
+        (.var "y" (slot u32) (.assign (loc "y") (.use (.copy (.elem (loc "a") (ixc 1) (embed (numeralLe 2 3)))))
+          (.ret (.copy (loc "y")) [.term (refl (c "Bool") (c "Bool.true"))])))) }
+  let rule := "core.check.array.variant"
+  [ case_ "an enum that is not Copy" optDecl opt (.lit 2) (.repeatedVariant opt "None" (.lit 2)) "ok",
+    case_ "no elements" optDecl opt (.lit 0) (.repeatedVariant opt "None" (.lit 0)) "ok",
+    case_ "a union at a type parameter and a length parameter" (slotDecl false) (slot T) (.param "N")
+      (.repeatedVariant (slot T) "Empty" (.param "N")) "ok" [{ name := "T" }, N],
+    case_ "another length than the array's" optDecl opt (.lit 3) (.repeatedVariant opt "None" (.lit 2))
+      "core.check.assign",
+    case_ "a variant with a field" optDecl opt (.lit 2) (.repeatedVariant opt "Some" (.lit 2)) rule,
+    case_ "a variant with a proof" { optDecl with variants := [("None", [.logical (.ty (c "True")) .plain])] }
+      opt (.lit 2) (.repeatedVariant opt "None" (.lit 2)) rule,
+    case_ "a variant that its enum does not have" optDecl opt (.lit 2) (.repeatedVariant opt "Nil" (.lit 2)) rule,
+    case_ "a bool" optDecl .bool (.lit 2) (.repeatedVariant .bool "true" (.lit 2)) rule,
+    case_ "a type that is not an enum" optDecl u32 (.lit 2) (.repeatedVariant u32 "None" (.lit 2)) rule,
+    { name := "a variable that holds such a variant", enums := [optDecl], sig := arrays opt (.lit 2) []
+      body := .var "n" opt (.assign (loc "n") (.variant opt "None" [] [])
+        (build opt (.lit 2) (.repeated (.move (loc "n")) (.lit 2)))), expect := "core.syntax.statements" },
+    element "Empty" "ok", element "Full" "core.check.join" ]
 
 /-- The accepted programs that erasure cannot lower yet: a struct whose field
 is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
+   "classes, a struct's bound met by an implementation for types with Discard",
    "classes, a type that names itself at ever larger types, with Send",
    "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
@@ -6611,7 +6732,8 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
-  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
+  unionCases.map (fun t => (s!"unions, {t.name}", traitProgram P t)) ++
+  repeatedVariantCases.map fun t => (s!"repeated variants, {t.name}", traitProgram P t)
 
 /-! ## Erased calls (`fn.erase.body`: erased functions call no cycle) -/
 
