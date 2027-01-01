@@ -1,0 +1,20 @@
+//~ question: Can each component propagate from an Option before any scope is entered?
+//~ spec: ops.using.head.try
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+fn both<S: Scope>(first: Option<S>, second: Option<S>) -> Option<u32> {
+    using (first?, second?) as (_, _) { Some(1u32) }
+}
+
+fn one<S: Scope>(head: Result<S, u8>) -> Result<u32, u8> {
+    using head? as _ { Ok(1u32) }
+}
+
+fn entry<S: Scope<Inside = Option<u32>>>(gate: &S) -> Option<u32> {
+    using gate as t {
+        let x = t?;
+        Some(x)
+    }
+}

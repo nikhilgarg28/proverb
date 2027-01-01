@@ -1,0 +1,13 @@
+//~ question: May a later head overwrite a place already selected by an earlier head?
+//~ issue: fallible-using-heads
+//~ spec: ops.using.head, ops.using.order
+
+use std::lifetime::Scope;
+
+fn both<S: Scope>(first: S, replacement: S, second: Option<S>) -> Option<u32> {
+    let mut first = first;
+    using (first, ({
+        first = replacement;
+        second
+    })?) as (_, _) { Some(1u32) }
+}

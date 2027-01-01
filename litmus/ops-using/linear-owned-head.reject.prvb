@@ -1,0 +1,22 @@
+//~ question: Can a later head fail while a linear value still needs to be used in the body?
+//~ spec: ops.using.head.owned, ops.try.linear
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn redeem(ticket: Ticket) -> u32 {
+    let Ticket { n } = ticket;
+    n
+}
+
+fn own<S>(s: S) -> S { s }
+
+fn both<S: Scope>(first: S, second: Option<S>, ticket: Ticket) -> Option<u32> {
+    using (own(first), second?) as (_, _) { //~ error[P0311]: would return with ticket unconsumed
+        Some(redeem(ticket))
+    }
+}
+//~ if-run: leaves ticket live on failure in the second head
