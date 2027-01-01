@@ -6,6 +6,7 @@
 //! one, stand for the value there. This goes when they no longer do.
 
 use crate::check::Body;
+use crate::ty::{Kind, View};
 use crate::{Checked, Mode};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Kind as K, Node, Span};
@@ -252,6 +253,16 @@ impl<'a> Finder<'a> {
         self.found(n, form, vec![(Span::new(start, start), sign.to_string())]);
     }
 
+    /// A lambda that is given to logical code, or that is a proof.
+    fn logical_closure(&self, n: Node<'_>) -> bool {
+        let view = View {
+            global: &self.checked.sigs.interner,
+            local: &self.body.local,
+        };
+        (self.body.exprs.get(&n.index()))
+            .is_some_and(|&ty| matches!(view.kind(ty), Kind::Arrow(..) | Kind::Proof))
+    }
+
     /// A place that is no borrow itself, where one is made or looked at.
     fn place(&mut self, n: Node<'_>, used: Use) {
         match used {
@@ -416,6 +427,8 @@ impl<'a> Finder<'a> {
                     self.capture(entry);
                 }
             }
+            // one of logical code, where a name stands for the value
+            K::ClosureExpr if self.logical_closure(n) => {}
             K::ClosureExpr => {
                 let outer = (self.returns, self.places);
                 (self.returns, self.places) = (Mode::Val, &[]);

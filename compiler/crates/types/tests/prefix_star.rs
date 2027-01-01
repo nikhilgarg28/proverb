@@ -440,6 +440,13 @@ fn each_form_that_changes_is_found() {
             "fn f(p: &mut P) -> &mut u32 { return &mut p.x; }",
         ),
         ("fn f(p: &P) -> &P { p }", "fn f(p: &P) -> &P { p }"),
+        // logical code reads the value by the name itself
+        (
+            "logic fn keep(p: Nat -> Prop, h: @(p(0))) -> @(p(0)) { h }
+fn f(x: &u32) -> u32 { let _h: @(x === x) = keep(|k: Nat| x === x, _); x }",
+            "logic fn keep(p: Nat -> Prop, h: @(p(0))) -> @(p(0)) { h }
+fn f(x: &u32) -> u32 { let _h: @(x === x) = keep(|k: Nat| x === x, _); *x }",
+        ),
         // the proofs belong to the return
         (
             "fn f(x: &u32) -> (r: u32) gives(@(r === x)) { x # (_) }",
