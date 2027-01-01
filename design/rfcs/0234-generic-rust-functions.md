@@ -52,6 +52,9 @@ compiler knows each type that a generic function is called with. `proverb check`
 - Proverb code of the shape that the bridge would print runs: `RustType` with `Needs`, a borrowed type as an argument, `get<Q>(&self, q: &Q) where K: Borrow<Q>` with
   `Q` as `str`, and a value that crosses by the trait's own conversion. Without `&Alive<k>` in the caller, the call is an error.
 - Nothing of the second step is built.
+- A changed bridge tried the functions that are left out for a type parameter, now with types of the crates, `Vec` and `char`, in 15 popular crates.
+  110 of 236 have at least one type that works. Another 47 have two open parameters, which the trial didn't try. `random_range` of `rand` is one of them. Its argument is a `Range<u32>`, so it needs
+  generic types too. The other 79 don't cross with this RFC alone. Many take a closure, or a sum or collection that only `rayon` defines.
 
 ## Proposed rules
 
@@ -105,4 +108,4 @@ Otherwise the call needs `&Rust`. The author of a function can't know what code 
 1. Should generic types be part of this, or only functions? *Recommended:* both, since the names of types would otherwise change later.
 2. May a type that the program declares be an argument, if it implements the Rust trait? *Recommended:* not at first. Such a value crosses as `&dyn Trait` already. A wrapper that the bridge declares
    could be added without changing a program.
-3. How many of the 248 functions cross with this isn't counted yet. Some bounds name an associated type, as `IntoIterator<Item = impl Into<Id>>`, and need a closer look. The count comes before the RFC is proposed.
+3. Which bounds can Proverb state? Some name an associated type, as `IntoIterator<Item = impl Into<Id>>`, and need a closer look before the RFC is proposed.
