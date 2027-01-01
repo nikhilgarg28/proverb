@@ -1,28 +1,28 @@
 error[P0228]: `STATS` is a shared static, so it cannot be assigned
- --> app/main.prvb:9:36
-  |
-9 | pub fn written() needs(&Globals) { STATS.limit = 3; }
-  |                                    ^^^^^ every thread may be using it
+  --> app/main.prvb:14:5
+   |
+14 |     STATS.limit = 3;
+   |     ^^^^^ every thread may be using it
 help: borrow it by `&`; only what lies in its cells can change, through their own methods
 
 error[P0228]: `HITS` is a shared static, so it cannot be borrowed by `&mut`
-  --> app/main.prvb:10:50
+  --> app/main.prvb:18:5
    |
-10 | pub fn exclusive() -> &mut u64 needs(&Globals) { HITS.get_mut() }
-   |                                                  ^^^^ every thread may be using it
+18 |     HITS.get_mut()
+   |     ^^^^ every thread may be using it
 help: borrow it by `&`; only what lies in its cells can change, through their own methods
 
 error[P0230]: a proposition cannot name the shared static `HITS`
-  --> app/main.prvb:11:43
+  --> app/main.prvb:21:43
    |
-11 | pub fn in_logic() needs(&Globals, @(snap!(HITS) === snap!(HITS))) { }
+21 | pub fn in_logic() needs(&Globals, @(snap!(HITS) === snap!(HITS))) {}
    |                                           ^^^^ what lies in its cells may change between two uses of the name
 help: lend it once with `let shared = &HITS;`, and name `shared`
 
 error[P0230]: a proposition cannot name the shared static `HITS`
-  --> app/main.prvb:11:59
+  --> app/main.prvb:21:59
    |
-11 | pub fn in_logic() needs(&Globals, @(snap!(HITS) === snap!(HITS))) { }
+21 | pub fn in_logic() needs(&Globals, @(snap!(HITS) === snap!(HITS))) {}
    |                                                           ^^^^ what lies in its cells may change between two uses of the name
 help: lend it once with `let shared = &HITS;`, and name `shared`
 

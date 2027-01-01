@@ -142,6 +142,19 @@ fn chapter13_rejects_negative_inputs() {
                 String::from_utf8_lossy(&new.stderr)
             ));
         }
+        // RFC 0246 is accepted and not built: a logic fn on a runtime type
+        // may still take bare `self`. Its build removes these.
+        if matches!(
+            name.as_str(),
+            "logic-capture/runtime-receiver.reject.prvb"
+                | "logic-capture/trait-receiver.reject.prvb"
+        ) {
+            return litmus::erased(&text)
+                .all()
+                .next()
+                .is_some()
+                .then(|| format!("{name} is now rejected: remove it from this list"));
+        }
         // `int64_t`, which an `i64` is in C, is `long long` on macOS.
         if name == "trust-import/fixed-width-for-c-name.reject.prvb" && cfg!(target_os = "macos") {
             return None;

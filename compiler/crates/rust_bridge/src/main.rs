@@ -54,6 +54,7 @@ impl Callbacks for Ask {
             return Compilation::Continue;
         }
         let used = std::mem::take(&mut self.used);
+        let names = used.names.clone();
         if !used.count.is_empty() {
             let (mut counts, mut left_out) = (String::new(), String::new());
             for name in &used.count {
@@ -79,6 +80,7 @@ impl Callbacks for Ask {
             write(&self.to.join("show.txt"), &show::text(&found, &files));
             return Compilation::Stop;
         }
+        let shim = print::only_here(&shim, &mut files, &names);
         // This crate names each of them as `pub extern crate`, and the library
         // has them under the same names.
         let shim = shim
