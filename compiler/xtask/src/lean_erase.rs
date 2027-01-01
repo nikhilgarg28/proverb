@@ -130,7 +130,7 @@ impl Canon<'_> {
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
             Operand::OffsetOf(t, i) => tagged("offsetOf", json!([self.ty(t), i])),
-            Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
+            Operand::SpareOf(t, part) => tagged("spareOf", json!([self.ty(t), format!("{part:?}").to_lowercase()])),
         })
     }
 
@@ -407,6 +407,16 @@ impl Canon<'_> {
             .collect();
         tag_values.sort_unstable_by_key(|(name, _)| *name);
         tags.sort_unstable_by_key(|(name, _)| *name);
+        // the variants with a field of a type without values, by the name of the enum
+        let mut never: Vec<(&str, Vec<usize>)> = (self.p.enums.iter())
+            .map(|e| {
+                let variants = e.variants.iter().enumerate();
+                let never = variants.filter(|(_, v)| v.never).map(|(i, _)| i);
+                (e.name.as_str(), never.collect())
+            })
+            .filter(|(_, never): &(_, Vec<_>)| !never.is_empty())
+            .collect();
+        never.sort_unstable();
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
@@ -425,6 +435,7 @@ impl Canon<'_> {
             "untagged": untagged,
             "tags": tags,
             "tagValues": tag_values,
+            "never": never,
             "aligned": aligned,
             "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
@@ -716,7 +727,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

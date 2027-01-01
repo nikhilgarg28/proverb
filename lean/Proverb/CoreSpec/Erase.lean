@@ -91,9 +91,8 @@ inductive RTy where
   entries run their functions at (`Given`). -/
   | table (trait : String)
   /-- A type record, a type argument's witness in the shared ABI: its size,
-  its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is one
-  five words of spare values (`IOperand.spareOf`) and the records of `n` type arguments
-  (issues/witness-table-dictionaries.md, R1). -/
+  its alignment, its drop `fn(*u8 record, *u8 value)`, what `IOperand.spareOf`
+  says of it and the records of `n` type arguments (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
   /-- What foreign code gets for a result of an enum such as `Option`
   (`foreign.result`): a tag of one byte, then the payloads. -/
@@ -5741,7 +5740,7 @@ def givenTo (I m g : String) : Except String Given := do
 
 /-- The field of the member tables of `I` that leads to those arguments. -/
 def Given.field (I : String) (need : Given) : Except String Nat := do
-  let records := 4 * (← traitDecl P I).assocs.length
+  let records := recordWords * (← traitDecl P I).assocs.length
   pure ((← runtimeMembers P I).length + records + (if need == .receiver then 1 else 0))
 
 /-- The shared body that implements the member `m` of `I` at a receiver of

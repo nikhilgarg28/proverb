@@ -1517,12 +1517,17 @@ impl Linker<'_, '_> {
                     vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
                     RTy::unit(),
                 ))?;
+                let spare = self.runtime(&RTy::int(64, false))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
                     let record = [
                         ("size", word),
                         ("align", word),
                         ("drop", drop),
-                        ("pointer", self.runtime(&RTy::bool())?),
+                        ("at", spare),
+                        ("bytes", spare),
+                        ("first", spare),
+                        ("last", spare),
+                        ("never", spare),
                     ];
                     for (w, ty) in record {
                         fields.push(Field {
