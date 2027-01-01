@@ -462,7 +462,7 @@ impl Rule<'_> {
                 over(self.numbers.whole(parts), parts.bytes)
             });
             let bytes = match e.tag {
-                numbers::Tag::None => 0,
+                numbers::Tag::None { .. } => 0,
                 _ => 1,
             };
             if !variant_over && !over(e.layout, bytes) {

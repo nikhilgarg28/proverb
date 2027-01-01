@@ -2,6 +2,7 @@ use super::*;
 
 struct Emit<'p> {
     p: &'p Program,
+    layouts: &'p [Layout],
     f: &'p Function,
     out: String,
     depth: usize,
@@ -160,7 +161,7 @@ impl<'p> Emit<'p> {
             Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                 layout_word(self.p, o, t)
             }
-            Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
+            Operand::SpareOf(t, part) => spare_word(self.layouts, t, part),
             Operand::Function(id) => c_function(self.p, id),
             Operand::ForeignFn(id) => {
                 format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
@@ -398,50 +399,31 @@ impl<'p> Emit<'p> {
                     }
                 )
             }
-            Value::Enum(id, v, fields)
-                if self.p.enums[*id].untagged || self.p.nullable(*id).is_some() =>
-            {
-                let name = names::aggregate(self.p, true, *id);
-                let member = names::variant(self.p, *id, *v);
-                // a union stores no tag (`types.union`), nor does an enum
-                // stored as a nullable pointer
-                let fs = fields
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| !self.p.zero_sized(self.p.enums[*id].variants[*v].fields[*i]))
-                    .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if fs.is_empty() {
-                    // The C declaration omits variants with no stored fields.
-                    // Initialize storage without naming an absent member.
-                    format!("({name}){{0}}")
-                } else {
-                    format!("({name}){{.payload.{member} = {{{fs}}}}}")
-                }
-            }
             Value::Enum(id, v, fields) => {
                 let name = names::aggregate(self.p, true, *id);
                 let member = names::variant(self.p, *id, *v);
-                let tag = names::tag(self.p, *id, *v);
-                if self.p.enums[*id].variants[*v]
-                    .fields
-                    .iter()
-                    .all(|t| self.p.zero_sized(*t))
-                {
-                    format!("({name}){{.tag = {tag}}}")
-                } else {
-                    let fs = fields
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| {
-                            !self.p.zero_sized(self.p.enums[*id].variants[*v].fields[*i])
-                        })
-                        .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("({name}){{.tag = {tag}, .payload.{member} = {{{fs}}}}}")
+                let ty = self.p.types.iter().position(|t| *t == Type::Enum(*id));
+                let layout = &self.layouts[ty.expect("the type of an enum")];
+                let mut parts = match number(self.p, *id, layout) {
+                    Some(tag) => stored(self.p, *id, *v, tag),
+                    None => vec![],
+                };
+                // a union stores no tag (`types.union`)
+                if self.p.enums[*id].tag.is_some() {
+                    parts.push(format!(".tag = {}", names::tag(self.p, *id, *v)));
                 }
+                let types = &self.p.enums[*id].variants[*v].fields;
+                for (i, o) in fields.iter().enumerate() {
+                    if !self.p.zero_sized(types[i]) {
+                        parts.push(format!(".payload.{member}.f{i} = {}", self.operand(o)));
+                    }
+                }
+                // The C declaration omits variants with no stored fields.
+                // Initialize storage without naming an absent member.
+                if parts.is_empty() {
+                    parts.push("0".into());
+                }
+                format!("({name}){{{}}}", parts.join(", "))
             }
             Value::Address(p) => {
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
@@ -532,7 +514,7 @@ impl<'p> Emit<'p> {
                 let ty = match *scalar {
                     Operand::U32(_) => Type::U32,
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
-                    Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
+                    Operand::Bool(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
@@ -728,27 +710,39 @@ impl<'p> Emit<'p> {
                 let Type::Enum(id) = self.p.types[ty.0] else {
                     unreachable!("verified case")
                 };
-                let variant = match self.p.nullable(id) {
-                    Some(n) => format!(
-                        "({}) == NULL ? {} : {}",
-                        within(self.p, source.clone(), ty, &n.path),
-                        n.null,
-                        1 - n.null
+                let layouts = self.layouts;
+                let number = number(self.p, id, &layouts[ty.0]);
+                let (bits, tag) = match number {
+                    Some(tag) => (8 * tag.read(), format!("{source}.payload.pv_tag.pv_n")),
+                    None => (
+                        self.p.tag_bits(id).expect("verified case"),
+                        format!("{source}.tag"),
                     ),
-                    None if matches!(s, Stmt::CaseShared(p,_) if self.indirect(p)) => {
-                        // Only read the tag. Borrow the payload in place.
-                        let bits = self.p.tag_bits(id);
-                        self.line(format!("uint{bits}_t pv_tag{tmp}; memcpy(&pv_tag{tmp}, &({source}.tag), sizeof pv_tag{tmp});"));
-                        format!("pv_tag{tmp}")
-                    }
-                    None => format!("{source}.tag"),
                 };
+                let variant = if bits == 0 {
+                    // one variant at most has values
+                    "0".into()
+                } else if matches!(s, Stmt::CaseShared(p,_) if self.indirect(p)) {
+                    // Only read the tag. Borrow the payload in place.
+                    self.line(format!("uint{bits}_t pv_tag{tmp}; memcpy(&pv_tag{tmp}, &({tag}), sizeof pv_tag{tmp});"));
+                    format!("pv_tag{tmp}")
+                } else {
+                    tag
+                };
+                let held = number.and_then(|tag| tag.held);
                 self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
                 self.switches += 1;
                 for arm in arms {
-                    let tag = names::tag(self.p, id, arm.variant);
-                    self.line(format!("case {tag}:"));
+                    if held == Some(arm.variant) {
+                        self.line("default:");
+                    } else if number.is_none_or(|tag| tag.values[arm.variant].is_some()) {
+                        let tag = names::tag(self.p, id, arm.variant);
+                        self.line(format!("case {tag}:"));
+                    } else {
+                        // a variant without values (`layout.enum.absent`)
+                        continue;
+                    }
                     self.depth += 1;
                     let variant = names::variant(self.p, id, arm.variant);
                     for (field, id) in arm
@@ -777,7 +771,9 @@ impl<'p> Emit<'p> {
                     self.depth -= 1;
                 }
                 self.switches -= 1;
-                self.line("default: pv_abort(\"invalid enum tag\");");
+                if held.is_none() {
+                    self.line("default: pv_abort(\"invalid enum tag\");");
+                }
                 self.depth -= 1;
                 self.line("}");
                 self.depth -= 1;
@@ -1075,6 +1071,7 @@ pub(super) fn copied_argument<'a>(
 
 pub(super) fn function(
     p: &Program,
+    layouts: &[Layout],
     id: usize,
     prefix: &str,
     readers: &[AtomicBool],
@@ -1088,6 +1085,7 @@ pub(super) fn function(
     let folds = fold::Folds::new(p, f, &borrowed);
     let mut e = Emit {
         p,
+        layouts,
         f,
         out: String::new(),
         depth: 0,
@@ -1191,6 +1189,11 @@ pub(super) fn constant(o: &Operand) -> String {
             format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
         }
     }
+}
+
+/// A part of the spare values of a type, as a constant.
+pub(crate) fn spare_word(layouts: &[Layout], t: TypeId, part: Spare) -> String {
+    format!("UINT64_C({})", layouts[t.0].spare(part))
 }
 
 /// `SizeOf(t)` or `AlignOf(t)` as a `usize` of the program's target. A

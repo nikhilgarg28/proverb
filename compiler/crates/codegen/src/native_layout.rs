@@ -1,5 +1,6 @@
 use crate::Result;
-use proverb_erase::{Operand, Program, Static, Type, TypeId};
+use proverb_erase::{Operand, Program, Spare, Static, Type, TypeId};
+use proverb_target::layout::{self as rule, Rule};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -7,9 +8,50 @@ pub struct Layout {
     pub align: u32,
     pub fields: Vec<u32>,
     pub variants: Vec<Vec<u32>>,
-    /// The variant stored as the null pointer, of an enum that is stored
-    /// as the pointer its other variant holds (`Program::nullable`).
-    pub null: Option<usize>,
+    /// How an enum says which variant it is. A union doesn't.
+    pub tag: Option<Tag>,
+    /// What an enum around the type knows of it, by the rule that proofs
+    /// compute sizes with (`layout.enum`).
+    pub parts: rule::Layout,
+}
+
+/// A number in an enum that says which variant it is (`layout.enum`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    /// Its offset.
+    pub at: u32,
+    /// How many bytes it has: 1, 2, 4, 8 or 16. None where at most one variant
+    /// can be there.
+    pub bytes: u32,
+    /// The variant of every number that is not in `values`. It may have a value
+    /// of a field there, so only the other variants write the number.
+    pub held: Option<usize>,
+    /// The number of each variant that has one.
+    pub values: Vec<Option<u128>>,
+}
+
+impl Tag {
+    /// How many bytes of the number are enough to tell the variants apart. Each
+    /// number of 16 bytes is near to 0 as a signed one.
+    pub fn read(&self) -> u32 {
+        self.bytes.min(8)
+    }
+
+    /// The first bytes, as many as `read` says, of the number of a variant.
+    pub fn value(&self, variant: usize) -> Option<u64> {
+        self.values[variant].map(|n| n as u64)
+    }
+
+    /// What to store for a variant: numbers of at most 8 bytes, each with its
+    /// offset in the enum and its size.
+    pub fn writes(&self, variant: usize) -> impl Iterator<Item = (u32, u32, u64)> + use<> {
+        let (at, bytes, number) = (self.at, self.bytes, self.values[variant]);
+        let parts = number.into_iter().flat_map(move |n| {
+            let high = (bytes == 16).then_some((at + 8, 8, (n >> 64) as u64));
+            [Some((at, bytes.min(8), n as u64)), high]
+        });
+        parts.flatten().filter(|(_, bytes, _)| *bytes > 0)
+    }
 }
 /// The address of a value with no bytes: not null, since a pointer never
 /// is (`types.ptr`), and a multiple of every alignment. Nothing is stored
@@ -27,25 +69,49 @@ pub fn most_elements(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i
     i64::MAX.checked_div(layouts[element.0].size.into())
 }
 pub fn align(size: u32, alignment: u32) -> Result<u32> {
-    size.checked_add(alignment - 1)
-        .map(|n| n & !(alignment - 1))
-        .filter(|n| *n <= i32::MAX as u32)
-        .ok_or_else(|| "native layout exceeds the supported object size".into())
+    bounded(u128::from(size).next_multiple_of(alignment.into()))
 }
 impl Layout {
-    /// A value as large as it is aligned.
-    fn scalar(size: u32) -> Self {
-        Self::aligned(size, size)
+    /// What a part of the spare values of the type is, as `SpareOf` gives it.
+    pub fn spare(&self, part: Spare) -> u64 {
+        if part == Spare::Never {
+            return self.parts.never.into();
+        }
+        let Some(s) = self.parts.spare else {
+            return 0;
+        };
+        (match part {
+            Spare::At => s.at,
+            Spare::Bytes => s.bytes.into(),
+            Spare::First => s.first,
+            _ => s.last,
+        }) as u64
     }
-    fn aligned(size: u32, align: u32) -> Self {
-        Self {
+
+    /// A layout by the rule, unless it is over the largest size.
+    fn new(l: rule::Layout) -> Result<Self> {
+        let (size, align) = (bounded(l.size())?, bounded(l.align())?);
+        Ok(Self {
             size,
             align,
             fields: vec![],
             variants: vec![],
-            null: None,
+            tag: None,
+            parts: l,
+        })
+    }
+
+    fn with(self, tag: Tag) -> Self {
+        Self {
+            tag: Some(tag),
+            ..self
         }
     }
+}
+fn bounded(bytes: u128) -> Result<u32> {
+    i32::try_from(bytes)
+        .map(i32::cast_unsigned)
+        .map_err(|_| "native layout exceeds the supported object size".into())
 }
 /// One register's worth of a small value on its way between Proverb functions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,7 +245,7 @@ fn scalars(
         size,
         fields,
         variants,
-        null,
+        tag,
         ..
     } = &layouts[t.0];
     if *size == 0 {
@@ -199,9 +265,13 @@ fn scalars(
             }
         }
         Type::Enum(e) => {
-            // An enum stored as a pointer has no tag (`Program::nullable`).
-            if !p.enums[e].untagged && null.is_none() {
-                part(at, p.tag_bits(e) / 8, false);
+            // A number in the place of spare values is part of the variant that
+            // holds them: null is an address too.
+            if let Some(tag) = tag.as_ref().filter(|tag| tag.held.is_none()) {
+                part(at + tag.at, tag.read(), false);
+                if tag.bytes > 8 {
+                    part(at + tag.at + 8, 8, false);
+                }
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
                 // LLVM clears the fields together where the tag is set apart.
@@ -260,7 +330,7 @@ pub enum StaticPart<'s> {
     Address(usize),
     /// The length of a slice, a `usize`.
     Length(&'s Operand),
-    /// The variant of an enum that stores one.
+    /// A number that says which variant of an enum it is.
     Tag {
         value: u64,
         bytes: usize,
@@ -320,14 +390,9 @@ where
             Type::Enum(id) => {
                 let v = *self.variants.next().ok_or(SHORT)?;
                 let layout = (self.layout)(t).ok_or(MISSING)?;
-                if !p.enums[id].untagged && layout.null.is_none() {
-                    (self.visit)(
-                        at,
-                        StaticPart::Tag {
-                            value: p.tag_value(id, v),
-                            bytes: (p.tag_bits(id) / 8) as usize,
-                        },
-                    )?;
+                for (offset, bytes, value) in layout.tag.iter().flat_map(|tag| tag.writes(v)) {
+                    let bytes = bytes as usize;
+                    (self.visit)(at + offset, StaticPart::Tag { value, bytes })?;
                 }
                 for (field, offset) in p.enums[id].variants[v]
                     .fields
@@ -379,112 +444,174 @@ impl LayoutCache for SelectedLayouts {
     }
 }
 
+/// The layout `l`, unless it is empty because the size is over the limit.
+fn over(bytes: bool, l: rule::Layout) -> Result<rule::Layout> {
+    match bytes && l.count == 0 {
+        true => Err("native layout exceeds the supported object size".into()),
+        false => Ok(l),
+    }
+}
+
+/// The number of an enum with these variants.
+fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant]) -> Tag {
+    let values = |number: &dyn Fn(usize) -> Option<u128>| {
+        let all = variants.iter().enumerate();
+        // no value is of a variant with a field that has none
+        all.map(|(i, v)| number(i).filter(|_| !v.never)).collect()
+    };
+    match tag {
+        rule::Tag::None { held } => Tag {
+            at: 0,
+            bytes: 0,
+            held,
+            values: values(&|_| None),
+        },
+        rule::Tag::Stored { bytes } => Tag {
+            at: 0,
+            bytes,
+            held: None,
+            values: values(&|v| Some(v as u128)),
+        },
+        rule::Tag::Spare {
+            at,
+            bytes,
+            held,
+            from,
+            first,
+        } => Tag {
+            // inside a variant whose size is checked
+            at: at as u32,
+            bytes,
+            held: Some(held),
+            values: values(&|v| {
+                let after = v.checked_sub(from).filter(|_| v != held)?;
+                let max = u128::MAX >> (128 - 8 * bytes);
+                Some(first.wrapping_add(after as u128) & max)
+            }),
+        },
+    }
+}
+
 /// Reuse exactly the AOT layout algorithm for a subset of a verified
 /// program. No layout work for unrelated types is required.
 pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> Result<()> {
-    fn tuple(
+    /// The layouts of fields, and where they go.
+    fn fields(
         ts: impl Iterator<Item = TypeId>,
         p: &Program,
         out: &mut impl LayoutCache,
-    ) -> Result<Layout> {
-        let mut l = Layout::scalar(1);
-        l.size = 0;
+    ) -> Result<(Vec<rule::Layout>, rule::Parts, Vec<u32>)> {
+        let (mut all, mut parts, mut at) = (vec![], rule::Parts::NONE, vec![]);
         for t in ts {
             layout_for(t, p, out)?;
-            let f = out.lookup(t).unwrap();
-            l.size = align(l.size, f.align)?;
-            l.fields.push(l.size);
-            l.size = l.size.checked_add(f.size).ok_or("native layout overflow")?;
-            l.align = l.align.max(f.align);
+            let l = out.lookup(t).unwrap().parts;
+            at.push(bounded(parts.next(l))?);
+            parts = parts.field(l);
+            bounded(parts.bytes)?;
+            all.push(l);
         }
-        l.size = align(l.size, l.align)?;
-        Ok(l)
+        Ok((all, parts, at))
     }
 
     if out.lookup(t).is_some() {
         return Ok(());
     }
-    let word = p.pointer_bits() / 8;
+    let rule = Rule {
+        pointer_bits: p.pointer_bits(),
+        scalars: p.scalar_align(),
+    };
     let l = match p.types[t.0] {
-        Type::U32 => Layout::scalar(4),
-        Type::Integer { bits, .. } => Layout::aligned(bits / 8, p.scalar_align().int(bits)),
-        Type::Bool => Layout::scalar(1),
-        Type::Char => Layout::scalar(4),
-        Type::Float(w) => Layout::aligned(w / 8, p.scalar_align().float(w)),
-        Type::Unit => Layout {
-            size: 0,
-            ..Layout::scalar(1)
-        },
-        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Layout::scalar(word),
+        Type::U32 => Layout::new(rule.int(32))?,
+        Type::Integer { bits, .. } => Layout::new(rule.int(bits))?,
+        Type::Bool => Layout::new(rule.bool())?,
+        Type::Char => Layout::new(rule.char())?,
+        Type::Float(w) => Layout::new(rule.float(w))?,
+        Type::Unit => Layout::new(rule::Layout::ZERO)?,
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Layout::new(rule.pointer())?,
         Type::Array(t, n) => {
             layout_for(t, p, out)?;
             let element = out.lookup(t).unwrap();
-            let size = u64::from(element.size)
+            u64::from(element.size)
                 .checked_mul(n)
                 .filter(|n| *n <= i32::MAX as u64)
-                .ok_or("native array exceeds supported object size")? as u32;
-            Layout {
-                size,
-                ..Layout::scalar(if size == 0 { 1 } else { element.align })
-            }
+                .ok_or("native array exceeds supported object size")?;
+            Layout::new(rule.array(element.parts, n))?
         }
         // a pointer, then a `usize` length
         Type::Slice(_) => Layout {
-            size: 2 * word,
-            fields: vec![0, word],
-            ..Layout::scalar(word)
+            fields: vec![0, p.pointer_bits() / 8],
+            ..Layout::new(rule.slice())?
         },
         Type::Struct(s) => {
             let s = &p.structs[s];
-            let mut l = tuple(s.fields.iter().map(|f| f.ty), p, out)?;
-            if let Some(declared) = s.align
-                && l.size != 0
-            {
-                let declared = u32::try_from(declared)
-                    .map_err(|_| "a declared alignment exceeds the supported object size")?;
-                l.align = l.align.max(declared);
-                l.size = align(l.size, l.align)?;
+            let (_, parts, at) = fields(s.fields.iter().map(|f| f.ty), p, out)?;
+            let mut l = rule.whole(parts);
+            if let Some(declared) = s.align {
+                l = rule.aligned(l, declared);
             }
-            l
+            // what lies in a cell gives no spare values (`cell.bytes`)
+            if s.shared_writes {
+                l = l.bare();
+            }
+            over(parts.bytes > 0, l)?;
+            Layout {
+                fields: at,
+                ..Layout::new(l)?
+            }
         }
         Type::Enum(e) => {
-            let bits = p.tag_bits(e);
-            let tag = bits / 8;
-            let mut l = Layout::aligned(tag, p.scalar_align().int(bits));
-            let mut union_size = 0;
-            let mut union_align = 1;
-            for v in &p.enums[e].variants {
-                let v = tuple(v.fields.iter().copied(), p, out)?;
-                union_align = union_align.max(v.align);
-                union_size = union_size.max(v.size);
-                l.variants.push(v.fields);
+            let d = &p.enums[e];
+            let mut variants = vec![];
+            for v in &d.variants {
+                variants.push(fields(v.fields.iter().copied(), p, out)?);
             }
-            if let Some(n) = p.nullable(e) {
-                // The pointer alone, at offset 0: no field beside it has
-                // bytes.
-                (l.size, l.align) = (word, word);
-                l.null = Some(n.null);
-            } else if p.enums[e].untagged {
-                // A union stores no tag (`types.union`): its payloads
-                // start at 0.
-                l.align = union_align;
-                l.size = align(union_size, union_align)?;
-            } else if union_size != 0 {
-                let payload = align(tag, union_align)?;
-                l.align = l.align.max(union_align);
-                l.size = align(
-                    payload
-                        .checked_add(union_size)
-                        .ok_or("native layout overflow")?,
-                    l.align,
-                )?;
-                for v in &mut l.variants {
-                    for field in v {
-                        *field += payload;
-                    }
+            let bytes = variants.iter().any(|(_, parts, _)| parts.bytes > 0);
+            let payloads = || {
+                let all: Vec<_> = variants.iter().map(|v| rule.whole(v.1)).collect();
+                over(bytes, rule.union(&all))
+            };
+            if d.untagged {
+                // A union stores no tag (`types.union`): its payloads start at 0.
+                Layout {
+                    variants: variants.iter().map(|v| v.2.clone()).collect(),
+                    ..Layout::new(payloads()?)?
                 }
+            } else if let Some(bits) = p.tag_bits(e) {
+                // a struct of C: the tag, then the union (`layout.repr.tag`)
+                let (tag, payloads) = (rule.int(bits), payloads()?);
+                let start = bounded(rule::Parts::NONE.field(tag).next(payloads))?;
+                let at = |v: &(_, _, Vec<u32>)| v.2.iter().map(|at| start + at).collect();
+                Layout {
+                    variants: variants.iter().map(at).collect(),
+                    tag: Some(Tag {
+                        at: 0,
+                        bytes: bits / 8,
+                        held: None,
+                        values: (0..variants.len())
+                            .map(|v| Some(p.tag_value(e, v).into()))
+                            .collect(),
+                    }),
+                    ..Layout::new(over(true, rule.product([tag, payloads]))?)?
+                }
+            } else {
+                let mut all = vec![];
+                for (v, (fields, ..)) in d.variants.iter().zip(variants) {
+                    let never = v.never.then_some(rule::Layout::NEVER);
+                    all.push(fields.into_iter().chain(never).collect::<Vec<_>>());
+                }
+                let made = rule.r#enum(&all);
+                let tag = tag(made.tag, &d.variants);
+                let mut at = vec![];
+                for (v, offsets) in d.variants.iter().zip(made.fields) {
+                    let offsets = offsets.into_iter().take(v.fields.len());
+                    at.push(offsets.map(bounded).collect::<Result<_>>()?);
+                }
+                Layout {
+                    variants: at,
+                    ..Layout::new(over(bytes || tag.bytes > 0, made.layout)?)?
+                }
+                .with(tag)
             }
-            l
         }
     };
     out.record(t, l);

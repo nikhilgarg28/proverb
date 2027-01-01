@@ -1089,7 +1089,7 @@ impl<'a, 'p> Linker<'a, 'p> {
                 if let Operand::SizeOf(t)
                 | Operand::AlignOf(t)
                 | Operand::OffsetOf(t, _)
-                | Operand::IsPointer(t) = word
+                | Operand::SpareOf(t, _) = word
                 {
                     *t = types[t.0];
                 }
@@ -1423,11 +1423,13 @@ impl Linker<'_, '_> {
                         name: "drop".into(),
                         ty: drop,
                     },
-                    Field {
-                        name: "pointer".into(),
-                        ty: self.runtime(&RTy::bool())?,
-                    },
                 ];
+                for name in ["at", "bytes", "first", "last", "never"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: self.runtime(&RTy::int(64, false))?,
+                    });
+                }
                 if *n > 0 {
                     fields.push(Field {
                         name: "args".into(),
@@ -1481,6 +1483,7 @@ impl Linker<'_, '_> {
                     variants.push(Variant {
                         name,
                         fields: vec![ty],
+                        never: false,
                     });
                 }
                 self.image().enums[e].variants = variants;
@@ -1672,7 +1675,12 @@ impl Linker<'_, '_> {
                         let rt = self.cx.rty(ft)?;
                         fields.extend(self.id(&rt)?);
                     }
-                    variants.push(Variant { name: v, fields });
+                    let never = self.cx.any_never(&payload)?;
+                    variants.push(Variant {
+                        name: v,
+                        fields,
+                        never,
+                    });
                 }
                 self.image().enums[e].variants = variants;
                 return Ok(Some(id));

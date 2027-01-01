@@ -95,8 +95,8 @@ pub struct Parts {
 /// How the value of an enum says which variant it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
-    /// At most one variant is there (`layout.enum.absent`).
-    None,
+    /// At most one variant is there (`layout.enum.absent`), and it is `held`.
+    None { held: Option<usize> },
     /// By a number of this many bytes at offset 0, the position of the variant.
     Stored { bytes: u32 },
     /// By a number of the variant `held` (`layout.enum.spare`). The variant `from`
@@ -349,7 +349,9 @@ impl Rule {
             let layout = (present.first()).map_or(Layout::NEVER, |&i| whole[i].0);
             return Enum {
                 layout,
-                tag: Tag::None,
+                tag: Tag::None {
+                    held: present.first().copied(),
+                },
                 fields: whole.into_iter().map(|(_, at, _)| at).collect(),
             };
         }

@@ -635,6 +635,7 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
+            | InstanceKey::EnumLayout
             | InstanceKey::CResult { .. }
             | InstanceKey::ForeignCall(_)
             | InstanceKey::Rust { .. }
@@ -683,6 +684,8 @@ pub enum InstanceKey {
     Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<ClosedType>),
+    /// What computes the layout of an enum of a type that only a run knows.
+    EnumLayout,
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
@@ -828,6 +831,9 @@ impl Table {
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";
+
+/// The name of the function that computes the layout of an enum.
+pub(crate) const ENUM_LAYOUT: &str = "$layout.enum";
 
 /// The prefix of the name of a constructor's shared glue.
 pub(crate) const SHARED_GLUE: &str = "$drop.shared";
