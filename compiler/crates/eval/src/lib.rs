@@ -295,8 +295,12 @@ impl<'p> Prepared<'p> {
         })
     }
 
-    /// Run on the current large-stack compiler worker. Use a fresh host for
-    /// each expansion. No per-use thread launch or layout computation.
+    /// Run on the current large-stack compiler worker, with a fresh host.
+    ///
+    /// Whoever turns the result into data must refuse two things in it that
+    /// are no error here: `Val::Empty`, storage that the function left
+    /// unwritten, where the type has bytes, and a `Val::Ref` or `Val::Slice` whose cell isn't one of the
+    /// program's statics, which is the address of a local of an ended call.
     pub fn evaluate(
         &self,
         args: Vec<Val>,
@@ -445,6 +449,16 @@ impl<'p, 'h> Machine<'p, 'h> {
                     .map(|ty| self.initial(*ty, init, tags))
                     .collect::<Run<_>>()?;
                 Ok(Val::Enum(index as u32, fields))
+            }
+            // A handle to a slice is an address and a length.
+            Type::Slice(_) => {
+                let (Some(at), Some(len)) = (init.next(), init.next()) else {
+                    return stuck("missing static initializer value");
+                };
+                match (self.constant(at)?.0, self.constant(len)?.0) {
+                    (Val::Ref(base), Val::Int(n)) => Ok(Val::Slice(base, 0, n as u64)),
+                    _ => stuck("a static slice other than an address and a length"),
+                }
             }
             _ => match init.next() {
                 None => stuck("missing static initializer value"),
@@ -917,7 +931,10 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let mut values = Vec::with_capacity(args.len());
                     for arg in args {
                         values.push(match arg {
-                            Arg::Value(o) => self.operand(caller, o)?.0,Arg::Moved(p)=>self.operand(caller,&Operand::Read(p.clone()))?.0,
+                            Arg::Value(o) => self.operand(caller, o)?.0,
+                            Arg::Moved(p) => {
+                                self.operand(caller, &Operand::Read(p.clone()))?.0
+                            }
                             Arg::Shared(place) => {
                                 let (at, _) = self.place(caller, place)?;
                                 self.part(&at)?.clone()
@@ -1063,7 +1080,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             | Stmt::CompareExchange { .. }
             | Stmt::Fence(_)
             | Stmt::Wait(..)
-            | Stmt::Wake { .. } => refused("atomic"),
+            | Stmt::Wake { .. } => stuck("atomic"),
             Stmt::Start(_) | Stmt::End(_) => Ok(Flow::Normal),
             Stmt::CopyBytes(..) => refused("copyBytes"),
             Stmt::MoveBytes(..) => stuck("moveBytes"),

@@ -545,7 +545,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .abort => throw .abort
   | .startE _ | .endE _ => pure .normal
-  | .atomic .. | .compareExchange .. | .fence .. => refused "atomic"
+  | .atomic .. | .compareExchange .. | .fence .. => stuck "atomic"
   | .unreachable => stuck "unreachable"
   | .moveBytes _ _ _ => stuck "moveBytes"
   | .setBytes _ _ _ => stuck "setBytes"
@@ -576,6 +576,13 @@ partial def initial (P : IProgram) (t : IType) : IInit → M Val
     | .array e n => do
       if n != xs.length then stuck "a static with other than its array's elements"
       return .array (← xs.mapM (initial P e)).toArray
+    | .slice e => do
+      -- A handle to a slice is an address and a length.
+      let [.value at_, .value n] := xs | stuck "a static slice other than an address and a length"
+      let fr : Frame := { locals := #[], types := #[] }
+      let (.ref c p, .int len) := ((← operand P fr at_).1, (← operand P fr n).1)
+        | stuck "a static slice other than an address and a length"
+      return .slice c p 0 len.toNat
     | _ => stuck "a static with parts its type does not have"
   | .variant v xs => do
     let .enum n := t | stuck "a static with a variant its type does not have"

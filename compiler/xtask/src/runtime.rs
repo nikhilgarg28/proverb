@@ -200,13 +200,14 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
         Ok(())
     })?;
     println!(
-        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {attempts} backend runs, {tree_runs} tree comparisons, {tree_refusals} matching raw memory refusals, {elsewhere} for another target compared only with the model's erasure, {skipped} skipped, {refused} policies refused by a rule, {blocked} blocked at erasure, {bad} disagreements"
+        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {attempts} backend runs, {tree_runs} tree comparisons, {tree_refusals} matching refusals, {elsewhere} for another target compared only with the model's erasure, {skipped} skipped, {refused} policies refused by a rule, {blocked} blocked at erasure, {bad} disagreements"
     );
     Ok(bad == 0 && blocked == 0 && ran > 0)
 }
 
 /// Cross-check specialized, erased programs even on a different target.
-/// Allocation and raw memory operations have no compile-time interpretation.
+/// Allocation, raw memory operations, atomic steps and foreign functions have
+/// no compile-time interpretation.
 /// A refusal is counted separately, and both interpreters must name the same
 /// operation. Every normal runtime comparison still applies to those programs.
 fn compare_tree(
@@ -234,6 +235,8 @@ fn compare_tree(
             | "stuck: moveBytes"
             | "stuck: setBytes"
             | "stuck: free"
+            | "stuck: foreign function"
+            | "stuck: atomic"
     ) || (lean == "stuck: a call of aligned_alloc, which has no body"
         && ir
             .functions

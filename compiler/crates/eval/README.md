@@ -19,6 +19,13 @@ caller doesn't supply, atomic steps, allocation and raw memory operations.
 fresh locals, its own copy of the statics and its own bounds on steps, bytes
 and nested calls. Run it on a worker with the compiler's usual large stack.
 
+The result may hold unwritten storage and addresses of locals. The caller
+must refuse them, as `Prepared::evaluate` says.
+
+`Prepared::new` computes the layouts and statics of the whole program, and
+each run copies all statics. A caller with many entries should share that
+work first.
+
 ## Checks
 
 From `compiler/`:
