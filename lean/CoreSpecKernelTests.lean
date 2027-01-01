@@ -898,7 +898,7 @@ def main (args : List String) : IO UInt32 := do
       ("a Phantom struct erases", match Erase.rty (tokP true) tok with
         | .ok .erased => true | _ => false),
       ("a struct not declared Phantom keeps its type", match Erase.rty (tokP false) tok with
-        | .ok (.named "Tok0" []) => true | _ => false),
+        | .ok (.named "Tok0" [] []) => true | _ => false),
       ("a Phantom struct in a tuple erases", match Erase.rty (tokP true) (.tuple [tok, .bool]) with
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1

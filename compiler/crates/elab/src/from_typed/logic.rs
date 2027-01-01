@@ -11963,10 +11963,14 @@ impl Types<'_> {
                     )
                 }
                 // the number of the address; the logic has one type of
-                // pointers, for every `T`
-                Some(name @ "Ptr.virtual") => t_::lam(
-                    t_::c("Ptr", &[]),
+                // pointers, for every `T`. The pointer is the last parameter,
+                // after whatever the method takes of `T`
+                Some(name @ "Ptr.virtual") => domains.iter().rev().fold(
                     t_::int_model_of(64, false, t_::app(t_::c(name, &[]), t_::bound(0))),
+                    |body, domain| c::TmTree::Lam {
+                        domain: Arc::new(domain.clone()),
+                        body: Arc::new(body),
+                    },
                 ),
                 Some(name) => t_::apps(
                     prelude_constant(name),
