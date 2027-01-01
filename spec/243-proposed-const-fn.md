@@ -93,7 +93,7 @@ A *shared static* is a static without `mut` whose type holds a cell (`cell.bytes
 or shared, or else plain. A plain one has a `Literal` type and is as a constant (`const.fn.value`).
 
 A shared static, a `static mut` and the `T` of a `ThreadLocal<T>` are *made* by their initializer. It may call a `const fn` of any result type
-that the static may have (`static.class`, `static.shared.class`, `static.thread`), also as a part of a struct, a tuple, an enum or an array.
+that the static may have (`static.shared.class`, `static.thread`), also as a part of a struct, a tuple, an enum or an array.
 
 - The static starts with the bytes that the call gives when the compiler runs it. No code runs for it before `main`.
 - Each call stands for a run of its own. So each cell in it is a new one (`cell.id`): in each static, in each
@@ -117,6 +117,8 @@ Atomics, locks, `Once` and `Lazy` are made by their `new`, which is a `const fn`
 r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for every `N`. `e` is a constant
 expression and names no variable. Its type need not be `Copy`.
+
+A call in a block inside `e` counts as a call in `e`.
 
 If `e` calls a function or its type isn't `Literal`, no type and no const argument in it mentions a variable of any kind, also where it is inferred. A parameter with the bound `Closed` is a variable too.
 Its value holds no address but that of a plain static or of a function, and the type of the value reaches no root permission. In logical code and in an erased function there is no such block.
@@ -182,13 +184,13 @@ So all runs of a program can be put in an order in which each rests only on earl
 
 r[core.check.static.made]
 For the content `run f = d` of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the static (for a `ThreadLocal<T>`, `T`).
-It checks itself that the type of the static is allowed: by `static.shared.class` for a shared static and a `static mut`, and by `static.thread` for a `ThreadLocal`. So the type of a shared static has to be `Send`, since a run makes the value in no
+It checks itself that the type of the static is allowed: by `static.shared.class` for a shared static and a `static mut`, and by `static.thread` and `rt.own.loop` for a `ThreadLocal`. So the type of a shared static has to be `Send`, since a run makes the value in no
 particular thread. It also checks that `d` has the
 shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;
-- `absent` stands exactly where there are no bytes, and is an unknown value for a proof about the other parts, and `unwritten` only where the type allows it;
-- where the compiler gives a proof for a proof field of these data, the proof is checked.
+- `absent` stands exactly where there are no bytes, also for `()`, a struct without fields and an array without elements, and is an unknown value for a proof about the other parts, and `unwritten` only where the type allows it;
+- where the compiler gives a proof for a proof field, or a proof component of a tuple, of these data, the proof is checked.
 
 It doesn't check that `f` returns `d`, or that `f` returns at all. That is trusted (`trusted.evaluator`).
 
