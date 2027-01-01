@@ -536,10 +536,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
     assert!(Arc::ptr_eq(&last, restored.ir()));
-    let narrow = Target {
-        pointer_width: PointerWidth::W32,
-        ..target
-    };
+    let narrow = target.with_pointer_width(PointerWidth::W32);
     let mut packed = target;
     packed.scalar_align.u128 = 8;
     for (other, why) in [(narrow, "pointer width"), (packed, "alignment of scalars")] {
@@ -905,6 +902,8 @@ fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
                 ty: c::LogicalTy::Ty {
                     r#type: c::tree::id(&mut st, &c::tree::c(prop, &[])),
                 },
+                place: None,
+                form: None,
             });
         }
         let mut clean = input.clone();

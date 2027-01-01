@@ -15,20 +15,23 @@ pub mod source;
 
 // Cargo runs build scripts from the package root. Keep watched paths
 // relative so sharing a target between worktrees cannot pin one checkout.
-fn embed(dir: &str, name: &str, out: &mut String) {
+fn embed(
+    dir: &str,
+    name: &str,
+    configurations: &[proverb_syntax::configuration::Configuration],
+    out: &mut String,
+) {
     let root = Path::new("../../..").join(dir);
     println!("cargo:rerun-if-changed={}", root.display());
     let root = root.canonicalize().expect("library directory");
-    let library = organization::read_crate(
-        &root,
-        Path::new("lib.prvb"),
-        dir,
-        &organization::standard_configuration(false),
-    )
-    .expect("load production library modules");
-    let files: std::collections::BTreeSet<_> = library
-        .modules
+    // every file that a build can have, whatever it is configured for
+    let files: std::collections::BTreeSet<_> = configurations
         .iter()
+        .flat_map(|configuration| {
+            organization::read_crate(&root, Path::new("lib.prvb"), dir, configuration)
+                .expect("load production library modules")
+                .modules
+        })
         .map(|m| {
             m.physical_path
                 .strip_prefix(&root)
@@ -52,9 +55,12 @@ fn embed(dir: &str, name: &str, out: &mut String) {
 
 fn main() {
     let mut out = String::new();
-    embed("std", "FILES", &mut out);
+    let standard = [organization::standard_configuration(false)];
+    embed("std", "FILES", &standard, &mut out);
     // `foundation` (RFC 0082), the crate below `std`.
-    embed("foundation", "FOUNDATION_FILES", &mut out);
+    let foundation =
+        proverb_target::AsmArch::ALL.map(|arch| organization::foundation_configuration(Some(arch)));
+    embed("foundation", "FOUNDATION_FILES", &foundation, &mut out);
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("files.rs");
     std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
 }

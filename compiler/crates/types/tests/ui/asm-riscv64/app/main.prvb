@@ -1,0 +1,44 @@
+use foundation::arch::riscv64::{Feature, Has, add, addi, ld, lwu, mv, sd, sh3add, sw};
+
+fn accepted(xs: &[u64; 4], n: u64) -> u64 needs(@Has(Feature::Zba)) {
+    asm riscv64 [a0 = xs.ptr(), a1 = n] {
+        let mut s: u64;
+        sd(&mut s, a1);
+        ld(&mut t0, a0.mem(&xs[0]));
+        ld(&mut t6, a0.at(24).mem(&xs[3]));
+        ld(&mut s11, s);
+        sh3add(&mut ra, t0, t6);
+        add(&mut a0, ra, s11);
+        a0.get()
+    }
+}
+
+fn no_room_in_an_address(xs: &mut [u64; 4], n: u64) {
+    asm riscv64 [a0 = xs.ptr(), a1 = n] {
+        ld(&mut t0, a0.at(2047).mem(&xs[0]));
+        ld(&mut t0, a0.at(2048).mem(&xs[0]));
+        ld(&mut t0, a0.at(-2048).mem(&xs[0]));
+        ld(&mut t0, a0.at(-2049).mem(&xs[0]));
+        ld(&mut t0, a0.index(a1, 1).mem(&xs[0]));
+        ld(&mut t0, a0.index(a1, 8).at(8).mem(&xs[0]));
+        sd(a0.at(4096).mem(&mut xs[0]), a1);
+    }
+}
+
+fn no_flags_and_no_vectors() {
+    asm riscv64 {
+        mv(&mut a0, flags.carry);
+        mv(&mut a0, v0);
+        mv(&mut x10, a0);
+    }
+}
+
+fn sizes(xs: &mut [u64; 4], ys: &[u32; 4]) {
+    asm riscv64 [a0 = xs.ptr(), a1 = ys.ptr()] {
+        lwu(&mut t0, a0.mem(&xs[0]));
+        lwu(&mut t0, a1.at(4).mem(&ys[1]));
+        sw(a0.mem(&mut xs[0]), t0.u32());
+        sw(&mut t1, t0.u32());
+        addi(&mut t0, t0.u32(), 1);
+    }
+}

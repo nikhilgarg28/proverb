@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "a label is aligned to a power of two from 2 to 128"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

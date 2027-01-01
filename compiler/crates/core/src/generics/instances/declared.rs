@@ -729,6 +729,7 @@ fn local_of(p: &c::Place) -> Option<&str> {
         P::Stat { .. } => None,
         P::Field { p, .. }
         | P::Elem { p, .. }
+        | P::ElemAt { p, .. }
         | P::Range { p, .. }
         | P::Fixed { p, .. }
         | P::Payload { p, .. }
@@ -803,7 +804,7 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         match s {
             Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
             Stmt::HoldCall { args, .. } | Stmt::Enter { args, .. } => arguments(args, &mut address),
-            Stmt::Assign { r, .. } => match r {
+            Stmt::Assign { r, .. } | Stmt::Branch { r, .. } | Stmt::Goto { r, .. } => match r {
                 RVal::Use { o }
                 | RVal::Repeated { o, .. }
                 | RVal::Replace { o, .. }
@@ -819,7 +820,11 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
                 RVal::Tuple { elems, .. }
                 | RVal::Array { elems, .. }
                 | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                RVal::Term { .. } | RVal::Len { .. } => {}
+                RVal::Term { .. }
+                | RVal::Len { .. }
+                | RVal::Addr { .. }
+                | RVal::AddrOf { .. }
+                | RVal::Ptr { .. } => {}
             },
             Stmt::OpenAny { ty, types, .. } => visit(Ask::Opens { ty, types }, path),
             _ => {}

@@ -893,6 +893,12 @@ impl<'a> Emit<'a> {
                 }
             }
             K::MethodCall
+                if let Some(&(crate::BuiltinOp::Pointer, place)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                self.pointer_term(self.node(place))?
+            }
+            K::MethodCall
                 if let Some(&(
                     op @ (crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize),
                     recv,
@@ -1032,6 +1038,7 @@ impl<'a> Emit<'a> {
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
+            K::OperandExpr => return self.operand_form(n),
             K::Hole => return self.hole(n),
             // A lossless cast between unsigned machine integers preserves
             // the Nat denoted by the operand. In particular a field test
@@ -1583,6 +1590,49 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A place that logical code speaks of without reading it.
+    fn named_place(&mut self, place: Node<'a>) -> R<Box<t::Expr>> {
+        let was = std::mem::replace(&mut self.logic, false);
+        let outside = std::mem::replace(&mut self.term_index, true);
+        let place = self.expr(place);
+        self.term_index = outside;
+        self.logic = was;
+        Ok(Box::new(place?))
+    }
+
+    /// `operand!(x)`.
+    fn operand_form(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(place) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`operand!` of nothing");
+        };
+        let place = self.named_place(place)?;
+        let ty = self.expr_ty(n)?;
+        if let t::ExprKind::Local(x) = place.kind {
+            self.forms.push((x, ty));
+        }
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Form(place),
+        })
+    }
+
+    /// `x.ptr()` in logical code.
+    fn pointer_term(&mut self, place: Node<'a>) -> R<t::ExprKind> {
+        let place = self.named_place(place)?;
+        let (mut root, mut path) = (&*place, vec![]);
+        while let t::ExprKind::Field { base, field } = &root.kind {
+            path.push(field.clone());
+            root = base;
+        }
+        if let t::ExprKind::Local(x) = root.kind {
+            path.reverse();
+            self.pointers.push((x, path));
+        }
+        Ok(t::ExprKind::Pointer(place))
+    }
+
     /// `snap!(x)`: the snapshot of the place `x`, which is the place as
     /// run-time code reads it (`logic.capture`).
     fn snap_value(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -1591,11 +1641,13 @@ impl<'a> Emit<'a> {
         };
         let ty = self.expr_ty(n)?;
         let was = std::mem::replace(&mut self.logic, false);
+        let outside = std::mem::replace(&mut self.term_index, true);
         let inner = if place.kind() == K::FinalExpr {
             self.final_value(place)
         } else {
             self.expr(place)
         };
+        self.term_index = outside;
         self.logic = was;
         Ok(t::Expr {
             node: t::NodeId(n.index()),

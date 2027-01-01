@@ -350,6 +350,9 @@ structure IPlace where
   path : List Proj := []
   deriving BEq, Inhabited
 
+/-- `p` is `q` or a part of it. -/
+def IPlace.partOf (p q : IPlace) : Bool := p.root == q.root && q.path.isPrefixOf p.path
+
 inductive IOperand where
   | read (p : IPlace)
   | function (name : String)
@@ -455,6 +458,34 @@ inductive IValue where
   | pointerAddress (o : IOperand)
   | pointerTag (p n : IOperand)
   | pointerClear (p mask : IOperand)
+  /-- The pointer with an address, a `u64`, where 0 is null: a pointer into any
+  memory whose address was taken, whatever the number was made from
+  (`core.asm.ptr.code`). -/
+  | addressPointer (o : IOperand)
+  deriving Inhabited
+
+/-- A register of an asm block (`asm.block`): where its value is loaded from
+before the block's first line, where it is stored after the last, and
+whether the block changes it. A register that is not stored may be neither
+loaded nor read after the block. -/
+structure IRegister where
+  name : String
+  input : Option IPlace
+  output : Option IPlace
+  changed : Bool
+  deriving Inhabited
+
+/-- An operand in memory of an asm block. The line of an instruction has
+`{n}` for the operand `n`. -/
+inductive IMemory where
+  /-- A place that the lines read, and may write (`core.asm.mem`). With
+  `home`, an instruction asks for its address (`core.asm.form.home`), so a
+  backend gives the lines the place itself, and no copy. -/
+  | place (place : IPlace) (written home : Bool)
+  /-- The memory at an address as the assembler writes it, for a value of
+  the type (`core.asm.mem.at`). A block with one may read and write any
+  memory whose address the program has taken. -/
+  | address (text : String) (type : IType)
   deriving Inhabited
 
 inductive IStmt where
@@ -485,6 +516,10 @@ inductive IStmt where
   | setBytes (dst b n : IOperand)
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
+  /-- An asm block (`asm.exact`): these lines of the architecture's
+  assembler, each one instruction, and nothing else. It may change the
+  flags whatever its lines are. -/
+  | asm (arch : String) (lines : List String) (registers : List IRegister) (memory : List IMemory)
   | free (ptr : IOperand)
   /-- An atomic step at a place of an integer, a `bool` or a pointer
   (`mach.atomic`). `old` receives the value found there; `value` is what the
@@ -666,14 +701,20 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
     1 + statementCount body + statementCount rest
+  | .labels ls s => 1 + labelsCount ls + statementCount s
+  | .branch _ _ a s => 1 + statementCount a + statementCount s
+  | .goto _ a => 1 + statementCount a
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => 1
+def labelsCount {Tm LT : Type} : List (LabelHead Tm LT × Stmt Tm LT) → Nat
+  | [] => 0
+  | (_, b) :: r => statementCount b + labelsCount r
 def armsCount {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → Nat
   | [] => 0
   | (_, _, b) :: r => statementCount b + armsCount r
@@ -682,18 +723,29 @@ def placeArmsCount {Tm LT : Type} : List (String × Stmt Tm LT) → Nat
   | (_, b) :: r => statementCount b + placeArmsCount r
 end
 
+/-- The call target of an rvalue. -/
+def rvalTargets {Tm LT : Type} : RVal Tm LT → List (Target Tm LT)
+  | .call f .. => [f]
+  | _ => []
+
 mutual
 /-- The call targets of a body, in order. -/
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
-  | .openAny _ _ _ _ s => bodyTargets s
+  | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest => bodyTargets body ++ bodyTargets rest
+  | .labels ls s => labelsTargets ls ++ bodyTargets s
+  | .branch r _ a s => rvalTargets r ++ bodyTargets a ++ bodyTargets s
+  | .goto r a => rvalTargets r ++ bodyTargets a
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+def labelsTargets {Tm LT : Type} : List (LabelHead Tm LT × Stmt Tm LT) → List (Target Tm LT)
+  | [] => []
+  | (_, b) :: r => bodyTargets b ++ labelsTargets r
 def armsTargets {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → List (Target Tm LT)
   | [] => []
   | (_, _, b) :: r => bodyTargets b ++ armsTargets r
@@ -701,6 +753,20 @@ def placeArmsTargets {Tm LT : Type} : List (String × Stmt Tm LT) → List (Targ
   | [] => []
   | (_, b) :: r => bodyTargets b ++ placeArmsTargets r
 end
+
+/-- Whether the body takes the address of `q` at run time (`core.rval.addr`). -/
+partial def usesAddress {Tm LT : Type} (q : String) : Stmt Tm LT → Bool
+  | .assign _ (.addr r) s => r == q || usesAddress q s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s
+  | .address _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s
+  | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => usesAddress q s
+  | .case _ _ arms => arms.any fun a => usesAddress q a.2.2
+  | .casePlace _ _ _ arms => arms.any fun a => usesAddress q a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s | .branch _ _ b s => usesAddress q b || usesAddress q s
+  | .labels ls s => ls.any (fun l => usesAddress q l.2) || usesAddress q s
+  | .goto _ a => usesAddress q a
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => false
 
 /-- Whether an instance of the generic function `name` goes through its
 shared body. A function in `forced` (`forcedSpecialize`) is compiled once
@@ -781,6 +847,46 @@ structure Opened where
   layout : Nat
   tables : List (String × Nat)
 
+/-- How a piece of a block's text ends: control goes on into the label that
+follows, which is the one named, or never gets there, or the block ends. -/
+inductive AsmExit where
+  | falls (label : String)
+  | never
+  | ends
+  deriving Inhabited
+
+/-- The lines of an asm block from one label to the next. `order` is the
+label's place in the text, 0 for the start of the block. -/
+structure AsmPiece where
+  order : Nat := 0
+  label : String := ""
+  lines : List String := []
+  exit : Option AsmExit := none
+  deriving Inhabited
+
+/-- The asm block a chain is in: its architecture, its inputs and other
+registers by their locals, the lines so far, and the locals that they
+changed. `start` is the number of statements emitted before it. -/
+structure AsmBlock where
+  arch : String
+  inputs : List String
+  new : List String
+  /-- The piece the chain is in, and those that are done. -/
+  piece : AsmPiece := {}
+  done : List AsmPiece := []
+  /-- Each label in scope with its place in the text. -/
+  labels : List (String × Nat) := []
+  /-- Where the end of the block is from here: at each group of labels, the
+  child that has it. `none` in a chain that does not lead there. -/
+  route : Option (List Nat)
+  changed : List String := []
+  /-- The places in memory that the lines so far name. -/
+  memory : List IMemory := []
+  /-- The locals whose storage ends in the block. It ends after the block's
+  statement, since nothing but the instructions runs in the block. -/
+  ended : List Nat := []
+  start : Nat
+
 structure Fx where
   /-- Loaded at the open, never hoisted to the function's prologue. -/
   opened : List (String × Opened) := []
@@ -815,6 +921,11 @@ structure Fx where
   /-- The width in bits of the target's pointers and `usize`: the type of
   sizes, offsets and indexes. -/
   word : Nat := 64
+  /-- The pointers whose addresses the program uses at run time, each with
+  the local that holds it (`core.rval.addr`). -/
+  pointers : List (String × Nat) := []
+  /-- The asm block that the statement is in. -/
+  asm : Option AsmBlock := none
   /-- The functions whose calls run their shared body (`sharesBody`). -/
   shares : String → List Kernel.Ty → List Kernel.Ev → Bool := fun _ _ _ => false
 
@@ -1483,7 +1594,10 @@ partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
   | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
   | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
-  | .openAny _ _ _ _ s => statements s
+  | .openAny _ _ _ _ s | .address _ _ _ s | .asm _ _ _ s | .endAsm _ s => statements s
+  | .labels ls s => (ls.flatMap fun l => statements l.2) ++ statements s
+  | .branch _ _ a s => statements a ++ statements s
+  | .goto _ a => statements a
   | .case _ _ arms => arms.flatMap fun a => statements a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => statements a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => statements b ++ statements s
@@ -1493,7 +1607,7 @@ partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
 def placeLocal : Place KTm KTy → Option String
   | .loc x => some x
   | .stat _ => none
-  | .field p _ | .elem p _ _ | .range p _ _ _ | .fixed p _ _ | .payload p _
+  | .field p _ | .elem p _ _ | .elemAt p _ _ | .range p _ _ _ | .fixed p _ _ | .payload p _
   | .anyPayload p => placeLocal p
 
 /-- Whether the body calls a pointer that is, or lies in, a local whose type
@@ -1511,6 +1625,11 @@ def callsDynamicPointer (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Bool :=
         types.isEmpty || types.any (mentionsParam ·.2)
     | _ => false
 
+def isInstruction (f : Target KTm KTy) : Bool :=
+  match f.callee with
+  | .fn g => (P.fns.lookup g).any (·.instruction.isSome)
+  | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A C-ABI function is specialized always. What a type's `drop` asks and gives is known only at the
@@ -1518,8 +1637,9 @@ type, so a function that ends values of any type is specialized too. A
 declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
-lay it out, and so is one that calls a pointer of a type it does not know
-(`callsDynamicPointer`). Intrinsics lower directly.
+lay it out, and so is one with asm code, whose lines name places at offsets
+that a shared body would compute, and one that calls a pointer of a type it
+does not know (`callsDynamicPointer`). Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -1546,7 +1666,8 @@ partial def forcedSpecialize : List String :=
     else match P.bodies.lookup n with
       | none => some n
       | some b =>
-        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        if (sigTys sig ++ stmtTys b).any (misaligned P) || (bodyTargets b).any (isInstruction P)
+            || callsDynamicPointer sig b then some n
         else none
   go required
 
@@ -2477,6 +2598,7 @@ partial def place : Place KTm KTy → LM PlaceL
       else pure (.erased ti)
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
     | .erased _ => pure (.erased (.logical .none .plain))
+  | .elemAt .. => throwE (unsupported "an index that is a term")
   | .elem p index _ => do
     let base ← place p
     if let .dyn l (.array e _) := base then
@@ -2788,6 +2910,8 @@ def dropped : Mode → Arg KTm KTy → Arg KTm KTy
   | _, a => a
 
 def arg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := match dropped mode a with
+  | .mem .. | .memAt .. | .part .. | .addr .. =>
+    throwE (unsupported "an operand of an instruction for a function")
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
     match ← operandMoved P o with
@@ -2844,6 +2968,8 @@ def addressArg (m : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (IArg × List (
   let lend := fun p => if m == .mut then IArg.mutable p else IArg.shared p
   let (p, back) ← match a with
     | .val _ => throwE (unsupported "a value where C takes an address")
+    | .mem .. | .memAt .. | .part .. | .addr .. =>
+      throwE (unsupported "an operand of an instruction for a function")
     | .shr p | .mut p => do
       match ← place P p with
       | .whole path pt => do
@@ -3698,6 +3824,8 @@ def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) (out : Shar
   let rt ← liftE (rty P t)
   if !rt.isRuntime then return out.push (← noBytes P)
   let (q, out) ← match a with
+    | .mem .. | .memAt .. | .part .. | .addr .. =>
+      throwE (unsupported "an operand of an instruction for a function")
     | .val o => do
       let some v ← operand P o | throwE (unsupported "a value of a generic type with no content")
       let tmp ← liftM (temp rt)
@@ -4191,6 +4319,14 @@ partial def packageBody (body : Kernel.Ty) (v : IOperand) : LM IOperand := do
   emit (.assign ⟨tmp, []⟩ (.struct rt.show parts))
   return .read ⟨tmp, []⟩
 
+/-- The variants of an enum of nothing and one pointer, by their positions:
+the one of nothing, the other, and the pointer's type. -/
+def pointerVariants (t : Kernel.Ty) : Except String (Nat × Nat × RTy) := do
+  let vs ← enumVariants P t
+  let (some none_, some some_) := (vs.findIdx? (·.2.isEmpty), vs.findIdx? (!·.2.isEmpty))
+    | throw (unsupported "a pointer of a type that is none")
+  pure (none_, some_, ← rty P ((vs[some_]?.bind (·.2.head?)).getD (.tuple [])))
+
 def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   match r with
   | .term _ => return none
@@ -4255,6 +4391,34 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       if (← liftE (rty P t)) matches .array _ 0 then pure (some (.array []))
       else pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .addr q => do
+    let some l := (← getThe Fx).pointers.lookup q | throwE (unsupported "the address of a place")
+    pure (some (.pointerAddress (.read ⟨l, []⟩)))
+  | .addrOf p => do
+    let .whole path t ← place P p | throwE (unsupported "the address of a pointer in a split place")
+    let p := path.ir
+    if t matches .ptr _ then return some (.pointerAddress (.read p))
+    let (none_, some_, held) ← liftE (pointerVariants P t)
+    let q ← liftM (temp held)
+    let out ← liftM (temp (.int 64 false))
+    emit (.case (.read p) [(some_, [q], .assign ⟨out, []⟩ (.pointerAddress (.read ⟨q, []⟩))),
+      (none_, [], .assign ⟨out, []⟩ (.use (.integer 64 false 0)))])
+    pure (some (.use (.read ⟨out, []⟩)))
+  -- an enum of nothing and a pointer is nothing at 0 (`core.rval.ptr`)
+  | .ptr _ p _ _ => do
+    let some o ← operand P (.copy p) | throwE (unsupported "a pointer from no number")
+    let t ← liftM (closeTy P t)
+    if t matches .ptr _ then return some (.addressPointer o)
+    let (none_, some_, held) ← liftE (pointerVariants P t)
+    let rt ← liftE (rty P t)
+    let p ← liftM (temp held)
+    let null ← liftM (temp .bool)
+    let out ← liftM (temp rt)
+    emit (.assign ⟨p, []⟩ (.addressPointer o))
+    emit (.assign ⟨null, []⟩ (.isNull (.read ⟨p, []⟩)))
+    emit (.ite (.read ⟨null, []⟩) (.assign ⟨out, []⟩ (.enum rt.show none_ []))
+      (.assign ⟨out, []⟩ (.enum rt.show some_ [.read ⟨p, []⟩])))
+    pure (some (.use (.read ⟨out, []⟩)))
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
@@ -4763,6 +4927,317 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
   emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret result)
 
+/-- The name of the lowest `b` bits of a general register of `arch`
+(`asm.instr.text`). -/
+def partName (arch name : String) (b : Nat) : Option String :=
+  match arch with
+  | "x86_64" =>
+    -- `r8` to `r15`, then the eight with names of their own
+    if (name.drop 1).all Char.isDigit then
+      match b with
+      | 64 => some name
+      | 32 => some (name ++ "d")
+      | 16 => some (name ++ "w")
+      | 8 => some (name ++ "b")
+      | _ => none
+    else
+      let x := (name.drop 1).toString
+      match b with
+      | 64 => some name
+      | 32 => some ("e" ++ x)
+      | 16 => some x
+      | 8 => some (if x.endsWith "x" then (x.dropEnd 1).toString ++ "l" else x ++ "l")
+      | _ => none
+  | "aarch64" =>
+    match b with
+    | 64 => some name
+    | 32 => some ("w" ++ (name.drop 1).toString)
+    | _ => none
+  | "riscv64" => if b == 64 then some name else none
+  | _ => none
+
+/-- An operand as the text of an instruction may name it: `{x}`, and, for a
+register that is not an input, `{x:32}` and the like (`asm.instr.text`). -/
+structure Written where
+  text : String
+  part : Nat → Option String := fun _ => none
+
+/-- The text of an instruction with `{x}` replaced by the operand of its
+parameter `x` (`asm.instr`). -/
+def instructionLine (text : String) (operands : List (String × Written)) : Except String String := do
+  let first :: rest := text.splitOn "{" | pure text
+  let parts ← rest.mapM fun part => do
+    let [x, after] := part.splitOn "}" | .error (unsupported "a brace in an instruction's text")
+    let written ← match x.splitOn ":" with
+      | [x] => pure ((operands.lookup x).map Written.text)
+      | [x, bits] => pure ((operands.lookup x).bind fun o => bits.toNat?.bind fun b =>
+          if b < 64 then o.part b else none)
+      | _ => .error (unsupported "an instruction's text that names no operand")
+    let some o := written | .error (unsupported "an instruction's text that names no operand")
+    pure (o ++ after)
+  pure (first ++ String.join parts)
+
+/-- The register that a local of an asm block is in. -/
+def registerOf (x : String) : LM Register := do
+  let .whole _ t ← place P (.loc x) | throwE (unsupported "a register that is not whole")
+  let some r := Kernel.registerOf P t | throwE (unsupported "a register of no register's type")
+  pure r
+
+/-- Where a register's local stores what the register holds: the one payload
+of its union with a runtime field (`asm.reg`). -/
+def registerPayload (x : String) : LM IPlace := do
+  let .whole _ t ← place P (.loc x) | throwE (unsupported "a register that is not whole")
+  let vs ← liftE (enumVariants P t)
+  let some (v, _) := vs.find? (fun v => v.2.any fun t => (rty P t).toOption.any RTy.isRuntime)
+    | throwE (unsupported "a register that holds nothing")
+  let .whole path _ ← place P (.field (.payload (.loc x) v) "0")
+    | throwE (unsupported "a register that holds nothing")
+  pure path.ir
+
+/-- The type of a place, whatever its indices are. -/
+def typeAt (p : Place KTm KTy) : LM Kernel.Ty := do
+  let rec go : Place KTm KTy → LM Kernel.Ty
+    | .elemAt p _ _ => do
+      match ← go p with
+      | .array U _ | .slice U => pure U
+      | .str => pure (.int 8 false false)
+      | _ => throwE (unsupported "an element of a place that has none")
+    | .field p f => do
+      let some fs := Kernel.fieldsOf P (← go p) | throwE (unsupported "a field of a place that has none")
+      let some U := fs.lookup f | throwE (unsupported s!"no field {f}")
+      pure U
+    | p => do
+      match ← place P p with
+      | .whole _ t => pure t
+      | _ => throwE (unsupported "an operand in memory that is not whole")
+  go p
+
+/-- An address as the assembler of `arch` writes it (`core.asm.mem.at`). -/
+def addressText (arch : String) (a : AddrSum KTm KTy) : LM String := do
+  let name : Operand KTm KTy → LM String
+    | .copy p => do
+      let some x := p.registerRoot | throwE (unsupported "a part of an address that is no register")
+      pure (← registerOf P x).name
+    | _ => throwE (unsupported "a part of an address that is no register")
+  let b ← name a.base
+  let i ← a.index.mapM fun (o, k) => do pure (← name o, k)
+  match arch, i with
+  | "x86_64", i =>
+    if let some (_, 16) := i then throwE (unsupported "a scale of 16 on x86-64")
+    let index := (i.map fun (x, k) => s!" + {x}*{k}").getD ""
+    let sign := if a.disp < 0 then "-" else "+"
+    pure s!"[{b}{index}{if a.disp == 0 then "" else s!" {sign} {a.disp.natAbs}"}]"
+  | "aarch64", none => pure (if a.disp == 0 then s!"[{b}]" else s!"[{b}, #{a.disp}]")
+  | "aarch64", some (x, k) =>
+    if a.disp != 0 then throwE (unsupported "an index and a constant in one address on aarch64")
+    pure (if k == 1 then s!"[{b}, {x}]" else s!"[{b}, {x}, lsl #{Nat.log2 k}]")
+  | "riscv64", none => pure s!"{a.disp}({b})"
+  | _, _ => throwE (unsupported "an address of this architecture")
+
+/-- Name the address of the place `p`, which the program uses at run time,
+for the pointer `q`. A slice's is that of its elements. -/
+def namePointer (q : String) (p : Place KTm KTy) : LM Unit := do
+  if (← getThe Fx).asm.isSome then throwE (unsupported "an address taken in asm code")
+  let .whole path t ← place P p | throwE (unsupported "the address of a place that is not whole")
+  let (path, t) ← match t with
+    | .slice U | .array U _ => pure (path.then (.element (.literal 0)), U)
+    | .str => pure (path.then (.element (.literal 0)), .int 8 false false)
+    | t => pure (path, t)
+  let l ← liftM (temp (.ptr (← liftE (rty P t))))
+  emit (.assign ⟨l, []⟩ (.address path.ir))
+  modifyThe Fx fun fx => { fx with pointers := (q, l) :: fx.pointers }
+
+/-- Name the pointers of its parameters that a function's signature names
+and the body `s` uses at run time (`core.place.ptr.param`). -/
+def nameSignaturePointers (needs : List (NeedsParam KTy)) (s : Stmt KTm KTy) : FxM (Array IStmt) := do
+  let go : LM Unit := for need in needs do
+    if let some (x, way) := need.place then
+      if usesAddress need.name s then namePointer P need.name (way.foldl .field (.loc x))
+  return (← go.run #[]).2
+
+/-- How often `q`, of the type `X` of forms, is only taken apart by a `match`
+whose arm for `Memory` leaves out the address. -/
+def formsNotRead (X q : String) : KTm → Nat
+  | .app f a =>
+    let taken := match f with
+      | .app (.app (.app (.app (.const r _) _) _) (.lam _ m)) _ => a == KTm.var q && r == X ++ ".rec" && !m.boundBelow 1 0
+      | _ => false
+    formsNotRead X q f + formsNotRead X q a + taken.toNat
+  | .lam d b | .pi d b => formsNotRead X q d + formsNotRead X q b
+  | .letE A v b => formsNotRead X q A + formsNotRead X q v + formsNotRead X q b
+  | _ => 0
+
+/-- Whether an instruction asks for the address of its operand `x`
+(`core.asm.form.home`): whether something in its contract reads the form of `x`
+as more than a register, a place or a constant. This goes by how the contract
+is written, so it can say yes where a conversion would show that the address
+does not matter. -/
+def asksForAddress (sig : FnSig KTm KTy) (x : String) : Bool :=
+  let read (X q : String) (A : KTy) : Bool :=
+    A.vars.count q != (match A with | .ty A => formsNotRead X q A | _ => 0)
+  sig.needs.any fun e => match e.form, e.ty with
+    | some y, .ty (.const X _) => y == x && (sig.needs.map (·.ty) ++ sig.gives.map (·.2)).any (read X e.name)
+    | _, _ => false
+
+/-- An operand as the assembler writes it: a register's name, or a constant
+in decimal (`asm.operand`), or a place in memory by its number
+(`IMemory`). With `home`, the instruction asks for its address. -/
+def asmOperand (home : Bool) : Arg KTm KTy → LM Written
+  | .mut (.loc x) | .shr (.loc x) => do
+    let r ← registerOf P x
+    pure { text := r.name, part := if r.flag then fun _ => none else partName r.arch r.name }
+  | .part U p _ => do
+    let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
+    let r ← registerOf P x
+    let .int b _ _ := U | throwE (unsupported "a part of a register")
+    -- on aarch64 the parts of 8 and 16 bits are named as those of 32
+    -- and on riscv64 no part has a name of its own
+    let bits := match r.arch with | "aarch64" => max b 32 | "riscv64" => 64 | _ => b
+    let some text := partName r.arch r.name bits
+      | throwE (unsupported "a part of a register")
+    pure { text }
+  | .addr a => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "an address outside asm code")
+    pure { text := ← addressText P b.arch a }
+  | .val (.const c) => do
+    let c ← liftE (constant c)
+    -- the sign of a constant fills the bits above the 12 that an instruction
+    -- of riscv64 has
+    if ((← getThe Fx).asm.map AsmBlock.arch) == some "riscv64" then
+      let signed (b : Nat) (n : Int) : LM Written :=
+        pure { text := toString (if 2 * n < 2 ^ b then n else n - 2 ^ b) }
+      return ← match c with
+        | .u32 n => signed 32 n
+        | .integer b false n => signed b n
+        | _ => throwE (unsupported "an operand of an instruction")
+    match c with
+    | .u32 n | .char n => pure { text := toString n }
+    | .integer _ _ n => pure { text := toString n }
+    | .bool b => pure { text := if b then "1" else "0" }
+    | _ => throwE (unsupported "an operand of an instruction")
+  | .val (.copy p) => do
+    let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
+    pure { text := (← registerOf P x).name }
+  | .mem m p => do
+    let .whole path _ ← place P p | throwE (unsupported "an operand in memory that is not whole")
+    let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
+    let written := m == .mut
+    let same := fun | .place p .. => p == path.ir | .address .. => false
+    match b.memory.findIdx? same with
+    | some n =>
+      let memory := b.memory.modify n fun
+        | .place p w h => .place p (w || written) (h || home)
+        | m => m
+      modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+      pure { text := s!"\{{n}}" }
+    | none =>
+      -- a part of a listed place would be an operand of its own
+      let overlaps := fun
+        | .place p .. => p.partOf path.ir || path.ir.partOf p
+        | .address .. => false
+      if b.memory.any overlaps then
+        throwE (unsupported "a place in memory and a part of it in one block")
+      let memory := b.memory ++ [.place path.ir written home]
+      modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+      pure { text := s!"\{{b.memory.length}}" }
+  | .memAt _ p a => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
+    let t ← typeAt P p
+    let text ← addressText P b.arch a.toAddrSum
+    let memory := b.memory ++ [.address text (← liftM (typeOf P (← liftE (rty P t))))]
+    modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+    pure { text := s!"\{{b.memory.length}}" }
+  | _ => throwE (unsupported "an operand of an instruction")
+
+/-- The number of the label at place `n`, which the assembler reads as a
+label that may be defined again, since a block can be copied. A number of
+zeros and ones alone would be read as a binary one, as in `10b`. -/
+def labelNumber (n : Nat) : String := toString (20000 + n)
+
+/-- The line of an instruction's call in the asm block around it, and of a
+jump to the label `to`. -/
+def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (i : Instruction) (as : List (Arg KTm KTy))
+    (to : Option String := none) : LM Unit := do
+  let operands ← (as.zip sig.params).mapM fun (a, x, _) => asmOperand P (asksForAddress sig x) a
+  -- the operands may have named new places in memory
+  let b := { b with memory := ((← getThe Fx).asm.map AsmBlock.memory).getD [] }
+  let target ← match i.jump, to with
+    | some x, some l => do
+      let some n := b.labels.lookup l | throwE (unsupported "a jump to a label of no block")
+      pure [(x, { text := labelNumber n ++ (if b.piece.order < n then "f" else "b") })]
+    | none, none => pure []
+    | _, _ => throwE (unsupported "a jump that goes nowhere")
+  let line ← liftE (instructionLine i.text ((sig.params.map (·.1)).zip operands ++ target))
+  let changed := as.filterMap fun a => match a with | .mut (.loc x) => some x | _ => none
+  let asm := { b with piece := { b.piece with lines := b.piece.lines ++ [line] }, changed := b.changed ++ changed }
+  modifyThe Fx fun fx => { fx with asm := some asm }
+
+/-- The label that a way in arrives at (`Stmt.branch`): what stands before
+it runs nothing. -/
+def wayInto : Stmt KTm KTy → Option String
+  | .jump l _ => some l
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
+  | .address _ _ _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ (.term _) s => wayInto s
+  | _ => none
+
+/-- Where `end asm` is in a block's code (`AsmBlock.route`). -/
+partial def asmRoute : Stmt KTm KTy → Option (List Nat)
+  | .endAsm .. => some []
+  | .labels ls s =>
+    match asmRoute s with
+    | some r => some (0 :: r)
+    | none => ls.zipIdx.findSome? fun ((_, b), i) => (asmRoute b).map ((i + 1) :: ·)
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
+  | .address _ _ _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ _ s
+  | .branch _ _ _ s => asmRoute s
+  | _ => none
+
+/-- The lines of a block in the order of its text. Each piece has to go on
+into the one that follows it, since the block runs no line that the
+program does not have (`asm.exact`). -/
+def asmLines (b : AsmBlock) : LM (List String) := do
+  let pieces := b.done.mergeSort fun p q => p.order ≤ q.order
+  let mut out := []
+  for (p, i) in pieces.zipIdx do
+    if p.order != i then throwE (unsupported "a label out of its place")
+    let next := pieces[i + 1]?
+    let fits := match p.exit, next with
+      | some (.falls l), some q => q.label == l
+      | some .never, _ => true
+      | some .ends, none => true
+      | _, _ => false
+    if !fits then throwE (unsupported "asm code that goes on into another label than the program says")
+    if i != 0 then out := out ++ [labelNumber i ++ ":"]
+    out := out ++ p.lines
+  pure out
+
+/-- The piece the chain is in is done. -/
+def endPiece (exit : AsmExit) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "asm code outside its block")
+  let asm := { b with done := b.done ++ [{ b.piece with exit := some exit }] }
+  modifyThe Fx fun fx => { fx with asm := some asm }
+
+/-- The statement of an asm block at its end. Its flags are only what the
+block changes, so they are no registers of it. -/
+def endAsm (gone : List String) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "the end of asm code outside it")
+  if (← get).size != b.start then throwE (unsupported "something that runs in asm code")
+  let mut registers := []
+  for x in b.inputs ++ b.new do
+    let r ← registerOf P x
+    if r.flag then continue
+    let input ← if b.inputs.contains x then some <$> registerPayload P x else pure none
+    let changed := b.changed.contains x
+    let output ← if changed && !gone.contains x then some <$> registerPayload P x else pure none
+    if input.isSome || changed then
+      -- compilers keep the frame pointer to themselves
+      if ["rbp", "x29", "s0"].contains r.name then
+        throwE (unsupported s!"asm code that uses `{r.name}`")
+      registers := registers ++ [{ name := r.name, input, output, changed }]
+  emit (.asm b.arch (← asmLines b) registers b.memory)
+  for l in b.ended.eraseDups do emit (.endE l)
+  modifyThe Fx fun fx => { fx with asm := none }
+
 /-- The names in scope, kept across a branch. -/
 def names : LM (List (String × Bind)) := do pure (← getThe Fx).names
 def setNames (ns : List (String × Bind)) : LM Unit := modifyThe Fx fun fx => { fx with names := ns }
@@ -4803,8 +5278,12 @@ partial def endedNames : Stmt KTm KTy → List String
   | .var _ _ rest | .assign _ _ rest | .letE _ _ _ rest | .bind _ _ rest
       | .unpack _ rest | .destruct _ rest | .pack _ _ rest | .select _ _ _ _ rest
       | .selectVal _ _ _ _ _ rest | .clear _ rest | .hold _ _ _ _ rest
-      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ rest =>
+      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ rest
+      | .address _ _ _ rest | .asm _ _ _ rest | .endAsm _ rest =>
       endedNames rest
+  | .labels ls rest => (ls.flatMap fun l => endedNames l.2) ++ endedNames rest
+  | .branch _ _ body rest => endedNames body ++ endedNames rest
+  | .goto _ body => endedNames body
   | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _
       | .absurd _ => []
 
@@ -4829,6 +5308,16 @@ partial def next (s : Stmt KTm KTy) : LM Unit :=
 partial def chain (s : Stmt KTm KTy) : LM Unit :=
   tryCatch (step s) fun e => throw e.here
 
+/-- A jump, whose way into its label runs nothing. -/
+partial def asmJump (r : RVal KTm KTy) (taken : Stmt KTm KTy) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "a jump outside asm code")
+  let .call f as .. := r | throwE (unsupported "a jump that is no instruction")
+  let some sig := (match f.callee with | .fn g => P.sigs.lookup g | _ => none)
+    | throwE (unsupported "a jump that is no instruction")
+  let some i := sig.instruction | throwE (unsupported "a jump that is no instruction")
+  let some l := wayInto taken | throwE (unsupported "a jump that goes nowhere")
+  asmLine P b sig i as (some l)
+
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
     let t ← liftM (closeTy P ty)
@@ -4848,15 +5337,27 @@ partial def step : Stmt KTm KTy → LM Unit
         | _ => false
       | _ => false
     if aborts then return (← emit .abort)
+    -- an instruction of an asm block (`asm.instr`)
+    if let (some b, .call f as ..) := ((← getThe Fx).asm, r) then
+      if let some sig := (match f.callee with | .fn g => P.sigs.lookup g | _ => none) then
+        if let some i := sig.instruction then
+          asmLine P b sig i as
+          return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
   | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
+  | .address q _ p rest => do
+    if usesAddress q rest then namePointer P q p
+    next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest
   | .endE x rest => do
     if let some (.place path _) := (← names).lookup x then
-      if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
+      if let (.local l, []) := (path.root, path.proj) then
+        match (← getThe Fx).asm with
+        | some b => modifyThe Fx fun fx => { fx with asm := some { b with ended := b.ended ++ [l] } }
+        | none => emit (.endE l)
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
@@ -4908,6 +5409,42 @@ partial def step : Stmt KTm KTy → LM Unit
         setNames saved
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
+  | .asm arch inputs new rest => do
+    let start := (← get).size
+    modifyThe Fx fun fx => { fx with asm := some { arch, inputs, new, start, route := asmRoute rest } }
+    next rest
+    -- control never leaves the block
+    if let some b := (← getThe Fx).asm then
+      if (asmRoute rest).isNone then
+        endAsm P (b.inputs ++ b.new)
+        emit .unreachable
+  | .endAsm gone rest => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "the end of asm code outside it")
+    if b.route.isNone then throwE (unsupported "asm code that ends in two places")
+    endPiece .ends
+    endAsm P gone
+    next rest
+  -- each child is a piece of the text. The one that has the end of the
+  -- block comes last, since what follows the block follows it.
+  | .labels ls rest => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "labels outside asm code")
+    let last := b.route.bind List.head?
+    let route := b.route.map (List.drop 1)
+    let labels := ls.map (fun l => (l.1.name, l.1.order)) ++ b.labels
+    let children := (0, b.piece, rest) ::
+      ls.zipIdx.map fun ((h, s), i) => (i + 1, { order := h.order, label := h.name : AsmPiece }, s)
+    let saved ← names
+    for (i, piece, s) in children.filter (fun c => some c.1 != last) ++ children.filter (fun c => some c.1 == last) do
+      modifyThe Fx fun fx => { fx with asm := fx.asm.map ({ · with
+        piece, labels, route := if some i == last then route else none }) }
+      setNames saved
+      tryCatch (chain s) fun e => throw (e.child i)
+  | .branch r _ taken rest => do
+    asmJump r taken
+    next rest
+  | .goto r taken => do
+    asmJump r taken
+    endPiece .never
   -- `select o as V(x..)` by value: a union stores no tag, so each runtime
   -- component of its `V` payload moves into its local.
   | .selectVal o v _ _ xs rest => do
@@ -4972,7 +5509,10 @@ partial def step : Stmt KTm KTy → LM Unit
     setNames saved
     emit (.loop id inner)
     emit (← nested 1 rest)
-  | .jump j _ => do emit (.brk (← findLabel j))
+  | .jump j _ => do
+    -- in asm code, the text goes on into the label
+    if (← getThe Fx).asm.isSome then return ← endPiece (.falls j)
+    emit (.brk (← findLabel j))
   | .break l _ => do emit (.brk (← findLabel l))
   | .continue l _ => do emit (.cont (← findLabel l))
   | .ret o _ => do
@@ -4982,7 +5522,9 @@ partial def step : Stmt KTm KTy → LM Unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
   -- Unreachable (its proof of `False`).
-  | .absurd _ => emit .unreachable
+  | .absurd _ => do
+    if (← getThe Fx).asm.isSome then return ← endPiece .never
+    emit .unreachable
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
   | .openAny p ty types _ body => do
@@ -5193,7 +5735,9 @@ def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → 
     let body ← match P.bodyOf inst.name with
       | some b => do
           modify fun fx => { fx with ended := endedNames b }
-          pure (some (← block P b))
+          let named ← nameSignaturePointers P sig.needs b
+          let body ← block P b
+          pure (some (if named.isEmpty then body else .block (named.toList ++ [body])))
       | none => pure none
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run
@@ -5312,8 +5856,9 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
     for (x, l, t) in dynParams do
       modify fun fx => { fx with names := (x, .dyn l t) :: fx.names }
     let some b := P.bodyOf inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
+    let named ← nameSignaturePointers P sig.needs b
     let body ← block P b
-    pure (params, result, .block ((← sh).prologue.toList ++ [body]))
+    pure (params, result, .block ((← sh).prologue.toList ++ named.toList ++ [body]))
   let ((ps, result, body), fx) ← go.run { types := [], word, shares, scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
@@ -5975,6 +6520,10 @@ def IArg.json : IArg → Json
   | .shared p => tagged "shared" p.json
   | .mutable p => tagged "mutable" p.json
 
+def IMemory.json : IMemory → Json
+  | .place p written home => tagged "place" (arr [p.json, toJson written, toJson home])
+  | .address text t => tagged "address" (arr [toJson text, t.json])
+
 def IValue.json : IValue → Json
   | .use o => tagged "use" o.json
   | .call f as => tagged "call" (arr [toJson f, arr (as.map IArg.json)])
@@ -6007,6 +6556,7 @@ def IValue.json : IValue → Json
   | .pointerClear p m => tagged "pointerClear" (arr [p.json, m.json])
   | .pointerAddress o => tagged "pointerAddress" o.json
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
+  | .addressPointer o => tagged "addressPointer" o.json
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))
@@ -6029,6 +6579,10 @@ partial def IStmt.json : IStmt → Json
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
   | .free o => tagged "free" o.json
   | .slotRelease o => tagged "slotRelease" o.json
+  | .asm arch lines registers memory => tagged "asm" (arr [toJson arch, toJson lines,
+      arr (registers.map fun r => arr [toJson r.name, (r.input.map IPlace.json).getD .null,
+        (r.output.map IPlace.json).getD .null, toJson r.changed]),
+      arr (memory.map IMemory.json)])
   | .atomic op order old at_ v => tagged "atomic" (arr [toJson op, toJson order,
       match old with | some p => p.json | none => Json.null, at_.json,
       match v with | some o => o.json | none => Json.null])

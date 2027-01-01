@@ -8,6 +8,7 @@
 
 mod advance;
 mod arithmetic;
+mod asm_flow;
 mod associated;
 mod births;
 mod bytes;
@@ -59,6 +60,7 @@ pub use ty::{
     HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
 };
 
+use crate::check::asm_registers::Registers;
 use crate::ty::{FastMap, Store};
 use items::Reader;
 use live::Snapshot;
@@ -180,9 +182,10 @@ pub struct Checked {
 /// body's stored entry recorded.
 #[derive(Clone)]
 pub struct Incremental {
-    locations: Arc<keys::LocationIndex>,
     revisions: std::sync::Arc<replay::Revisions>,
-    layouts: replay::Revision,
+    locations: Arc<keys::LocationIndex>,
+    /// what `keys::Current::new` takes of the kind
+    given: [replay::Revision; 2],
     impl_equalities: bool,
     body_keys: Pages<Option<BodyKeys>>,
     /// each function's content hash, where its body was checked
@@ -337,7 +340,7 @@ impl Checked {
             resolved,
             &incremental.revisions,
             &self.sigs,
-            incremental.layouts,
+            incremental.given,
             incremental.impl_equalities,
             incremental.locations.clone(),
         ))
@@ -670,7 +673,9 @@ fn refresh_hidden(
         sigs.hidden_reads.remove(id);
     }
     let foreign = foreign::Values::new(Reader::new(resolved), sigs);
-    let cx = body_context(Reader::new(resolved), sigs, &foreign, locals);
+    let registers = Registers::new(&resolved.world, sigs);
+    let reader = Reader::new(resolved);
+    let cx = body_context(reader, sigs, &foreign, &registers, locals);
     let results = proverb_resolve::in_parallel(functions.len(), threads, |k| {
         let id = functions[k];
         let f = &sigs.fns[id.0 as usize];
@@ -748,6 +753,7 @@ fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,
     foreign: &'r foreign::Values<'r>,
+    registers: &'r Registers,
     locals: bool,
 ) -> check::Cx<'r> {
     let world = &reader.resolved().world;
@@ -758,6 +764,7 @@ fn body_context<'r>(
         reader,
         sigs,
         locals,
+        registers,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
 }
@@ -970,8 +977,12 @@ fn run(
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
     let foreign = foreign::Values::new(reader, &sigs);
-    let cx = body_context(reader, &sigs, &foreign, locals);
-    let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    let registers = Registers::new(&resolved.world, &sigs);
+    let cx = body_context(reader, &sigs, &foreign, &registers, locals);
+    let given = [
+        keys::layouts(&identities, &resolved.world, &foreign),
+        keys::registers(&identities, &resolved.world, &registers),
+    ];
     // Only a retained signature table certifies identical numbering.
     // Fresh collections (even relocatable ones) need a fresh directory.
     let parent = saved.and_then(|_| prior?.snapshot.as_ref());
@@ -983,7 +994,7 @@ fn run(
             resolved,
             revisions,
             &sigs,
-            layouts,
+            given,
             cx.impl_equalities,
             locations.clone(),
         )
@@ -2097,7 +2108,7 @@ fn run(
         incremental: table.map(|revisions| Incremental {
             locations,
             revisions,
-            layouts,
+            given,
             impl_equalities,
             body_keys: body_keys.into(),
             contents: contents.into(),
@@ -2341,6 +2352,15 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
         }
         let _row = sigs.report_reads.note(Row::Function(i));
         for entry in &f.contract_tys {
+            // There is one register of each type, so a call finds the right
+            // one by its type (`asm.instr.needs`).
+            if f.instruction.is_some()
+                && let Kind::Adt(id, _) = sigs.interner.global_kind(entry.ty)
+                && let world = &reader.unrecorded().world
+                && world.in_arch(world.item(id).module)
+            {
+                continue;
+            }
             if !matches!(
                 sigs.interner.global_kind(entry.ty),
                 Kind::Associated(..) | Kind::Unknown | Kind::Error | Kind::Proof

@@ -1,0 +1,118 @@
+error[P0299]: a register's type stands only in the signature of an instruction and in logical code
+  --> app/main.prvb:11:14
+   |
+11 | fn taken(_w: Wrap<Rax>) { }
+   |              ^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: a register's type stands only in the signature of an instruction and in logical code
+  --> app/main.prvb:12:15
+   |
+12 | fn given() -> Holder { given() }
+   |               ^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: a register's type stands only in the signature of an instruction and in logical code
+  --> app/main.prvb:13:18
+   |
+13 | fn projected(_x: <S as Tr>::Out) { }
+   |                  ^^^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+warning[W0003]: `later` is never used
+  --> app/main.prvb:19:9
+   |
+19 |     let later: Rax;
+   |         ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+19 |     let _later: Rax;
+
+error[P0299]: `later` would hold a register outside an `asm` block
+  --> app/main.prvb:19:9
+   |
+19 |     let later: Rax;
+   |         ^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+warning[W0003]: `one` is never used
+  --> app/main.prvb:20:9
+   |
+20 |     let one = Gpr::Set(1u64);
+   |         ^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+20 |     let _one = Gpr::Set(1u64);
+
+error[P0299]: `one` would hold a register outside an `asm` block
+  --> app/main.prvb:20:9
+   |
+20 |     let one = Gpr::Set(1u64);
+   |         ^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: code that runs makes no register
+  --> app/main.prvb:20:15
+   |
+20 |     let one = Gpr::Set(1u64);
+   |               ^^^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: `maybe` would hold a register outside an `asm` block
+  --> app/main.prvb:21:9
+   |
+21 |     let maybe: Option<Rax> = None;
+   |         ^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+warning[W0003]: `pair` is never used
+  --> app/main.prvb:22:9
+   |
+22 |     let pair = (1u64, maybe);
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+22 |     let _pair = (1u64, maybe);
+
+error[P0299]: `pair` would hold a register outside an `asm` block
+  --> app/main.prvb:22:9
+   |
+22 |     let pair = (1u64, maybe);
+   |         ^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: `eat` runs, and is called here at a register's type
+  --> app/main.prvb:26:5
+   |
+26 |     eat(Gpr::Set(1u64));
+   |     ^^^^^^^^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: code that runs makes no register
+  --> app/main.prvb:26:9
+   |
+26 |     eat(Gpr::Set(1u64));
+   |         ^^^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: `_w` would hold a register outside an `asm` block
+  --> app/main.prvb:27:9
+   |
+27 |     let _w = keep(Holder { r: Gpr::Unset });
+   |         ^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: `keep` runs, and is called here at a register's type
+  --> app/main.prvb:27:14
+   |
+27 |     let _w = keep(Holder { r: Gpr::Unset });
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: code that runs makes no register
+  --> app/main.prvb:27:31
+   |
+27 |     let _w = keep(Holder { r: Gpr::Unset });
+   |                               ^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+

@@ -98,6 +98,7 @@ said! {
         logical_args: Vec<(c::Tm, c::TmTree)>,
         own_models: OwnModel,
         props: props::PropInfo,
+        registers: u32,
         decided_by: String,
         statics: Static,
         no_snapshot: no_snapshot::NoSnapshot,

@@ -68,6 +68,12 @@ const FORMS: &[Form] = &[
         kind: FinalExpr,
         arguments: exprs(1, 1, "the captured place"),
     },
+    // how an operand stands in an instruction (`asm.operand.form`)
+    Form {
+        name: "operand",
+        kind: OperandExpr,
+        arguments: exprs(1, 1, "a register or an operand"),
+    },
     Form {
         name: "held",
         kind: HeldExpr,

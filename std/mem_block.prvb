@@ -1,6 +1,6 @@
 // Blocks of bytes that lie in the value itself (`mem.block`).
 use foundation::corp::Fresh;
-use foundation::mem::{Loc, aligned, is_pow2, layout_align};
+use foundation::mem::{Loc, loc_aligned, is_pow2, layout_align};
 use std::heap::Slot;
 use std::inline::INLINE;
 use std::lifetime::ScopeMut;
@@ -42,13 +42,13 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
     type Held<a: Loc> = Fresh<a, N, ALIGN, INLINE>;
 
     logic fn entered<a: Loc>(s: ModelOf<Self>, p: ModelOf<Ptr<u8>>) -> Prop {
-        p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)
+        p.loc() === a && loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)
     }
 
     fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
         gives(
             Fresh<a, N, ALIGN, INLINE>,
-            @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+            @(p.loc() === a && loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
         )
     {
         let (a, p, block, at) = enter_inline(&mut self);
@@ -65,7 +65,7 @@ fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut MemBlock<N, ALIG
     a: Loc,
     p: Ptr<u8>,
     block: Fresh<a, N, ALIGN, INLINE>,
-    at: @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+    at: @(p.loc() === a && loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
 );
 
 #[attr(Lang { item: "mem.leave_inline" })]

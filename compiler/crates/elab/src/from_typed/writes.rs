@@ -84,6 +84,7 @@ pub(super) fn fields(p: &c::Place) -> Vec<String> {
             }
             c::Place::Elem { p, .. }
             | c::Place::Fixed { p, .. }
+            | c::Place::ElemAt { p, .. }
             | c::Place::Range { p, .. }
             | c::Place::Payload { p, .. }
             | c::Place::AnyPayload { p } => {

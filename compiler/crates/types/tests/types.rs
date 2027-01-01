@@ -3,7 +3,9 @@
 
 #[path = "../../resolve/tests/common/fixture.rs"]
 mod fixture;
-use proverb_resolve::{PackageSource, parse_all, resolve, resolve_parsed, with_std};
+use proverb_resolve::{
+    PackageSource, parse_all, resolve, resolve_parsed, with_std, with_std_for_target,
+};
 use proverb_types::{check, check_beside_checked_std, check_with_locals, codes};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -90,7 +92,8 @@ fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
-/// every local. Run with `BLESS=1` to record what is produced now; read the
+/// every local. A `target.txt` names the target, where it is not the host:
+/// asm code is for one architecture. Run with `BLESS=1` to record what is produced now; read the
 /// difference before committing it.
 #[test]
 fn packages_check_as_recorded() {
@@ -112,8 +115,12 @@ fn packages_check_as_recorded() {
             })
             .collect();
         assert!(!sources.is_empty(), "{} has no package", case.display());
-        let resolved = resolve(sources);
-        let checked = check_with_locals(&resolved, 1);
+        let target = match fs::read_to_string(case.join("target.txt")) {
+            Ok(triple) => proverb_target::Target::from_triple(triple.trim()).unwrap(),
+            Err(_) => proverb_target::Target::host(),
+        };
+        let resolved = resolve(with_std_for_target(sources, target));
+        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
         let codes: Vec<_> = checked
             .files
             .iter()

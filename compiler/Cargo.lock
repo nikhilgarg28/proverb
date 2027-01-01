@@ -932,6 +932,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "libc",
+ "postcard",
  "proverb-core",
  "proverb-erase",
  "proverb-target",

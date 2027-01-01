@@ -62,6 +62,7 @@ pub(super) fn shared_sig(
         params: closed.params,
         ret: closed.ret,
         intrinsic: closed.intrinsic,
+        needs: sig.needs.to_vec(),
     })
 }
 
@@ -2344,6 +2345,9 @@ impl Fx<'_, '_> {
                 self.emit(Stmt::Assign(Place::local(tmp), Value::Use(v)));
                 Place::local(tmp)
             }
+            CArg::Mem { .. } | CArg::MemAt { .. } | CArg::Part { .. } | CArg::Addr { .. } => {
+                return Err(unsupported("an instruction's operand in a shared body"));
+            }
             CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
                 PlaceL::Whole(q, _) => q,
                 _ if super::partless(t) => {
@@ -3156,7 +3160,7 @@ impl Fx<'_, '_> {
     }
 
     /// `if c { yes } else { no }`, neither of them in the block around it.
-    fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
+    pub(super) fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
         let (yes, no) = (self.emit(yes), self.emit(no));
         self.branch_arms.extend([yes.0, no.0]);
         self.emit(Stmt::If(c, yes, no))
@@ -3363,11 +3367,16 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
     let result_id = fx.type_id(result);
+    let mut named;
     let body = match cx.body(&inst.name) {
-        Some(b) => fx.block(&b)?,
+        Some(b) => {
+            named = fx.name_signature_pointers(&sig.needs, &b)?;
+            fx.block(&b)?
+        }
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
     let mut all = fx.sh().prologue.clone();
+    all.append(&mut named);
     all.push(body);
     let body = fx.emit(Stmt::Block(all));
     let name = format!("{}<shared>", inst.name);
@@ -5042,7 +5051,13 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         (c::Uses::Saved(_), Some(slot)) => cx.p.bodies.written_types(slot, &mut see),
         (c::Uses::Saved(_), None) => {}
     }
-    if concrete {
+    // An instruction names its operands at offsets that are written in its
+    // line, and a shared body computes those of a value of dynamic type.
+    let instruction = |target: &&c::Target| match &target.callee {
+        Callee::Fn { g } => cx.signature(g).is_some_and(|s| s.instruction.is_some()),
+        _ => false,
+    };
+    if concrete || targets.iter().any(instruction) {
         return Some(Requirement::concrete());
     }
     targets.extend(&ended);

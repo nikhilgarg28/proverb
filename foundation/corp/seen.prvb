@@ -106,21 +106,21 @@ logic fn written_place(
     a: Loc,
     r: Rec,
     t: TypeId,
-    g: @((m.tags)(a.addr().blk) === t),
+    g: @((m.tags)(a.block_addr().blk) === t),
     l: Loc,
 ) -> @((view(after_store(m, a, r), t).recs)(l) === (written(view(m, t), a, r).recs)(l)) {
     let x = view_recs_at(after_store(m, a, r), t, l);
     let y = view_recs_at(m, t, l);
     let z = after_store_at(m, a, r, l);
     let w = written_at(view(m, t), a, r, l);
-    if own: id_eq((m.tags)(l.addr().blk), t) {
+    if own: id_eq((m.tags)(l.block_addr().blk), t) {
         prove!(_) by |g: Goal| g.simplify(names!(view_recs_at, after_store_at, written_at)).check()
     } else {
         let d: @(a !== l) =
             |e: @(a === l)| {
-                let k: @((m.tags)(l.addr().blk) === t) =
-                    subst(e, |q: Loc| (m.tags)(q.addr().blk) === t, g);
-                let n = id_eq_of((m.tags)(l.addr().blk), t, k);
+                let k: @((m.tags)(l.block_addr().blk) === t) =
+                    subst(e, |q: Loc| (m.tags)(q.block_addr().blk) === t, g);
+                let n = id_eq_of((m.tags)(l.block_addr().blk), t, k);
                 _
             };
         let o = same_other(a, l, d);
@@ -206,7 +206,7 @@ logic fn written_records(
     a: Loc,
     r: Rec,
     t: TypeId,
-    g: @((m.tags)(a.addr().blk) === t),
+    g: @((m.tags)(a.block_addr().blk) === t),
 ) -> @(view(after_store(m, a, r), t).recs === written(view(m, t), a, r).recs) {
     funext(
         view(after_store(m, a, r), t).recs,
@@ -222,7 +222,7 @@ pub logic fn view_written(
     a: Loc,
     r: Rec,
     t: TypeId,
-    g: @((m.tags)(a.addr().blk) === t),
+    g: @((m.tags)(a.block_addr().blk) === t),
 ) -> @(view(after_store(m, a, r), t) === written(view(m, t), a, r)) {
     let recs = written_records(m, a, r, t, g);
     same_view(
@@ -246,8 +246,8 @@ logic fn same_view(v: View, w: View, b: @(v.blocks === w.blocks), r: @(v.recs ==
 // A `T` at `a` lies inside the live block `b`.
 pub logic fn room<T: ?Discard + ?Send>(b: Option<Block>, a: Loc) -> Prop {
     match b {
-        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
-            && multiple(a.addr().off, layout_align<T>())
+        Option::Some(b) => b.live === true && a.block_addr().off + layout_size<T>() <= b.size
+            && multiple(a.block_addr().off, layout_align<T>())
             && block_aligned(b.align, layout_align<T>()),
         Option::None => true === false,
     }
@@ -268,14 +268,14 @@ logic fn room_tag<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     t: TypeId,
-    h: @(room<T>((view(m, t).blocks)(a.addr().blk), a)),
-) -> @((m.tags)(a.addr().blk) === t) {
-    if own: id_eq((m.tags)(a.addr().blk), t) {
-        id_eq_sound((m.tags)(a.addr().blk), t, _)
+    h: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)),
+) -> @((m.tags)(a.block_addr().blk) === t) {
+    if own: id_eq((m.tags)(a.block_addr().blk), t) {
+        id_eq_sound((m.tags)(a.block_addr().blk), t, _)
     } else {
-        let n: @((view(m, t).blocks)(a.addr().blk) === Option::None) =
-            view_blocks_other(m, t, a.addr().blk, _);
-        let no = room_there<T>((view(m, t).blocks)(a.addr().blk), a, h, n);
+        let n: @((view(m, t).blocks)(a.block_addr().blk) === Option::None) =
+            view_blocks_other(m, t, a.block_addr().blk, _);
+        let no = room_there<T>((view(m, t).blocks)(a.block_addr().blk), a, h, n);
         unreachable(_)
     }
 }
@@ -294,7 +294,7 @@ logic fn clear_memory(
     a: Loc,
     size: Nat,
     t: TypeId,
-    g: @((m.tags)(a.addr().blk) === t),
+    g: @((m.tags)(a.block_addr().blk) === t),
     h: @(clear(view(m, t), a, size)),
 ) -> @(clearable(m, a, size)) {
     let all: @(
@@ -312,7 +312,7 @@ logic fn clear_memory(
         | {
             let hit: @(store_hits(a, size, b, r.width) === true) = _;
             let e = hits_inside(a, size, b, r.width, hit);
-            let gb: @((m.tags)(b.addr().blk) === t) = subst(e, |i: Nat| (m.tags)(i) === t, g);
+            let gb: @((m.tags)(b.block_addr().blk) === t) = subst(e, |i: Nat| (m.tags)(i) === t, g);
             let in_view = view_recs_own(m, t, b, gb);
             let stored: @((m.recs)(b) === Option::Some(r)) = _;
             let there: @((view(m, t).recs)(b) === Option::Some(r)) = trans(in_view, stored);
@@ -336,7 +336,7 @@ pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
             forall |rest: <K as Corp>::Stake|
                 K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        room<T>((v.blocks)(a.addr().blk), a) && clear(v, a, layout_size<T>())
+                        room<T>((v.blocks)(a.block_addr().blk), a) && clear(v, a, layout_size<T>())
                             && K::books(
                                 written(v, a, atomic_rec<T>()),
                                 <<K as Corp>::Stake as Charter>::join(
@@ -361,10 +361,14 @@ pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
         | {
             let t = typeid<K>();
             let all = h(view(m, t))(rest)(k);
-            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)) = _;
             let g = room_tag<T>(m, a, t, r);
-            let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
-                subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+            let r2: @(room<T>((m.raw.blocks)(a.block_addr().blk), a)) =
+                subst(
+                    view_blocks_own(m, t, a.block_addr().blk, g),
+                    |b: Option<Block>| room<T>(b, a),
+                    r,
+                );
             let f = fits_of<T>(m, a, r2);
             let c = clear_memory(m, a, layout_size<T>(), t, g, _);
             let b: @(
@@ -434,9 +438,13 @@ pub logic fn removed_at(v: View, a: Loc, b: Loc) -> @(
     _
 }
 
-logic fn removed_place(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t), l: Loc) -> @(
-    (view(with_rec(m, a, Option::None), t).recs)(l) === (removed(view(m, t), a).recs)(l)
-) {
+logic fn removed_place(
+    m: Mem,
+    a: Loc,
+    t: TypeId,
+    g: @((m.tags)(a.block_addr().blk) === t),
+    l: Loc,
+) -> @((view(with_rec(m, a, Option::None), t).recs)(l) === (removed(view(m, t), a).recs)(l)) {
     let w = removed_at(view(m, t), a, l);
     if s: same(a, l) {
         let e = same_eq(a, l, _);
@@ -458,7 +466,7 @@ logic fn removed_place(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) ==
     }
 }
 
-logic fn removed_records(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t)) -> @(
+logic fn removed_records(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.block_addr().blk) === t)) -> @(
     view(with_rec(m, a, Option::None), t).recs === removed(view(m, t), a).recs
 ) {
     funext(
@@ -468,7 +476,7 @@ logic fn removed_records(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) 
     )
 }
 
-pub logic fn view_removed(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk) === t)) -> @(
+pub logic fn view_removed(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.block_addr().blk) === t)) -> @(
     view(with_rec(m, a, Option::None), t) === removed(view(m, t), a)
 ) {
     same_view(
@@ -499,7 +507,7 @@ pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
                                 ),
                             )
                                 ==> (
-                                    room<T>((v.blocks)(a.addr().blk), a)
+                                    room<T>((v.blocks)(a.block_addr().blk), a)
                                         && (v.recs)(a) === Option::Some(atomic_rec<T>())
                                         && K::books(
                                             removed(v, a),
@@ -528,10 +536,14 @@ pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
         | {
             let t = typeid<K>();
             let all = h(T::word(v))(d)(view(m, t))(rest)(lies)(k);
-            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)) = _;
             let g = room_tag<T>(m, a, t, r);
-            let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
-                subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+            let r2: @(room<T>((m.raw.blocks)(a.block_addr().blk), a)) =
+                subst(
+                    view_blocks_own(m, t, a.block_addr().blk, g),
+                    |b: Option<Block>| room<T>(b, a),
+                    r,
+                );
             let f = fits_of<T>(m, a, r2);
             let own = view_recs_own(m, t, a, g);
             let seen: @((view(m, t).recs)(a) === Option::Some(atomic_rec<T>())) = _;
@@ -561,11 +573,11 @@ logic fn seen_fits<T: ?Discard + ?Send>(
     m: Mem,
     a: Loc,
     t: TypeId,
-    r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)),
-) -> @((m.tags)(a.addr().blk) === t && fits<T>(m, a)) {
+    r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)),
+) -> @((m.tags)(a.block_addr().blk) === t && fits<T>(m, a)) {
     let g = room_tag<T>(m, a, t, r);
-    let r2: @(room<T>((m.raw.blocks)(a.addr().blk), a)) =
-        subst(view_blocks_own(m, t, a.addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
+    let r2: @(room<T>((m.raw.blocks)(a.block_addr().blk), a)) =
+        subst(view_blocks_own(m, t, a.block_addr().blk, g), |b: Option<Block>| room<T>(b, a), r);
     let f = fits_of<T>(m, a, r2);
     _
 }
@@ -584,7 +596,7 @@ pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
             forall |rest: <K as Corp>::Stake|
                 K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        room<T>((w.blocks)(a.addr().blk), a) && clear(w, a, layout_size<T>())
+                        room<T>((w.blocks)(a.block_addr().blk), a) && clear(w, a, layout_size<T>())
                             && K::books(
                                 written(w, a, rec_of<T>(v, cp)),
                                 <<K as Corp>::Stake as Charter>::join(y, rest),
@@ -605,9 +617,9 @@ pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let t = typeid<K>();
             let all = h(view(m, t))(rest)(b);
-            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)) = _;
             let f = seen_fits<T>(m, a, t, r);
-            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let g: @((m.tags)(a.block_addr().blk) === t) = _;
             let c = clear_memory(m, a, layout_size<T>(), t, g, _);
             let s: @(store(m, a, v, cp, stored(m, a, v, cp))) = store_of<T>(m, a, v, cp, _, c);
             let b1: @(
@@ -645,7 +657,7 @@ pub logic fn takes_by<K: ?Send + Corp, T: ?Discard + ?Send>(
             forall |rest: <K as Corp>::Stake|
                 K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        room<T>((w.blocks)(a.addr().blk), a)
+                        room<T>((w.blocks)(a.block_addr().blk), a)
                             && (w.recs)(a) === Option::Some(rec_of<T>(v, cp))
                             && K::books(
                                 removed(w, a),
@@ -666,9 +678,9 @@ pub logic fn takes_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let t = typeid<K>();
             let all = h(view(m, t))(rest)(b);
-            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)) = _;
             let f = seen_fits<T>(m, a, t, r);
-            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let g: @((m.tags)(a.block_addr().blk) === t) = _;
             let seen: @((view(m, t).recs)(a) === Option::Some(rec_of<T>(v, cp))) = _;
             let there = trans(sym(view_recs_own(m, t, a, g)), seen);
             let s = take_stored<T>(m, a, v, cp, _, there);
@@ -698,7 +710,7 @@ pub logic fn reads_by<K: ?Send + Corp, T: ?Discard + ?Send>(
             forall |rest: <K as Corp>::Stake|
                 K::books(w, <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        room<T>((w.blocks)(a.addr().blk), a)
+                        room<T>((w.blocks)(a.block_addr().blk), a)
                             && (w.recs)(a) === Option::Some(rec_of<T>(v, cp))
                     )
     ),
@@ -714,9 +726,9 @@ pub logic fn reads_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         | {
             let t = typeid<K>();
             let all = h(view(m, t))(rest)(b);
-            let r: @(room<T>((view(m, t).blocks)(a.addr().blk), a)) = _;
+            let r: @(room<T>((view(m, t).blocks)(a.block_addr().blk), a)) = _;
             let f = seen_fits<T>(m, a, t, r);
-            let g: @((m.tags)(a.addr().blk) === t) = _;
+            let g: @((m.tags)(a.block_addr().blk) === t) = _;
             let seen: @((view(m, t).recs)(a) === Option::Some(rec_of<T>(v, cp))) = _;
             let there = trans(sym(view_recs_own(m, t, a, g)), seen);
             let s = take_stored<T>(m, a, v, cp, _, there);

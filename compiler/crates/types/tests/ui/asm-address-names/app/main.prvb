@@ -1,0 +1,25 @@
+// `x.ptr()` in contracts and proofs (`asm.mem.address`): the names that have
+// an address there, and those that have none.
+struct Pair { a: u8, b: u64 }
+enum Shape { Dot, Line(u64) }
+
+fn lent(xs: &[u8], n: &mut u64, p: &Pair)
+    needs(@(xs.ptr().addr() % 32 === 0), @(n.ptr().addr() % 8 === 0), @(p.b.ptr().addr() % 8 === 0))
+{
+    let own = 1u64;
+    prove!(own.ptr().addr() === own.ptr().addr());
+}
+
+fn passed(x: u32) -> u32 needs(@(x.ptr().addr() % 32 === 0)) { x }
+logic fn even(x: u32) -> Prop { x.ptr().addr() % 2 === 0 }
+fn result() -> (r: u32) gives(@(r.ptr().addr() % 2 === 0)) { 1 }
+fn element(xs: &[u8]) needs(@(0 < xs.len()), @(xs[0].ptr().addr() % 2 === 0)) {}
+fn quantified() needs(@(forall |x: u32| x.ptr().addr() % 2 === 0)) {}
+fn found(s: &Shape) {
+    match s {
+        Shape::Line(n) => { prove!(n.ptr().addr() % 8 === 0); }
+        Shape::Dot => {}
+    }
+}
+fn range(xs: &[u8]) needs(@(1 < xs.len())) { prove!(xs[1..].ptr().addr() === 0); }
+fn main() {}

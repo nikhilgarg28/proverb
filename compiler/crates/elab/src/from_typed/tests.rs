@@ -257,6 +257,8 @@ impl B {
             tys: b.tys,
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
+                pointers: vec![],
+                forms: vec![],
                 opaque: vec![],
                 passed_on: vec![],
                 type_params: vec![],
@@ -689,6 +691,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         kind: t::DeclKind::Struct(t::StructDecl {
             fixed_layout: false,
             coerce_field: None,
+            address: false,
+            register: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -733,6 +737,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
+            in_register: false,
+            in_memory: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],
@@ -1234,6 +1240,8 @@ fn generic_opt() -> t::TypedDecl {
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
+            in_register: false,
+            in_memory: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
@@ -1358,6 +1366,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         kind: t::DeclKind::Struct(t::StructDecl {
             fixed_layout: false,
             coerce_field: None,
+            address: false,
+            register: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -1593,6 +1603,8 @@ fn moving_a_struct_field_out_drops_the_others() {
         kind: t::DeclKind::Struct(t::StructDecl {
             fixed_layout: false,
             coerce_field: None,
+            address: false,
+            register: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -1676,6 +1688,8 @@ fn generic_choice() -> t::TypedDecl {
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
+            in_register: false,
+            in_memory: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
@@ -1998,6 +2012,8 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            pointers: vec![],
+            forms: vec![],
             opaque: vec![],
             passed_on: vec![],
             wheres: vec![],
@@ -3277,6 +3293,8 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 byte_writers: vec![],
                 byte_fields: vec![],
                 fixed_layout: false,
+                in_register: false,
+                in_memory: false,
                 tag: None,
                 tag_values: vec![],
                 type_params: vec![t::TyParam {
@@ -3320,6 +3338,8 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             t::DeclKind::Struct(t::StructDecl {
                 fixed_layout: false,
                 coerce_field: None,
+                address: false,
+                register: None,
                 foreign_object: false,
                 cell: None,
                 ambient: false,
@@ -3654,6 +3674,8 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
+            in_register: false,
+            in_memory: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],
@@ -3752,6 +3774,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         kind: t::DeclKind::Struct(t::StructDecl {
             fixed_layout: false,
             coerce_field: None,
+            address: false,
+            register: None,
             foreign_object: false,
             cell: None,
             ambient: false,
@@ -3846,6 +3870,8 @@ fn nats_decl() -> t::TypedDecl {
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
+            in_register: false,
+            in_memory: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![],

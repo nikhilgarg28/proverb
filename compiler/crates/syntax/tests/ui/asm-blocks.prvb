@@ -8,3 +8,9 @@ fn inputs(x: u64) {
     asm x86_64 [rax = x];
 }
 fn asm() {}
+fn forms(x: u64) needs(@(no_memory(operand!(x)))) {
+    asm x86_64 [rax = x] {
+        prove!(operand!(rax) === 0);
+        prove!(no_memory(operand!()));
+    }
+}

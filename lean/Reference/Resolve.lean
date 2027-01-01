@@ -428,6 +428,13 @@ def reexportSites (w : World) : Array (Nat × List String × String) := Id.run d
           else out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
   return out
 
+/-- The enum that a module declares by this name. -/
+def enumNamed (w : World) (m : Nat) (name : String) : Option Nat :=
+  (w.named m name).find? fun i => w.items[i]!.kind == "EnumItem"
+
+def variantNamed (w : World) (i : Nat) (name : String) : Option Def :=
+  (w.items[i]!.variants.findIdx? (· == name)).map (Def.variant i)
+
 /-- Settle the re-exports in rounds: a target may itself be re-exported. -/
 def withReexports (w : World) : World := Id.run do
   let sites := w.reexportSites
@@ -442,6 +449,12 @@ def withReexports (w : World) : World := Id.run do
       let mods := (path.drop 1).dropLast
       let target := mods.foldlM (fun mi seg =>
         (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+      -- a variant, through its enum
+      if let some enum := mods.getLast? then
+        let holder := mods.dropLast.foldlM (fun mi seg =>
+          (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+        if let some d := (holder.bind (w.enumNamed · enum)).bind (w.variantNamed · last) then
+          w := { w with reexports := w.reexports.push (m, name, d) }
       if let some tm := target then
         if let some d := w.preludeIn tm last true <|> w.reexport tm last then
           w := { w with reexports := w.reexports.push (m, name, d) }
@@ -644,6 +657,36 @@ def ownArgumentSpaces (w : World) (fi container : Nat) (name : String) : Option 
 
 end World
 
+/-! ## The names of asm code (`asm.arch`, `asm.reg`) -/
+
+def asmArches : List String := ["x86_64", "aarch64", "riscv64"]
+
+def numbered (letters : String) (from_ count : Nat) : List String :=
+  (List.range count).map fun i => letters ++ toString (from_ + i)
+
+/-- The registers that have a name in asm code, and `flags`, the place of
+the flags. -/
+def registers : String → List String
+  | "x86_64" =>
+    ["flags", "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp"]
+      ++ numbered "r" 8 8 ++ numbered "xmm" 0 32 ++ numbered "k" 0 8
+  | "aarch64" =>
+    -- without `x18`, which platforms reserve
+    "flags" :: numbered "x" 0 18 ++ numbered "x" 19 12 ++ numbered "v" 0 32
+  | "riscv64" => "ra" :: numbered "t" 0 7 ++ numbered "a" 0 8 ++ numbered "s" 0 12
+  | _ => []
+
+def stackPointers : String → List String
+  | "x86_64" => ["rsp", "esp"]
+  | "aarch64" => ["sp", "wsp"]
+  | "riscv64" => ["sp"]
+  | _ => []
+
+/-- A name that reads as a register and is none for this architecture. -/
+def noRegisterHere (arch name : String) : Bool :=
+  !(registers arch).contains name &&
+    ((stackPointers arch).contains name || asmArches.any fun a => (registers a).contains name)
+
 /-! ## Walking a file -/
 
 structure Ctx where
@@ -681,6 +724,11 @@ structure St where
   from where the condition began (`logic.facts.flow.named`) -/
   condNames : Array String := #[]
   condStart : Option Nat := none
+  /-- the architecture of the asm code being read (`asm.reg`) -/
+  asmCode : Option String := none
+  /-- the architecture of the block whose inputs are being read
+  (`asm.input`) -/
+  asmInput : Option String := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -860,6 +908,22 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   if let some (_, d) := (← get).imports.find? (fun (nm, d) => nm == name && match d with | .module _ => true | _ => false) then return some d
   return none
 
+/-- What a name means by the rules of asm code alone: `Set` and `Unset`, whose
+union types say, and where nothing in scope has it, the errors for a name that
+is a register somewhere else. -/
+def asmName (name : String) (tok : Nat) (ty : Bool) : M (Option Def) := do
+  if ty then return none
+  let st ← get
+  if st.asmCode.isNone && st.asmInput.isNone then return none
+  if st.asmCode.isSome && (name == "Set" || name == "Unset") then return some .member
+  if (← lookup name tok (quiet := true)).isSome then return none
+  let bad := st.asmCode.any (noRegisterHere · name) ||
+    st.asmInput.any (fun a => (registers a).contains name)
+  if bad then
+    report "P0100" tok
+    return some .unresolved
+  return none
+
 /-- A later name of a path: a member of what the name before it refers to. -/
 def memberOf (prev : Def) (name : String) (tok : Nat) (ty : Bool := false) : M Def := do
   let c ← read
@@ -911,6 +975,7 @@ def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M 
             -- reported at each use, not once in the file
             report "P0100" tok
             pure Def.unresolved
+        else if let some d ← asmName name tok (ty || segs.size > 1) then pure d
         else do
           let candidate ← lookup name tok (quiet := true)
           if segs.size > 1 && candidate.any (proposition (← read).w) then
@@ -950,7 +1015,9 @@ def patSegs (f : SFile) (n : Nat) : Array Nat :=
 variant (`ops.pat.const`); `none` when the name binds. -/
 def matchedName (tok : Nat) : M (Option Def) := do
   let c ← read
-  match (← lookup (c.f.text tok) tok (quiet := true)) with
+  let name := c.f.text tok
+  if (← get).asmCode.isSome && (name == "Set" || name == "Unset") then return some .member
+  match (← lookup name tok (quiet := true)) with
   | some (.item i) =>
     let k := c.w.items[i]!.kind
     if k == "StaticItem" then report "P0108" tok
@@ -1018,6 +1085,29 @@ def probe (segs : Array Nat) (ty : Bool) : M Def := do
   let d ← path segs ty
   set saved
   return d
+
+/-- The architecture a block names, if this build has its module
+(`asm.arch`). -/
+def asmArch (name : String) (tok : Nat) : M (Option String) := do
+  let w := (← read).w
+  let built := (w.foundation.map (w.roots[·]!)).any fun root =>
+    (w.modules[root]!.children.find? (·.1 == "arch")).any fun (_, m) =>
+      w.modules[m]!.children.any (·.1 == name)
+  if asmArches.contains name && built then return some name
+  report "P0100" tok
+  return none
+
+/-- The names of registers that stand alone as an expression in asm code, in
+the order written. -/
+def registerMentions (f : SFile) (body : Nat) (arch : String) : Array (String × Nat) := Id.run do
+  let mut out := #[]
+  for i in [body:f.elems[body]!.next] do
+    if f.kind i == "PathExpr" then
+      let segs := (f.children i).filter (f.kind · == "PathSeg")
+      if segs.size == 1 then
+        if let some tok := f.child segs[0]! "Ident" then
+          if (registers arch).contains (f.text tok) then out := out.push (f.text tok, tok)
+  return out
 
 /-- The language of an `import` is `c`, the one there is a provider for
 (`mod.import.language`). -/
@@ -1838,12 +1928,59 @@ partial def visit (n : Nat) : M Unit := do
       for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AsmExpr" =>
-    -- the names in the braces are registers and instructions, which are not
-    -- resolved yet; the inputs are ordinary code. The compiler's P0300 for
-    -- the block is a limit of the compiler and no rule, so it is not modelled.
-    if let some inputs := f.child n "AsmInputs" then
-      for i in f.nodes inputs do
+    -- The compiler's P0300 for the block is a limit of the compiler and no
+    -- rule, so it is not modelled.
+    let named := f.child n "Ident"
+    let arch ← match named with
+      | none => pure none
+      | some tok => asmArch (f.text tok) tok
+    let inputs := match f.child n "AsmInputs" with
+      | some l => (f.nodes l).filter (f.kind · == "AsmInput")
+      | none => #[]
+    let outer ← get
+    -- nothing in code for another architecture is looked up (`asm.arch`)
+    if let some arch := arch then
+      modify fun s => { s with asmInput := some arch }
+      for i in inputs do
         for c in f.nodes i do visit c
+      modify fun s => { s with asmInput := outer.asmInput }
+      push
+      let mut seen : Array String := #[]
+      for i in inputs do
+        if let some tok := f.child i "Ident" then
+          let name := f.text tok
+          if seen.contains name then report "P0101" tok
+          else if name != "flags" && (registers arch).contains name then
+            seen := seen.push name
+            declare name (.loc tok "register")
+          else report "P0100" tok
+      if let some body := f.child n "Block" then
+        for (name, tok) in registerMentions f body arch do
+          if !seen.contains name then
+            seen := seen.push name
+            if (← lookup name tok (quiet := true)).isSome then report "P0101" tok
+            declare name (.loc tok "register")
+        -- the labels are in scope in all of the block (`asm.label`)
+        let mut labels : Array String := #[]
+        for l in f.nodes body do
+          if f.kind l == "LabelStmt" then
+            if let some tok := f.child l "Label" then
+              let name := f.text tok
+              if labels.contains name then report "P0101" tok
+              else
+                labels := labels.push name
+                declare name (.loc tok "label")
+        modify fun s => { s with asmCode := some arch }
+        visit body
+        modify fun s => { s with asmCode := outer.asmCode }
+      pop
+  | "LabelStmt" =>
+    if let some needs := f.child n "Needs" then contract needs "held"
+  | "LabelExpr" =>
+    if let some tok := f.child n "Label" then
+      match ← lookupLocal (f.text tok) with
+      | some d => use tok d
+      | none => report "P0100" tok; use tok .unresolved
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then
@@ -1987,6 +2124,8 @@ def imports : M Unit := do
       continue
     let count := if list.isSome then segs.size else segs.size - 1
     let mut ok := true
+    -- the enum that ends the path, whose variants are named
+    let mut enum : Option Nat := none
     for k in [1:count] do
       let t := segs[k]!
       if !ok then continue
@@ -1998,18 +2137,28 @@ def imports : M Unit := do
         continue
       match c.w.modules[mod]!.children.find? (·.1 == f.text t) with
       | some (_, m) => mod := m; use t (.module m)
-      | none => report "P0103" t; ok := false
+      | none =>
+        enum := if k + 1 == count then c.w.enumNamed mod (f.text t) else none
+        match enum with
+        | some i => use t (.item i)
+        | none => report "P0103" t; ok := false
     if !ok then continue
+    let targets := fun (t : Nat) => match enum with
+      | none => importTargets mod t
+      | some i => do
+        match c.w.variantNamed i (f.text t) with
+        | some d => use t d; return #[d]
+        | none => report "P0103" t; return #[]
     match list with
     | none =>
       let tok := alias.getD segs.back!
       if segs.size == 1 then bring tok (.module mod)
-      else for d in (← importTargets mod segs.back!) do bring tok d
+      else for d in (← targets segs.back!) do bring tok d
     | some es =>
       -- each entry, `name [as alias]`; `self` is the module itself
       for (t, a) in es do
         if f.kind t == "SelfLower" then bring (a.getD segs.back!) (.module mod)
-        else for d in (← importTargets mod t) do bring (a.getD t) d
+        else for d in (← targets t) do bring (a.getD t) d
 
 /-- A module loaded from its module roots imports for all its files: a
 file there sees the imports its module's other files write (`mod.use`),

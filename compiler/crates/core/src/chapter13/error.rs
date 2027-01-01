@@ -9,6 +9,42 @@ use std::fmt;
 /// A rule of chapter 13 (or of erased functions) that can reject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Rule {
+    #[serde(rename = "asm.block")]
+    AsmBlock,
+    #[serde(rename = "asm.jump")]
+    AsmJump,
+    #[serde(rename = "asm.label")]
+    AsmLabel,
+    #[serde(rename = "asm.code")]
+    AsmCode,
+    #[serde(rename = "asm.input")]
+    AsmInput,
+    #[serde(rename = "asm.instr")]
+    AsmInstr,
+    #[serde(rename = "asm.operand")]
+    AsmOperand,
+    #[serde(rename = "asm.reg")]
+    AsmReg,
+    #[serde(rename = "core.asm.mem")]
+    AsmMem,
+    #[serde(rename = "core.asm.mem.at")]
+    AsmMemAt,
+    #[serde(rename = "core.asm.part")]
+    AsmPart,
+    #[serde(rename = "core.asm.form")]
+    AsmForm,
+    #[serde(rename = "core.asm.addr")]
+    AsmAddr,
+    #[serde(rename = "core.place.ptr")]
+    PlacePtr,
+    #[serde(rename = "core.place.ptr.param")]
+    PlacePtrParam,
+    #[serde(rename = "core.place.offset")]
+    PlaceOffset,
+    #[serde(rename = "core.rval.addr")]
+    RvalAddr,
+    #[serde(rename = "core.rval.ptr")]
+    RvalPtr,
     #[serde(rename = "core.any.close")]
     AnyClose,
     #[serde(rename = "core.any.construct")]
@@ -253,6 +289,24 @@ impl Rule {
             Rule::SyntaxTerms => "core.syntax.terms",
             Rule::TypeExact => "core.type.exact",
             Rule::ElabHole => "elab.hole",
+            Rule::AsmBlock => "asm.block",
+            Rule::AsmJump => "asm.jump",
+            Rule::AsmLabel => "asm.label",
+            Rule::AsmCode => "asm.code",
+            Rule::AsmInput => "asm.input",
+            Rule::AsmInstr => "asm.instr",
+            Rule::AsmOperand => "asm.operand",
+            Rule::AsmReg => "asm.reg",
+            Rule::AsmMem => "core.asm.mem",
+            Rule::AsmMemAt => "core.asm.mem.at",
+            Rule::AsmPart => "core.asm.part",
+            Rule::AsmForm => "core.asm.form",
+            Rule::AsmAddr => "core.asm.addr",
+            Rule::PlacePtr => "core.place.ptr",
+            Rule::PlacePtrParam => "core.place.ptr.param",
+            Rule::PlaceOffset => "core.place.offset",
+            Rule::RvalAddr => "core.rval.addr",
+            Rule::RvalPtr => "core.rval.ptr",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
             Rule::AnyExit => "core.any.exit",
@@ -377,6 +431,8 @@ pub enum Why {
     Note(Box<str>),
     /// What a strategy was left with, or why it stopped.
     Strategy(Box<Unfound>),
+    /// The proposition is `False`, whatever is known.
+    False,
     /// The compiler broke a rule of its own.
     Broken(Box<str>),
 }

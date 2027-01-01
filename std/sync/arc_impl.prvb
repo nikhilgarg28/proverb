@@ -67,7 +67,7 @@ use foundation::logical::{
     trans,
 };
 use foundation::mem::{
-    Addr,
+    BlockAddr,
     Loc,
     Ptr,
     align_of,
@@ -341,8 +341,8 @@ logic fn up_as(
             none(),
             free,
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
     ),
@@ -353,8 +353,8 @@ logic fn up_as(
         z,
         free,
         no_more(),
-        more_of(l.addr().blk),
-        more_of(l.addr().blk),
+        more_of(l.block_addr().blk),
+        more_of(l.block_addr().blk),
         |v: Nat| (v + usize::number(snap!(1usize))) % usize::modulus(),
     )
 ) {
@@ -365,8 +365,8 @@ logic fn up_as(
             z,
             free,
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
     ) =
@@ -378,8 +378,8 @@ logic fn up_as(
                 s,
                 free,
                 no_more(),
-                more_of(l.addr().blk),
-                more_of(l.addr().blk),
+                more_of(l.block_addr().blk),
+                more_of(l.block_addr().blk),
                 |v: Nat| up(v),
             ),
             k,
@@ -400,7 +400,7 @@ logic fn down_as(
             x,
             none(),
             end,
-            fewer_of(l.addr().blk),
+            fewer_of(l.block_addr().blk),
             no_more(),
             |v: Nat| down(v),
         )
@@ -412,13 +412,22 @@ logic fn down_as(
         x,
         none(),
         end,
-        fewer_of(l.addr().blk),
+        fewer_of(l.block_addr().blk),
         no_more(),
         |v: Nat| back(v, usize::number(snap!(1usize)), usize::modulus()),
     )
 ) {
     let a: @(
-        steps<Counted>(l, z, x, none(), end, fewer_of(l.addr().blk), no_more(), |v: Nat| down(v))
+        steps<Counted>(
+            l,
+            z,
+            x,
+            none(),
+            end,
+            fewer_of(l.block_addr().blk),
+            no_more(),
+            |v: Nat| down(v),
+        )
     ) =
         subst(
             sym(zn),
@@ -428,7 +437,7 @@ logic fn down_as(
                 x,
                 none(),
                 end,
-                fewer_of(l.addr().blk),
+                fewer_of(l.block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             ),
@@ -466,8 +475,8 @@ fn count_up<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>, free: Parts
                 none(),
                 free,
                 no_more(),
-                more_of(p.loc().addr().blk),
-                more_of(p.loc().addr().blk),
+                more_of(p.loc().block_addr().blk),
+                more_of(p.loc().block_addr().blk),
                 |v: Nat| up(v),
             )
         ),
@@ -489,8 +498,8 @@ fn count_up<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>, free: Parts
             nothing,
             free,
             no_more(),
-            more_of(p.loc().addr().blk),
-            more_of(p.loc().addr().blk),
+            more_of(p.loc().block_addr().blk),
+            more_of(p.loc().block_addr().blk),
         );
     let e: @(l === none()) = came;
     end_claim(acquired(more));
@@ -539,7 +548,7 @@ fn count_down<x: Parts>(
                 x,
                 none(),
                 end,
-                fewer_of(p.loc().addr().blk),
+                fewer_of(p.loc().block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             )
@@ -567,7 +576,7 @@ fn count_down<x: Parts>(
             h,
             none(),
             end,
-            fewer_of(p.loc().addr().blk),
+            fewer_of(p.loc().block_addr().blk),
             no_more(),
         );
     never_wraps(p.loc(), usize::number(snap!(old)), d, seen);
@@ -586,40 +595,43 @@ logic fn first_only(
     l: Loc,
     j: Info,
     u: @(layout_size<usize>() !== 0),
-    off: @(l.addr().off === 0),
-) -> @(only_last(l, first_ends(l.addr().blk, j))) {
+    off: @(l.block_addr().off === 0),
+) -> @(only_last(l, first_ends(l.block_addr().blk, j))) {
     let all: @(
         forall |v: Nat|
             forall |d: Parts|
                 v !== 1
                     ==> lies_at(l, Word::Bits(v), d)
-                        ==> few(l, d) ==> first_ends(l.addr().blk, j)(v)(d) === none()
+                        ==> few(l, d) ==> first_ends(l.block_addr().blk, j)(v)(d) === none()
     ) =
         |v: Nat| |d: Parts| |n: @(v !== 1)| |h: @(lies_at(l, Word::Bits(v), d))| |f: @(few(l, d))| {
             let same: @(
-                first_ends(l.addr().blk, j)(v)(d) === first_ends(l.addr().blk, j)(v)(d)
+                first_ends(l.block_addr().blk, j)(v)(d) === first_ends(l.block_addr().blk, j)(v)(d)
             ) = _;
-            let a = first_came(l, j, v, d, first_ends(l.addr().blk, j)(v)(d), u, off, h, f, same);
+            let a =
+                first_came(l, j, v, d, first_ends(l.block_addr().blk, j)(v)(d), u, off, h, f, same);
             _
         };
     all
 }
 
-logic fn second_only(l: Loc, j: Info, off: @(l.addr().off !== 0)) -> @(
-    only_last(l, second_ends(l.addr().blk, j))
+logic fn second_only(l: Loc, j: Info, off: @(l.block_addr().off !== 0)) -> @(
+    only_last(l, second_ends(l.block_addr().blk, j))
 ) {
     let all: @(
         forall |v: Nat|
             forall |d: Parts|
                 v !== 1
                     ==> lies_at(l, Word::Bits(v), d)
-                        ==> few(l, d) ==> second_ends(l.addr().blk, j)(v)(d) === none()
+                        ==> few(l, d) ==> second_ends(l.block_addr().blk, j)(v)(d) === none()
     ) =
         |v: Nat| |d: Parts| |n: @(v !== 1)| |h: @(lies_at(l, Word::Bits(v), d))| |f: @(few(l, d))| {
             let same: @(
-                second_ends(l.addr().blk, j)(v)(d) === second_ends(l.addr().blk, j)(v)(d)
+                second_ends(l.block_addr().blk, j)(v)(d)
+                    === second_ends(l.block_addr().blk, j)(v)(d)
             ) = _;
-            let a = second_came(l, j, v, d, second_ends(l.addr().blk, j)(v)(d), off, h, f, same);
+            let a =
+                second_came(l, j, v, d, second_ends(l.block_addr().blk, j)(v)(d), off, h, f, same);
             _
         };
     all
@@ -868,8 +880,8 @@ logic fn owner_up<T: ?Discard + ?Send>(
             none(),
             Owns::stake(s, a),
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
 ) {
@@ -887,8 +899,8 @@ logic fn owner_up<T: ?Discard + ?Send>(
             none(),
             Owns::stake(s, a),
             no_more(),
-            more_of(a.addr().blk),
-            more_of(a.addr().blk),
+            more_of(a.block_addr().blk),
+            more_of(a.block_addr().blk),
             |v: Nat| up(v),
         )
     ) =
@@ -903,8 +915,8 @@ logic fn owner_up<T: ?Discard + ?Send>(
                 none(),
                 Owns::stake(s, a),
                 no_more(),
-                more_of(z.addr().blk),
-                more_of(z.addr().blk),
+                more_of(z.block_addr().blk),
+                more_of(z.block_addr().blk),
                 |v: Nat| up(v),
             ),
             k,
@@ -931,8 +943,8 @@ fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
             none(),
             x,
             no_more(),
-            more_of(p.loc().addr().blk),
-            more_of(p.loc().addr().blk),
+            more_of(p.loc().block_addr().blk),
+            more_of(p.loc().block_addr().blk),
             |v: Nat| up(v),
         )
     ) =
@@ -944,8 +956,8 @@ fn owner_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
                 none(),
                 z,
                 no_more(),
-                more_of(p.loc().addr().blk),
-                more_of(p.loc().addr().blk),
+                more_of(p.loc().block_addr().blk),
+                more_of(p.loc().block_addr().blk),
                 |v: Nat| up(v),
             ),
             _,
@@ -1020,7 +1032,7 @@ logic fn gives_back(i: Nat, n: Nat, al: Nat) -> @(
                     k,
                 );
             let r = nothing_left((v.blocks)(i), inside(v.recs, i), (rest.at)(i), n, al, k2);
-            |l: Loc| |here: @(l.addr().blk === i)| {
+            |l: Loc| |here: @(l.block_addr().blk === i)| {
                 let a = inside_in(v.recs, i, l, here);
                 let b = congr(r, |f: Loc -> Option<Rec>| f(l));
                 trans(sym(a), trans(b, no_recs_at(l)))
@@ -1073,13 +1085,13 @@ logic fn weak_down<T: ?Discard + ?Send>(
             none(),
             x,
             none(),
-            second_ends(l.addr().blk, left(plan<T>(a, s))),
-            fewer_of(l.addr().blk),
+            second_ends(l.block_addr().blk, left(plan<T>(a, s))),
+            fewer_of(l.block_addr().blk),
             no_more(),
             |v: Nat| down(v),
         )
-        && only_last(l, second_ends(l.addr().blk, left(plan<T>(a, s))))
-        && l.addr().off !== 0
+        && only_last(l, second_ends(l.block_addr().blk, left(plan<T>(a, s))))
+        && l.block_addr().off !== 0
 ) {
     let f: @(unfold!(fine<T>(a, s))) = ok;
     let j = left(plan<T>(a, s));
@@ -1087,7 +1099,7 @@ logic fn weak_down<T: ?Discard + ?Send>(
         second_there<T>(a, s, ok, Option::None);
     let o = second_offset(plan<T>(a, s), _);
     let same: @(second(a) === second(j.strong)) = _;
-    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
+    let h: @(steps_at<Counted, usize>(one(second(a).block_addr().blk, weak(j)), second(a))) =
         steps_here(
             weak(j),
             j,
@@ -1099,18 +1111,18 @@ logic fn weak_down<T: ?Discard + ?Send>(
         steps<Counted>(
             second(a),
             none(),
-            one(second(a).addr().blk, weak(j)),
+            one(second(a).block_addr().blk, weak(j)),
             none(),
-            second_ends(second(a).addr().blk, j),
-            fewer_of(second(a).addr().blk),
+            second_ends(second(a).block_addr().blk, j),
+            fewer_of(second(a).block_addr().blk),
             no_more(),
             |v: Nat| down(v),
         )
     ) =
         weak_drop_steps(second(a), j, same);
-    let n: @(second(a).addr().off !== 0) = _;
+    let n: @(second(a).block_addr().off !== 0) = _;
     let u = second_only(second(a), j, n);
-    let b: @(x === one(second(a).addr().blk, weak(j))) = is;
+    let b: @(x === one(second(a).block_addr().blk, weak(j))) = is;
     let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, second(a)), h);
     let k2 =
         subst(
@@ -1120,8 +1132,8 @@ logic fn weak_down<T: ?Discard + ?Send>(
                 none(),
                 z,
                 none(),
-                second_ends(second(a).addr().blk, j),
-                fewer_of(second(a).addr().blk),
+                second_ends(second(a).block_addr().blk, j),
+                fewer_of(second(a).block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             ),
@@ -1136,15 +1148,15 @@ logic fn weak_down<T: ?Discard + ?Send>(
                 none(),
                 x,
                 none(),
-                second_ends(z.addr().blk, j),
-                fewer_of(z.addr().blk),
+                second_ends(z.block_addr().blk, j),
+                fewer_of(z.block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             ),
             k2,
         );
-    let u3 = subst(sym(e), |z: Loc| only_last(z, second_ends(z.addr().blk, j)), u);
-    let n3 = subst(sym(e), |z: Loc| z.addr().off !== 0, n);
+    let u3 = subst(sym(e), |z: Loc| only_last(z, second_ends(z.block_addr().blk, j)), u);
+    let n3 = subst(sym(e), |z: Loc| z.block_addr().off !== 0, n);
     _
 }
 
@@ -1228,7 +1240,7 @@ fn wait_no_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
 {
     let w = weak_down<T>(q.loc(), a, s, x, at2, ok, is);
     let (l, d, old, got) =
-        count_down<x>(q, h, second_ends(q.loc().addr().blk, left(plan<T>(a, s))));
+        count_down<x>(q, h, second_ends(q.loc().block_addr().blk, left(plan<T>(a, s))));
     let c = second_came(q.loc(), left(plan<T>(a, s)), usize::number(snap!(old)), d, l, _, _, _, _);
     if old == 1 {
         let all = last_steps<T>(a, s, ok);
@@ -1299,9 +1311,9 @@ logic fn last_whole<T: ?Discard + ?Send>(
     s: Snap<Contents<T>>,
     x: Parts,
     e: @(l === second(a)),
-    is: @(x === one(l.addr().blk, sole(2, left(plan<T>(a, s))))),
+    is: @(x === one(l.block_addr().blk, sole(2, left(plan<T>(a, s))))),
 ) -> @(x === own(plan<T>(a, s), sole(2, left(plan<T>(a, s))))) {
-    subst(e, |z: Loc| x === one(z.addr().blk, sole(2, left(plan<T>(a, s)))), is)
+    subst(e, |z: Loc| x === one(z.block_addr().blk, sole(2, left(plan<T>(a, s)))), is)
 }
 
 logic fn moved_end(
@@ -1389,14 +1401,14 @@ fn give<T: ?Discard + ?Send, a: Loc, x: Parts>(
     let ea: @(a1 === a) = ea1;
     let en: @(n === s.n) = en1;
     let el: @(al === s.al) = el1;
-    let is1: @(x === one(a1.addr().blk, newborn(n, al))) =
+    let is1: @(x === one(a1.block_addr().blk, newborn(n, al))) =
         as_born(a, a1, s.n, n, s.al, al, x, ea, en, el, is);
-    let bs: @(x === Counted::born(Addr { blk: a1.addr().blk, off: 0 }, n, al)) = is1;
-    let clean: @(clean_on_return<Counted>(a1.addr().blk, x)) =
+    let bs: @(x === Counted::born(BlockAddr { blk: a1.block_addr().blk, off: 0 }, n, al)) = is1;
+    let clean: @(clean_on_return<Counted>(a1.block_addr().blk, x)) =
         subst(
             sym(is1),
-            |z: Parts| clean_on_return<Counted>(a1.addr().blk, z),
-            gives_back(a1.addr().blk, n, al),
+            |z: Parts| clean_on_return<Counted>(a1.block_addr().blk, z),
+            gives_back(a1.block_addr().blk, n, al),
         );
     let fresh = release(born, h);
     let b: Ptr<u8> = p.cast();
@@ -1423,8 +1435,8 @@ logic fn as_born(
     e: @(a1 === a),
     f: @(n1 === n),
     g: @(al1 === al),
-    h: @(x === one(a.addr().blk, newborn(n, al))),
-) -> @(x === one(a1.addr().blk, newborn(n1, al1))) {
+    h: @(x === one(a.block_addr().blk, newborn(n, al))),
+) -> @(x === one(a1.block_addr().blk, newborn(n1, al1))) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
@@ -1488,14 +1500,14 @@ logic fn all_inside<T: ?Discard + ?Send>(
     z: @(j.size === s.n),
     c: Rec,
     h: @(sees(p, j, a, c)),
-) -> @(inside_block(a, front<T>(), one(a.addr().blk, p))) {
+) -> @(inside_block(a, front<T>(), one(a.block_addr().blk, p))) {
     let f: @(unfold!(fine<T>(a, s))) = ok;
     let k = plan<T>(a, s);
     let o = offs(k, _);
     let r = sane_room(k, _);
-    let o1: @(second(a).addr().off === layout_size<usize>()) = _;
-    let o2: @(a.elem<u8>(front<T>()).addr().off === front<T>()) = _;
-    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).addr().off === front<T>()) = _;
+    let o1: @(second(a).block_addr().off === layout_size<usize>()) = _;
+    let o2: @(a.elem<u8>(front<T>()).block_addr().off === front<T>()) = _;
+    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).block_addr().off === front<T>()) = _;
     let u: @(layout_size<usize>() + layout_size<usize>() <= front<T>()) = _;
     let v: @(front<T>() + 1 <= s.n) = _;
     let b: @(layout_size<u8>() === 1 && layout_size<()>() === 0) = _;
@@ -1503,7 +1515,7 @@ logic fn all_inside<T: ?Discard + ?Send>(
     let l2 = within_here(p, j, a, c, a.elem<u8>(front<T>()), layout_size<u8>(), h, _, _);
     let l3 =
         within_here(p, j, a, c, a.elem<u8>(front<T>()).elem<()>(1), layout_size<()>(), h, _, _);
-    let all: @(unfold!(inside_block(a, front<T>(), one(a.addr().blk, p)))) = _;
+    let all: @(unfold!(inside_block(a, front<T>(), one(a.block_addr().blk, p)))) = _;
     all
 }
 
@@ -1737,13 +1749,13 @@ logic fn owner_down<T: ?Discard + ?Send>(
             none(),
             x,
             none(),
-            first_ends(l.addr().blk, lent(plan<T>(a, s))),
-            fewer_of(l.addr().blk),
+            first_ends(l.block_addr().blk, lent(plan<T>(a, s))),
+            fewer_of(l.block_addr().blk),
             no_more(),
             |v: Nat| down(v),
         )
-        && only_last(l, first_ends(l.addr().blk, lent(plan<T>(a, s))))
-        && l.addr().off === 0
+        && only_last(l, first_ends(l.block_addr().blk, lent(plan<T>(a, s))))
+        && l.block_addr().off === 0
 ) {
     let f: @(unfold!(fine<T>(a, s))) = ok;
     let j = lent(plan<T>(a, s));
@@ -1751,24 +1763,24 @@ logic fn owner_down<T: ?Discard + ?Send>(
         first_there<T>(a, s, ok, held_in(plan<T>(a, s)));
     let o = sane_room(plan<T>(a, s), _);
     let same: @(a === j.strong) = _;
-    let h: @(steps_at<Counted, usize>(one(a.addr().blk, owner(j)), a)) =
+    let h: @(steps_at<Counted, usize>(one(a.block_addr().blk, owner(j)), a)) =
         steps_here(owner(j), j, a, owner_sees(j, a, atomic_rec<usize>(), at), owner_to(j, a, _));
     let k: @(
         steps<Counted>(
             a,
             none(),
-            one(a.addr().blk, owner(j)),
+            one(a.block_addr().blk, owner(j)),
             none(),
-            first_ends(a.addr().blk, j),
-            fewer_of(a.addr().blk),
+            first_ends(a.block_addr().blk, j),
+            fewer_of(a.block_addr().blk),
             no_more(),
             |v: Nat| down(v),
         )
     ) =
         drop_steps(a, j, same);
-    let n: @(a.addr().off === 0) = _;
+    let n: @(a.block_addr().off === 0) = _;
     let u = first_only(a, j, _, n);
-    let b: @(x === one(a.addr().blk, owner(j))) = is;
+    let b: @(x === one(a.block_addr().blk, owner(j))) = is;
     let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, a), h);
     let k2 =
         subst(
@@ -1778,8 +1790,8 @@ logic fn owner_down<T: ?Discard + ?Send>(
                 none(),
                 z,
                 none(),
-                first_ends(a.addr().blk, j),
-                fewer_of(a.addr().blk),
+                first_ends(a.block_addr().blk, j),
+                fewer_of(a.block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             ),
@@ -1794,15 +1806,15 @@ logic fn owner_down<T: ?Discard + ?Send>(
                 none(),
                 x,
                 none(),
-                first_ends(z.addr().blk, j),
-                fewer_of(z.addr().blk),
+                first_ends(z.block_addr().blk, j),
+                fewer_of(z.block_addr().blk),
                 no_more(),
                 |v: Nat| down(v),
             ),
             k2,
         );
-    let u3 = subst(sym(e), |z: Loc| only_last(z, first_ends(z.addr().blk, j)), u);
-    let n3 = subst(sym(e), |z: Loc| z.addr().off === 0, n);
+    let u3 = subst(sym(e), |z: Loc| only_last(z, first_ends(z.block_addr().blk, j)), u);
+    let n3 = subst(sym(e), |z: Loc| z.block_addr().off === 0, n);
     _
 }
 
@@ -1812,9 +1824,9 @@ logic fn last_owner<T: ?Discard + ?Send>(
     s: Snap<Contents<T>>,
     x: Parts,
     e: @(l === a),
-    is: @(x === one(l.addr().blk, sole(1, lent(plan<T>(a, s))))),
+    is: @(x === one(l.block_addr().blk, sole(1, lent(plan<T>(a, s))))),
 ) -> @(x === own(plan<T>(a, s), sole(1, lent(plan<T>(a, s))))) {
-    subst(e, |z: Loc| x === one(z.addr().blk, sole(1, lent(plan<T>(a, s)))), is)
+    subst(e, |z: Loc| x === one(z.block_addr().blk, sole(1, lent(plan<T>(a, s)))), is)
 }
 
 // The value may be moved out, and then the claim to an empty block becomes one more handle that waits.
@@ -1872,7 +1884,7 @@ logic fn value_goes<T: ?Discard + ?Send>(
         );
     let c: @(left(k) === shell(left(k))) = sym(shell_left(k, Option::None, _));
     let g: @(exchanges<Counted>(own(k, sole(1, left(k))), own(k, weak(left(k))))) =
-        lifted(a.addr().blk, sole(1, left(k)), weak(left(k)), gone(left(k), c));
+        lifted(a.block_addr().blk, sole(1, left(k)), weak(left(k)), gone(left(k), c));
     _
 }
 
@@ -1938,7 +1950,8 @@ fn owner_no_more<T: ?Discard + ?Send, a: Loc, x: Parts>(
     )
 {
     let w = owner_down<T>(p.loc(), a, s, x, at, ok, is);
-    let (l, d, old, got) = count_down<x>(p, h, first_ends(p.loc().addr().blk, lent(plan<T>(a, s))));
+    let (l, d, old, got) =
+        count_down<x>(p, h, first_ends(p.loc().block_addr().blk, lent(plan<T>(a, s))));
     let c =
         first_came(p.loc(), lent(plan<T>(a, s)), usize::number(snap!(old)), d, l, _, _, _, _, _);
     if old == 1 {
@@ -2015,11 +2028,11 @@ struct Room<T: ?Discard + ?Send> {
 
 impl<T: ?Discard + ?Send> State<Parts, Loc> for Room<T> {
     logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
-        a.addr().off === 0 && front<T>() + 1 <= self.n
+        a.block_addr().off === 0 && front<T>() + 1 <= self.n
     }
 
     logic fn stake(self: Snap<Self>, a: Loc) -> Parts {
-        one(a.addr().blk, newborn(self.n, self.al))
+        one(a.block_addr().blk, newborn(self.n, self.al))
     }
 }
 
@@ -2039,46 +2052,54 @@ logic fn room_is<T: ?Discard + ?Send>(
     al: Nat,
     s: Snap<Room<T>>,
     e: @(s === room<T>(n, al)),
-) -> @(Room::stake(s, a) === one(a.addr().blk, newborn(n, al))) {
-    subst(sym(e), |z: Snap<Room<T>>| Room::stake(z, a) === one(a.addr().blk, newborn(n, al)), _)
+) -> @(Room::stake(s, a) === one(a.block_addr().blk, newborn(n, al))) {
+    subst(
+        sym(e),
+        |z: Snap<Room<T>>| Room::stake(z, a) === one(a.block_addr().blk, newborn(n, al)),
+        _,
+    )
 }
 
 logic fn room_inside<T: ?Discard + ?Send>(a: Loc, s: Snap<Room<T>>, ok: @(Room::holds(s, a))) -> @(
     inside_block(a, front<T>(), Room::stake(s, a))
 ) {
-    let f: @(a.addr().off === 0 && front<T>() + 1 <= s.n) = ok;
+    let f: @(a.block_addr().off === 0 && front<T>() + 1 <= s.n) = ok;
     let u: @(layout_size<usize>() + layout_size<usize>() <= front<T>()) = two_fit<T>();
     let b: @(layout_size<u8>() === 1 && layout_size<()>() === 0) = _;
-    let z: @(a.addr().off === 0) = _;
-    let m1: @(second(a).addr().off === a.addr().off + 1 * layout_size<usize>()) = _;
+    let z: @(a.block_addr().off === 0) = _;
+    let m1: @(second(a).block_addr().off === a.block_addr().off + 1 * layout_size<usize>()) = _;
     let m2: @(1 * layout_size<usize>() === layout_size<usize>()) = _;
-    let o1: @(second(a).addr().off === layout_size<usize>()) = _;
+    let o1: @(second(a).block_addr().off === layout_size<usize>()) = _;
     let m3: @(
-        a.elem<u8>(front<T>()).addr().off === a.addr().off + front<T>() * layout_size<u8>()
+        a.elem<u8>(front<T>()).block_addr().off
+            === a.block_addr().off + front<T>() * layout_size<u8>()
     ) = _;
     let b1: @(layout_size<u8>() === 1) = _;
     let m4: @(front<T>() * layout_size<u8>() === front<T>()) =
         by_one(front<T>(), layout_size<u8>(), b1);
-    let o2: @(a.elem<u8>(front<T>()).addr().off === front<T>()) = _;
+    let o2: @(a.elem<u8>(front<T>()).block_addr().off === front<T>()) = _;
     let b2: @(layout_size<()>() === 0) = _;
     let m5: @(
-        a.elem<u8>(front<T>()).elem<()>(1).addr().off
-            === a.elem<u8>(front<T>()).addr().off + 1 * layout_size<()>()
+        a.elem<u8>(front<T>()).elem<()>(1).block_addr().off
+            === a.elem<u8>(front<T>()).block_addr().off + 1 * layout_size<()>()
     ) = _;
-    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).addr().off === front<T>()) = _;
-    let l1 = new_inside(s.n, s.al, a.addr().blk, second(a), layout_size<usize>(), _, _);
-    let l2 = new_inside(s.n, s.al, a.addr().blk, a.elem<u8>(front<T>()), layout_size<u8>(), _, _);
+    let o3: @(a.elem<u8>(front<T>()).elem<()>(1).block_addr().off === front<T>()) = _;
+    let l1 = new_inside(s.n, s.al, a.block_addr().blk, second(a), layout_size<usize>(), _, _);
+    let l2 =
+        new_inside(s.n, s.al, a.block_addr().blk, a.elem<u8>(front<T>()), layout_size<u8>(), _, _);
     let l3 =
         new_inside(
             s.n,
             s.al,
-            a.addr().blk,
+            a.block_addr().blk,
             a.elem<u8>(front<T>()).elem<()>(1),
             layout_size<()>(),
             _,
             _,
         );
-    let all: @(unfold!(inside_block(a, front<T>(), one(a.addr().blk, newborn(s.n, s.al))))) = _;
+    let all: @(
+        unfold!(inside_block(a, front<T>(), one(a.block_addr().blk, newborn(s.n, s.al))))
+    ) = _;
     all
 }
 
@@ -2230,7 +2251,7 @@ logic fn contents_birth<T: ?Discard + ?Send>(
 logic fn all_fine<T: ?Discard + ?Send>(
     a: Loc,
     s: Snap<Contents<T>>,
-    off: @(a.addr().off === 0),
+    off: @(a.block_addr().off === 0),
     b1: @(s.birth.a === a),
     b2: @(s.birth.n === s.n),
     b3: @(s.birth.al === s.al),
@@ -2543,12 +2564,19 @@ impl<T: ?Discard> Arc<T> {
                 let enough: @(align <= al) = _;
                 let (b, f) = raw.release<al, SYS>();
                 let (born, h, zero) =
-                    adopt<Parts, Counted>(a, n, al, SYS, one(a.addr().blk, newborn(n, al)), f);
+                    adopt<Parts, Counted>(
+                        a,
+                        n,
+                        al,
+                        SYS,
+                        one(a.block_addr().blk, newborn(n, al)),
+                        f,
+                    );
                 let p: Ptr<usize> = b.cast();
                 let at: @(p.loc() === a) = _;
                 let fits: @(front<T>() + 1 <= n) = _;
                 let hold: @(Room::holds(room<T>(n, al), a)) = {
-                    let q: @(a.addr().off === 0 && front<T>() + 1 <= n) = _;
+                    let q: @(a.block_addr().off === 0 && front<T>() + 1 <= n) = _;
                     q
                 };
                 let c =
@@ -2558,7 +2586,7 @@ impl<T: ?Discard> Arc<T> {
                         Loc,
                         Room<T>,
                         {
-                            one(a.addr().blk, newborn(n, al))
+                            one(a.block_addr().blk, newborn(n, al))
                         },
                         a,
                     >(h, room<T>(n, al));
@@ -2575,7 +2603,7 @@ impl<T: ?Discard> Arc<T> {
                         Loc,
                         Room<T>,
                         {
-                            one(a.addr().blk, newborn(n, al))
+                            one(a.block_addr().blk, newborn(n, al))
                         },
                         a,
                     >(c);
@@ -2627,15 +2655,15 @@ logic fn value_there<T: ?Discard + ?Send>(
     let r = sane_room(k, _);
     let w: @(k.held.width === layout_size<T>()) = record_width<T>(s.s.value, copyable<T>());
     let u = front_aligned<T>();
-    let o1: @(spot(k).addr().off === front<T>()) = _;
-    let m: @(multiple(spot(k).addr().off, layout_align<T>())) =
+    let o1: @(spot(k).block_addr().off === front<T>()) = _;
+    let m: @(multiple(spot(k).block_addr().off, layout_align<T>())) =
         subst(sym(o1), |z: Nat| multiple(z, layout_align<T>()), _);
-    let o3: @(spot(k).addr().off === k.off) = _;
+    let o3: @(spot(k).block_addr().off === k.off) = _;
     let b0: @(k.off + k.held.width <= k.size) = _;
-    let b1: @(spot(k).addr().off + k.held.width <= k.size) =
+    let b1: @(spot(k).block_addr().off + k.held.width <= k.size) =
         subst(sym(o3), |z: Nat| z + k.held.width <= k.size, b0);
-    let b2: @(spot(k).addr().off + layout_size<T>() <= j.size) =
-        subst(w, |z: Nat| spot(k).addr().off + z <= k.size, b1);
+    let b2: @(spot(k).block_addr().off + layout_size<T>() <= j.size) =
+        subst(w, |z: Nat| spot(k).block_addr().off + z <= k.size, b1);
     let fit: @(fit_in<T>(j, spot(k))) = fits_there<T>(j, spot(k), b2, m, _);
     let g: @(reads<Counted, T>(own(k, owner(j)), spot(k), s.s.value, copyable<T>())) =
         reads_here<T>(
@@ -2688,8 +2716,8 @@ logic fn moved_up(
             none(),
             free(l),
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
     ),
@@ -2701,8 +2729,8 @@ logic fn moved_up(
             none(),
             free(l2),
             no_more(),
-            more_of(l2.addr().blk),
-            more_of(l2.addr().blk),
+            more_of(l2.block_addr().blk),
+            more_of(l2.block_addr().blk),
             |v: Nat| up(v),
         )
 ) {
@@ -2716,8 +2744,8 @@ logic fn moved_up(
                 none(),
                 free(l),
                 no_more(),
-                more_of(l.addr().blk),
-                more_of(l.addr().blk),
+                more_of(l.block_addr().blk),
+                more_of(l.block_addr().blk),
                 |v: Nat| up(v),
             ),
             k,
@@ -2732,8 +2760,8 @@ logic fn moved_up(
                 none(),
                 free(z),
                 no_more(),
-                more_of(z.addr().blk),
-                more_of(z.addr().blk),
+                more_of(z.block_addr().blk),
+                more_of(z.block_addr().blk),
                 |v: Nat| up(v),
             ),
             k1,
@@ -2759,7 +2787,7 @@ logic fn same_inside<T: ?Discard + ?Send>(
 }
 
 logic fn unnamed_at(l: Loc) -> Parts {
-    one(l.addr().blk, unnamed())
+    one(l.block_addr().blk, unnamed())
 }
 
 logic fn owner_waits<T: ?Discard + ?Send>(
@@ -2778,8 +2806,8 @@ logic fn owner_waits<T: ?Discard + ?Send>(
             none(),
             unnamed_at(l),
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
         && exchanges<Counted>(
@@ -2793,7 +2821,7 @@ logic fn owner_waits<T: ?Discard + ?Send>(
     let at: @((j.recs)(second(a)) === Option::Some(atomic_rec<usize>())) =
         second_there<T>(a, s, ok, held_in(k));
     let same: @(second(a) === second(j.strong)) = _;
-    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, owner(j)), second(a))) =
+    let h: @(steps_at<Counted, usize>(one(second(a).block_addr().blk, owner(j)), second(a))) =
         steps_here(
             owner(j),
             j,
@@ -2804,22 +2832,22 @@ logic fn owner_waits<T: ?Discard + ?Send>(
     let u: @(
         steps<Counted>(
             second(a),
-            one(second(a).addr().blk, owner(j)),
+            one(second(a).block_addr().blk, owner(j)),
             none(),
             unnamed_at(second(a)),
             no_more(),
-            more_of(second(a).addr().blk),
-            more_of(second(a).addr().blk),
+            more_of(second(a).block_addr().blk),
+            more_of(second(a).block_addr().blk),
             |v: Nat| up(v),
         )
     ) =
         downgrade_steps(second(a), j, same);
-    let b: @(x === one(second(a).addr().blk, owner(j))) = is;
+    let b: @(x === one(second(a).block_addr().blk, owner(j))) = is;
     let m =
         moved_up(
             second(a),
             l,
-            one(second(a).addr().blk, owner(j)),
+            one(second(a).block_addr().blk, owner(j)),
             x,
             |z: Loc| unnamed_at(z),
             e,
@@ -2834,7 +2862,7 @@ logic fn owner_waits<T: ?Discard + ?Send>(
             merge(own(k, owner(j)), own(k, weak(left(k)))),
         )
     ) =
-        named(a.addr().blk, j, left(k), c);
+        named(a.block_addr().blk, j, left(k), c);
     let n1 =
         subst(
             sym(is),
@@ -2869,8 +2897,8 @@ logic fn wait_again<T: ?Discard + ?Send>(
             none(),
             unnamed_at(l),
             no_more(),
-            more_of(l.addr().blk),
-            more_of(l.addr().blk),
+            more_of(l.block_addr().blk),
+            more_of(l.block_addr().blk),
             |v: Nat| up(v),
         )
         && exchanges<Counted>(
@@ -2884,7 +2912,7 @@ logic fn wait_again<T: ?Discard + ?Send>(
     let at: @((j.recs)(second(a)) === Option::Some(atomic_rec<usize>())) =
         second_there<T>(a, s, ok, Option::None);
     let same: @(second(a) === second(j.strong)) = _;
-    let h: @(steps_at<Counted, usize>(one(second(a).addr().blk, weak(j)), second(a))) =
+    let h: @(steps_at<Counted, usize>(one(second(a).block_addr().blk, weak(j)), second(a))) =
         steps_here(
             weak(j),
             j,
@@ -2895,22 +2923,22 @@ logic fn wait_again<T: ?Discard + ?Send>(
     let u: @(
         steps<Counted>(
             second(a),
-            one(second(a).addr().blk, weak(j)),
+            one(second(a).block_addr().blk, weak(j)),
             none(),
             unnamed_at(second(a)),
             no_more(),
-            more_of(second(a).addr().blk),
-            more_of(second(a).addr().blk),
+            more_of(second(a).block_addr().blk),
+            more_of(second(a).block_addr().blk),
             |v: Nat| up(v),
         )
     ) =
         again_steps(second(a), j, same);
-    let b: @(x === one(second(a).addr().blk, weak(j))) = is;
+    let b: @(x === one(second(a).block_addr().blk, weak(j))) = is;
     let m =
         moved_up(
             second(a),
             l,
-            one(second(a).addr().blk, weak(j)),
+            one(second(a).block_addr().blk, weak(j)),
             x,
             |z: Loc| unnamed_at(z),
             e,
@@ -2924,7 +2952,7 @@ logic fn wait_again<T: ?Discard + ?Send>(
             merge(own(k, weak(j)), own(k, weak(j))),
         )
     ) =
-        named_again(a.addr().blk, j);
+        named_again(a.block_addr().blk, j);
     let n1 =
         subst(
             sym(is),
@@ -3136,9 +3164,9 @@ logic fn wait_sees<T: ?Discard + ?Send>(
     let j = left(plan<T>(a, s));
     let at: @((j.recs)(a) === Option::Some(atomic_rec<usize>())) =
         first_there<T>(a, s, ok, Option::None);
-    let h: @(steps_at<Counted, usize>(one(a.addr().blk, weak(j)), a)) =
+    let h: @(steps_at<Counted, usize>(one(a.block_addr().blk, weak(j)), a)) =
         steps_here(weak(j), j, a, weak_sees(j, a, atomic_rec<usize>(), at), weak_to(j, a, _));
-    let b: @(x === one(a.addr().blk, weak(j))) = is;
+    let b: @(x === one(a.block_addr().blk, weak(j))) = is;
     let h2 = subst(sym(b), |z: Parts| steps_at<Counted, usize>(z, a), h);
     subst(sym(e), |z: Loc| steps_at<Counted, usize>(x, z), h2)
 }
@@ -3162,8 +3190,8 @@ logic fn wait_up<T: ?Discard + ?Send>(
         x,
         none(),
         none(),
-        owner_there(l.addr().blk, lent(plan<T>(a, s))),
-        more_there(l.addr().blk),
+        owner_there(l.block_addr().blk, lent(plan<T>(a, s))),
+        more_there(l.block_addr().blk),
         nothing_there(),
         Word::Bits(v),
         w,
@@ -3179,18 +3207,18 @@ logic fn wait_up<T: ?Discard + ?Send>(
     let u: @(
         step_from<Counted>(
             a,
-            one(a.addr().blk, weak(j)),
+            one(a.block_addr().blk, weak(j)),
             none(),
             none(),
-            owner_there(a.addr().blk, q),
-            more_there(a.addr().blk),
+            owner_there(a.block_addr().blk, q),
+            more_there(a.block_addr().blk),
             nothing_there(),
             Word::Bits(v),
             w,
         )
     ) =
         upgrade_from(a, j, v, w, some, q, shell_left(k, held_in(k), _), hf, next, same);
-    let b: @(x === one(a.addr().blk, weak(j))) = is;
+    let b: @(x === one(a.block_addr().blk, weak(j))) = is;
     let u1 =
         subst(
             sym(b),
@@ -3199,8 +3227,8 @@ logic fn wait_up<T: ?Discard + ?Send>(
                 z,
                 none(),
                 none(),
-                owner_there(a.addr().blk, q),
-                more_there(a.addr().blk),
+                owner_there(a.block_addr().blk, q),
+                more_there(a.block_addr().blk),
                 nothing_there(),
                 Word::Bits(v),
                 w,
@@ -3214,8 +3242,8 @@ logic fn wait_up<T: ?Discard + ?Send>(
             x,
             none(),
             none(),
-            owner_there(z.addr().blk, q),
-            more_there(z.addr().blk),
+            owner_there(z.block_addr().blk, q),
+            more_there(z.block_addr().blk),
             nothing_there(),
             Word::Bits(v),
             w,
@@ -3285,8 +3313,8 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             x,
             z,
             none(),
-            owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
-            more_there(p.loc().addr().blk),
+            owner_there(p.loc().block_addr().blk, lent(plan<T>(a, s))),
+            more_there(p.loc().block_addr().blk),
             nothing_there(),
             <usize as Atom>::word(snap!(old)),
             <usize as Atom>::word(snap!(new)),
@@ -3299,8 +3327,8 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
                 x,
                 y,
                 none(),
-                owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
-                more_there(p.loc().addr().blk),
+                owner_there(p.loc().block_addr().blk, lent(plan<T>(a, s))),
+                more_there(p.loc().block_addr().blk),
                 nothing_there(),
                 <usize as Atom>::word(snap!(old)),
                 <usize as Atom>::word(snap!(new)),
@@ -3323,8 +3351,8 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             &h,
             nothing,
             none(),
-            owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
-            more_there(p.loc().addr().blk),
+            owner_there(p.loc().block_addr().blk, lent(plan<T>(a, s))),
+            more_there(p.loc().block_addr().blk),
             nothing_there(),
             nothing_there(),
         );
@@ -3354,11 +3382,11 @@ logic fn owner_came<T: ?Discard + ?Send>(
     d: Parts,
     e: @(l === a),
     b: bool,
-    h: @(b ==> y === owner_there(l.addr().blk, lent(plan<T>(a, s)))(w)(d)),
+    h: @(b ==> y === owner_there(l.block_addr().blk, lent(plan<T>(a, s)))(w)(d)),
 ) -> @(b ==> y === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))) {
     |t: @(b === true)| {
-        let q: @(y === one(l.addr().blk, owner(lent(plan<T>(a, s))))) = h(t);
-        subst(e, |z: Loc| y === one(z.addr().blk, owner(lent(plan<T>(a, s)))), q)
+        let q: @(y === one(l.block_addr().blk, owner(lent(plan<T>(a, s))))) = h(t);
+        subst(e, |z: Loc| y === one(z.block_addr().blk, owner(lent(plan<T>(a, s)))), q)
     }
 }
 

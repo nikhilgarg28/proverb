@@ -1,0 +1,8 @@
+use foundation::arch::x86_64::{mov_mem};
+fn f(x: u64) -> u64 {
+    let mut a: u64 = x;
+    let b: u64 = 2;
+    asm x86_64 { mov_mem(&mut a, b); }
+    a
+}
+fn main() {}

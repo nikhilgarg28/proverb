@@ -1,0 +1,26 @@
+use foundation::arch::{no_constant, no_memory, Operand};
+use foundation::arch::x86_64::mov;
+
+fn in_asm_code(x: u64) {
+    let y: u64 = x;
+    asm x86_64 [rcx = x, rdi = y.ptr()] {
+        prove!(operand!(rcx) === Operand::Register(1));
+        prove!(no_constant(operand!(y)));
+        let form = operand!(rcx);
+        mov(&mut rax, operand!(rcx));
+    }
+}
+
+fn no_place(x: u64) {
+    asm x86_64 [rcx = x] {
+        prove!(no_memory(operand!(rcx.get())));
+        prove!(no_memory(operand!(5)));
+        prove!(operand!(rcx) === 1);
+    }
+}
+
+fn outside(x: u64) needs(@(no_memory(operand!(x)))) {
+    prove!(no_memory(operand!(x)));
+}
+
+fn main() {}

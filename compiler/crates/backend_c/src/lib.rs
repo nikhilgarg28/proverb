@@ -10,6 +10,7 @@ use modules::Split;
 pub use modules::{Source, Sources};
 pub use names::function as c_function;
 use proverb_codegen::{Reference, references};
+use proverb_codegen::{address_operand, native_layout};
 use proverb_erase::*;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -874,6 +875,17 @@ typedef void (*pv_foreign)(void);
 #define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
 /* The address of a value with no bytes: a pointer is never null. */
 #define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
+/* The pointer with the address `at`. The empty statement hides where the
+   number came from: without it C compilers read a pointer made of the number
+   of another pointer as that one, which may lead to other memory than the
+   one that has the address now. */
+static inline void *pv_pointer_at(uint64_t at) {
+  uintptr_t p = (uintptr_t)at;
+#if defined(__clang__) || defined(__GNUC__)
+  __asm__("" : "+r"(p));
+#endif
+  return (void *)p;
+}
 /* The arithmetic library includes all operations of each width.
    Clang diagnoses even unused inline helpers in the main file. */
 #ifdef __clang__

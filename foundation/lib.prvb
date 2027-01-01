@@ -5,6 +5,9 @@
 // need (RFC 0085). `std` depends on it and re-exports the basics at their
 // old paths; it depends on nothing.
 
+// What asm code is made of (RFC 0121 `asm.arch`).
+pub mod arch;
+
 #[path = "bytes/bytes.prvb"]
 pub mod bytes;
 

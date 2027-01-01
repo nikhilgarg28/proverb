@@ -23,6 +23,7 @@ use crate::fixture;
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
+use proverb_target::{AsmArch, PointerWidth, Target};
 use proverb_types::ty::Interner;
 use proverb_types::{Kind, Mode, Ty, View};
 use serde_json::{Value, json};
@@ -38,6 +39,26 @@ struct Case {
     pointer_bits: u32,
     name: String,
     packages: Vec<PackageSource>,
+    /// The architecture whose asm code its type check is for, if not the
+    /// host's (`target.txt`).
+    asm: Option<AsmArch>,
+}
+
+impl Case {
+    /// The target that its types are checked for.
+    fn target(&self) -> Target {
+        let target = target_of(self.pointer_bits);
+        match self.asm {
+            Some(_) if self.pointer_bits == 64 => target.with_asm(self.asm),
+            _ => target,
+        }
+    }
+}
+
+/// The host, but with pointers of so many bits.
+fn target_of(pointer_bits: u32) -> Target {
+    let width = PointerWidth::from_bits(pointer_bits).expect("32 or 64");
+    Target::host().with_pointer_width(width)
 }
 
 /// What a stage answered for one case: by file, `(package, path)`, its
@@ -107,6 +128,7 @@ impl FileAnswer {
 fn corpus(root: &Path) -> Vec<Case> {
     let mut cases = vec![Case {
         pointer_bits: 64,
+        asm: None,
         name: "std".to_string(),
         packages: Vec::new(),
     }];
@@ -114,6 +136,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         let text = fs::read_to_string(&path).unwrap_or_default();
         cases.push(Case {
             pointer_bits: 64,
+            asm: None,
             name: repo::rel(root, &path),
             packages: PackageSource::from_example(&text),
         });
@@ -141,10 +164,13 @@ fn corpus(root: &Path) -> Vec<Case> {
                 .unwrap_or_default();
             pkgs.sort();
             let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
+            let triple = fs::read_to_string(dir.join("target.txt")).ok();
+            let target = triple.and_then(|t| Target::from_triple(t.trim()).ok());
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),
                 packages,
+                asm: target.and_then(Target::asm),
             });
         }
     }
@@ -180,6 +206,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 .collect();
             cases.push(Case {
                 pointer_bits: 64,
+                asm: None,
                 name: repo::rel(root, &path),
                 packages: PackageSource::from_example(&text),
             });
@@ -190,6 +217,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         for (i, (_, code)) in crate::page_examples(&text).into_iter().enumerate() {
             cases.push(Case {
                 pointer_bits: 64,
+                asm: None,
                 name: format!("{}#{}", repo::rel(root, &path), i + 1),
                 packages: PackageSource::from_example(code),
             });
@@ -380,15 +408,9 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let cases = cases_in;
     let mut kinds: Vec<(&'static str, bool)> = Vec::new();
     let standard_for = |bits| {
-        proverb_resolve::with_std_for_target(
-            vec![],
-            proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                ..proverb_target::Target::host()
-            },
-        )
-        .pop()
-        .unwrap()
+        proverb_resolve::with_std_for_target(vec![], target_of(bits))
+            .pop()
+            .unwrap()
     };
     let standard = standard_for(if stage == Stage::Types {
         64
@@ -404,7 +426,8 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
-    // the crate below it (RFC 0082), the same for every target
+    // the crate below it (RFC 0082). A target of another shape has no asm code,
+    // and its cases bring their own.
     let shipped_foundation = proverb_resolve::foundation();
     let foundation = library_json(&shipped_foundation);
     let cases: Vec<Value> = cases
@@ -470,10 +493,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
             Some(i) => answer_of(&resolved[i], true),
             None => {
                 let bits = cases_in.first().map_or(64, |c| c.pointer_bits);
-                let target = proverb_target::Target {
-                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                    ..proverb_target::Target::host()
-                };
+                let target = target_of(bits);
                 let alone = proverb_resolve::with_std_for_target(Vec::new(), target);
                 answer_of(&proverb_resolve::resolve(alone), true)
             }
@@ -508,6 +528,8 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
+        LocalKind::Register => "register",
+        LocalKind::Label => "label",
         LocalKind::Binder => "binder",
         LocalKind::Hidden => "hidden",
     }
@@ -705,12 +727,8 @@ fn mode_text(m: Mode) -> &'static str {
 /// What the compiler's type checker made of a case: for each function its
 /// signature, and for each body it checked the type of each expression and
 /// of each local; and the errors.
-fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
+fn types_of(r: &Resolved, alone: bool, target: Target) -> Answer {
     let w = &r.world;
-    let target = proverb_target::Target {
-        pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
-        ..proverb_target::Target::host()
-    };
     // the library's own bodies are compared in the case of it alone
     let checked = if alone {
         proverb_types::check_for_target(r, 1, true, target)
@@ -1098,8 +1116,8 @@ pub fn compare(
 }
 
 /// How many programs are resolved and given to the reference at once: each
-/// takes about 40 MB.
-const CHUNK: usize = 128;
+/// takes up to 250 MB for the types.
+const CHUNK: usize = 32;
 
 fn compare_target(
     root: &Path,
@@ -1158,11 +1176,8 @@ fn compare_target(
         if stage == Stage::Types {
             // Include the selected std sources in the serialized input too,
             // of these programs alone: each gets its own copy.
-            let target = proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
-                ..proverb_target::Target::host()
-            };
             for c in &mut cases {
+                let target = c.target();
                 let packages = std::mem::take(&mut c.packages);
                 c.packages = proverb_resolve::with_std_for_target(packages, target);
             }
@@ -1200,7 +1215,7 @@ fn compare_target(
             let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
             match stage {
                 Stage::Resolve => answer_of(r, alone),
-                Stage::Types => types_of(r, alone, case.pointer_bits),
+                Stage::Types => types_of(r, alone, case.target()),
             }
         });
         for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
@@ -1332,6 +1347,7 @@ mod tests {
             name: "derived".into(),
             pointer_bits: 64,
             packages,
+            asm: None,
         }];
         for stage in [Stage::Resolve, Stage::Types] {
             let input = input(&cases, std::slice::from_ref(&r), stage);
@@ -1381,6 +1397,7 @@ mod tests {
             name: "replacement".into(),
             pointer_bits: 64,
             packages: vec![custom.clone()],
+            asm: None,
         }];
         let resolved = vec![proverb_resolve::resolve(vec![custom])];
         let serialized = input(&cases, &resolved, Stage::Types);

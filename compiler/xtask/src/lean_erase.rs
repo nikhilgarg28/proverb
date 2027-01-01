@@ -11,8 +11,8 @@
 use crate::chapter13_corpus::Model;
 use proverb_erase::chapter13::Specialization;
 use proverb_erase::{
-    Arg, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId,
-    Value,
+    Arg, AsmMemory, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type,
+    TypeId, Value,
 };
 use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
@@ -210,6 +210,8 @@ impl Canon<'_> {
             Value::Slot(a, b) => tagged("slot", json!([self.operand(a)?, self.operand(b)?])),
             Value::SlotMark => json!("slotMark"),
             Value::IsNull(o) => tagged("isNull", self.operand(o)?),
+            Value::PointerAddress(o) => tagged("pointerAddress", self.operand(o)?),
+            Value::AddressPointer(o) => tagged("addressPointer", self.operand(o)?),
             Value::NullPtr => json!("nullPtr"),
             Value::PointerTag(p, n) => {
                 tagged("pointerTag", json!([self.operand(p)?, self.operand(n)?]))
@@ -217,7 +219,6 @@ impl Canon<'_> {
             Value::PointerClear(p, m) => {
                 tagged("pointerClear", json!([self.operand(p)?, self.operand(m)?]))
             }
-            Value::PointerAddress(o) => tagged("pointerAddress", self.operand(o)?),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }
@@ -265,6 +266,38 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Unreachable => json!("unreachable"),
             Stmt::Abort => json!("abort"),
+            Stmt::Asm(asm) => {
+                let place = |p: &Option<Place>| p.as_ref().map_or(Ok(J::Null), |p| self.place(p));
+                let registers = asm
+                    .registers
+                    .iter()
+                    .map(|r| {
+                        Ok(json!([
+                            r.name,
+                            place(&r.input)?,
+                            place(&r.output)?,
+                            r.changed
+                        ]))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                let memory = asm
+                    .memory
+                    .iter()
+                    .map(|m| {
+                        Ok(match m {
+                            AsmMemory::Place {
+                                place,
+                                written,
+                                home,
+                            } => tagged("place", json!([self.place(place)?, written, home])),
+                            AsmMemory::Address { text, ty } => {
+                                tagged("address", json!([text, self.ty(*ty)]))
+                            }
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                tagged("asm", json!([asm.arch, asm.lines, registers, memory]))
+            }
             Stmt::Start(l) => tagged("start", json!(l.0)),
             Stmt::End(l) => tagged("end", json!(l.0)),
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),

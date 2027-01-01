@@ -46,7 +46,7 @@ use foundation::mem::{
     is_full,
     Frac,
     Loc,
-    aligned,
+    loc_aligned,
     layout_align,
     layout_align_is_pow2,
     layout_size,
@@ -58,7 +58,7 @@ use std::loans::{Lent, Loans};
 use std::marker::Phantom;
 use std::mem::representation::{Encode, Decode};
 use std::perm::{Asset, Charter, Fungible};
-use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes, ne_decide};
 use foundation::corp;
 use foundation::corp::atomic;
 use foundation::corp::atomic::seen;
@@ -297,7 +297,7 @@ impl Corp for Heap {
 
     logic fn books(v: View, x: HeapStake) -> Prop;
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake;
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> HeapStake;
 
     logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty()));
 
@@ -316,7 +316,7 @@ impl Corp for Heap {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     );
 
@@ -329,7 +329,7 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x));
@@ -343,7 +343,7 @@ impl Corp for Heap {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_)));
@@ -374,12 +374,12 @@ impl Corp for Heap {
 
     // Nothing lies at a place for atomic steps: whoever may use the cell may
     // read and write any value there, and learns nothing by it.
-    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop;
+    logic fn allows(x: HeapStake, b: BlockAddr, a: Access) -> Prop;
 
     logic fn allows_inside(
         v: View,
         x: HeapStake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         h: @(Self::books(v, x)),
         k: @(Self::allows(x, b, a)),
@@ -389,7 +389,7 @@ impl Corp for Heap {
         v: View,
         x: HeapStake,
         y: HeapStake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         c: Access,
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
@@ -399,8 +399,8 @@ impl Corp for Heap {
 
     logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
         Self::allows(
-            Self::born(Addr { blk: i, off: 0 }, n, al),
-            Addr { blk: i, off: off },
+            Self::born(BlockAddr { blk: i, off: 0 }, n, al),
+            BlockAddr { blk: i, off: off },
             Access::Write,
         )
     );

@@ -5,7 +5,7 @@ mod loops;
 mod lower;
 pub use llvm::llvm_major;
 use proverb_codegen::{
-    Options, Prepared, Result,
+    AsmFrame, Options, Prepared, Result,
     c_call::Convention,
     native_layout::{StaticPart, layouts, static_parts},
 };
@@ -151,6 +151,18 @@ fn reachable<'p>(prepared: &Prepared<'p>, entry: Option<usize>) -> Result<Prepar
     let roots = exports.chain(entry).collect::<Vec<_>>();
     Prepared::for_roots(prepared.interface(), prepared.options(), &roots).map_err(|e| e.to_string())
 }
+/// An object with the function of each of these asm blocks
+/// (`proverb_codegen::asm_blocks`), for a backend that has no assembler.
+pub fn emit_asm(blocks: &BTreeMap<String, AsmFrame<'_>>) -> Result<Vec<u8>> {
+    let host = host()?;
+    let mut ir = format!("target triple = \"{}\"\n", host.triple);
+    ir.push_str("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n");
+    for (symbol, frame) in blocks {
+        ir.push_str(&lower::asm_function(symbol, frame));
+    }
+    Ok(llvm::compile(&ir, false, false, TargetCpu::default())?.object)
+}
+
 /// System threads. A thread's function takes and gives one pointer, in a
 /// register each. What stands for the thread is its `pthread_t`, which is
 /// never null.

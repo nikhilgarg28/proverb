@@ -21,7 +21,7 @@ use super::fuel::{Fuel, Shape};
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
 use super::used_params::{Known, Used};
-use super::{R, Types, bug, cycles, sizes, unsupported};
+use super::{R, Types, addresses, bug, cycles, sizes, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, ExactAs};
 use proverb_core::chapter13::layout;
@@ -95,6 +95,9 @@ pub(super) struct Scope<'s> {
     proof_sites: Vec<super::ProofSite>,
     /// The holes that a strategy fills, and where it is written.
     pub(super) strategies: Vec<(u32, t::NodeId)>,
+    /// The pointers that the terms lowered so far name, each with its place
+    /// (`core.place.ptr`).
+    pointers: Vec<(String, t::Expr)>,
     /// What each name of the strategy being lowered gives, by its number
     /// (`super::strategy::name`).
     given: Vec<c::TmTree>,
@@ -509,6 +512,15 @@ fn conjunction(props: &[c::TmTree]) -> c::TmTree {
         .expect("nonempty evidence tuple")
 }
 
+/// What a body takes over from a scope of it ([`Scope::numbered`]).
+pub struct Numbered {
+    /// The next free number.
+    pub next: Option<u32>,
+    /// The holes that strategies fill.
+    pub strategies: Vec<(u32, t::NodeId)>,
+    pub pointers: Vec<(String, t::Expr)>,
+}
+
 impl<'s> Scope<'s> {
     pub fn new(
         logical: &'s [t::LocalId],
@@ -535,6 +547,7 @@ impl<'s> Scope<'s> {
             holes: None,
             proof_sites: vec![],
             strategies: vec![],
+            pointers: vec![],
             given: vec![],
             interface: None,
             goal: None,
@@ -559,9 +572,13 @@ impl<'s> Scope<'s> {
         }
     }
 
-    /// The next free number, and the holes that strategies fill.
-    pub fn numbered(self) -> (Option<u32>, Vec<(u32, t::NodeId)>) {
-        (self.next_id, self.strategies)
+    /// What a body takes over from its scope.
+    pub fn numbered(self) -> Numbered {
+        Numbered {
+            next: self.next_id,
+            strategies: self.strategies,
+            pointers: self.pointers,
+        }
     }
 
     /// The type of local `x` where no written type says it: its binder's.
@@ -5765,6 +5782,8 @@ impl Types<'_> {
             }
             K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
+            K::Pointer(place) => Ok(self.pointer(place, s)),
+            K::Form(operand) => self.operand_form(e, operand, s),
             K::Decide(p) => self.decide(p, s),
             // the kernel's constant at the proposition (`logic.classical`)
             K::Classical(p) => Ok(t_::app(t_::c("Prop.classical", &[]), self.term(p, s)?)),
@@ -7996,6 +8015,50 @@ impl Types<'_> {
         Ok(value)
     }
 
+    /// `x.ptr()`: the variable that stands for the pointer of the place. A
+    /// body names it before the statement that `s` is in.
+    fn pointer(&self, place: &t::Expr, s: &mut Scope) -> c::TmTree {
+        let q = addresses::name_of(place, s.names).unwrap_or_else(|| {
+            let id = s.next_id.unwrap_or(0);
+            s.next_id = Some(id + 1);
+            format!("$ptr of {id}")
+        });
+        if s.pointers.iter().all(|(named, _)| *named != q) {
+            s.pointers.push((q.clone(), place.clone()));
+        }
+        c::TmTree::Var { x: q }
+    }
+
+    /// `operand!(x)`: in a signature, the entry that stands for the form; in
+    /// asm code, the form that a call that is given `x` has (`core.asm.form`).
+    fn operand_form(&self, e: &t::Expr, operand: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        if s.next_id.is_none() {
+            let t::ExprKind::Local(x) = operand.kind else {
+                return unsupported(e.node, "the form of no parameter");
+            };
+            let x = addresses::form_name(&s.names[x.0 as usize]);
+            return Ok(c::TmTree::Var { x });
+        }
+        if let Some(n) = self.register_number(operand.ty) {
+            return self.construct(e, "Register", vec![t_::nat(n.into())]);
+        }
+        let c::TmTree::Var { x: q } = self.pointer(operand, s) else {
+            return bug(e.node, "a pointer with no name");
+        };
+        self.construct(e, "Memory", vec![addresses::address_number(&q)])
+    }
+
+    /// The number of the register that a value of `ty` is in.
+    fn register_number(&self, ty: t::TyId) -> Option<u32> {
+        let t::Ty::Adt { args, .. } = self.d.ty(ty) else {
+            return None;
+        };
+        let t::Ty::Adt { path, .. } = self.d.ty(*args.first()?) else {
+            return None;
+        };
+        self.env.registers.get(self.d.path_of(*path)).copied()
+    }
+
     /// A value of `ty` is a logical value, its own snapshot and model, also
     /// where run-time code holds it (`types.logical.snapshot`).
     fn logical_value(&self, ty: t::TyId) -> bool {
@@ -8569,8 +8632,11 @@ impl Types<'_> {
             t::DeclKind::Fn(f) => f
                 .params
                 .iter()
-                .find(|p| p.local == x && p.mode == t::Mode::Mut)
-                .map(|p| p.ty),
+                .map(|p| (p.local, p.mode, p.ty))
+                // an entry of `needs` is a parameter that the call finds
+                .chain(f.needs.iter().map(|q| (q.local, q.mode, q.ty)))
+                .find(|(local, mode, _)| *local == x && *mode == t::Mode::Mut)
+                .map(|(.., ty)| ty),
             _ => None,
         };
         let Some(ty) = borrowed.filter(|_| s.modeled.contains(&x)) else {
@@ -11887,6 +11953,12 @@ impl Types<'_> {
                         layouts,
                     )
                 }
+                // the number of the address; the logic has one type of
+                // pointers, for every `T`
+                Some(name @ "Ptr.virtual") => t_::lam(
+                    t_::c("Ptr", &[]),
+                    t_::int_model_of(64, false, t_::app(t_::c(name, &[]), t_::bound(0))),
+                ),
                 Some(name) => t_::apps(
                     prelude_constant(name),
                     binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
@@ -12826,6 +12898,8 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.of_bits" => "Int.ofBits",
         "int.signed_bytes" => "Int.signed_bytes",
         "int.bytes_signed" => "Int.bytes_signed",
+        // the virtual address of a pointer (`mem.addr`)
+        "ptr.addr" => "Ptr.virtual",
         // of a type's layout (`mach.value`)
         "mem.base" => "Ptr.base",
         "layout.size" => "Layout.size",

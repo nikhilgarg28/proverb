@@ -7,6 +7,7 @@
 //! of a path is looked for this way; a later one is a member of what the
 //! one before it names.
 
+use crate::asm::{self, Arch};
 use crate::codes;
 use crate::exposure::{self, Implementation, Owner, SignatureUse};
 use crate::imports::{BlockImports, Lookup};
@@ -42,6 +43,12 @@ pub enum LocalKind {
     /// a name in a pattern's `::<..>`: a hidden type or a logical value,
     /// as types decide, so in both namespaces
     Hidden,
+    /// a register, or the place of the flags, in an `asm` block
+    /// (`asm.reg`). Its first mention in the block stands for its
+    /// declaration.
+    Register,
+    /// a label of asm code (`asm.label`), named with its `'`
+    Label,
 }
 
 impl LocalKind {
@@ -58,6 +65,8 @@ impl LocalKind {
             LocalKind::Nested => "nested declaration",
             LocalKind::SelfValue => "`self`",
             LocalKind::Binder | LocalKind::Hidden => "hidden type",
+            LocalKind::Register => "register",
+            LocalKind::Label => "label",
         }
     }
 }
@@ -265,6 +274,8 @@ struct Missing<'w> {
     /// the proof of a later operand of the condition the use is in
     /// (`logic.facts.flow.named`)
     later: Option<Span>,
+    /// the first use is in asm code, which alone can use an instruction
+    asm: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -351,6 +362,10 @@ struct R<'w> {
     in_block: bool,
     local_functions: Vec<u32>,
     type_namespace: bool,
+    /// the architecture of the asm code that is being read
+    asm_code: Option<&'static Arch>,
+    /// the architecture of the `asm` block whose inputs are being read
+    asm_input: Option<&'static Arch>,
 }
 
 /// The errors that concern more than one file: a name declared twice in a
@@ -685,6 +700,8 @@ impl<'w> R<'w> {
             import_uses: Vec::new(),
             trait_imports: Vec::new(),
             quiet: false,
+            asm_code: None,
+            asm_input: None,
             signature: None,
             signature_owner: None,
             foreign_signature: None,
@@ -1733,6 +1750,11 @@ impl<'w> R<'w> {
             }
             return Def::SelfType;
         }
+        // the variants of the register types, which types tell apart
+        // (`asm.reg`)
+        if self.asm_code.is_some() && !self.type_namespace && matches!(text, "Set" | "Unset") {
+            return Def::Member;
+        }
         let lexical = self.lexical_lookup(text, self.type_namespace);
         if let Some(def) = self.select_name(name, lexical) {
             return def;
@@ -1752,6 +1774,24 @@ impl<'w> R<'w> {
         if let Some(def) = self.lookup_outer(name, text) {
             return def;
         }
+        if !self.quiet && !self.type_namespace {
+            if let Some(arch) = self.asm_code
+                && self.no_such_register(arch, name)
+            {
+                return Def::Unresolved;
+            }
+            if let Some(arch) = self.asm_input
+                && arch.is_register(text)
+            {
+                self.error(Diagnostic::new(
+                    codes::UNRESOLVED,
+                    format!("`{text}` is no variable here: an input is computed before the block starts. In the block, `mov(&mut rax, {text})` copies a register"),
+                    name.span(),
+                    "no register has a name here",
+                ));
+                return Def::Unresolved;
+            }
+        }
         // a name whose own import failed: the import's error stands for it
         let failed = self
             .w
@@ -1767,7 +1807,13 @@ impl<'w> R<'w> {
                     // the locals in scope now; what else is in scope is the
                     // same throughout the file, and is looked at only if
                     // the error needs it
-                    let near = self.nearest(text, self.locals.iter().map(|(n, _)| *n));
+                    let near = self.nearest(
+                        text,
+                        self.locals
+                            .iter()
+                            .filter(|(_, l)| l.kind != LocalKind::Label)
+                            .map(|(n, _)| *n),
+                    );
                     let gone = self
                         .gone
                         .iter()
@@ -1793,6 +1839,7 @@ impl<'w> R<'w> {
                         gone,
                         branch,
                         later,
+                        asm: self.asm_code.is_some(),
                     });
                 }
             }
@@ -1874,6 +1921,7 @@ impl<'w> R<'w> {
                     .flatten()
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
+                    .filter(|item| m.asm || !self.w.is_instruction(item))
             };
             // One that an import can reach: another package's only through
             // modules that it exports. `foundation` is what std is made of,
@@ -2570,6 +2618,9 @@ impl<'w> R<'w> {
     /// without payload. `None` if the name binds (`mod.names.pattern`).
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
+        if self.asm_code.is_some() && matches!(text, "Set" | "Unset") {
+            return Some(Def::Member);
+        }
         let outer = self
             .existing(text, false)
             .filter(|def| !matches!(def, Def::Local(_)));
@@ -3954,12 +4005,23 @@ impl<'w> R<'w> {
     // ---- everything else -----------------------------------------------
 
     fn children(&mut self, n: Node<'w>) {
+        let mut branches = Vec::new();
         for c in n.children() {
             // half of a tree is tokens, which hold nothing to resolve
             if !c.is_token() {
                 self.walk(c);
-            } else if c.kind() == Kind::LeftOut {
-                self.left_out(c);
+                continue;
+            }
+            match c.kind() {
+                Kind::LeftOut => self.left_out(c),
+                // the braces of an `if` on `cfg!` in asm code
+                Kind::BranchOpen => branches.push(self.locals.len()),
+                Kind::BranchClose => {
+                    if let Some(scope) = branches.pop() {
+                        self.leave(scope);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -4065,6 +4127,261 @@ impl<'w> R<'w> {
         }
         self.leave(scope);
         self.in_block = outer_block;
+    }
+
+    /// `asm x86_64 [rax = e] { .. }`. The inputs are ordinary code, in which
+    /// no register has a name (`asm.input`). In the braces each register is
+    /// a place with its own name (`asm.reg`).
+    fn asm_block(&mut self, n: Node<'w>) {
+        let inputs: Vec<Node<'w>> = n
+            .child(Kind::AsmInputs)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|c| c.kind() == Kind::AsmInput)
+            .collect();
+        let named = n.child(Kind::Ident);
+        // nothing in code for another architecture is looked up: the error at
+        // the architecture stands for it (`asm.arch`)
+        let Some(arch) = named.and_then(|name| self.asm_arch(name)) else {
+            return;
+        };
+        let outside = self.asm_input.replace(arch);
+        for value in inputs
+            .iter()
+            .flat_map(|i| i.children())
+            .filter(|c| !c.is_token())
+        {
+            self.walk(value);
+        }
+        self.asm_input = outside;
+        let scope = self.locals.len();
+        for name in inputs.iter().filter_map(|i| i.child(Kind::Ident)) {
+            self.register_input(arch, scope, name);
+        }
+        if let Some(body) = n.child(Kind::Block) {
+            self.register_names(arch, scope, body);
+            self.label_names(body);
+            let outside = self.asm_code.replace(arch);
+            self.walk(body);
+            self.asm_code = outside;
+        }
+        self.leave(scope);
+    }
+
+    /// The architecture that a block names, if this build has its module
+    /// (`asm.arch`).
+    fn asm_arch(&mut self, name: Node<'w>) -> Option<&'static Arch> {
+        let text = self.text(name);
+        let Some(arch) = asm::arch(text) else {
+            self.error(Diagnostic::new(
+                codes::UNRESOLVED,
+                format!(
+                    "no architecture is named `{text}`; asm code can be written for {}",
+                    asm::names()
+                ),
+                name.span(),
+                "not an architecture",
+            ));
+            return None;
+        };
+        let modules = self
+            .w
+            .foundation
+            .map(|p| self.w.packages[p.0 as usize].root)
+            .and_then(|root| self.w.module(root).children.get("arch"))
+            .map(|m| &self.w.module(*m).children);
+        if modules.is_some_and(|m| m.contains_key(text)) {
+            return Some(arch);
+        }
+        let built = asm::ARCHES
+            .iter()
+            .find(|a| modules.is_some_and(|m| m.contains_key(a.name)));
+        self.error(Diagnostic::new(
+            codes::UNRESOLVED,
+            match built {
+                Some(built) => format!("this code is for {text}, and this build is for {}", built.name),
+                None => format!("this code is for {text}, and this build has no asm code"),
+            },
+            name.span(),
+            "for another architecture",
+        )
+        .help(format!("put it under `#[cfg(target_arch = \"{text}\")]`, or in a branch of `if cfg!(target_arch = \"{text}\")`")));
+        None
+    }
+
+    /// Bind the register that an input names (`asm.input`).
+    fn register_input(&mut self, arch: &'static Arch, scope: usize, name: Node<'w>) {
+        let text = self.text(name);
+        if let Some((_, earlier)) = self.locals[scope..].iter().find(|(n, _)| *n == text) {
+            let first = self.f.parsed.tree.node(earlier.decl).span();
+            self.error(
+                Diagnostic::new(
+                    codes::DECLARED_TWICE,
+                    format!("`{text}` is an input already"),
+                    name.span(),
+                    "a second value for one register",
+                )
+                .also(first, "the first"),
+            );
+        } else if arch.is_register(text) && text != asm::FLAGS.0 {
+            self.bind(name, LocalKind::Register);
+        } else if !self.no_such_register(arch, name) {
+            self.error(
+                Diagnostic::new(
+                    codes::UNRESOLVED,
+                    format!("`{text}` is not a register that a block can start with"),
+                    name.span(),
+                    "not a register",
+                )
+                .note("an input names a general register or a vector register"),
+            );
+        }
+    }
+
+    /// Bind each register at its first mention in asm code. A variable or an
+    /// item of that name in scope is an error (`asm.reg`).
+    fn register_names(&mut self, arch: &'static Arch, scope: usize, body: Node<'w>) {
+        for i in body.index()..body.end_index() {
+            let path = self.f.parsed.tree.node(i);
+            if path.kind() != Kind::PathExpr {
+                continue;
+            }
+            let [name] = self.segments(path)[..] else {
+                continue;
+            };
+            let text = self.text(name);
+            if !arch.is_register(text) || self.locals[scope..].iter().any(|(n, _)| *n == text) {
+                continue;
+            }
+            self.register_taken(name, text);
+            self.bind(name, LocalKind::Register);
+        }
+    }
+
+    /// Bind the labels of a block. They are in scope in all of its asm code
+    /// and distinct, and something names each (`asm.label`).
+    fn label_names(&mut self, body: Node<'w>) {
+        let scope = self.locals.len();
+        let labels = body.children().filter(|c| c.kind() == Kind::LabelStmt);
+        for (label, name) in labels.filter_map(|l| Some((l, l.child(Kind::Label)?))) {
+            let text = self.text(name);
+            if let Some((_, earlier)) = self.locals[scope..].iter().find(|(n, _)| *n == text) {
+                let first = self.f.parsed.tree.node(earlier.decl).span();
+                self.error(
+                    Diagnostic::new(
+                        codes::DECLARED_TWICE,
+                        format!("`{text}` names another place in this block"),
+                        name.span(),
+                        "a second label of this name",
+                    )
+                    .also(first, "the first"),
+                );
+                continue;
+            }
+            self.bind(name, LocalKind::Label);
+            let used = text.starts_with("'_")
+                || label.child(Kind::Needs).is_some()
+                || body
+                    .left_out_words(&self.f.text)
+                    .any(|word| text.strip_prefix('\'') == Some(word))
+                || (body.index()..body.end_index())
+                    .map(|i| self.f.parsed.tree.node(i))
+                    .any(|n| n.kind() == Kind::LabelExpr && self.text(n) == text);
+            if !used {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNUSED_LABEL,
+                        format!("no jump goes to `{text}`"),
+                        name.span(),
+                        "unused label",
+                    )
+                    .fix(
+                        "begin its name with `_`",
+                        name.span(),
+                        format!("'_{}", &text[1..]),
+                    ),
+                );
+            }
+        }
+    }
+
+    /// `'next` as the argument of a jump: a label of the same block.
+    fn label_named(&mut self, n: Node<'w>) {
+        let Some(name) = n.child(Kind::Label) else {
+            return;
+        };
+        let text = self.text(name);
+        let found = self.locals.iter().rev().find(|(n, _)| *n == text);
+        let def = match found {
+            Some((_, label)) => Def::Local(*label),
+            None => {
+                self.error(Diagnostic::new(
+                    codes::UNRESOLVED,
+                    format!("this block has no label `{text}`"),
+                    name.span(),
+                    "a jump goes to a label of its own block",
+                ));
+                Def::Unresolved
+            }
+        };
+        self.used(name, def);
+    }
+
+    fn register_taken(&mut self, name: Node<'w>, text: &'w str) {
+        let (what, place, declared) = match self.existing(text, false) {
+            Some(Def::Local(l)) => {
+                let decl = self.f.parsed.tree.node(l.decl);
+                let function = std::iter::successors(decl.parent(), |n| n.parent())
+                    .find(|n| n.kind() == Kind::FnItem)
+                    .filter(|_| l.kind == LocalKind::Param)
+                    .and_then(|f| f.child(Kind::Ident));
+                let place = match function {
+                    Some(f) => format!("of `{}`", self.text(f)),
+                    None => "in scope".to_owned(),
+                };
+                (l.kind.noun(), place, Some(decl.span()))
+            }
+            Some(Def::Item(_)) => ("item", "in scope".to_owned(), None),
+            _ => return,
+        };
+        let mut d = Diagnostic::new(
+            codes::DECLARED_TWICE,
+            format!(
+                "`{text}` is a register here, and also {} {what} {place}: rename the {what}",
+                if what == "item" { "an" } else { "a" }
+            ),
+            name.span(),
+            "which one is meant is not clear",
+        );
+        if let Some(span) = declared {
+            d = d.also(span, format!("the {what}"));
+        }
+        self.error(d);
+    }
+
+    /// A name that is no register of `arch`, and that a reader could take
+    /// for one. Says whether it reported it.
+    fn no_such_register(&mut self, arch: &'static Arch, name: Node<'w>) -> bool {
+        let text = self.text(name);
+        let message = if arch.is_stack_pointer(text) {
+            "asm code cannot use the stack pointer".to_owned()
+        } else if arch.is_register(text) {
+            return false;
+        } else if let Some(other) = asm::ARCHES.iter().find(|a| a.is_register(text)) {
+            format!(
+                "`{text}` is a register of {}, and this code is for {}",
+                other.name, arch.name
+            )
+        } else {
+            return false;
+        };
+        self.error(Diagnostic::new(
+            codes::UNRESOLVED,
+            message,
+            name.span(),
+            "not a register here",
+        ));
+        true
     }
 
     fn walk(&mut self, n: Node<'w>) {
@@ -4226,28 +4543,13 @@ impl<'w> R<'w> {
                     }
                 }
             }
-            Kind::AsmExpr => {
-                // The names in the braces are registers and instructions,
-                // which are not resolved yet. The inputs are ordinary code.
-                self.error(
-                    Diagnostic::new(
-                        codes::NOT_YET,
-                        "`asm` blocks are not supported yet",
-                        n.children().next().map_or(n.span(), |asm| asm.span()),
-                        "the compiler reads this block and cannot compile it yet",
-                    )
-                    .note("only its syntax has been checked"),
-                );
-                for input in n
-                    .child(Kind::AsmInputs)
-                    .into_iter()
-                    .flat_map(|l| l.children())
-                {
-                    for value in input.children().filter(|c| !c.is_token()) {
-                        self.walk(value);
-                    }
+            Kind::AsmExpr => self.asm_block(n),
+            Kind::LabelStmt => {
+                if let Some(needs) = n.child(Kind::Needs) {
+                    self.contract(needs);
                 }
             }
+            Kind::LabelExpr => self.label_named(n),
             Kind::StructExpr => {
                 for c in n.children() {
                     if c.kind() == Kind::PathExpr {

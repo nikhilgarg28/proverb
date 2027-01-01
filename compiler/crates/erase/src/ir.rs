@@ -792,6 +792,11 @@ pub enum Value {
     JoinThread(Operand),
     /// Test the raw result before constructing the success variant.
     IsNull(Operand),
+    /// The address in a pointer, a `u64` (`core.rval.addr`).
+    /// The pointer with an address, a `u64`, where 0 is null. It leads to any
+    /// memory whose address was taken, whatever the number was made from: a
+    /// backend hides that from its optimizer (`core.asm.ptr.code`).
+    AddressPointer(Operand),
     /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
     /// of an enum stored as a pointer ([`Program::nullable`]).
     NullPtr,
@@ -850,6 +855,7 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    Asm(Asm),
     /// Return a whole allocation to System, at its original address.
     Free(Operand),
     /// An atomic step at a place of an integer, a `bool` or a pointer
@@ -884,6 +890,61 @@ pub enum Stmt {
         at: Operand,
         all: bool,
     },
+}
+/// An asm block (`asm.exact`): these lines of the architecture's assembler,
+/// each one instruction, and nothing else. It may change the flags whatever
+/// its lines are.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct Asm {
+    pub arch: String,
+    pub lines: Vec<String>,
+    pub registers: Vec<AsmRegister>,
+    pub memory: Vec<AsmMemory>,
+}
+/// An operand in memory of an asm block. A line has `{n}` for the operand `n`
+/// ([`Asm::text`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum AsmMemory {
+    /// A place that the lines read, and may write (`core.asm.mem`). With
+    /// `home`, an instruction asks for its address (`core.asm.form.home`), so
+    /// a backend gives the lines the place itself, and no copy.
+    Place {
+        place: Place,
+        written: bool,
+        home: bool,
+    },
+    /// The memory at an address as the assembler writes it, for a value of
+    /// the type (`core.asm.mem.at`). A block with one may read and write any
+    /// memory whose address the program has taken.
+    Address { text: String, ty: TypeId },
+}
+impl Asm {
+    /// A line with each place in memory as `operand` writes it, and what is
+    /// between them as `text` does.
+    pub fn text(
+        line: &str,
+        text: impl Fn(&str) -> String,
+        operand: impl Fn(usize) -> String,
+    ) -> String {
+        let mut parts = line.split('{');
+        let mut out = text(parts.next().unwrap_or_default());
+        for part in parts {
+            let (n, after) = part.split_once('}').expect("a place's number");
+            out.push_str(&operand(n.parse().expect("a place's number")));
+            out.push_str(&text(after));
+        }
+        out
+    }
+}
+/// A register of an asm block: the place whose value is loaded into it
+/// before the first line, the place where it is stored after the last, and
+/// whether the block changes it. One that is stored is changed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct AsmRegister {
+    pub name: String,
+    pub input: Option<Place>,
+    pub output: Option<Place>,
+    pub changed: bool,
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -950,7 +1011,7 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::PointerAddress(o) | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::PointerAddress(o) | Value::AddressPointer(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
@@ -999,6 +1060,18 @@ macro_rules! globals {
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
+                Stmt::Asm(asm) => {
+                    for r in &$($m)? asm.registers {
+                        if let Some(p) = &$($m)? r.input { place(p, &mut visit)?; }
+                        if let Some(p) = &$($m)? r.output { place(p, &mut visit)?; }
+                    }
+                    for m in &$($m)? asm.memory {
+                        match m {
+                            AsmMemory::Place { place: p, .. } => place(p, &mut visit)?,
+                            AsmMemory::Address { ty, .. } => visit(GlobalRef::Type(ty))?,
+                        }
+                    }
+                }
                 Stmt::Atomic { old, at, value, .. } => {
                     if let Some(old) = old { place(old, &mut visit)?; }
                     place(at, &mut visit)?;
@@ -1045,6 +1118,7 @@ impl Stmt {
                 | Value::PointerAddress(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
+                | Value::AddressPointer(o)
                 | Value::JoinThread(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
@@ -1103,6 +1177,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Asm(_)
             | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Fence(_) => {}

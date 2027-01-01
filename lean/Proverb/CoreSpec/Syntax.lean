@@ -245,6 +245,9 @@ inductive Place (Tm LT : Type) where
   | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
   /-- The same elements as an array. The proof is at the current length. -/
   | fixed (p : Place Tm LT) (width : Len) (proof : Tm)
+  /-- `p[t; h]`: an index that is a term, so the place exists in proofs and as
+  an operand in memory only (`core.place.ptr`). -/
+  | elemAt (p : Place Tm LT) (index : Tm) (proof : Tm)
   /-- `p@V`, the payload of variant `V`. -/
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
@@ -305,6 +308,18 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   let [a] := stack | none
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
+
+/-- `b + i * c + n` (`core.asm.mem.at`): `base` and the index are what
+registers hold, `u64`s. -/
+structure AddrSum (Tm LT : Type) where
+  base : Operand Tm LT
+  index : Option (Operand Tm LT × Nat) := none
+  disp : Int := 0
+
+/-- `t # h` (`core.asm.mem.at`): `proof` shows that the sum modulo `2^64` is
+the address of the place. -/
+structure MemAddr (Tm LT : Type) extends AddrSum Tm LT where
+  proof : Tm
 
 /-- A step of the shape of an argument lent by `&mut`, in postfix order:
 the next place, or a tuple or a `Merged` of the arguments before it
@@ -391,6 +406,18 @@ inductive Arg (Tm LT : Type) where
   /-- `&mut (p, ..)`, or nested tuples and `Merged`s of places of the shape
   `shape` (`mutShape`, `core.check.merged`). -/
   | muts (ps : List (Place Tm LT)) (shape : List Join := [])
+  /-- `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
+  instruction (`core.asm.mem`). -/
+  | mem (m : Mode) (p : Place Tm LT)
+  /-- `mem p at t # h` and with `&` and `&mut`: the place `p` at an address
+  that registers hold (`core.asm.mem.at`). -/
+  | memAt (m : Mode) (p : Place Tm LT) (at_ : MemAddr Tm LT)
+  /-- `part U p` and `part U p # h`: the lowest bits of what a register
+  holds, as a `U`, for an instruction (`core.asm.part`). -/
+  | part (ty : CTy Tm LT) (p : Place Tm LT) (proof : Option Tm := none)
+  /-- `addr t`: an address as a number, for an instruction
+  (`core.asm.addr`). -/
+  | addr (sum : AddrSum Tm LT)
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/
@@ -440,6 +467,15 @@ inductive RVal (Tm LT : Type) where
   | repeated (o : Operand Tm LT) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
+  /-- `addr q`, the virtual address of the place that `q` is named for
+  (`core.rval.addr`). -/
+  | addr (q : String)
+  /-- `addr copy p`, the address of the pointer that `p` holds, 0 where it
+  holds none (`core.rval.addr`). -/
+  | addrOf (p : Place Tm LT)
+  /-- `ptr T p as q # h`: the pointer `q`, of the pointer type `T`, whose
+  address the register `p` holds, which `h` shows (`core.rval.ptr`). -/
+  | ptr (ty : CTy Tm LT) (p : Place Tm LT) (q : Tm) (h : Tm)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
   (`core.check.replace`). -/
   | replace (p : Place Tm LT) (o : Operand Tm LT)
@@ -453,6 +489,24 @@ inductive RVal (Tm LT : Type) where
   `o`'s but for its logical indices; each index that differs is equal by
   one of the proofs, in order. -/
   | transport (o : Operand Tm LT) (ty : CTy Tm LT) (proofs : List Tm)
+
+/-- The place is found at run time: no index in it is a logical term. -/
+def Place.located {Tm LT : Type} : Place Tm LT → Bool
+  | .loc _ | .stat _ => true
+  | .elemAt .. => false
+  | .field p _ | .payload p _ | .anyPayload p | .elem p _ _ | .fixed p _ _ | .range p _ _ _ => p.located
+
+/-- What a label of asm code says of itself (`asm.label`). `order` is its place
+among the labels of the block in the text, from 1. The locals `gone` hold
+nothing after it, `listed` hold a new value, and every other place is as at
+the branch point. -/
+structure LabelHead (Tm LT : Type) where
+  name : String
+  order : Nat
+  gone : List String := []
+  listed : List (Listed Tm) := []
+  params : List (String × LT) := []
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `s` of `core.syntax.statements`. -/
 inductive Stmt (Tm LT : Type) where
@@ -488,9 +542,12 @@ inductive Stmt (Tm LT : Type) where
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
   /-- `select p as V using t as h; s`: `t` fixes that the union at `p` is
-  `V`, and `h` names its payload as an arm of a `case` on the tag of a place
-  does. -/
+  `V`, its payload is `p@V`, and `h : @(p === V(y..))` names the payload as in
+  a `case` arm. -/
   | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
+  /-- `let q, h = address p; s`: `q` is the pointer of the place `p`, and `h`
+  what is known of its address (`core.place.ptr`). -/
+  | address (q h : String) (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/
@@ -530,12 +587,52 @@ inductive Stmt (Tm LT : Type) where
   if it gives one, and then its facts. -/
   | enter (v : String) (f : Target Tm LT) (x : String) (args : List (Arg Tm LT)) (binds : List String)
       (rest : Stmt Tm LT)
+  /-- `asm A [x, ..] new [y, ..]; s` (`asm.code`): asm code for the
+  architecture `A` starts, where each local `x` or `y` is a register. An `x`
+  is an input, which has a value (`asm.input`). Nothing is known of what a
+  `y` holds, which has none (`asm.reg`). -/
+  | asm (arch : String) (inputs new : List String) (rest : Stmt Tm LT)
+  /-- `end asm [x, ..]; s`: the block's registers `x` are gone. The others
+  keep what they hold for the code after the block (`asm.block`). -/
+  | endAsm (gone : List String) (rest : Stmt Tm LT)
+  /-- `labels { L1[x -> v, ..](y: A, ..) = body; L2[..](..) = body } in rest`
+  (`asm.label`): a `join` with several points, where `rest` and every body
+  may arrive at each. It stands at the labels' branch point
+  (`asm.label.facts`), and only in asm code. -/
+  | labels (points : List (LabelHead Tm LT × Stmt Tm LT)) (rest : Stmt Tm LT)
+  /-- `branch r as h { taken }; rest` (`asm.jump`): `r` calls an instruction
+  that may jump, and its result says whether it did. `h` is what the result
+  is, `true` in `taken`, the way into the label, and `false` in `rest`. -/
+  | branch (r : RVal Tm LT) (h : String) (taken : Stmt Tm LT) (rest : Stmt Tm LT)
+  /-- `goto r { taken }`: `r` calls an instruction that always jumps. -/
+  | goto (r : RVal Tm LT) (taken : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
 structure NeedsParam (LT : Type) where
   name : String
   ty : LT
+  /-- `ptr x.w`: the entry is the pointer of the field `w` of what the
+  parameter `x` lends, or of all of it (`core.place.ptr.param`). -/
+  place : Option (String × List String) := none
+  /-- `form x`: the entry is the form of what a call passes for the parameter
+  `x` (`core.asm.form`). -/
+  form : Option String := none
+
+/-- What an instruction's operand is (`core.asm.form`): a register by its
+number, a place in memory by its address, or a constant by its bits. -/
+inductive OperandForm (Tm : Type) where
+  | register (n : Nat)
+  | memory (a : Tm)
+  | constant (n : Nat)
+
+/-- The number whose bits are those of the constant's bytes, in the order of
+memory from the lowest (`core.asm.form`). -/
+def Const.bits : Const → Option Nat
+  | .int v w _ _ => some (v % (2 ^ w : Nat)).toNat
+  | .bool b => some b.toNat
+  | .char n => some n
+  | .unit | .str _ => none
 
 /-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
 its logical indices, which may name the bounded parameter and the others in
@@ -790,6 +887,42 @@ def Intrinsic.proved : Intrinsic → Bool
   | .charFrom | .arith _ .proved | .neg .proved | .convert .proved => true
   | _ => false
 
+/-- A machine instruction (`asm.instr`): its architecture and its text for
+the assembler, in which `{x}` stands for the operand `x`. A jump
+(`asm.jump`) names its label in the text as `{jump}`. The label is no
+parameter of the signature, since nothing is computed from it. -/
+structure Instruction where
+  arch : String
+  text : String
+  jump : Option String := none
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A register of an architecture (`asm.reg`), by the assembler's name. -/
+structure Register where
+  arch : String
+  name : String
+  /-- A flag, which goes neither into a block nor out of it (`asm.input`,
+  `asm.block`). -/
+  flag : Bool := false
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The number that instructions encode the register by (`core.asm.form`): the
+one in its name, but for eight of x86-64, and but for riscv64, whose registers
+have the names of the calling convention. A flag has none. -/
+def Register.number (r : Register) : Option Nat :=
+  if r.flag then none else
+  if r.arch == "riscv64" then
+    match r.name.toList.head?, (r.name.drop 1).toNat? with
+    | some 'r', _ => some 1
+    | some 't', some n => some (if n < 3 then 5 + n else 25 + n)
+    | some 's', some n => some (if n < 2 then 8 + n else 16 + n)
+    | some 'a', some n => some (10 + n)
+    | _, _ => none
+  else
+  match ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"].findIdx? (· == r.name) with
+  | some n => if r.arch == "x86_64" then some n else none
+  | none => (String.ofList (r.name.toList.dropWhile fun c => !c.isDigit)).toNat?
+
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function with the C ABI says so
 (`core.check.fn-address`, `core.check.foreign`); whether it implements
@@ -821,6 +954,9 @@ structure FnSig (Tm LT : Type) where
   /-- The primitive operation the function is, which has no body
   (`core.check.prim`). -/
   intrinsic : Option Intrinsic := none
+  /-- The machine instruction the function is, which has no body
+  (`asm.instr`). -/
+  instruction : Option Instruction := none
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []

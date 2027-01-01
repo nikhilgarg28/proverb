@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: cannot prove the condition required by this call
+ --> app/main.prvb:7:33
+  |
+7 |     if xs[i..].is_aligned(32) { bytes(&xs[j..]); }
+  |                                 ^^^^^^^^^^^^^^^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

@@ -887,7 +887,9 @@ fn eligible_body(
                     | Value::PointerAddress(o)
                     | Value::IsNull(o)
                     | Value::JoinThread(o) => operand(o)?,
-                    Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
+                    Value::Neg(_, o)
+                    | Value::PointerCast(o, _)
+                    | Value::AddressPointer(o) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
@@ -931,6 +933,8 @@ fn eligible_body(
                 operand(src)?;
                 operand(n)?;
             }
+            // the block's function is in no image yet
+            Stmt::Asm(_) => return None,
             Stmt::Atomic { old, at, value, .. } => {
                 old.iter().try_for_each(local)?;
                 local(at)?;

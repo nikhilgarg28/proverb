@@ -127,14 +127,13 @@ fn logic_definitions_do_not_depend_on_the_number_of_workers(
 
 #[test]
 fn an_unsolved_library_proof_identifies_its_source() {
+    // The real foundation names types of the real std, which this one is not.
     let mut packages = PackageSource::from_example(
-        "// file: app/main.prvb\nfn main() {}\n// file: std/broken.prvb\nfn broken() { prove!(false); }",
+        "// file: app/main.prvb\nfn main() {}\n// file: std/broken.prvb\nfn broken() { prove!(false); }\n// file: foundation/lib.prvb\n",
     );
-    packages
-        .iter_mut()
-        .find(|p| p.name == "std")
-        .unwrap()
-        .standard = true;
+    for p in packages.iter_mut().filter(|p| p.name != "app") {
+        p.standard = true;
+    }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_with_locals(&resolved, 1);

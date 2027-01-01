@@ -28,6 +28,8 @@ use proverb_typed as t;
 use std::collections::{BTreeMap, HashSet};
 
 mod admission;
+mod asm;
+mod asm_memory;
 mod logic;
 mod passed_on;
 mod pointers;
@@ -833,6 +835,14 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
+    /// Inside the place that a memory operand lends (`asm.mem.right`) or that
+    /// `snap!` reads (`logic.capture`): its indices are terms.
+    term_index: bool,
+    /// The parameters and their fields whose pointer the signature being
+    /// emitted names (`asm.mem.address`).
+    pointers: Vec<(t::LocalId, Vec<String>)>,
+    /// See [`t::FnDecl::forms`].
+    forms: Vec<(t::LocalId, t::TyId)>,
     /// Set by a checked final-place read during the current contract entry.
     mentions_final: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
@@ -1044,6 +1054,9 @@ impl<'a> Emit<'a> {
             scope_keys: FastMap::default(),
             moves: false,
             logic: false,
+            term_index: false,
+            pointers: Vec::new(),
+            forms: Vec::new(),
             mentions_final: false,
             givens: None,
             loop_binds: None,
@@ -2788,7 +2801,11 @@ impl<'a> Emit<'a> {
         if written.len() != f.params.len() {
             return unsupported(decl, "a parameter list the compiler could not read");
         }
-        for (p, syntax) in f.params.iter().zip(written) {
+        let label = self.label_parameter(f);
+        for (i, (p, syntax)) in f.params.iter().zip(written).enumerate() {
+            if label == Some(i) {
+                continue;
+            }
             let token = tree.node(p.decl);
             let ty = match syntax
                 .children()
@@ -2874,6 +2891,12 @@ impl<'a> Emit<'a> {
             None => None,
         };
         self.type_impls(decl)?;
+        let mut pointers = std::mem::take(&mut self.pointers);
+        pointers.sort();
+        pointers.dedup();
+        let mut forms = std::mem::take(&mut self.forms);
+        forms.sort();
+        forms.dedup();
         let decidable = f.decidable.and_then(|by| {
             Some(match by {
                 Decidable::Body => t::Decidable::Body,
@@ -2945,6 +2968,8 @@ impl<'a> Emit<'a> {
             generic,
             params,
             needs,
+            pointers,
+            forms,
             ret,
             ret_mode,
             ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
@@ -2970,6 +2995,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
+                instruction: asm::instruction(self.resolved, self.sigs, f),
                 constant: f.logic && decl.kind() == K::ConstItem,
                 open: f.open,
             },
@@ -4103,7 +4129,16 @@ impl<'a> Emit<'a> {
     /// of the tuple of the places written (`values.place.tuple`).
     /// A borrowed value that is not a place is borrowed where it stands.
     fn argument(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
+        if let Some(operand) = self.memory_operand(a, m)? {
+            return Ok(operand);
+        }
         if m == Mode::Val {
+            // a register stands for what it holds (`asm.operand`)
+            if a.kind() == K::PathExpr
+                && let Some(holds) = self.held_ty(a)
+            {
+                return self.held(a, a, holds);
+            }
             return self.value(a);
         }
         if self.is_place_group(a) {
@@ -4269,7 +4304,7 @@ impl<'a> Emit<'a> {
     fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
-            K::ProveExpr | K::UnfoldExpr | K::SnapExpr | K::ModelExpr => {
+            K::ProveExpr | K::UnfoldExpr | K::SnapExpr | K::ModelExpr | K::OperandExpr => {
                 return Some(n);
             }
             K::LetStmt if n.proof_annotation().is_some() => return Some(n),
@@ -4309,11 +4344,14 @@ impl<'a> Emit<'a> {
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
         let mut diverged = false;
         for (i, s) in parts.iter().enumerate() {
+            // control comes to a label of asm code by the jumps to it
+            diverged &= s.kind() != K::LabelStmt;
             if diverged && let Some(proof) = self.unreachable_proof(*s) {
                 return unsupported(proof, "a proof statement in unreachable source");
             }
             let last = i + 1 == parts.len();
             match s.kind() {
+                K::LetStmt if self.names_a_register(*s)? => {}
                 K::LetStmt => {
                     stmts.push(self.let_stmt(*s)?);
                     stmts.append(&mut self.continued);
@@ -4329,6 +4367,7 @@ impl<'a> Emit<'a> {
                         stmts.push(t::Stmt::Expr(self.value(inner)?));
                     }
                 }
+                K::LabelStmt => stmts.push(self.label_statement(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
                 K::FnItem
@@ -5401,7 +5440,10 @@ impl<'a> Emit<'a> {
         } else {
             last
         };
-        self.def_at(tok)
+        match self.def_at(tok)? {
+            Def::Member => Some(self.register_variant(p, tok).unwrap_or(Def::Member)),
+            def => Some(def),
+        }
     }
 
     /// The variant `v` of the enum `id`, that `n` builds. An arm of a
@@ -6052,6 +6094,8 @@ impl<'a> Emit<'a> {
                 let base = self.led(n, base);
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
+                } else if self.term_index && !self.logic {
+                    self.term_element(n, base, index)?
                 } else if self.indexed_in_logic(n) {
                     // the index is a term, not run-time code: checking
                     // recorded no call of `Index` (`logic.index.list`)
@@ -6267,7 +6311,10 @@ impl<'a> Emit<'a> {
             K::MethodCall
                 if matches!(
                     self.body.builtins.get(&n.index()),
-                    Some((crate::BuiltinOp::SnapshotValue, _))
+                    Some((
+                        crate::BuiltinOp::SnapshotValue | crate::BuiltinOp::Pointer,
+                        _
+                    ))
                 ) =>
             {
                 let was = std::mem::replace(&mut self.logic, true);
@@ -6293,13 +6340,16 @@ impl<'a> Emit<'a> {
             }
             // `snap!(x)` and `model!(x)` in run-time code are logical: their
             // value is a term (`logic.capture`), as that of `names!` is
-            K::SnapExpr | K::ModelExpr | K::NamesExpr => {
+            K::SnapExpr | K::ModelExpr | K::NamesExpr | K::OperandExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
                 return e;
             }
-            K::CallExpr => self.call(n)?,
+            K::CallExpr => match self.label_of_jump(n) {
+                Some(label) => self.jump(n, label)?,
+                None => self.call(n)?,
+            },
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
             // `a..b` is std's `Range { start: a, end: b }` (`ops.range`)
@@ -6325,6 +6375,7 @@ impl<'a> Emit<'a> {
                     proof: None,
                 }
             }
+            K::AsmExpr => self.asm_block(n)?,
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
         let ty = self.value_type(n, &kind)?;
@@ -6501,6 +6552,15 @@ impl<'a> Emit<'a> {
         let tok = operand.children().next().filter(|t| t.kind() == K::Int)?;
         if operand.kind() != K::Lit || self.body.exprs.contains_key(&operand.index()) {
             return None;
+        }
+        // an input of an instruction, `2^b - n` (`asm.operand`)
+        if !self.logic
+            && let Kind::Int(int) = self.view.kind(*self.body.exprs.get(&n.index())?)
+            && !int.signed()
+            && let Some((n, _)) = crate::check::int_value(tok.text(self.text))
+        {
+            let number = n.wrapping_neg() & int.max(self.sigs.target);
+            return Some(Ok(t::Lit::Int(number.to_string())));
         }
         Some(self.lit_token(operand, tok, true))
     }
@@ -8853,7 +8913,11 @@ impl<'a> Emit<'a> {
         }
         let mut callee = callee;
         let mut args = Vec::with_capacity(written.len());
+        let label = self.label_parameter(sig);
         for (i, (a, m)) in written.into_iter().zip(Self::modes(sig)).enumerate() {
+            if label == Some(i) {
+                continue;
+            }
             let logical = i >= offset && {
                 let p = &sig.params[i - offset];
                 self.logical_parameter(sig, p.mode, p.ty)
@@ -8861,7 +8925,15 @@ impl<'a> Emit<'a> {
             if logical {
                 callee.logical.push(self.logic_number(a)?);
             } else {
-                args.push(self.argument(a, m)?);
+                let formal = i.checked_sub(offset).map(|i| sig.params[i].ty);
+                let operand = match formal.filter(|_| sig.instruction.is_some() && m == Mode::Val) {
+                    Some(formal) => self.part_or_address(a, formal)?,
+                    None => None,
+                };
+                args.push(match operand {
+                    Some(operand) => operand,
+                    None => self.argument(a, m)?,
+                });
             }
         }
         let needs = self.call_needs(n, sig, &callee.types)?;
@@ -8982,6 +9054,12 @@ impl<'a> Emit<'a> {
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some(pointer) = self.pointer_at(n)? {
+            return Ok(pointer);
+        }
+        if let Some((register, holds)) = self.register_read(n)? {
+            return self.narrowed(n, register, holds);
+        }
         if let Some(recv) = self.builtin_len(n) {
             let Some(base) = self.read_place(recv)? else {
                 return unsupported(n, "the length of a value that is not a place");
@@ -9584,6 +9662,7 @@ pub fn emit_adt(
                 coerce_field,
                 ambient: adt.ambient,
                 align,
+                address: resolved.world.is_address(adt.item),
                 c_abi: decl.child(K::Extern).is_some(),
                 foreign_object: adt.foreign_object,
                 merged,
@@ -9603,6 +9682,7 @@ pub fn emit_adt(
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 derived_drop: adt.derives_drop,
                 phantom: adt.phantom,
+                register: asm::register(resolved, sigs, adt.item),
                 sealed: sealed_scope(resolved, adt).map(|path| path.join("::")),
             })
         }
@@ -9648,6 +9728,9 @@ pub fn emit_adt(
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 derived_drop: adt.derives_drop,
                 union: adt.kind == crate::items::AdtKind::Union,
+                in_register: adt.kind == crate::items::AdtKind::Union
+                    && asm::in_register(resolved, adt.item),
+                in_memory: resolved.world.is_memory(adt.item),
                 phantom: adt.phantom,
             })
         }

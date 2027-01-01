@@ -48,7 +48,11 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
+        | S::Address { rest, .. }
         | S::SelectVal { rest, .. }
+        | S::Asm { rest, .. }
+        | S::Branch { rest, .. }
+        | S::EndAsm { rest, .. }
         | S::OpenAny { body: rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
@@ -61,6 +65,8 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::CasePlace { .. }
         | S::Join { .. }
         | S::Loop { .. }
+        | S::Labels { .. }
+        | S::Goto { .. }
         | S::Jump { .. }
         | S::Continue { .. }
         | S::Break { .. }
@@ -80,6 +86,11 @@ fn nested(s: &mut c::Stmt, i: u32) -> Option<&mut c::Stmt> {
             1 => Some(rest),
             _ => None,
         },
+        S::Labels { points, rest } => match i {
+            0 => Some(rest),
+            _ => points.get_mut(i as usize - 1).map(|(_, body)| body),
+        },
+        S::Branch { taken, .. } | S::Goto { taken, .. } if i == 0 => Some(taken),
         _ => None,
     }
 }

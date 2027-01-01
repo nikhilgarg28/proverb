@@ -460,8 +460,13 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let ScalarAlign { u64, u128, f64 } = target.scalar_align;
         align = format!("-a{u64}.{u128}.{f64}");
     }
+    // So is the architecture whose asm code the library has.
+    let mut asm = String::new();
+    if target.asm() != Target::new(target.pointer_width, target.endian).asm() {
+        asm = format!("-{}", target.asm().map_or("noasm", |arch| arch.name()));
+    }
     dir.join(format!(
-        "std-{}-{order}{c}{align}.core",
+        "std-{}-{order}{c}{align}{asm}.core",
         target.pointer_width.bits()
     ))
 }
@@ -878,6 +883,8 @@ mod tests {
             // vector would consume the next field as a vector length.
             for (name, declared) in [("Implicit", false), ("Explicit", true)] {
                 p.enums.push(c::EnumDecl {
+                    in_register: false,
+                    in_memory: false,
                     storage: None,
                     fixed_layout: false,
                     name: name.into(),
@@ -904,6 +911,31 @@ mod tests {
                 assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);
             });
         }
+    }
+
+    // The same for the place whose pointer a `needs` entry is.
+    #[test]
+    fn a_needs_entry_with_no_place_keeps_its_binary_position() {
+        let mut st = c::new_store();
+        let ty = c::LogicalTy::Ty {
+            r#type: c::tree::id(&mut st, &c::tree::c("Ptr", &[])),
+        };
+        let entry = |name: &str, place| c::NeedsParam {
+            name: name.into(),
+            ty: ty.clone(),
+            place,
+            form: None,
+        };
+        let needs = vec![
+            entry("h", None),
+            entry("q", Some(("x".to_owned(), vec!["f".to_owned()]))),
+            entry("k", None),
+        ];
+        c::terms::with_ids(&mut st, || {
+            let bytes = postcard::to_allocvec(&needs).unwrap();
+            let read: Vec<c::NeedsParam> = postcard::from_bytes(&bytes).unwrap();
+            assert_eq!(read, needs);
+        });
     }
 
     fn round_trip(library: &Library) {

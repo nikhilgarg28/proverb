@@ -1,0 +1,27 @@
+use foundation::arch::aarch64::{ldp, prfm_pldl1keep};
+
+// A prefetch has the room of a load of 8 bytes.
+fn room_of_a_prefetch(x: u64, i: u64) {
+    asm aarch64 [x0 = x, x1 = i] {
+        prfm_pldl1keep(x0);
+        prfm_pldl1keep(x0.at(-256));
+        prfm_pldl1keep(x0.at(32760));
+        prfm_pldl1keep(x0.at(32768));
+        prfm_pldl1keep(x0.at(257));
+        prfm_pldl1keep(x0.index(x1, 8));
+        prfm_pldl1keep(x0.index(x1, 4));
+    }
+}
+
+// The text of a pair has the address of the first operand, with room from -512
+// to 504 in steps of 8 for two of 8 bytes. The second is only next to it, so
+// its own offset has the room of one step more.
+fn room_of_a_pair(xs: &[u64; 128], i: u64) {
+    asm aarch64 [x0 = xs.ptr(), x1 = i] {
+        ldp(&mut x2, &mut x3, x0.mem(&xs[0]), x0.at(8).mem(&xs[1]));
+        ldp(&mut x2, &mut x3, x0.at(504).mem(&xs[63]), x0.at(512).mem(&xs[64]));
+        ldp(&mut x2, &mut x3, x0.at(512).mem(&xs[64]), x0.at(520).mem(&xs[65]));
+        ldp(&mut x2, &mut x3, x0.at(4).mem(&xs[0]), x0.at(12).mem(&xs[1]));
+        ldp(&mut x2, &mut x3, x0.index(x1, 8).mem(&xs[0]), x0.index(x1, 8).at(8).mem(&xs[1]));
+    }
+}

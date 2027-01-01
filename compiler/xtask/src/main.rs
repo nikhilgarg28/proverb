@@ -1,5 +1,6 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
+mod archgen;
 mod backend_bench;
 mod bench;
 mod chapter13_corpus;
@@ -10,6 +11,7 @@ mod decisions;
 mod fixture;
 mod frames;
 mod instances;
+mod instructions;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -173,6 +175,10 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-instructions") => {
+            let seed = flag(&args, "--seed").and_then(|n| n.parse().ok());
+            instructions::compare(&root, seed.unwrap_or(0))
+        }
         Some("diff-library") => proof_library::compare(&root),
         Some("diff-programs") => {
             proof_library::compare_programs(&root, flag(&args, "--only").as_deref())
@@ -255,6 +261,7 @@ fn usage() -> bool {
          \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
          \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
+         \x20 diff-instructions [--seed <s>]  contracts of foundation::arch against this CPU\n\
          \x20 diff-frames [--fuzz <n>] [--seed <s>] frames of functions that may wait, for n random ones, against Lean's check\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\

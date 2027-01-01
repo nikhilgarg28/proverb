@@ -1,0 +1,58 @@
+use foundation::arch::x86_64::{add, cmp, je, mov, mul};
+
+fn names(x: u64) -> u64 {
+    asm x86_64 [rax = x, rcx = 3] {
+        let lo = &mut rax;
+        let hi = &rcx;
+        let same = &hi;
+        mul(same);
+        add(&mut lo, hi);
+        mov(&mut lo, rcx);
+        lo.get()
+    }
+}
+
+// a register is used by its `&mut` name only, and by the last one
+fn by_another_name(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let acc = &mut rax;
+        mov(&mut acc, rax);
+        let last = &mut acc;
+        add(&mut acc, 1);
+        rax.get()
+    }
+}
+
+// a register that has a `&` name keeps its value
+fn changed(x: u64) -> u64 {
+    asm x86_64 [rax = x, rcx = 3] {
+        let keep = &rax;
+        let high = &rdx;
+        mov(&mut rax, keep);
+        mul(rcx);
+        keep.get()
+    }
+}
+
+// a name is known after a label only if every way there has passed it
+fn after_a_jump(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let acc = &mut rax;
+        cmp(acc, 0);
+        je('end);
+        let more = &mut acc;
+        add(&mut more, 1);
+    'end:
+        add(&mut acc, 1);
+        rax.get()
+    }
+}
+
+// only a register gets a name
+fn memory(x: u64) -> u64 {
+    asm x86_64 {
+        let a = &x;
+        mov(&mut rax, 1);
+        rax.get()
+    }
+}

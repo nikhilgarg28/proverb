@@ -1,4 +1,5 @@
 use std::proof::Goal;
+use foundation::mem::slice_is_aligned;
 use std::logical::{
     trans,
     congr,
@@ -69,6 +70,13 @@ impl<T: ?Discard + ?Send> [T] {
         } else {
             false
         }
+    }
+
+    fn is_aligned(&self, n: usize) -> (r: bool)
+        needs(@(0 < n))
+        gives(@(r ==> aligned(self.ptr(), n)), @(aligned(self.ptr(), n) ==> r))
+    {
+        slice_is_aligned(&self, n)
     }
 
     fn first(&self) -> (e: &T)

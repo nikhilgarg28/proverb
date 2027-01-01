@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: nothing here proves `Has(Popcnt)`
+ --> app/main.prvb:4:9
+  |
+4 |         popcnt(&mut rax, rcx);
+  |         ^^^^^^^^^^^^^^^^^^^^^ not every CPU has this instruction
+help: Ask the caller for the proof, with `needs(@Has(Popcnt))`.
+

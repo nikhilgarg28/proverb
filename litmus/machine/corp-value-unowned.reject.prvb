@@ -2,7 +2,7 @@
 //~ spec: corp.owns
 //~ rfc: 0118
 
-use foundation::bytes::Addr;
+use foundation::bytes::BlockAddr;
 use foundation::corp::{Access, Corp, View, clash, drop_block, nothing, put_fresh};
 use foundation::logical::Nat;
 use foundation::mem::Loc;
@@ -24,18 +24,18 @@ impl Corp for Pool {
         <Heap as Corp>::books(v, x)
     }
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake {
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> HeapStake {
         <Heap as Corp>::born(a, n, al)
     }
 
-    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop {
+    logic fn allows(x: HeapStake, b: BlockAddr, a: Access) -> Prop {
         <Heap as Corp>::allows(x, b, a)
     }
 
     logic fn allows_inside(
         v: View,
         x: HeapStake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         h: @(Self::books(v, x)),
         k: @(Self::allows(x, b, a)),
@@ -51,7 +51,7 @@ impl Corp for Pool {
         v: View,
         x: HeapStake,
         y: HeapStake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         c: Access,
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
@@ -69,8 +69,8 @@ impl Corp for Pool {
 
     logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
         Self::allows(
-            Self::born(Addr { blk: i, off: 0 }, n, al),
-            Addr { blk: i, off: off },
+            Self::born(BlockAddr { blk: i, off: 0 }, n, al),
+            BlockAddr { blk: i, off: off },
             Access::Write,
         )
     ) {
@@ -106,7 +106,7 @@ impl Corp for Pool {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     ) {
         let before = prove!(<Heap as Corp>::books(v, x))
@@ -124,7 +124,7 @@ impl Corp for Pool {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x)) {
@@ -141,7 +141,7 @@ impl Corp for Pool {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
@@ -190,14 +190,14 @@ impl Pool {
                 v,
                 <HeapStake as Charter>::join(
                     x,
-                    <Pool as Corp>::born(Addr { blk: i, off: 0 }, n, al),
+                    <Pool as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al),
                 ),
             )
         ),
     ) -> @(
         <Heap as Corp>::books(
             v,
-            <HeapStake as Charter>::join(x, <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)),
+            <HeapStake as Charter>::join(x, <Heap as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     ) {
         prove!(_)

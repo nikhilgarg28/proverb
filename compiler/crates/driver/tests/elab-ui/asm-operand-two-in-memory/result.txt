@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: `mov_mem` needs `no_memory(operand!(s))`
+ --> app/main.prvb:5:34
+  |
+5 |     asm x86_64 { mov_mem(&mut a, b); }
+  |                                  ^ in memory
+  |
+  = nothing in scope proves `false`
+help: Pass an operand that the instruction has an encoding for, such as a register that holds the value.
+

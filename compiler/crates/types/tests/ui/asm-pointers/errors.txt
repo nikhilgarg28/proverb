@@ -1,0 +1,34 @@
+error[P0200]: `row.cells` has 8 bytes, and `mov32` reads 4
+  --> app/main.prvb:23:67
+   |
+23 |     asm x86_64 [rdi = row.cells.ptr()] { mov32(&mut rax, rdi.mem(&row.cells)); }
+   |                                                                   ^^^^^^^^^ this is `Ptr<u64>`
+
+error[P0200]: `ptr` takes the pointer whose address the register holds, as logical code names it
+  --> app/main.prvb:27:62
+   |
+27 | fn unnamed(p: Ptr<u64>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr() } }
+   |                                                              ^^^^^^^^^ which pointer is this?
+help: name it with `snap!`, as in `rax.ptr(snap!(p))`
+
+error[P0200]: `ptr` takes the pointer whose address the register holds, as logical code names it
+  --> app/main.prvb:30:69
+   |
+30 | fn number(p: Ptr<u64>, n: u64) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(snap!(n)) } }
+   |                                                                     ^^^^^^^^^^^^^^^^^ which pointer is this?
+help: name it with `snap!`, as in `rax.ptr(snap!(p))`
+
+error[P0200]: `ptr` takes the pointer whose address the register holds, as logical code names it
+  --> app/main.prvb:32:62
+   |
+32 | fn literal(p: Ptr<u64>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(5) } }
+   |                                                              ^^^^^^^^^^ which pointer is this?
+help: name it with `snap!`, as in `rax.ptr(snap!(p))`
+
+error[P0200]: expected `Ptr<u64>`, found `Ptr<u8>`
+  --> app/main.prvb:35:72
+   |
+35 | fn other(p: Ptr<u64>, q: Ptr<u8>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(snap!(q)) } }
+   |                                      -------- the function returns `Ptr<u64>`
+   |                                                                        ^^^^^^^^^^^^^^^^^ this is `Ptr<u8>`
+

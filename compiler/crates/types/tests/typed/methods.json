@@ -111,10 +111,10 @@
 {
   "path": 0,
   "paths": [
-    "methods::impl#271242d10e79494f175b49c5fc4cd8dc9f9277dd21e46526c52b35419a23f610",
+    "methods::impl#61c0628cbae1eab108fc5ed7d0381854f7052424958a52f399fe4059ac9c65f2",
     "methods::Size",
     "methods::Counter",
-    "methods::impl#271242d10e79494f175b49c5fc4cd8dc9f9277dd21e46526c52b35419a23f610::size"
+    "methods::impl#61c0628cbae1eab108fc5ed7d0381854f7052424958a52f399fe4059ac9c65f2::size"
   ],
   "file": 87,
   "module": "methods",
@@ -621,7 +621,7 @@
 {
   "path": 0,
   "paths": [
-    "methods::impl#271242d10e79494f175b49c5fc4cd8dc9f9277dd21e46526c52b35419a23f610::size",
+    "methods::impl#61c0628cbae1eab108fc5ed7d0381854f7052424958a52f399fe4059ac9c65f2::size",
     "methods::Counter",
     "methods::Counter::get"
   ],
@@ -722,7 +722,7 @@
     "methods::Counter::new",
     "methods::Counter::get",
     "methods::Size::size",
-    "methods::impl#271242d10e79494f175b49c5fc4cd8dc9f9277dd21e46526c52b35419a23f610",
+    "methods::impl#61c0628cbae1eab108fc5ed7d0381854f7052424958a52f399fe4059ac9c65f2",
     "methods::Counter::into_inner"
   ],
   "file": 87,

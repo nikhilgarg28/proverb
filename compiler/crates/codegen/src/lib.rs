@@ -1,4 +1,5 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+mod asm;
 pub mod c_call;
 mod entry;
 mod foreign;
@@ -7,6 +8,9 @@ pub use foreign::{
 };
 pub mod frame;
 pub mod native_layout;
+pub use asm::{
+    ASM_SLOT_BYTES, AsmFrame, AsmOperand, AsmSlot, address_operand, asm_blocks, operand_size,
+};
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;

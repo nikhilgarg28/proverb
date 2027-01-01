@@ -1,7 +1,7 @@
 // The place and the right to a `static mut` (`static.mut.handle`): the spec.
 // The bodies are in static_mut_impl.prvb.
 use foundation::corp::Fresh;
-use foundation::mem::{Loc, aligned, is_pow2, layout_align, layout_size};
+use foundation::mem::{Loc, loc_aligned, is_pow2, layout_align, layout_size};
 use std::inline::INLINE;
 use std::mem_block::MemBlock;
 use std::logical::Snap;
@@ -73,14 +73,14 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
         gives(
             Fresh<a, N, ALIGN, INLINE>,
             @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
-            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+            @(loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
         );
 
     // Makes the bytes a stored page again. Whatever they hold is a `MemBlock`.
     pub fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
         needs(
             block: Fresh<a, N, ALIGN, INLINE>,
-            at: @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            at: @(q.loc() === a && loc_aligned(a, ALIGN) && N > 0),
             @(layout_size<Self>() === N),
             @(layout_align<Self>() === ALIGN),
         )

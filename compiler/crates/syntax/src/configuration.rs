@@ -471,7 +471,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr" => {
+            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr" | "instruction" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -542,7 +542,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases`, `decidable`, `check`, `repr` and `attr`",
+                         `decreases`, `decidable`, `check`, `repr`, `attr` and `instruction`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -627,6 +627,14 @@ impl Selector<'_> {
                 return parent_selected;
             }
             else_of_cfg = !leading_cfgs(test).0.is_empty();
+        }
+        let in_asm = parent == Some(Kind::Block) && grandparent == Some(Kind::AsmExpr);
+        if in_asm
+            && node.kind() == Kind::ExprStmt
+            && let Some(e) = node.child(Kind::IfExpr)
+            && self.selected_statements(e, parent_selected)
+        {
+            return true;
         }
         let i = self.elems.len();
         let span = node.span();
@@ -818,6 +826,11 @@ impl Selector<'_> {
                         },
                         if attributed { grandparent } else { parent },
                     );
+                    if removed_child && node.kind() == Kind::Block && parent == Some(Kind::AsmExpr)
+                    {
+                        // it may have the only jump to a label
+                        self.left_out(child.span());
+                    }
                     if attributed {
                         selected &= !removed_child;
                     } else if removed_child && node.kind() == Kind::ParenExpr {
@@ -898,6 +911,80 @@ impl Selector<'_> {
             true => (whole && has_else).then_some(Branch::First),
             false => Some(Branch::Else),
         }
+    }
+
+    fn left_out(&mut self, span: Span) {
+        let next = self.elems.len() as u32 + 1;
+        self.token(Kind::LeftOut, span, next);
+    }
+
+    fn token(&mut self, kind: Kind, span: Span, next: u32) {
+        self.elems.push(Elem {
+            kind,
+            start: span.start,
+            end: span.end,
+            next,
+        });
+    }
+
+    /// Put the statements of the branch that is selected in the place of an
+    /// `if` in asm code whose test is made of `cfg!`s alone (`asm.code`).
+    /// Its braces stay as tokens, since they bound the scope of names.
+    /// Returns whether `node` is such an `if`.
+    fn selected_statements(&mut self, node: Node<'_>, selected: bool) -> bool {
+        let Some((test, first, otherwise)) = node.conditional_parts() else {
+            return false;
+        };
+        if node.child(Kind::Colon).is_some() || !leading_cfgs(test).1 {
+            return false;
+        }
+        let Some(branch) = self.branch(test, true) else {
+            return false;
+        };
+        let start = self.elems.len();
+        let (kept, rest) = match branch {
+            Branch::First => (Some(first), otherwise),
+            Branch::Else => (otherwise, Some(first)),
+        };
+        if let Some(kept) = kept {
+            if kept.kind() == Kind::IfExpr {
+                if !self.selected_statements(kept, selected) {
+                    self.elems.truncate(start);
+                    return false;
+                }
+            } else {
+                // a value in the braces is no statement
+                let last = kept.children().filter(|c| !c.is_token()).last();
+                if last.is_some_and(|e| {
+                    e.kind() != Kind::LabelStmt
+                        && e.child(Kind::Semi).is_none()
+                        && e.child(Kind::IfExpr).is_none()
+                }) {
+                    return false;
+                }
+                for part in kept.children() {
+                    let next = self.elems.len() as u32 + 1;
+                    match part.kind() {
+                        Kind::LBrace => self.token(Kind::BranchOpen, part.span(), next),
+                        Kind::RBrace => self.token(Kind::BranchClose, part.span(), next),
+                        _ => {
+                            self.node(part, selected, Some(Kind::Block), Some(Kind::AsmExpr));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(rest) = rest {
+            // what is wrong with its predicates is reported
+            let at = self.elems.len();
+            self.node(rest, false, Some(Kind::Block), Some(Kind::Block));
+            self.elems.truncate(at);
+            self.left_out(rest.span());
+        }
+        if !selected {
+            self.elems.truncate(start);
+        }
+        true
     }
 
     /// Put the `branch` of an `if` in its place, as a block, with the text

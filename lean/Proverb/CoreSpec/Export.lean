@@ -185,7 +185,17 @@ instance : FromJson Join where
       let n : Nat ← Lean.fromJson? j
       pure (if n = 0 then .place else .tuple n)
 
-deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for Place, Operand
+deriving instance ToJson, FromJson for AddrSum
+
+instance {Tm LT : Type} [ToJson Tm] [ToJson LT] : ToJson (MemAddr Tm LT) where
+  toJson a := .mkObj [("sum", toJson a.toAddrSum), ("proof", toJson a.proof)]
+
+instance {Tm LT : Type} [FromJson Tm] [FromJson LT] : FromJson (MemAddr Tm LT) where
+  fromJson? j := do
+    let sum : AddrSum Tm LT ← j.getObjValAs? _ "sum"
+    pure { toAddrSum := sum, proof := ← j.getObjValAs? _ "proof" }
+deriving instance ToJson, FromJson for Arg, LArg, Callee,
   Target, RVal
 
 /-- A tuple with no type and no logical components (not a dependent tuple,
@@ -211,7 +221,27 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
       | _ => instFromJsonRVal.fromJson? j
     | _ => instFromJsonRVal.fromJson? j
 
-deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
+deriving instance ToJson, FromJson for LabelHead
+deriving instance ToJson, FromJson for NeedsParam
+
+/-- An entry that is no pointer of a parameter's place, or no form of an
+operand, is written without the field, so programs that name none keep their
+form. -/
+instance (priority := high) {L : Type} [ToJson L] : ToJson (NeedsParam L) where
+  toJson q := match instToJsonNeedsParam.toJson q with
+    | .obj kvs =>
+      let kvs := if q.place.isNone then kvs.erase "place" else kvs
+      .obj (if q.form.isNone then kvs.erase "form" else kvs)
+    | j => j
+
+instance (priority := high) {L : Type} [FromJson L] : FromJson (NeedsParam L) where
+  fromJson? j := match j with
+    | .obj kvs =>
+      let given (k : String) (kvs) := if kvs.contains k then kvs else kvs.insert k .null
+      instFromJsonNeedsParam.fromJson? (.obj (given "place" (given "form" kvs)))
+    | _ => instFromJsonNeedsParam.fromJson? j
+
+deriving instance ToJson, FromJson for Stmt, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` or not marked `?Send` is written
 without that field, as is one that is not a const parameter or stands for no
@@ -235,6 +265,8 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 -- derived after the type parameter instances above, so a signature's
 -- parameters are written through them
+deriving instance ToJson, FromJson for Instruction
+deriving instance ToJson, FromJson for Register
 deriving instance ToJson, FromJson for FnSig
 
 /-- A signature with no `Closed` parameter is written without the field,
@@ -244,8 +276,11 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
-    match j, s.module with
-    | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
+    let j := match j, s.module with
+      | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
+      | j, _ => j
+    match j, s.instruction with
+    | .obj kvs, none => .obj (kvs.erase "instruction")
     | j, _ => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (FnSig Tm L) where
@@ -253,6 +288,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
+      let kvs := if kvs.contains "instruction" then kvs else kvs.insert "instruction" .null
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
@@ -434,6 +470,8 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.coerceField.isSome then kvs else kvs.erase "coerceField"
+      let kvs := if s.register.isSome then kvs else kvs.erase "register"
+      let kvs := if s.address then kvs else kvs.erase "address"
       let kvs := if s.foreign then kvs else kvs.erase "foreign"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
       let kvs := if s.merged then kvs else kvs.erase "merged"
@@ -451,6 +489,8 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "register" then kvs else kvs.insert "register" .null
+      let kvs := if kvs.contains "address" then kvs else kvs.insert "address" (.bool false)
       let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       let kvs := if kvs.contains "coerceField" then kvs else kvs.insert "coerceField" .null
@@ -473,6 +513,8 @@ instance : ToJson EnumDecl where
     (if d.fixedLayout then [("fixedLayout", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (d.storage.elim [] fun t => [("storage", toJson t)]) ++
+    (if d.inRegister then [("inRegister", toJson true)] else []) ++
+    (if d.inMemory then [("inMemory", toJson true)] else []) ++
     (d.tag.elim [] fun t => [("tag", toJson t)]) ++
     (if d.tagValues.isEmpty then [] else [("tagValues", toJson d.tagValues)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
@@ -495,6 +537,8 @@ instance : FromJson EnumDecl where
              fixedLayout := ← opt "fixedLayout" false
              union := ← opt "union" false
              storage := ← opt "storage" none
+             inRegister := ← opt "inRegister" false
+             inMemory := ← opt "inMemory" false
              tag := ← opt "tag" none
              tagValues := ← opt "tagValues" []
              phantom := ← opt "phantom" false }

@@ -1,0 +1,72 @@
+use foundation::arch::x86_64::{Carry, Rax, adc, mov, nop};
+
+fn sum(a: u64, b: u64) -> (u64, u64) {
+    asm x86_64 [rax = a, rdx = b] {
+        mov(&mut rcx, rdx);
+        mov(&mut rcx, rax.get());
+        mov(&mut r8, a);
+        let low = &mut rcx;
+        mov(low, 7);
+        let h: @(a === a) = _;
+        prove!(a === a);
+        (rcx.get(), r8.u64())
+    }
+}
+
+fn low_half(x: u64) -> u32 { asm x86_64 [rax = x] { rax.u32() } }
+
+fn nothing() { asm x86_64 { nop(); } }
+
+fn no_control_flow(x: u64) {
+    asm x86_64 [rax = x] { if x == 0 { nop(); } }
+    asm x86_64 [rax = x] { match x { _ => nop() } }
+    asm x86_64 [rax = x] { loop { nop(); } }
+    asm x86_64 [rax = x] { while true { nop(); } }
+    asm x86_64 [rax = x] { { nop(); } }
+}
+
+fn no_way_out(x: u64) -> u64 {
+    loop { asm x86_64 { break; } }
+    asm x86_64 [rax = x] { return 1; }
+}
+
+fn no_computing(x: u64) {
+    asm x86_64 { mov(&mut rax, x + 1); }
+    asm x86_64 { mov(&mut rax, sum(x, x).0); }
+    asm x86_64 { x + 1; }
+}
+
+fn helper() {}
+
+fn no_calls(xs: &[u64]) {
+    asm x86_64 { helper(); }
+    asm x86_64 { xs.len(); }
+}
+
+fn no_stores(x: u64) {
+    let mut y = 0u64;
+    asm x86_64 [rax = x] { y = rax.get(); }
+    asm x86_64 [rax = x] { rcx = rax; }
+    asm x86_64 { let s: u64 = 1; }
+    asm x86_64 [rax = x] { let saved = rax; }
+}
+
+fn inputs(a: u32, b: bool) {
+    asm x86_64 [rax = a, rcx = b, rdx = 7] { nop(); }
+}
+
+fn wrong_operands(a: u32) {
+    asm x86_64 { mov(&mut rax, a); }
+    asm x86_64 { mov(rax, 1); }
+    asm x86_64 { mov(&mut rax); }
+}
+
+fn outside() { nop(); }
+
+fn address() -> fn() { nop }
+
+fn value() { let f = nop; }
+
+fn passed(r: &Rax) {}
+
+fn given(c: (u64, Carry)) {}

@@ -352,3 +352,40 @@ fn proof_field_checks_survive_selection_as_expressions() {
         assert_eq!(d.primary.text, reason);
     }
 }
+
+#[test]
+fn the_selected_statements_stand_in_asm_code() {
+    let shape = |text: &str| {
+        let text = format!("asm x86_64 {{ {text} rax.get() }}");
+        let (tree, diags) = body(&text);
+        assert!(diags.is_empty(), "{text}: {diags:?}");
+        let words = ["one", "two", "three", "IfExpr", "BranchOpen", "BranchClose"];
+        let lines = tree.lines().filter(|l| !l.contains("LeftOut"));
+        let found = lines.filter_map(|l| words.into_iter().find(|w| l.contains(w)));
+        found.collect::<Vec<_>>().join(" ")
+    };
+    for (text, expected) in [
+        (
+            "if cfg!(true) { one(); two(); } three();",
+            "BranchOpen one two BranchClose three",
+        ),
+        ("if cfg!(test) { one(); } three();", "three"),
+        (
+            "if cfg!(test) { one(); } else { two(); } three();",
+            "BranchOpen two BranchClose three",
+        ),
+        (
+            "if cfg!(test) { one(); } else if !cfg!(test) { two(); } three();",
+            "BranchOpen two BranchClose three",
+        ),
+        (
+            "if cfg!(true) { one(); if cfg!(true) { two(); } }",
+            "BranchOpen one BranchOpen two BranchClose BranchClose",
+        ),
+        // no `if` that stays may stand in asm code, which is reported later
+        ("if on { one(); }", "IfExpr one"),
+        ("if cfg!(true) && on { one(); }", "IfExpr one"),
+    ] {
+        assert_eq!(shape(text), expected, "{text}");
+    }
+}

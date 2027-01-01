@@ -4,6 +4,7 @@
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
 
+use foundation::option::Option;
 use foundation::proof::Goal;
 use foundation::logical::{
     List,
@@ -160,7 +161,7 @@ pub fn align_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_align<
 
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
-pub use foundation::bytes::Addr;
+pub use foundation::bytes::BlockAddr;
 pub use foundation::typed::Loc;
 
 // A fraction of a cell (RFC 0082 `heap.grant`).
@@ -176,14 +177,32 @@ pub struct Frac {
 logic fn base(blk: Nat) -> Nat;
 
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
-// `p.loc.addr() === p.addr()`.
+// `p.loc.block_addr() === p.block_addr()`.
 impl<T: ?Discard + ?Send> Ptr<T> {
     pub logic fn loc(self) -> Loc {
         ..
     }
 
-    pub logic fn block_addr(self) -> Addr {
-        self.loc().addr()
+    pub logic fn block_addr(self) -> BlockAddr {
+        self.loc().block_addr()
+    }
+
+    // The virtual address. Equal pointers have equal ones, and the converse
+    // has no proof: an address may be used again (RFC 0149 `mem.addr`).
+    #[attr(Lang { item: "ptr.addr" })]
+    pub logic fn addr(self) -> u64 {
+        ..
+    }
+}
+
+// The address of the pointer, and 0 where there is none: no `Ptr` has the
+// address 0 (RFC 0149 `mem.addr`).
+impl<T: ?Discard> Option<Ptr<T>> {
+    pub logic fn addr(self) -> u64 {
+        match self {
+            Option::None => 0,
+            Option::Some(p) => p.addr(),
+        }
     }
 
     #[attr(Lang { item: "mem.ptr_addr" })]
@@ -218,8 +237,32 @@ pub logic fn is_full(f: Frac) -> bool {
 }
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
-pub logic fn aligned(a: Loc, al: Nat) -> Prop {
+pub logic fn loc_aligned(a: Loc, al: Nat) -> Prop {
     ..
+}
+
+// Whether the address of `p` is a multiple of `n` (`asm.mem.address`).
+pub logic fn aligned<T: ?Discard + ?Send>(p: Ptr<T>, n: Nat) -> Prop {
+    p.addr() % n === 0
+}
+
+// The address of a slice, as the machine has it (`core.rval.addr`). Only the
+// test below reads it: other code gets an address as the input of an `asm`
+// block.
+#[attr(Lang { item: "mem.address" })]
+fn address<T: ?Discard + ?Send>(xs: &[T]) -> (a: u64) gives(@(a === xs.ptr().addr()));
+
+// `xs.is_aligned(n)` of `std::slice`.
+pub fn slice_is_aligned<T: ?Discard + ?Send>(xs: &[T], n: usize) -> (r: bool)
+    needs(@(0 < n))
+    gives(@(r ==> aligned(xs.ptr(), n)), @(aligned(xs.ptr(), n) ==> r))
+{
+    let a = address(&xs);
+    prove!(a % n === xs.ptr().addr() % n);
+    let r = a % (n as u64) == 0;
+    prove!(r ==> aligned(xs.ptr(), n)) by |g: Goal| g.open(names!(aligned)).search(names!());
+    prove!(aligned(xs.ptr(), n) ==> r) by |g: Goal| g.open(names!(aligned)).search(names!());
+    r
 }
 
 // The range-based add method lives in std::heap.

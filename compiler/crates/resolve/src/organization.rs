@@ -44,6 +44,19 @@ pub(crate) fn library_configuration(test: bool, target: proverb_target::Target) 
     cfg
 }
 
+/// What `foundation` is configured by: `target_arch` alone, which it has only
+/// for an architecture whose asm code a build can have (`asm.arch`). Builds
+/// that agree on that share the crate.
+pub fn foundation_configuration(asm: Option<proverb_target::AsmArch>) -> Configuration {
+    use proverb_syntax::configuration::Atom;
+    let arch =
+        |arch: proverb_target::AsmArch| Atom::Value("target_arch".into(), arch.name().into());
+    let mut cfg = Configuration::default();
+    cfg.declared.extend(proverb_target::AsmArch::ALL.map(arch));
+    cfg.enabled.extend(asm.map(arch));
+    cfg
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ModuleInput {
     pub logical_path: Vec<String>,

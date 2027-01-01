@@ -1,4 +1,4 @@
-use foundation::bytes::{Addr, Block, fresh_bytes};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes};
 use foundation::corp::{Access, clash};
 use foundation::logical::{False, Nat, congr, funext, refute, subst, sym, trans};
 use foundation::marker::{Copy, Logical};
@@ -6734,17 +6734,17 @@ logic fn info_made(
 // ---- Which accesses a claim allows (`corp.apart`). ----
 
 // Is `b` a byte of one of the two counts, the first of which is at `s`?
-pub logic fn at_counts(s: Loc, b: Addr) -> Prop {
-    covers(s.addr(), layout_size<usize>(), b) === true
-        || covers(second(s).addr(), layout_size<usize>(), b) === true
+pub logic fn at_counts(s: Loc, b: BlockAddr) -> Prop {
+    covers(s.block_addr(), layout_size<usize>(), b) === true
+        || covers(second(s).block_addr(), layout_size<usize>(), b) === true
 }
 
 pub logic fn is_at_counts(
     s: Loc,
-    b: Addr,
+    b: BlockAddr,
     h: @(
-        covers(s.addr(), layout_size<usize>(), b) === true
-            || covers(second(s).addr(), layout_size<usize>(), b) === true
+        covers(s.block_addr(), layout_size<usize>(), b) === true
+            || covers(second(s).block_addr(), layout_size<usize>(), b) === true
     ),
 ) -> @(at_counts(s, b)) {
     h
@@ -6752,9 +6752,9 @@ pub logic fn is_at_counts(
 
 logic fn counts_or(
     s: Loc,
-    b: Addr,
-    first: @(covers(s.addr(), layout_size<usize>(), b) === true ==> false),
-    other: @(covers(second(s).addr(), layout_size<usize>(), b) === true ==> false),
+    b: BlockAddr,
+    first: @(covers(s.block_addr(), layout_size<usize>(), b) === true ==> false),
+    other: @(covers(second(s).block_addr(), layout_size<usize>(), b) === true ==> false),
     at: @(at_counts(s, b)),
 ) -> @(false) {
     let two: @(unfold!(at_counts(s, b))) = at;
@@ -6766,9 +6766,9 @@ logic fn counts_or(
 
 pub logic fn not_at_counts(
     s: Loc,
-    b: Addr,
-    first: @(covers(s.addr(), layout_size<usize>(), b) === true ==> false),
-    other: @(covers(second(s).addr(), layout_size<usize>(), b) === true ==> false),
+    b: BlockAddr,
+    first: @(covers(s.block_addr(), layout_size<usize>(), b) === true ==> false),
+    other: @(covers(second(s).block_addr(), layout_size<usize>(), b) === true ==> false),
 ) -> @(!at_counts(s, b)) {
     let no: @(!at_counts(s, b)) =
         |at: @(at_counts(s, b))| refute(counts_or(s, b, first, other, at));
@@ -6777,21 +6777,21 @@ pub logic fn not_at_counts(
 
 // Who has the block alone may write all of it, and who has the value alone
 // may write all but the counts.
-pub logic fn may_write(o: Lying, b: Addr) -> Prop {
+pub logic fn may_write(o: Lying, b: BlockAddr) -> Prop {
     match o {
         Lying::Count(k, j) => k === 1 ==> !at_counts(j.strong, b),
         _ => true === false,
     }
 }
 
-pub logic fn may_read(c: Many, b: Addr) -> Prop {
+pub logic fn may_read(c: Many, b: BlockAddr) -> Prop {
     match c {
         Many::Some(_n, j) => !at_counts(j.strong, b),
         _ => true === false,
     }
 }
 
-pub logic fn may_step(c: Many, b: Addr) -> Prop {
+pub logic fn may_step(c: Many, b: BlockAddr) -> Prop {
     match c {
         Many::Some(_n, j) => at_counts(j.strong, b),
         _ => true === false,
@@ -6799,7 +6799,7 @@ pub logic fn may_step(c: Many, b: Addr) -> Prop {
 }
 
 // Owners read the value, and both kinds of handles step on the counts.
-pub logic fn part_allows(x: Part, b: Addr, a: Access) -> Prop {
+pub logic fn part_allows(x: Part, b: BlockAddr, a: Access) -> Prop {
     match a {
         Access::Read => may_read(x.owners, b),
         Access::Write => may_write(x.only, b),
@@ -6810,7 +6810,7 @@ pub logic fn part_allows(x: Part, b: Addr, a: Access) -> Prop {
 logic fn only_there(
     o: Lying,
     q: Lying,
-    b: Addr,
+    b: BlockAddr,
     i: Info,
     p: Option<Nat>,
     w: @(may_write(o, b)),
@@ -6899,7 +6899,7 @@ logic fn many_there(
 logic fn reads_there(
     c: Many,
     d: Many,
-    b: Addr,
+    b: BlockAddr,
     i: Info,
     m: Nat,
     r: @(may_read(c, b)),
@@ -6927,7 +6927,7 @@ logic fn reads_there(
 logic fn steps_there(
     c: Many,
     d: Many,
-    b: Addr,
+    b: BlockAddr,
     i: Info,
     m: Nat,
     r: @(may_step(c, b)),
@@ -7019,7 +7019,7 @@ logic fn fits_alone(
 logic fn step_beside(
     c: Many,
     d: Many,
-    at: Addr,
+    at: BlockAddr,
     i: Info,
     p: Option<Nat>,
     m: Nat,
@@ -7043,7 +7043,7 @@ logic fn write_beside(
     y: Part,
     d: Many,
     e: Many,
-    at: Addr,
+    at: BlockAddr,
     c: Access,
     i: Info,
     p: Option<Nat>,
@@ -7088,7 +7088,7 @@ logic fn write_alone(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     c: Access,
     i: Info,
     p: Option<Nat>,
@@ -7133,7 +7133,7 @@ logic fn read_beside_step(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     i: Info,
     p: Option<Nat>,
     n: Nat,
@@ -7167,7 +7167,7 @@ logic fn shell_start(i: Info) -> @(shell(i).strong === i.strong) {
 
 logic fn refute_counts(
     i: Info,
-    at: Addr,
+    at: BlockAddr,
     h: @(at_counts(i.strong, at)),
     n: @(!at_counts(i.strong, at)),
 ) -> @False {
@@ -7198,7 +7198,7 @@ logic fn state_apart(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     c: Access,
     i: Info,
@@ -7401,7 +7401,7 @@ logic fn clash_is(a: Access, c: Access, h: @(clash(a, c) !== false)) -> @(clash(
     }
 }
 
-logic fn blank_allows(b: Addr, a: Access, k: @(part_allows(blank(), b, a))) -> @(false) {
+logic fn blank_allows(b: BlockAddr, a: Access, k: @(part_allows(blank(), b, a))) -> @(false) {
     match a {
         Access::Read => {
             let no: @(true === false) = k;
@@ -7425,7 +7425,7 @@ pub logic fn allowed_there(
     b: Option<Block>,
     r: Loc -> Option<Rec>,
     x: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     h: @(keeps(b, r, x)),
     k: @(part_allows(x, at, a)),
@@ -7445,7 +7445,7 @@ logic fn clash_block(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     c: Access,
     h: @(!no_state(q, r, mix(x, y))),
@@ -7469,7 +7469,7 @@ logic fn clash_none(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     h: @(mix(x, y) === blank() && r === no_recs()),
     k: @(part_allows(x, at, a)),
@@ -7484,7 +7484,7 @@ logic fn clash_any(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     c: Access,
     h: @(keeps(b, r, mix(x, y))),
@@ -7509,7 +7509,7 @@ pub logic fn allowed_apart(
     r: Loc -> Option<Rec>,
     x: Part,
     y: Part,
-    at: Addr,
+    at: BlockAddr,
     a: Access,
     c: Access,
     h: @(keeps(b, r, mix(x, y))),
@@ -7523,7 +7523,7 @@ pub logic fn allowed_apart(
     }
 }
 
-pub logic fn born_allows(n: Nat, al: Nat, b: Addr) -> @(
+pub logic fn born_allows(n: Nat, al: Nat, b: BlockAddr) -> @(
     part_allows(newborn(n, al), b, Access::Write)
 ) {
     let w = zero_writes(vacant(n, al, nowhere(), nowhere()), b);
@@ -7531,7 +7531,7 @@ pub logic fn born_allows(n: Nat, al: Nat, b: Addr) -> @(
     given
 }
 
-logic fn zero_writes(j: Info, b: Addr) -> @(may_write(Lying::Count(0, j), b)) {
+logic fn zero_writes(j: Info, b: BlockAddr) -> @(may_write(Lying::Count(0, j), b)) {
     let w: @(0 === 1 ==> !at_counts(j.strong, b)) = |no: @(0 === 1)| unreachable(_);
     let given: @(may_write(Lying::Count(0, j), b)) = w;
     given

@@ -135,18 +135,49 @@ impl Default for ScalarAlign {
     }
 }
 
+/// An architecture that asm code can be written for (`asm.arch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AsmArch {
+    X86_64,
+    Aarch64,
+    Riscv64,
+}
+impl AsmArch {
+    pub const ALL: [AsmArch; 3] = [Self::X86_64, Self::Aarch64, Self::Riscv64];
+    /// Its name after `asm`, and the value of `target_arch`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+            Self::Riscv64 => "riscv64",
+        }
+    }
+    /// The architecture taken for a target of which only the shape is known.
+    const fn usual(pointer_width: PointerWidth, endian: Endian) -> Option<Self> {
+        match (pointer_width, endian) {
+            (PointerWidth::W64, Endian::Little) => Some(Self::X86_64),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {
     pub pointer_width: PointerWidth,
     pub endian: Endian,
     pub c: CModel,
     pub scalar_align: ScalarAlign,
+    /// Which asm code a build for this target can have: `foundation::arch`
+    /// has the module of this architecture and no other. Always none unless
+    /// the target is little-endian with 64-bit pointers.
+    asm: Option<AsmArch>,
 }
 /// A target as JSON writes it: the C model only when it is not the
-/// pointer-sized one, and the alignment of scalars only when it is not their
-/// size, so Core written for such a target reads as it did before they were
-/// part of the target. Binary formats, which have no optional fields, always
-/// carry both ([`TargetBinary`]).
+/// pointer-sized one, the alignment of scalars only when it is not their
+/// size, and the architecture of asm code only when it is not the usual one,
+/// so Core written for such a target reads as it did before they were part of
+/// the target. Binary formats, which have no optional fields, always carry
+/// all of them ([`TargetBinary`]).
 #[derive(Serialize, Deserialize)]
 struct TargetJson {
     pointer_width: PointerWidth,
@@ -155,6 +186,24 @@ struct TargetJson {
     c: Option<CModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scalar_align: Option<ScalarAlign>,
+    /// written as null for a target that has no asm code
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "written")]
+    asm: Option<Option<AsmArch>>,
+}
+/// A field that may be missing, and whose value may be null.
+mod written {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &Option<Option<T>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_ref().and_then(Option::as_ref).serialize(s)
+    }
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::deserialize(d).map(Some)
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct TargetBinary {
@@ -162,6 +211,7 @@ struct TargetBinary {
     endian: Endian,
     c: CModel,
     scalar_align: ScalarAlign,
+    asm: Option<AsmArch>,
 }
 impl Serialize for Target {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -172,6 +222,8 @@ impl Serialize for Target {
                 c: (self.c != CModel::pointer_sized(self.pointer_width)).then_some(self.c),
                 scalar_align: (self.scalar_align != ScalarAlign::NATURAL)
                     .then_some(self.scalar_align),
+                asm: (self.asm != AsmArch::usual(self.pointer_width, self.endian))
+                    .then_some(self.asm),
             }
             .serialize(s)
         } else {
@@ -180,6 +232,7 @@ impl Serialize for Target {
                 endian: self.endian,
                 c: self.c,
                 scalar_align: self.scalar_align,
+                asm: self.asm,
             }
             .serialize(s)
         }
@@ -194,7 +247,12 @@ impl<'de> Deserialize<'de> for Target {
                 endian: t.endian,
                 c: t.c.unwrap_or(CModel::pointer_sized(t.pointer_width)),
                 scalar_align: t.scalar_align.unwrap_or_default(),
-            })
+                asm: AsmArch::usual(t.pointer_width, t.endian),
+            }
+            .with_asm(match t.asm {
+                Some(asm) => asm,
+                None => AsmArch::usual(t.pointer_width, t.endian),
+            }))
         } else {
             let t = TargetBinary::deserialize(d)?;
             Ok(Self {
@@ -202,24 +260,52 @@ impl<'de> Deserialize<'de> for Target {
                 endian: t.endian,
                 c: t.c,
                 scalar_align: t.scalar_align,
-            })
+                asm: None,
+            }
+            .with_asm(t.asm))
         }
     }
 }
 impl Target {
-    /// A little-endian target with 64-bit pointers, signed `char` and a
-    /// 64-bit `long`: the one the reference comparisons and the standard
+    /// x86-64 as Linux has it, little-endian with 64-bit pointers, signed
+    /// `char` and a 64-bit `long`: the one the reference comparisons and the standard
     /// library build for.
     pub const LITTLE_64: Target = Target::new(PointerWidth::W64, Endian::Little);
-    /// A target with the pointer-sized C model and scalars aligned to their
-    /// size.
+    /// A target with the pointer-sized C model, scalars aligned to their
+    /// size and the usual architecture for asm code.
     pub const fn new(pointer_width: PointerWidth, endian: Endian) -> Self {
         Self {
             pointer_width,
             endian,
             c: CModel::pointer_sized(pointer_width),
             scalar_align: ScalarAlign::NATURAL,
+            asm: AsmArch::usual(pointer_width, endian),
         }
+    }
+    /// The architecture that asm code in a build for this target is for.
+    pub const fn asm(self) -> Option<AsmArch> {
+        self.asm
+    }
+    /// This target with the asm code of an architecture, if it has the shape
+    /// that `foundation::arch` is written for.
+    pub fn with_asm(self, asm: Option<AsmArch>) -> Self {
+        let shape = (self.pointer_width, self.endian) == (PointerWidth::W64, Endian::Little);
+        Self {
+            asm: asm.filter(|_| shape),
+            ..self
+        }
+    }
+    /// This target with pointers of another width.
+    pub fn with_pointer_width(self, pointer_width: PointerWidth) -> Self {
+        Self {
+            pointer_width,
+            ..self
+        }
+        .with_asm(self.asm)
+    }
+    /// This target with another order of bytes.
+    pub fn with_endian(self, endian: Endian) -> Self {
+        Self { endian, ..self }.with_asm(self.asm)
     }
     /// The target a triple names.
     pub fn from_triple(triple: &str) -> Result<Self, String> {
@@ -259,6 +345,25 @@ mod tests {
         let s390 = t("s390x-unknown-linux-gnu");
         assert_eq!(s390.endian, Endian::Big);
         assert!(!s390.c.char_signed);
+    }
+
+    #[test]
+    fn asm_code_is_for_three_architectures_of_one_shape() {
+        for (triple, asm) in [
+            ("x86_64-unknown-linux-gnu", Some(AsmArch::X86_64)),
+            ("x86_64-unknown-linux-gnux32", None),
+            ("aarch64-apple-darwin", Some(AsmArch::Aarch64)),
+            ("aarch64_be-unknown-linux-gnu", None),
+            ("riscv64gc-unknown-linux-gnu", Some(AsmArch::Riscv64)),
+            ("riscv32gc-unknown-linux-gnu", None),
+            ("powerpc64le-unknown-linux-gnu", None),
+            ("wasm32-unknown-unknown", None),
+        ] {
+            assert_eq!(Target::from_triple(triple).unwrap().asm(), asm, "{triple}");
+        }
+        let arm = Target::from_triple("aarch64-unknown-linux-gnu").unwrap();
+        assert_eq!(arm.with_endian(Endian::Big).asm(), None);
+        assert_eq!(arm.with_pointer_width(PointerWidth::W32).asm(), None);
     }
 
     /// What clang gives `_Alignof` for `unsigned long long`, `unsigned
@@ -347,6 +452,10 @@ mod tests {
             r#"{"pointer_width":"W32","endian":"Little","scalar_align":{"u64":4,"u128":16,"f64":4}}"#
         );
         assert_eq!(serde_json::from_str::<Target>(&json).unwrap(), i686);
+        let power = Target::from_triple("powerpc64le-unknown-linux-gnu").unwrap();
+        let json = serde_json::to_string(&power).unwrap();
+        assert!(json.contains(r#""asm":null"#), "{json}");
+        assert_eq!(serde_json::from_str::<Target>(&json).unwrap(), power);
         let bytes = postcard::to_allocvec(&i686).unwrap();
         assert_eq!(postcard::from_bytes::<Target>(&bytes).unwrap(), i686);
     }

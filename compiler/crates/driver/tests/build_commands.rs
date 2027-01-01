@@ -1126,8 +1126,8 @@ fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
-        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
-        "P0903", "P0904", "P0905", "P0908", "P0909",
+        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "W0007",
+        "P0902", "P0903", "P0904", "P0905", "P0908", "P0909",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
@@ -15949,7 +15949,7 @@ fn step<T: ?Discard, a: Loc, n: Nat>(
     p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
 ) -> (q: Ptr<T>)
     needs(@(p.loc() === a), @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).addr()))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).block_addr()))
 {
     p.add(&run, i)
 }
@@ -17339,6 +17339,1698 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
     );
 }
 
+/// An asm block from source (`asm.block`): a value in, an instruction that
+/// reads the register it writes, a register that only the block uses, two
+/// values out, and what the contracts say of them. The assembler gets the
+/// lines as they are written.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_is_proved_and_runs_as_written() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::mov;
+use foundation::arch::x86_64::nop;
+
+fn pair(x: u64) -> (r: (u64, u64)) gives(@(r === (x, 5))) {
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        mov(&mut rdx, 5);
+        nop();
+        mov(&mut rcx, rdx);
+        mov(&mut rdx, rdx);
+        (rax.get(), rcx.get())
+    }
+}
+
+fn main() -> u32 {
+    let (a, b) = pair(37);
+    if a == 37 && b == 5 { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "main.ll",
+    ]));
+    let ir = std::fs::read_to_string(w.0.join("main.ll")).unwrap();
+    assert!(
+        ir.contains(r"mov rax, rcx\0Amov rdx, 5\0Anop\0Amov rcx, rdx\0Amov rdx, rdx"),
+        "{ir}"
+    );
+    // an object of a backend without an assembler has the block's function
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=cranelift",
+        "--emit=obj",
+        "-o",
+        "main.o",
+    ]));
+    let object = std::fs::read(w.0.join("main.o")).unwrap();
+    let block = [0x48, 0x89, 0xc8]; // mov rax, rcx
+    assert!(object.windows(3).any(|bytes| bytes == block));
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    w.write("app/Proverb.toml", "[package]\nname = \"app\"\n");
+    let app = "use foundation::arch::x86_64::inc;
+fn next(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 1)) {
+    asm x86_64 [rax = x] { inc(&mut rax); rax.get() }
+}
+#[test]
+fn counts() needs(Abort) { assert(next(41) == 42); }
+fn main() { }
+";
+    w.write("app/src/main.prvb", app);
+    success(w.run(&["test", "--manifest-path", "app/Proverb.toml"]));
+    w.write("app/src/main.prvb", app.replace("== 42", "== 43"));
+    let failed = w.run(&["test", "--manifest-path", "app/Proverb.toml"]);
+    assert!(!failed.status.success(), "{}", text(&failed));
+}
+
+/// An `if` on `cfg!` in asm code: the lines of the branch that is selected
+/// stand in its place, and a name declared in the braces ends with them
+/// (`asm.code`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_if_on_cfg_in_asm_code_is_no_jump() {
+    let w = Workspace::new();
+    let imports = "use foundation::arch::x86_64::{inc, jmp, mov};\n";
+    let main = "fn main() -> u32 { if f(40) == 42 { 42 } else { 1 } }\n";
+    let program = |code: &str| {
+        format!(
+            "{imports}fn f(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 2)) {{
+    asm x86_64 [rax = x] {{
+        {code}
+        rax.get()
+    }}
+}}
+{main}"
+        )
+    };
+    w.write(
+        "main.prvb",
+        program(
+            "if cfg!(target_arch = \"x86_64\") {
+            let acc = &mut rax;
+            inc(&mut acc);
+            if !cfg!(true) { jmp('missing); } else if cfg!(true) { inc(&mut acc); }
+        } else {
+            mov(&mut acc, 0);
+        }",
+        ),
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&["run", "main.prvb", "--backend", backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "main.ll",
+    ]));
+    let ir = std::fs::read_to_string(w.0.join("main.ll")).unwrap();
+    assert!(ir.contains(r"inc rax\0Ainc rax"), "{ir}");
+    for (code, message) in [
+        (
+            "if cfg!(true) { let acc = &mut rax; inc(&mut acc); } inc(&mut acc);",
+            "nothing named `acc` is in scope",
+        ),
+        (
+            "if cfg!(true) { jmp('end); 'end: inc(&mut rax); }",
+            "a label cannot stand in the braces of an `if`",
+        ),
+        (
+            "if cfg!(true) && x == 1 { inc(&mut rax); }",
+            "asm code has no `if`",
+        ),
+        (
+            "if cfg!(true) { jmp('end); } inc(&mut rax); 'end:",
+            "this statement is never reached",
+        ),
+    ] {
+        w.write("wrong.prvb", program(code));
+        let out = w.run(&["check", "wrong.prvb"]);
+        assert!(!out.status.success(), "{code}");
+        assert!(text(&out).contains(message), "{code}: {}", text(&out));
+    }
+}
+
+/// Variables and stack data as operands in memory (`asm.operand.memory`):
+/// read, written, a field and an element among them, and what is known of
+/// what a block stored passed on as its value (`asm.block.facts`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_reads_and_writes_the_functions_variables() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, mov, mov_mem, mul};
+
+struct Pair { a: u64, b: u64 }
+
+fn wide(x: u64, y: u64) -> (lo: u64, hi: u64)
+    gives(@(lo + hi * 18446744073709551616 === x * y))
+{
+    let mut low: u64;
+    let mut high: u64;
+    let h: @(low + high * 18446744073709551616 === x * y) = asm x86_64 [rax = x, rcx = y] {
+        mul(rcx);
+        let product: @(rax.get() + rdx.get() * 18446744073709551616 === x * y) = _;
+        mov_mem(&mut low, rax);
+        mov_mem(&mut high, rdx);
+        _
+    };
+    (low, high)
+}
+
+fn parts(x: u64) -> (r: u64) needs(@(x < 9)) gives(@(r === x + 5)) {
+    let mut p = Pair { a: 1, b: 5 };
+    let h: @(p.a === x + 5) = asm x86_64 [rax = x] {
+        add(&mut rax, p.b);
+        mov_mem(&mut p.a, rax);
+        _
+    };
+    p.a
+}
+
+// `rax` has no input and is set before a part of `p` is read
+fn fresh(x: u64) -> (r: u64) {
+    let p = Pair { a: x, b: 5 };
+    asm x86_64 {
+        mov(&mut rax, p.a);
+        add(&mut rax, p.b);
+        rax.get()
+    }
+}
+
+fn element(x: u64) -> (u64, u64) {
+    let mut k: [u64; 3] = [7, 8, 9];
+    asm x86_64 [rax = x] {
+        add(&mut rax, k[1]);
+        mov_mem(&mut k[2], rax);
+    }
+    (k[0], k[2])
+}
+
+fn main() -> u32 {
+    let (lo, hi) = wide(18446744073709551615, 3);
+    if lo != 18446744073709551613 { return 1; }
+    if hi != 2 { return 2; }
+    if parts(4) != 9 { return 4; }
+    let (first, last) = element(4);
+    if first != 7 { return 5; }
+    if last != 12 { return 6; }
+    if fresh(4) != 9 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    // These leave no register for an address, which the C backend needs.
+    let full = "use foundation::arch::x86_64::{add, mov, mov_mem, mul};
+
+struct Pair { a: u64, b: u64 }
+
+// every register that a block may use holds something
+fn spill(x: u64, y: u64) -> (r: u64) needs(@(x < 100), @(y < 100)) gives(@(r === x + y)) {
+    asm x86_64 [rax = x, rbx = 1, rcx = 2, rdx = 3, rsi = 4, rdi = 5, r8 = 6, r9 = 7, r10 = 8,
+        r11 = 9, r12 = 10, r13 = 11, r14 = 12, r15 = 13]
+    {
+        let mut s: u64;
+        mov_mem(&mut s, rax);
+        mov(&mut rax, y);
+        add(&mut rax, s);
+        rax.get()
+    }
+}
+
+// the operand of `mul` alone does not say how wide it is
+fn full(x: u64) -> (r: u64) {
+    let p = Pair { a: 1, b: 5 };
+    asm x86_64 [rax = x, rbx = 1, rcx = 2, rdx = 3, rsi = 4, rdi = 5, r8 = 6, r9 = 7, r10 = 8,
+        r11 = 9, r12 = 10, r13 = 11, r14 = 12]
+    {
+        mul(p.b);
+        mov(&mut r15, p.a);
+        add(&mut rax, r15);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if full(4) != 21 { return 1; }
+    if spill(30, 12) != 42 { return 2; }
+    42
+}
+";
+    w.write("full.prvb", full);
+    for backend in ["cranelift", "llvm"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "full.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A variable that a block names and also reaches by its address is one place
+/// (`core.asm.mem.together`), so a write by either way is read by the other.
+/// The block sets the register it reads the variable into first, so no
+/// address may be in that one.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_names_a_variable_that_it_also_has_the_address_of() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, mov, mov_mem};
+
+fn both(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === 2 * x + 14)) {
+    let mut a: u64 = x;
+    let mut b: u64 = 3;
+    asm x86_64 [rcx = 5, rdi = a.ptr()] {
+        mov(&mut rax, a);
+        add(&mut rax, rdi.mem(&a));
+        mov_mem(&mut b, 9);
+        mov_mem(rdi.mem(&mut a), rcx);
+        add(&mut rax, a);
+        add(&mut rax, b);
+        rax.get()
+    }
+}
+
+fn after(x: u64) -> u64 {
+    let mut a: u64 = x;
+    asm x86_64 [rdi = a.ptr()] {
+        mov(&mut rax, rdi.mem(&a));
+        mov_mem(&mut a, 7);
+    }
+    a
+}
+
+fn main() -> u32 {
+    if both(20) != 54 { return 1; }
+    if after(2) != 7 { return 2; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A loop, a division, compares of numbers with a sign, shifts and a rotation.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_blocks_use_the_integer_instructions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{and, cmovl, cmp, dec, div, imul, jne, ror, shl, shr, Rax, Rcx};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rax = 1, rcx = n, rdx = b] {
+        'next: needs(@(matches!(rax, Rax::Set(_))), @(matches!(rcx, Rcx::Set(_))));
+        imul(&mut rax, rdx);
+        dec(&mut rcx);
+        jne('next);
+        rax.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm x86_64 [rax = a, rcx = b, rdx = 0, rsi = 1] {
+        cmp(rax, rcx);
+        cmovl(&mut rdx, rsi);
+        rdx.get()
+    }
+}
+
+fn halve(a: u64, b: u64) -> (q: u64) needs(@(0 < b)) gives(@(q * b <= a)) {
+    asm x86_64 [rax = a, rdx = 0, rcx = b] {
+        div(rcx);
+        prove!(rax.get() * b <= a);
+        rax.get()
+    }
+}
+
+fn mix(a: u64) -> u64 {
+    asm x86_64 [rax = a] {
+        ror(&mut rax, 8);
+        shr(&mut rax, 3);
+        shl(&mut rax, 1);
+        and(&mut rax, 255);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 1 && less(1, 18446744073709551615) == 0
+        && halve(100, 7) == 14 && mix(1024) == 0 ;
+    if ok { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&["run", "main.prvb", &format!("--backend={backend}")]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// Asm code for ARM64, as C for a compiler that has that target: the registers,
+/// the lines, and places in memory by an address and by name.
+#[test]
+fn asm_blocks_for_arm64_are_built_as_c() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use foundation::arch::aarch64::{
+    add, add_lsl, b_ne, cmp, csel_lt, ldp, ldp32, ldpsw, ldr, msub, mul, ror, stp, stp32, str, subs,
+    udiv, X0, X1,
+};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm aarch64 [x0 = 1, x1 = n, x2 = b] {
+        'next: needs(@(matches!(x0, X0::Set(_))), @(matches!(x1, X1::Set(_))));
+        mul(&mut x0, x0, x2);
+        subs(&mut x1, x1, 1);
+        b_ne('next);
+        x0.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm aarch64 [x0 = a, x1 = b, x2 = 0, x3 = 1] {
+        cmp(x0, x1);
+        csel_lt(&mut x0, x3, x2);
+        x0.get()
+    }
+}
+
+fn remainder(a: u64, b: u64) -> (r: u64) {
+    asm aarch64 [x0 = a, x1 = b] {
+        udiv(&mut x2, x0, x1);
+        msub(&mut x0, x2, x1, x0);
+        x0.get()
+    }
+}
+
+fn mix(a: u64, b: u64) -> u64 {
+    asm aarch64 [x0 = a, x1 = b] {
+        add_lsl(&mut x0, x0, x1, 3);
+        ror(&mut x0, x0, 4);
+        x0.get()
+    }
+}
+
+fn second(xs: &[u64; 2]) -> (r: u64) gives(@(r === xs[1])) {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldr(&mut x1, x0.at(8).mem(&xs[1]));
+        x1.get()
+    }
+}
+
+fn kept(a: u64) -> u64 {
+    asm aarch64 [x0 = a] {
+        let mut s: u64;
+        str(&mut s, x0);
+        ldr(&mut x19, s);
+        x19.get()
+    }
+}
+
+fn swap(xs: &mut [u32; 2]) {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldp32(&mut x2, &mut x3, x0.mem(&xs[0]), x0.at(4).mem(&xs[1]));
+        stp32(x0.mem(&mut xs[0]), x0.at(4).mem(&mut xs[1]), x3.u32(), x2.u32());
+    }
+}
+
+fn signed_sum(xs: &[u32; 2]) -> u64 {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldpsw(&mut x2, &mut x3, x0.mem(&xs[0]), x0.at(4).mem(&xs[1]));
+        add(&mut x0, x2, x3);
+        x0.get()
+    }
+}
+
+// The two are farther from the start than the text of a pair can say.
+fn through_a_variable(a: u64, b: u64) -> u64 {
+    let mut s: [u64; 80] = [0; 80];
+    asm aarch64 [x0 = a, x1 = b] {
+        stp(&mut s[70], &mut s[71], x0, x1);
+        ldp(&mut x2, &mut x3, s[70], s[71]);
+        add(&mut x0, x2, x3);
+        x0.get()
+    }
+}
+
+fn main() -> u32 {
+    let xs: [u64; 2] = [7, 9];
+    let mut ys: [u32; 2] = [4294967295, 3];
+    swap(&mut ys);
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 1 && less(1, 18446744073709551615) == 0
+        && remainder(100, 7) == 2 && mix(16, 2) == 2 && second(&xs) == 9 && kept(77) == 77
+        && ys[0] == 3 && ys[1] == 4294967295 && signed_sum(&ys) == 2 && through_a_variable(5, 6) == 11;
+    if ok { 42 } else { 1 }
+}
+"#,
+    );
+    let target = "--target=aarch64-unknown-linux-gnu";
+    let out = w.run(&["build", "main.prvb", target, "--emit=c", "--output=main.c"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    for line in [
+        r#""mul x0, x0, x2\n" "subs x1, x1, 1\n" "b.ne 20001b\n""#,
+        r#""cmp x0, x1\n" "csel x0, x3, x2, lt\n""#,
+        r#""add x0, x0, x1, lsl 3\n" "ror x0, x0, 4\n""#,
+        r#""ldr x1, [x0, #8]\n" : "=r"(pv_x1) : "r"(pv_x0) : "cc", "memory""#,
+        r#""str x0, [x17]\n" "ldr x19, [x17]\n""#,
+        r#""ldp w2, w3, [x0]\n" "stp w3, w2, [x0]\n""#,
+        r#""stp x0, x1, [x17]\n" "ldp x2, x3, [x17]\n" "add x0, x2, x3\n""#,
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn asm_blocks_for_riscv64_are_built_as_c() {
+    let w = Workspace::new();
+    let target = "--target=riscv64gc-unknown-linux-gnu";
+    w.write(
+        "main.prvb",
+        r#"use foundation::arch::riscv64::{
+    A0, A1, Has, Zba, addw, andi, bnez, ld, mul, remu, sd, sh3add, sltu, subi,
+};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm riscv64 [a0 = 1, a1 = n, a2 = b] {
+        'next: needs(@(matches!(a0, A0::Set(_))), @(matches!(a1, A1::Set(_))));
+        mul(&mut a0, a0, a2);
+        subi(&mut a1, a1, 1);
+        bnez(a1, 'next);
+        a0.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm riscv64 [a0 = a, a1 = b] {
+        sltu(&mut a0, a0, a1);
+        a0.get()
+    }
+}
+
+fn remainder(a: u64, b: u64) -> (r: u64) {
+    asm riscv64 [a0 = a, a1 = b] {
+        remu(&mut a0, a0, a1);
+        a0.get()
+    }
+}
+
+fn element(base: u64, i: u64) -> u64 needs(@Has(Zba)) {
+    asm riscv64 [a0 = base, a1 = i] {
+        sh3add(&mut a0, a1, a0);
+        a0.get()
+    }
+}
+
+// The largest `u32` and 1: 0, with its sign above.
+fn wraps(a: u64) -> u64 {
+    asm riscv64 [a0 = a, a1 = 4294967295] {
+        addw(&mut a0, a0.u32(), a1.u32());
+        andi(&mut a0, a0, 18446744073709551614);
+        a0.get()
+    }
+}
+
+fn second(xs: &[u64; 2]) -> (r: u64) gives(@(r === xs[1])) {
+    asm riscv64 [a0 = xs.ptr()] {
+        ld(&mut a1, a0.at(8).mem(&xs[1]));
+        a1.get()
+    }
+}
+
+fn kept(a: u64) -> u64 {
+    asm riscv64 [a0 = a] {
+        let mut s: u64;
+        sd(&mut s, a0);
+        ld(&mut s2, s);
+        s2.get()
+    }
+}
+
+fn main() -> u32 {
+    let xs: [u64; 2] = [7, 9];
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 0 && less(1, 18446744073709551615) == 1
+        && remainder(100, 7) == 2 && remainder(100, 0) == 100 && wraps(0) == 18446744073709551614
+        && second(&xs) == 9 && kept(77) == 77;
+    if ok { 42 } else { 1 }
+}
+"#,
+    );
+    let out = w.run(&["build", "main.prvb", target, "--emit=c", "--output=main.c"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    for line in [
+        r#""20001:\n" "mul a0, a0, a2\n" "addi a1, a1, -1\n" "bnez a1, 20001b\n""#,
+        // constants are written with their sign
+        r#""addw a0, a0, a1\n" "andi a0, a0, -2\n""#,
+        r#""ld a1, 8(a0)\n""#,
+        r#""sd a0, 0(t6)\n" "ld s2, 0(t6)\n""#,
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+
+    let errors = [
+        (
+            "ld(&mut a1, a0.at(2048).mem(&xs[1]))",
+            "2048 does not fit in an address",
+        ),
+        (
+            "ld(&mut a1, a0.index(a2, 8).mem(&xs[1]))",
+            "an address has no register to add here",
+        ),
+        ("ld(&mut s0, a0.mem(&xs[0]))", "asm code that uses `s0`"),
+    ];
+    for (line, message) in errors {
+        let source = format!(
+            "use foundation::arch::riscv64::ld;
+
+fn f(xs: &[u64; 2]) {{
+    asm riscv64 [a0 = xs.ptr(), a2 = 1] {{ {line}; }}
+}}
+
+fn main() {{ let xs: [u64; 2] = [1, 2]; f(&xs) }}
+"
+        );
+        w.write("wrong.prvb", &source);
+        let out = w.run(&[
+            "build",
+            "wrong.prvb",
+            target,
+            "--emit=c",
+            "--output=wrong.c",
+        ]);
+        assert!(!out.status.success(), "{line}");
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+}
+
+/// Instructions that not every CPU has, with the proof that this one does
+/// passed on by the caller (`asm.arch.has`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_uses_instructions_that_need_a_cpu_feature() {
+    if !(is_x86_feature_detected!("popcnt") && is_x86_feature_detected!("bmi2")) {
+        return;
+    }
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{Bmi2, Has, Popcnt, add, mulx, popcnt};
+use foundation::logical::count_finite;
+import c \"stdlib.h\" {
+    trusted \"the test asks the CPU before it runs this\"
+    fn abs(x: i32) -> i32 gives(@Has(Popcnt), @Has(Bmi2));
+}
+fn ones(x: u64) -> (r: u64)
+    needs(@Has(Popcnt))
+    gives(@(r === count_finite(x, 64)), @(r <= 64))
+{
+    asm x86_64 [rcx = x] { popcnt(&mut rax, rcx); rax.get() }
+}
+fn mul_add(x: u64, y: u64, z: u64) -> (r: u64)
+    needs(@Has(Bmi2), @(x * y + z < 18446744073709551616))
+    gives(@(r === z + x * y))
+{
+    asm x86_64 [rdx = x, rcx = y, rax = z] {
+        mulx(&mut r9, &mut r8, rcx);
+        prove!(r8.get() + r9.get() * 18446744073709551616 === x * y);
+        prove!(r8.get() === x * y);
+        add(&mut rax, r8);
+        rax.get()
+    }
+}
+fn main() -> u32 {
+    let _one = abs(1);
+    let counts = (ones(0), ones(9223372036854775808), ones(18446744073709551615));
+    let counted = counts.0 == 0 && counts.1 == 1 && counts.2 == 64;
+    let m = mul_add(3, 4, 5);
+    if counted && m == 17 { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// Memory behind a borrow as an operand (`asm.mem.right`, `asm.mem.address`):
+/// at a pointer, at a distance from it and at a register's multiple, read and
+/// written, and what is known of it after the block.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_reads_and_writes_behind_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{mov, mov_mem};
+
+struct Pair { a: u64, b: u64 }
+
+fn field(p: &Pair) -> (r: u64) gives(@(r === p.b)) {
+    asm x86_64 [rdi = p.b.ptr()] { mov(&mut rax, rdi.mem(&p.b)); rax.get() }
+}
+
+fn second(xs: &[u64]) -> (r: u64) needs(@(1 < xs.len())) gives(@(r === xs[1])) {
+    asm x86_64 [rdi = xs.ptr()] { mov(&mut rax, rdi.at(8).mem(&xs[1])); rax.get() }
+}
+
+fn nth(xs: &[u64], i: u64) -> (r: u64) needs(@(i < xs.len())) gives(@(r === xs[i])) {
+    asm x86_64 [rdi = xs.ptr(), rcx = i] {
+        mov(&mut rax, rdi.index(rcx, 8).mem(&xs[i]));
+        rax.get()
+    }
+}
+
+fn set(y: &mut u64) gives(@(final!(y) === 5)) {
+    asm x86_64 [rdi = y.ptr()] { mov_mem(rdi.mem(&mut y), 5); }
+}
+
+fn put(xs: &mut [u64], i: u64, v: u64) needs(@(i < xs.len())) {
+    asm x86_64 [rdi = xs.ptr(), rcx = i, rdx = v] {
+        mov_mem(rdi.index(rcx, 8).mem(&mut xs[i]), rdx);
+    }
+}
+
+// a `usize` in memory is the number of a `u64`
+fn count(ns: &[usize]) -> (r: u64) needs(@(1 < ns.len()), @(ns[1] < 100)) gives(@(r + 1 === ns[1] + 1)) {
+    asm x86_64 [rdi = ns.ptr()] { mov(&mut rax, rdi.at(8).mem(&ns[1])); rax.get() }
+}
+
+fn put_count(n: &mut usize, v: u64) gives(@(final!(n) + 1 === v + 1)) {
+    asm x86_64 [rdi = n.ptr(), rdx = v] { mov_mem(rdi.mem(&mut n), rdx); }
+}
+
+fn main() -> u32 {
+    let p = Pair { a: 3, b: 9 };
+    if field(&p) != 9 { return 1; }
+    let mut xs: [u64; 3] = [1, 2, 3];
+    if second(&xs[..]) != 2 { return 2; }
+    if nth(&xs[..], 2) != 3 { return 3; }
+    let mut y: u64 = 7;
+    set(&mut y);
+    if y != 5 { return 4; }
+    put(&mut xs[..], 2, 40);
+    if xs[2] != 40 { return 5; }
+    if xs[1] != 2 { return 6; }
+    if p.a != 3 { return 7; }
+    let mut ns: [usize; 3] = [1, 20, 3];
+    if count(&ns[..]) != 20 { return 8; }
+    put_count(&mut ns[1], 6);
+    if ns[1] != 6 || ns[0] != 1 || ns[2] != 3 { return 9; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// Pointers go through registers and memory as their addresses, and come out
+/// as the pointers that the program names (`core.asm.mem.ptr`,
+/// `core.rval.ptr`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_loads_pointers_and_gives_them_back() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::mov;
+use std::ffi::{c_char, c_int};
+
+import c \"string.h\" { trusted \"C standard\" fn strerror(n: c_int) -> Ptr<c_char>; }
+
+fn first(ps: &[Ptr<c_char>]) -> (r: Ptr<c_char>)
+    needs(@(0 < ps.len()))
+    gives(@(r === ps[0]))
+{
+    asm x86_64 [rdi = ps.ptr()] {
+        mov(&mut rax, rdi.mem(&ps[0]));
+        rax.ptr(snap!(ps[0]))
+    }
+}
+
+fn nth(ps: &[Ptr<c_char>], i: usize) -> (r: Ptr<c_char>)
+    needs(@(i < ps.len()))
+    gives(@(r === ps[i]))
+{
+    asm x86_64 [rdi = ps.ptr(), rcx = i as u64] {
+        mov(&mut rax, rdi.index(rcx, 8).mem(&ps[i]));
+        rax.ptr(snap!(ps[i]))
+    }
+}
+
+fn through(p: Ptr<c_char>) -> (r: Ptr<c_char>) gives(@(r === p)) {
+    asm x86_64 [rcx = p] {
+        mov(&mut rax, rcx);
+        rax.ptr(snap!(p))
+    }
+}
+
+fn number(p: Ptr<c_char>) -> u64 { asm x86_64 [rax = p] { rax.get() } }
+
+fn main() -> u32 {
+    let p = strerror(1);
+    let q = strerror(2);
+    if number(p) == number(q) { return 1; }
+    let ps: [Ptr<c_char>; 2] = [p, q];
+    if number(first(&ps[..])) != number(p) { return 2; }
+    if number(nth(&ps[..], 1)) != number(q) { return 3; }
+    if number(through(q)) != number(q) { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    // The number of a pointer may not lead a C compiler or LLVM back to the
+    // variable it came from: what is written through the pointer would be lost.
+    success(w.run(&["build", "main.prvb", "--emit=c", "-o", "out.c"]));
+    let c = fs::read_to_string(w.0.join("out.c")).unwrap();
+    assert!(c.matches("pv_pointer_at(").count() == 4, "{c}");
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    let ll = fs::read_to_string(w.0.join("out.ll")).unwrap();
+    assert!(ll.contains("call ptr asm \"\", \"=r,0\"(i64 "), "{ll}");
+    assert!(!ll.contains("inttoptr i64 %"), "{ll}");
+}
+
+/// `p.addr()` is the virtual address (`mem.addr`): a number of 64 bits, the
+/// same for equal pointers. Equal addresses say nothing of the pointers.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn a_pointer_has_a_virtual_address_in_proofs() {
+    let w = Workspace::new();
+    w.write(
+        "address.prvb",
+        "use foundation::arch::x86_64::mov;
+
+fn same(p: Ptr<u8>, q: Ptr<u8>)
+    needs(@(p === q))
+    gives(@(p.addr() === q.addr()), @(p.addr() < 18446744073709551616))
+{}
+
+fn through(p: Ptr<u8>, n: u64) -> (r: u64)
+    needs(@(n === p.addr()))
+    gives(@(r === p.addr()))
+{
+    asm x86_64 [rcx = n] {
+        mov(&mut rax, rcx);
+        prove!(rax === Set(p.addr()));
+        rax.get()
+    }
+}
+
+fn main() {}
+",
+    );
+    let out = w.run(&["check", "address.prvb"]);
+    assert!(out.status.success(), "{}", text(&out));
+    w.write(
+        "converse.prvb",
+        "fn same(p: Ptr<u8>, q: Ptr<u8>)
+    needs(@(p.addr() === q.addr()))
+    gives(@(p === q))
+{}
+
+fn main() {}
+",
+    );
+    let out = w.run(&["check", "converse.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
+}
+
+/// `xs.is_aligned(n)` reads the address as the machine has it, on every
+/// backend, and a contract that names `xs.ptr()` gets the caller's place and
+/// no copy (`asm.mem.address`).
+#[test]
+fn a_slice_is_tested_for_its_alignment() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::mem::aligned;
+
+fn low(xs: &[u8]) -> u32 needs(@(aligned(xs.ptr(), 8))) {
+    if xs.is_aligned(4) { 1 } else { 100 }
+}
+
+struct Word { n: u64, bytes: [u8; 16] }
+
+fn main() -> u32 {
+    let w = Word { n: 1, bytes: [0; 16] };
+    let mut hits = 0u32;
+    let mut i = 0usize;
+    while i < 8 {
+        if w.bytes[i..].is_aligned(8) {
+            if hits != 0 { return 5; }
+            hits = low(&w.bytes[i..]);
+        }
+        i = i + 1;
+    }
+    if hits != 1 { return 1; }
+    if !w.bytes[3..].is_aligned(1) { return 2; }
+    if w.bytes[0..].is_aligned(2) == w.bytes[1..].is_aligned(2) { return 3; }
+    let ns: [u64; 2] = [1, 2];
+    if !ns[1..].is_aligned(8) { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// `zero` needs no value in its register and proves the 0. A jump may go back
+/// from a label in the middle of a round.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_clears_and_negates_registers() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, dec, je, jne, neg, zero};
+
+fn skip_seven(x: u64) -> u64
+    needs(@(0 < x))
+{
+    asm x86_64 [rcx = x] {
+        zero(&mut rax);
+    'next: needs(@(matches!(rcx, Set(_))), @(matches!(rax, Set(_))))
+        cmp(rcx, 7);
+        je('skip);
+        add(&mut rax, rcx);
+    'skip: needs(@(matches!(rax, Set(_))))
+        dec(&mut rcx);
+        jne('next);
+        rax.get()
+    }
+}
+
+fn nothing() -> (r: u64)
+    gives(@(r === 0))
+{
+    asm x86_64 {
+        zero(&mut rax);
+        rax.get()
+    }
+}
+
+fn minus(x: u64) -> (r: u64)
+    needs(@(0 < x))
+    gives(@(r + x === 18446744073709551616))
+{
+    asm x86_64 [rax = x] {
+        neg(&mut rax);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if nothing() != 0 { return 1; }
+    if minus(1) != 18446744073709551615 { return 2; }
+    if minus(5) != 18446744073709551611 { return 3; }
+    if skip_seven(10) != 48 { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// The lowest bytes of a register leave a block as a smaller number, and
+/// logical code names them the same way.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_gives_the_low_part_of_a_register() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{cmp, jne, mov};
+
+fn low(x: u64) -> (r: u32)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        rax.u32()
+    }
+}
+
+fn parts(x: u64) -> (u16, u8, usize) {
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        (rax.u16(), rcx.u8(), rax.usize())
+    }
+}
+
+fn told(x: u64) -> (r: u8)
+    gives(@(r === x % 256))
+{
+    asm x86_64 [rcx = x] {
+        cmp(rcx, 7);
+        jne('end);
+    'end: needs(@(rcx.u8() === x % 256))
+        rcx.u8()
+    }
+}
+
+fn main() -> u32 {
+    if low(4294967303) != 7 { return 1; }
+    if told(263) != 7 { return 2; }
+    let (a, b, c) = parts(131843);
+    if a != 771 { return 3; }
+    if b != 3 { return 4; }
+    if c != 131843 { return 5; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// The low part of a register and an address as inputs of instructions
+/// (`core.asm.part`, `core.asm.addr`), and a register that an instruction
+/// names by its smaller name (`asm.instr.text`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_computes_with_parts_of_registers_and_addresses() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, lea, mov, mov32, mov32_mem, mov8, mov8_mem, movzx8, add32, setb, cmp, shl_cl};
+fn half(x: u64) -> (r: u32)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [rcx = x] {
+        mov32(&mut rax, rcx.u32());
+        rax.u32()
+    }
+}
+fn same(x: u64) -> (r: u64)
+    needs(@(x < 4294967296))
+    gives(@(r === x))
+{
+    asm x86_64 [r9 = x] {
+        mov32(&mut rax, r9);
+        rax.get()
+    }
+}
+fn own(x: u64) -> (r: u64)
+    gives(@(r === x % 4294967296))
+{
+    asm x86_64 [r10 = x] {
+        mov32(&mut r10, r10.u32());
+        r10.get()
+    }
+}
+fn sum(a: u64, b: u64) -> (r: u64)
+    needs(@(a + b * 4 + 8 < 18446744073709551616))
+    gives(@(r === a + b * 4 + 8))
+{
+    asm x86_64 [rdi = a, rcx = b] {
+        lea(&mut rax, rdi.index(rcx, 4).at(8));
+        rax.get()
+    }
+}
+fn wraps() -> (r: u64)
+    gives(@(r === 0))
+{
+    asm x86_64 [rax = 4294967295] {
+        add32(&mut rax, 1);
+        rax.get()
+    }
+}
+fn below(a: u64, b: u64) -> (r: u8)
+{
+    asm x86_64 [rsi = a, r11 = b] {
+        cmp(rsi, r11);
+        setb(&mut r8);
+        r8.u8()
+    }
+}
+fn bytes(x: u64) -> (r: u64) {
+    asm x86_64 [rdi = x, rsi = 258] {
+        mov8(&mut rdi, rsi.u8());
+        movzx8(&mut rdx, rdi.u8());
+        lea(&mut rax, rdi.index(rdx, 1).at(-2));
+        lea(&mut rax, rax);
+        rax.get()
+    }
+}
+fn stored(x: u64) -> (r: u32) {
+    let mut w: u32 = 0;
+    let mut b: u8 = 0;
+    asm x86_64 [rdi = x] {
+        mov32_mem(&mut w, rdi.u32());
+        mov8_mem(&mut b, rdi.u8());
+        mov32(&mut rax, w);
+        add32(&mut rax, 1);
+        mov32_mem(&mut w, rax);
+        movzx8(&mut rax, b);
+    }
+    w
+}
+fn shifted(x: u64, n: u32) -> (r: u64, m: u32)
+    gives(@(m === n))
+{
+    asm x86_64 [rax = x, rcx = n as u64] {
+        shl_cl(&mut rax);
+        (rax.get(), rcx.u32())
+    }
+}
+fn less(x: u64) -> (r: u64)
+    needs(@(16 <= x))
+    gives(@(r + 16 === x))
+{
+    asm x86_64 [rax = x] {
+        add(&mut rax, -16);
+        rax.get()
+    }
+}
+fn ones() -> (r: (u64, u64, u32, u8))
+    gives(@(r === (18446744073709551615, 9223372036854775808, 4294967295, 0)))
+{
+    asm x86_64 [rcx = 7, rdx = 7] {
+        mov(&mut rax, -1);
+        mov(&mut rsi, -9223372036854775808);
+        mov32(&mut rdx, -1);
+        mov8(&mut rcx, -256);
+        (rax.get(), rsi.get(), rdx.u32(), rcx.u8())
+    }
+}
+fn main() -> u32 {
+    if half(4294967303) != 7 { return 1; }
+    if same(9) != 9 { return 2; }
+    if own(4294967303) != 7 { return 3; }
+    if sum(100, 3) != 120 { return 4; }
+    if wraps() != 0 { return 5; }
+    if below(1, 2) != 1 { return 6; }
+    if below(2, 1) != 0 { return 7; }
+    if bytes(1024) != 1026 { return 8; }
+    if stored(4294967303) != 8 { return 9; }
+    let (r, m) = shifted(5, 3);
+    if r != 40 { return 10; }
+    if m != 3 { return 11; }
+    if less(50) != 34 { return 12; }
+    let (a, b, c, d) = ones();
+    if a != 18446744073709551615 { return 13; }
+    if b != 9223372036854775808 { return 14; }
+    if c != 4294967295 { return 15; }
+    if d != 0 { return 16; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// A name of a register emits nothing: an instruction gets the register,
+/// which an instruction that needs it finds by its name too (`asm.reg`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_names_registers() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{cmp, je, jmp, mov, mul};
+fn after_a_jump(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let acc = &mut rax;
+        cmp(acc, 0);
+        je('end);
+        mov(&mut acc, 1);
+    'end: needs(@(matches!(acc, Set(_))))
+        acc.get()
+    }
+}
+fn shared(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let a = &rax;
+        let b = &rax;
+        mov(&mut rcx, a);
+        mov(&mut rdx, b);
+        mov(&mut rsi, rax);
+        rsi.get()
+    }
+}
+fn nested(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let a = &mut rax;
+        let b = &mut a;
+        mov(&mut b, 5);
+        b.get()
+    }
+}
+fn renamed(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        cmp(rax, 0);
+        je('zero);
+        let acc = &mut rax;
+        mov(&mut acc, 1);
+        jmp('end);
+    'zero:
+        let low = &mut rax;
+        mov(&mut low, 2);
+    'end: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+fn implied(x: u64) -> u64 {
+    asm x86_64 [rax = x, rcx = 3] {
+        let lo = &mut rax;
+        let hi = &mut rdx;
+        mul(rcx);
+        mov(&mut lo, hi);
+        lo.get()
+    }
+}
+fn main() -> u32 {
+    if after_a_jump(0) != 0 { return 1; }
+    if after_a_jump(7) != 1 { return 2; }
+    if shared(9) != 9 { return 3; }
+    if nested(9) != 5 { return 4; }
+    if implied(9) != 0 { return 5; }
+    if renamed(9) != 1 { return 6; }
+    if renamed(0) != 2 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// A block may stand in a branch and in a loop, whose other path or next turn
+/// has none of its registers. A variable that only one way into a label writes
+/// has no value there. A part of a variable of a generic type is at another
+/// offset for each type.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_runs_in_branches_loops_and_generic_functions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, je, mov, mov_mem};
+
+fn branch(n: u64) -> u64 {
+    let mut i: u64 = 1;
+    if n > 3 {
+        asm x86_64 [rcx = n] { mov_mem(&mut i, rcx); }
+    }
+    i
+}
+
+fn count(n: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < n {
+        i = asm x86_64 [rax = i] {
+            add(&mut rax, 1);
+            rax.get()
+        };
+    }
+    i
+}
+
+fn one_way(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        cmp(rax, 7);
+        je('no);
+        let mut s: u64;
+        mov_mem(&mut s, 4);
+        mov(&mut rax, s);
+    'no: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+
+fn second<T: Copy>(p: (T, u64)) -> u64 {
+    asm x86_64 {
+        mov(&mut rax, p.1);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if branch(2) != 1 { return 1; }
+    if branch(9) != 9 { return 2; }
+    if count(5) != 5 { return 3; }
+    if one_way(7) != 7 { return 4; }
+    if one_way(8) != 4 { return 5; }
+    if second((1u32, 6)) != 6 { return 6; }
+    if second(((1u64, 2u64), 7)) != 7 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// Labels and jumps (`asm.label`, `asm.jump`): a loop with a proof of what it
+/// counts, a jump over a write, a jump out of two loops, and an instruction
+/// that counts and jumps. A path that lacks what the label asks for is an
+/// error.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_jumps_and_loops_as_written() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, dec, jae, je, jmp, jne, loop_, mov, test};
+
+// a loop whose label says what each round keeps
+fn count(n: u64) -> (r: u64) needs(@(0 < n)) gives(@(r === n)) {
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(
+        @(matches!(rax, Set(_))),
+        @(matches!(rcx, Set(_))),
+        @(0 < rcx.get() && rax.get() + rcx.get() === n),
+    )
+        add(&mut rax, 1);
+        dec(&mut rcx);
+        jne('next);
+        prove!(rcx.get() === 0);
+        rax.get()
+    }
+}
+
+// a jump over a write
+fn max(a: u64, b: u64) -> (r: u64) gives(@(a <= r), @(b <= r)) {
+    asm x86_64 [rax = a, rcx = b] {
+        cmp(rax, rcx);
+        jae('done);
+        mov(&mut rax, rcx);
+    'done: needs(@(matches!(rax, Set(_))), @(a <= rax.get() && b <= rax.get()))
+        rax.get()
+    }
+}
+
+// two loops, and a jump out of both
+fn nested(n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rax = 0, rcx = n] {
+    'outer: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))
+        mov(&mut rdx, 3);
+    'inner: needs(@(matches!(rax, Set(_))), @(matches!(rdx, Set(_))))
+        add(&mut rax, 1);
+        cmp(rax, 100);
+        je('out);
+        dec(&mut rdx);
+        jne('inner);
+        dec(&mut rcx);
+        jne('outer);
+    'out: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+
+// labels in another order than control takes
+fn back_and_forth(n: u64) -> (r: u64) gives(@(r === 5)) {
+    asm x86_64 [rcx = n] {
+        jmp('start);
+    'back:
+        mov(&mut rax, 5);
+        jmp('end);
+    'start:
+        test(rcx, rcx);
+        jmp('back);
+    'end:
+        rax.get()
+    }
+}
+
+// one instruction that counts and jumps
+fn threes(n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(@(matches!(rcx, Set(_))), @(matches!(rax, Set(_))))
+        add(&mut rax, 3);
+        loop_('next);
+        prove!(rcx.get() === 0);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if count(1) != 1 || count(1000000) != 1000000 { return 1; }
+    if max(3, 9) != 9 || max(9, 3) != 9 { return 2; }
+    if nested(4) != 12 || nested(50) != 100 { return 3; }
+    if back_and_forth(1) != 5 { return 4; }
+    if threes(7) != 21 { return 5; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    for (file, source) in [
+        // only one of the two ways in writes `rax`
+        (
+            "one_way.prvb",
+            "use foundation::arch::x86_64::{cmp, je, mov};
+fn f(n: u64) -> u64 {
+    asm x86_64 [rcx = n] {
+        cmp(rcx, 1);
+        je('end);
+        mov(&mut rax, 2);
+    'end: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+fn main() {}
+",
+        ),
+        // the jump is taken where `rax` is the smaller
+        (
+            "wrong_jump.prvb",
+            "use foundation::arch::x86_64::{cmp, jb, mov};
+fn max(a: u64, b: u64) -> (r: u64) gives(@(a <= r), @(b <= r)) {
+    asm x86_64 [rax = a, rcx = b] {
+        cmp(rax, rcx);
+        jb('done);
+        mov(&mut rax, rcx);
+    'done: needs(@(matches!(rax, Set(_))), @(a <= rax.get() && b <= rax.get()))
+        rax.get()
+    }
+}
+fn main() {}
+",
+        ),
+        // `rcx` holds a number, and not this one
+        (
+            "wrong_number.prvb",
+            "use foundation::arch::x86_64::{dec, jne};
+fn f(n: u64) {
+    asm x86_64 [rcx = n] {
+    'next: needs(@(matches!(rcx, Set(_))))
+        dec(&mut rcx);
+        jne('next);
+        prove!(rcx === Set(1));
+    }
+}
+fn main() {}
+",
+        ),
+        // the step is the registers' alone (`asm.reg.facts`)
+        (
+            "option.prvb",
+            "logic fn value(x: Option<u32>) -> u32 { match x { Some(v) => v, None => 0 } }
+fn f(x: Option<u32>, h: @(matches!(x, Some(_)))) {
+    prove!(x === Some(value(x)));
+}
+fn main() {}
+",
+        ),
+    ] {
+        w.write(file, source);
+        let out = w.run(&["check", file]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{file}: {}",
+            text(&out)
+        );
+    }
+}
+
+/// Instructions that take registers and flags without naming them
+/// (`asm.instr.needs`), and what is proved of numbers in registers and of a
+/// carry between instructions (`asm.reg.facts`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_proves_arithmetic_through_registers_and_flags() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{adc, add, mov, mul};
+
+// 128 bits, and the carry as 0 or 1
+fn add128(a: (u64, u64), b: (u64, u64)) -> (r: (u64, u64, u64))
+    gives(@(r.0 + r.1 * 18446744073709551616 + r.2 * 340282366920938463463374607431768211456
+        === a.0 + a.1 * 18446744073709551616 + (b.0 + b.1 * 18446744073709551616)))
+{
+    asm x86_64 [rax = a.0, rdx = a.1, rsi = b.0, rdi = b.1] {
+        add(&mut rax, rsi);
+        adc(&mut rdx, rdi);
+        mov(&mut rcx, 0);
+        adc(&mut rcx, 0);
+        (rax.get(), rdx.get(), rcx.get())
+    }
+}
+
+fn wide(a: u64, b: u64) -> (r: (u64, u64))
+    gives(@(r.0 + r.1 * 18446744073709551616 === a * b))
+{
+    asm x86_64 [rax = a, rcx = b] {
+        mul(rcx);
+        prove!(rax.get() + rdx.get() * 18446744073709551616 === a * b);
+        (rax.get(), rdx.get())
+    }
+}
+
+fn next(a: u64) -> u64 {
+    asm x86_64 [rax = a] {
+        let was: Nat = rax.get();
+        add(&mut rax, 1);
+        prove!(rax.get() <= was + 1);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    let m = 18446744073709551615;
+    let (lo, hi, c) = add128((m, m), (1, 5));
+    let (x, y) = wide(m, m);
+    if lo == 0 && hi == 5 && c == 1 && x == 1 && y == 18446744073709551614 && next(m) == 0 {
+        42
+    } else {
+        1
+    }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&[
+            "run",
+            "main.prvb",
+            "--backend",
+            backend,
+            "--profile=release",
+        ]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+    for (file, code) in [
+        // `mul` writes the upper half to `rdx`
+        (
+            "overwritten.prvb",
+            "use foundation::arch::x86_64::mul;
+fn kept(a: u64, b: u64) -> (r: u64) gives(@(r === b)) {
+    asm x86_64 [rax = a, rdx = b] { mul(rdx); rdx.get() }
+}
+fn main() {}
+",
+        ),
+        // no instruction has set the carry that `adc` reads
+        (
+            "unset.prvb",
+            "use foundation::arch::x86_64::adc;
+fn carry(a: u64) -> u64 {
+    asm x86_64 [rax = a] { adc(&mut rax, 1); rax.get() }
+}
+fn main() {}
+",
+        ),
+        // the sum may wrap
+        (
+            "wraps.prvb",
+            "use foundation::arch::x86_64::add;
+fn sum(a: u64, b: u64) -> (r: u64) gives(@(r === a + b)) {
+    asm x86_64 [rax = a, rcx = b] { add(&mut rax, rcx); rax.get() }
+}
+fn main() {}
+",
+        ),
+    ] {
+        w.write(file, code);
+        let out = w.run(&["check", file]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{file}: {}",
+            text(&out)
+        );
+    }
+}
+
 /// RFC 0115 is built in steps. The examples that wait for a later step are
 /// listed with what they need.
 #[test]
@@ -18050,49 +19742,14 @@ fn main() -> u32 needs(Heap, Abort) {
     }
 }
 
-/// Writes an `asm-code` package as `packages_reach_their_verdicts` does and
-/// checks that it stops at its `asm` block, which the compiler cannot build yet.
-fn stops_at_asm_block(name: &str) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../litmus-packages/asm-code")
-        .join(name);
-    let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let w = Workspace::new();
-    let entry = proverb_testkit::package_fixture::materialize(
-        &w.0.join("case"),
-        fixture["entry"].as_str().unwrap(),
-        &serde_json::from_value(fixture["files"].clone()).unwrap(),
-    )
-    .unwrap();
-    let mut command = w.command(&["check", "--threads", "1", "--json"]);
-    command.current_dir(entry);
-    let out = command.output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(!out.status.success(), "{name}: {}", text(&out));
-    assert!(
-        stdout.contains("`asm` blocks are not supported yet"),
-        "{name}: {stdout}{}",
-        text(&out)
-    );
-}
-
 /// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
 /// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
 #[test]
 fn cfg_packages_reach_their_decided_verdicts() {
     // RFC 0138 allows the `if` that this example has refused
     let reversed = ["cfg-if-in-a-constant.reject.json"];
-    // These parse but cannot be built yet: the compiler stops at their `asm` block.
-    let not_built = [
-        "cfg-if-in-asm-code.accept.json",
-        "cfg-selected-write.accept.json",
-    ];
-    let pending: Vec<&str> = reversed.iter().chain(not_built.iter()).copied().collect();
-    let checked = packages_reach_their_verdicts("asm-code/cfg-", &pending);
-    for name in not_built {
-        stops_at_asm_block(name);
-    }
-    assert_eq!(checked, 14);
+    let checked = packages_reach_their_verdicts("asm-code/cfg-", &reversed);
+    assert_eq!(checked, 19);
     let helpers = packages_reach_their_verdicts("code-organization/cfg-helpers", &[]);
     assert_eq!(helpers, 1);
 }

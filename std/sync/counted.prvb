@@ -1,4 +1,4 @@
-use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes, ne_decide};
 use foundation::corp::{
     Access,
     Corp,
@@ -503,7 +503,7 @@ pub logic fn some_of(b: Option<Block>, no: @(b === Option::None ==> false)) -> @
 }
 
 pub logic fn has(x: Parts, l: Loc) -> Prop {
-    Part::owns((x.at)(l.addr().blk), l)
+    Part::owns((x.at)(l.block_addr().blk), l)
 }
 
 // The Corp of all blocks that follow the rules `R`.
@@ -518,12 +518,12 @@ pub logic fn shown(n: Nat, w: Word) -> Prop {
 }
 
 pub logic fn lies_first(l: Loc, w: Word, d: Parts, n: Nat, i: Info) -> Prop {
-    d === one(l.addr().blk, at_first(n, i)) && l.addr().off === 0 && first_of(i) === l
+    d === one(l.block_addr().blk, at_first(n, i)) && l.block_addr().off === 0 && first_of(i) === l
         && shown(n, w)
 }
 
 pub logic fn lies_second(l: Loc, w: Word, d: Parts, n: Nat, i: Info) -> Prop {
-    d === one(l.addr().blk, at_second(n, i)) && second(first_of(i)) === l && shown(n, w)
+    d === one(l.block_addr().blk, at_second(n, i)) && second(first_of(i)) === l && shown(n, w)
 }
 
 pub logic fn lies_at(l: Loc, w: Word, d: Parts) -> Prop {
@@ -545,7 +545,7 @@ impl Corp for Counted {
         all_keep(v, x)
     }
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> Parts {
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> Parts {
         one(a.blk, Part::born(n, al))
     }
 
@@ -570,7 +570,7 @@ impl Corp for Counted {
     ) -> @(
         Self::books(
             put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     ) {
         all_born(v, x, i, n, al, h, f)
@@ -585,7 +585,7 @@ impl Corp for Counted {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(drop_block(v, i), x)) {
@@ -601,7 +601,7 @@ impl Corp for Counted {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
@@ -629,7 +629,12 @@ impl Corp for Counted {
         let each: @(
             forall |i: Nat| <Part as Charter>::valid(<Part as Charter>::join((x.at)(i), (y.at)(i)))
         ) = all;
-        Part::owns_join((x.at)(l.addr().blk), (y.at)(l.addr().blk), l, each(l.addr().blk))
+        Part::owns_join(
+            (x.at)(l.block_addr().blk),
+            (y.at)(l.block_addr().blk),
+            l,
+            each(l.block_addr().blk),
+        )
     }
 
     logic fn owns_stored(
@@ -642,27 +647,27 @@ impl Corp for Counted {
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l)) {
         let all: @(forall |j: Nat| Part::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) = h;
-        let here = trans(inside_in(v.recs, l.addr().blk, l, _), at);
+        let here = trans(inside_in(v.recs, l.block_addr().blk, l, _), at);
         Part::owns_stored(
-            (v.blocks)(l.addr().blk),
-            inside(v.recs, l.addr().blk),
-            (x.at)(l.addr().blk),
+            (v.blocks)(l.block_addr().blk),
+            inside(v.recs, l.block_addr().blk),
+            (x.at)(l.block_addr().blk),
             l,
             r,
-            all(l.addr().blk),
+            all(l.block_addr().blk),
             here,
             linear,
         )
     }
 
-    logic fn allows(x: Self::Stake, b: Addr, a: Access) -> Prop {
+    logic fn allows(x: Self::Stake, b: BlockAddr, a: Access) -> Prop {
         part_allows((x.at)(b.blk), b, a)
     }
 
     logic fn allows_inside(
         v: View,
         x: Self::Stake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         h: @(Self::books(v, x)),
         k: @(Self::allows(x, b, a)),
@@ -675,7 +680,7 @@ impl Corp for Counted {
         v: View,
         x: Self::Stake,
         y: Self::Stake,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         c: Access,
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
@@ -706,16 +711,16 @@ impl Corp for Counted {
 
     logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
         Self::allows(
-            Self::born(Addr { blk: i, off: 0 }, n, al),
-            Addr { blk: i, off: off },
+            Self::born(BlockAddr { blk: i, off: 0 }, n, al),
+            BlockAddr { blk: i, off: off },
             Access::Write,
         )
     ) {
         let e = one_same(i, Part::born(n, al));
         subst(
             sym(e),
-            |z: Part| part_allows(z, Addr { blk: i, off: off }, Access::Write),
-            born_allows(n, al, Addr { blk: i, off: off }),
+            |z: Part| part_allows(z, BlockAddr { blk: i, off: off }, Access::Write),
+            born_allows(n, al, BlockAddr { blk: i, off: off }),
         )
     }
 }

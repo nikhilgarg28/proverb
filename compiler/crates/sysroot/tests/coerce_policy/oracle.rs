@@ -245,6 +245,8 @@ mod tests {
                 fixed_layout: false,
                 name: name.into(),
                 c_abi: false,
+                address: false,
+                register: None,
                 coerce_field: Some(1),
                 type_params: vec![TyParam {
                     name: "T".into(),

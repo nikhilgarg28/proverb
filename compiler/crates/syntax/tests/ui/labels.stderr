@@ -1,0 +1,57 @@
+error[P0010]: a label cannot be named `loop`
+ --> labels.prvb:2:18
+  |
+2 |     asm x86_64 { 'loop: nop(); jne('_); }
+  |                  ^^^^^ not the name of a label
+
+error[P0010]: a label cannot be named `_`
+ --> labels.prvb:2:36
+  |
+2 |     asm x86_64 { 'loop: nop(); jne('_); }
+  |                                    ^^ not the name of a label
+
+error[P0010]: expected an expression, found the label `'next`
+ --> labels.prvb:6:17
+  |
+6 |         let l = 'next;
+  |                 ^^^^^ expected an expression
+
+error[P0010]: expected `,` or `)` in the arguments, found `+`
+ --> labels.prvb:7:29
+  |
+7 |         mov(&mut rax, 'next + 1);
+  |                             ^ expected `,` or `)` in the arguments
+
+error[P0010]: expected `:` after the label, found `nop`
+ --> labels.prvb:9:9
+  |
+9 |         nop();
+  |         ^^^ expected `:` after the label
+
+error[P0005]: `'rows` is not how a lifetime is written
+  --> labels.prvb:13:5
+   |
+13 |     'rows: loop { break 'rows; }
+   |     ^^^^^ a quote starts a character, as in `'x'`
+   |
+   = a lifetime is a logical parameter like any other, with the type `Lifetime`
+help: declare it among the generic parameters as `rows: Lifetime` and use it as `rows`, as in `Ref<rows, T>`
+
+error[P0010]: expected `,` between the arguments, found the label `'end`
+  --> labels.prvb:19:16
+   |
+19 |         je('end 'end);
+   |                ^ `,` belongs here
+help: add `,`
+   |
+19 |         je('end, 'end);
+
+error[P0013]: expected `;` after a statement, found the label `'end`
+  --> labels.prvb:20:14
+   |
+20 |         nop()
+   |              ^ `;` belongs here
+help: add `;`
+   |
+20 |         nop();
+

@@ -13,6 +13,7 @@ use proverb_core::chapter13::{
 };
 use proverb_core::intern::{FxMap, Name};
 
+mod asm;
 pub(crate) mod result;
 mod shared;
 
@@ -268,6 +269,9 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// The local that holds each pointer named for a place, where the
+    /// program uses its address at run time (`core.rval.addr`).
+    pointers: FxMap<String, LocalId>,
     /// The names a statement of the body ends with `end` (`EndE`): a `var`
     /// of one of these names gets a `Start` at its declaration, so that a
     /// backend knows where the local's lifetime begins. Set from the whole
@@ -430,6 +434,7 @@ impl<'p> Fx<'_, 'p> {
                 .get(x)
                 .ok_or_else(|| unsupported("a name bound by no statement"))?
                 .as_place(),
+            c::Place::ElemAt { .. } => return Err(unsupported("an index that is a term")),
             c::Place::Stat { x } => {
                 let i = *self
                     .cx
@@ -1009,6 +1014,9 @@ impl<'p> Fx<'_, 'p> {
                 self.joined(mode, t, parts, back)?
             }
             CArg::Val { .. } => return Err(unsupported("a value where C takes an address")),
+            CArg::Mem { .. } | CArg::MemAt { .. } | CArg::Part { .. } | CArg::Addr { .. } => {
+                return Err(unsupported("an instruction's operand passed to C"));
+            }
         };
         out.push(match mode {
             CMode::Mut => Arg::Mutable(lent),
@@ -2341,6 +2349,79 @@ impl<'p> Fx<'_, 'p> {
         Ok(ops)
     }
 
+    /// The variants of an enum of nothing and one pointer, by their
+    /// positions: the one of nothing, the other, and the pointer's type.
+    fn pointer_or_nothing(&mut self, t: &Ty) -> Result<(usize, usize, RTy)> {
+        let variants = self.cx.enum_variants(t)?;
+        let some = variants.iter().position(|v| !v.1.is_empty());
+        let none = variants.iter().position(|v| v.1.is_empty());
+        let (Some(some), Some(none)) = (some, none) else {
+            return Err(unsupported("a pointer of a type that is none"));
+        };
+        Ok((none, some, self.rty(&variants[some].1[0])?))
+    }
+
+    /// The address of the pointer that `p` holds (`core.rval.addr`): 0 where
+    /// an enum of nothing and a pointer is nothing.
+    fn held_address(&mut self, p: &c::Place) -> Result<Value> {
+        let PlaceL::Whole(path, t) = self.place(p)? else {
+            return Err(unsupported("the address of a pointer in a split place"));
+        };
+        let held = Operand::Read(path);
+        if let Ty::Ptr { .. } = t {
+            return Ok(Value::PointerAddress(held));
+        }
+        let (none, some, pointer) = self.pointer_or_nothing(&t)?;
+        let q = self.temp(pointer);
+        let out = self.temp(RTy::int(64, false));
+        let zero = Operand::Integer {
+            bits: 64,
+            signed: false,
+            value: IntegerValue::Unsigned(0),
+        };
+        let arms = [
+            (
+                some,
+                vec![q],
+                Value::PointerAddress(Operand::Read(Place::local(q))),
+            ),
+            (none, vec![], Value::Use(zero)),
+        ];
+        let arms = arms.map(|(variant, binds, value)| {
+            let body = self.emit(Stmt::Assign(Place::local(out), value));
+            self.branch_arms.insert(body.0);
+            Arm {
+                variant,
+                binds,
+                body,
+            }
+        });
+        self.emit(Stmt::Case(held, arms.into()));
+        Ok(Value::Use(Operand::Read(Place::local(out))))
+    }
+
+    /// The value of the pointer type `t` with the address `o`
+    /// (`core.rval.ptr`): an enum of nothing and a pointer is nothing at 0.
+    fn pointer_at(&mut self, o: Operand, t: &Ty) -> Result<Value> {
+        let t = self.close(t);
+        if let Ty::Ptr { .. } = t {
+            return Ok(Value::AddressPointer(o));
+        }
+        let (none, some, held) = self.pointer_or_nothing(&t)?;
+        let rt = self.rty(&t)?;
+        let (p, null, out) = (self.temp(held), self.temp(RTy::bool()), self.temp(rt));
+        let read = |l| Operand::Read(Place::local(l));
+        self.emit(Stmt::Assign(Place::local(p), Value::AddressPointer(o)));
+        self.emit(Stmt::Assign(Place::local(null), Value::IsNull(read(p))));
+        let e = self.type_id(rt).0;
+        self.branch(
+            read(null),
+            Stmt::Assign(Place::local(out), Value::Enum(e, none, vec![])),
+            Stmt::Assign(Place::local(out), Value::Enum(e, some, vec![read(p)])),
+        );
+        Ok(Value::Use(read(out)))
+    }
+
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk {
@@ -2350,6 +2431,18 @@ impl<'p> Fx<'_, 'p> {
                 ..
             } => return self.package(t, witnesses, evidence, o),
             c::RVal::Term { .. } => None,
+            c::RVal::Addr { q } => {
+                let l =
+                    *(self.pointers.get(q)).ok_or_else(|| unsupported("the address of a place"))?;
+                Some(Value::PointerAddress(Operand::Read(Place::local(l))))
+            }
+            c::RVal::AddrOf { p } => Some(self.held_address(p)?),
+            c::RVal::Ptr { p, .. } => {
+                let o = self
+                    .operand(&c::Operand::Copy { p: p.clone() })?
+                    .ok_or_else(|| unsupported("a pointer from no number"))?;
+                Some(self.pointer_at(o, t)?)
+            }
             // the type a transport changes differs only in logical
             // indices, which erasure drops: the value is the same
             c::RVal::Use { o } | c::RVal::Transport { o, .. } => self.operand(o)?.map(Value::Use),
@@ -2627,16 +2720,34 @@ impl<'p> Fx<'_, 'p> {
     /// An error is located as the chapter 13 checker locates its own
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
-    fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+    fn block(&mut self, s: &c::Stmt) -> Result<StmtId> {
         let scope = self.scope.len();
         let opened = self.opened.len();
         let marks = self.opened_marks.len();
         let mut out: Vec<StmtId> = vec![];
+        let mut asm = None;
+        self.chain(s, &mut asm, &mut out)?;
+        if let Some(b) = asm {
+            self.endless_asm(b, &mut out)?;
+        }
+        self.scope.truncate(scope);
+        self.opened.truncate(opened);
+        self.opened_marks.truncate(marks);
+        Ok(self.emit(Stmt::Block(out)))
+    }
+
+    /// The statements of a chain, their IR appended to `out`.
+    fn chain<'s>(
+        &mut self,
+        mut s: &'s c::Stmt,
+        asm: &mut Option<asm::Block<'s>>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
         let mut n = 0;
         loop {
-            match self.step(s, &mut out) {
+            match self.step(s, asm, out) {
                 Ok(Some(rest)) => (s, n) = (rest, n + 1),
-                Ok(None) => break,
+                Ok(None) => return Ok(()),
                 Err(e) => {
                     let mut e = e.here();
                     e.path[0] += n;
@@ -2644,10 +2755,6 @@ impl<'p> Fx<'_, 'p> {
                 }
             }
         }
-        self.scope.truncate(scope);
-        self.opened.truncate(opened);
-        self.opened_marks.truncate(marks);
-        Ok(self.emit(Stmt::Block(out)))
     }
 
     /// The `i`th nested chain of a statement.
@@ -2657,7 +2764,15 @@ impl<'p> Fx<'_, 'p> {
 
     /// One statement of a chain, its IR appended to `out`: the rest of the
     /// chain, or `None` when the statement ends it.
-    fn step<'s>(&mut self, s: &'s c::Stmt, out: &mut Vec<StmtId>) -> Result<Option<&'s c::Stmt>> {
+    /// `asm` is the asm block that the statement is in: control leaves one
+    /// only at its end, so it is the chain's, and that of the chains after
+    /// its labels.
+    fn step<'s>(
+        &mut self,
+        s: &'s c::Stmt,
+        asm: &mut Option<asm::Block<'s>>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<Option<&'s c::Stmt>> {
         {
             let start = self.stmts.len();
             let rest: &c::Stmt = match s {
@@ -2687,6 +2802,15 @@ impl<'p> Fx<'_, 'p> {
                     out.push(self.emit(Stmt::Abort));
                     return Ok(None);
                 }
+                // an instruction of an asm block (`asm.instr`)
+                c::Stmt::Assign {
+                    r: c::RVal::Call { f, args, .. },
+                    rest,
+                    ..
+                } if let (Some(b), Some(sig)) = (asm.as_mut(), self.instruction(f)) => {
+                    self.asm_line(b, &sig, args, None)?;
+                    rest
+                }
                 c::Stmt::Assign { p, r, rest } => {
                     self.assign(p, r, out)?;
                     rest
@@ -2708,6 +2832,16 @@ impl<'p> Fx<'_, 'p> {
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
                 | c::Stmt::Clear { rest, .. }
                 | c::Stmt::Bind { rest, .. } => rest,
+                c::Stmt::Address { q, p, rest, .. } => {
+                    if asm::uses_address(q, rest) {
+                        if asm.is_some() {
+                            return Err(unsupported("an address taken in asm code"));
+                        }
+                        self.name_pointer(q, p)?;
+                        self.flush(start, out);
+                    }
+                    rest
+                }
                 c::Stmt::Release { x, rest, .. } => {
                     self.names.remove(x);
                     rest
@@ -2716,8 +2850,10 @@ impl<'p> Fx<'_, 'p> {
                     if let Some(Bind::Place(path, _)) = self.names.get(x)
                         && let Some(l) = path.as_local()
                     {
-                        let id = self.emit(Stmt::End(l));
-                        out.push(id);
+                        match asm {
+                            Some(b) => b.end(l),
+                            None => out.push(self.emit(Stmt::End(l))),
+                        }
                     }
                     rest
                 }
@@ -2765,6 +2901,46 @@ impl<'p> Fx<'_, 'p> {
                 c::Stmt::Case { o, arms, .. } => {
                     let id = self.case(o, arms, start, out)?;
                     out.push(id);
+                    return Ok(None);
+                }
+                c::Stmt::Asm {
+                    arch,
+                    inputs,
+                    new,
+                    rest,
+                } => {
+                    *asm = Some(self.start_asm(arch, inputs, new, rest, out));
+                    rest
+                }
+                c::Stmt::EndAsm { gone, rest } => {
+                    let Some(b) = asm.take() else {
+                        return Err(unsupported("the end of asm code outside it"));
+                    };
+                    self.end_asm(b, gone, out)?;
+                    rest
+                }
+                c::Stmt::Labels { points, rest } => {
+                    self.asm_labels(points, rest, asm, out)?;
+                    return Ok(None);
+                }
+                c::Stmt::Branch { r, taken, rest, .. } => {
+                    self.asm_jump(asm, r, taken)?;
+                    rest
+                }
+                c::Stmt::Goto { r, taken } => {
+                    self.asm_jump(asm, r, taken)?;
+                    if let Some(b) = asm {
+                        b.end_piece(asm::Exit::Never);
+                    }
+                    return Ok(None);
+                }
+                // in asm code, the text goes on into the label
+                c::Stmt::Jump { j, .. } if let Some(b) = asm => {
+                    b.end_piece(asm::Exit::Falls(j));
+                    return Ok(None);
+                }
+                c::Stmt::Absurd { .. } if let Some(b) = asm => {
+                    b.end_piece(asm::Exit::Never);
                     return Ok(None);
                 }
                 c::Stmt::SelectVal { o, v, binds, rest, .. } => {
@@ -3356,6 +3532,8 @@ pub(crate) struct SharedSig {
     pub params: Vec<(String, (CMode, Ty))>,
     pub ret: FnResult,
     pub intrinsic: Option<c::Intrinsic>,
+    /// The signature's `needs`, whose pointers a body names.
+    pub needs: Vec<c::NeedsParam>,
 }
 
 impl RuntimeSig {
@@ -3500,6 +3678,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             shared: None,
             ended: Default::default(),
             opened: vec![],
+            pointers: FxMap::default(),
             scope: vec![],
             params: vec![],
             evs: EvSubst::new(),
@@ -3803,7 +3982,13 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let body = match cx.body(&inst.name) {
         Some(b) => {
             ended_names(&b, &mut fx.ended);
-            Some(fx.block(&b)?)
+            let named = fx.name_signature_pointers(&sig.needs, &b)?;
+            let body = fx.block(&b)?;
+            Some(if named.is_empty() {
+                body
+            } else {
+                fx.emit(Stmt::Block([named, vec![body]].concat()))
+            })
         }
         None => match fx.range_binding(&inst.name, &closed, &params, result)? {
             Some(b) => Some(b),

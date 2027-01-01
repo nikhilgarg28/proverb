@@ -1116,7 +1116,10 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::Address { rest, .. }
             | Stmt::SelectVal { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -1137,6 +1140,17 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 opened_scope(st, body, out);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                points
+                    .iter()
+                    .for_each(|(_, body)| opened_scope(st, body, out));
+                rest
+            }
+            Stmt::Branch { taken, rest, .. } => {
+                opened_scope(st, taken, out);
+                rest
+            }
+            Stmt::Goto { taken, .. } => taken,
             Stmt::OpenAny {
                 ty,
                 types,

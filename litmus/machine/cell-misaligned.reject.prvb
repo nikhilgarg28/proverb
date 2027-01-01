@@ -9,8 +9,8 @@ use foundation::option::Option;
 use foundation::typed::{Loc, Mem, block_aligned, fits, fits_of};
 
 logic fn placed<T: Logical + Copy>(m: Mem, a: Loc, b: Block,
-    at: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), live: @(b.live === true),
-    inside: @(a.addr().off + layout_size<T>() <= b.size),
+    at: @((m.raw.blocks)(a.block_addr().blk) === Option::Some(b)), live: @(b.live === true),
+    inside: @(a.block_addr().off + layout_size<T>() <= b.size),
     base: @(block_aligned(b.align, layout_align<T>())))
     -> @(fits<T>(m, a))
 {

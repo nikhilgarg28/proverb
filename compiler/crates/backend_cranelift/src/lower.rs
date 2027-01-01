@@ -4,7 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::native_layout::most_elements;
-use proverb_codegen::{Binding, Result, wait};
+use proverb_codegen::{ASM_SLOT_BYTES, AsmFrame, AsmOperand, Binding, Result, wait};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -138,6 +138,61 @@ impl Lower<'_, '_> {
             1,
             MemFlagsData::new(),
         );
+    }
+    /// An asm block (`asm.exact`), which is a call: Cranelift has no
+    /// assembler ([`AsmFrame`]).
+    fn asm(&mut self, asm: &Asm) {
+        let shape = AsmFrame::new(self.shared.p, self.shared.layouts, self.f, asm);
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            shape.bytes,
+            3,
+        ));
+        let frame = self.b.ins().stack_addr(types::I64, slot, 0);
+        let at = |i: usize| i as i32 * ASM_SLOT_BYTES as i32;
+        for (i, r) in asm.registers.iter().enumerate() {
+            let Some(p) = &r.input else { continue };
+            let value = self.operand(&Operand::Read(p.clone())).value;
+            let flags = MemFlagsData::new();
+            self.b.ins().store(flags, value, frame, at(i));
+        }
+        // the memory at an address is used where it is
+        let copies = || {
+            (asm.memory.iter().zip(&shape.memory)).filter_map(|m| match m {
+                (AsmMemory::Place { place, written, .. }, AsmOperand::Copied { slot, .. }) => {
+                    Some((place, *written, slot))
+                }
+                _ => None,
+            })
+        };
+        for m in asm.memory.iter().zip(&shape.memory) {
+            if let (AsmMemory::Place { place, .. }, &AsmOperand::Home { at, .. }) = m {
+                let (address, _) = self.place(place);
+                let flags = MemFlagsData::new();
+                self.b.ins().store(flags, address, frame, at as i32);
+            }
+        }
+        for (place, _, slot) in copies() {
+            let (address, _) = self.place(place);
+            let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
+            self.copy(copy, address, slot.size);
+        }
+        let decl = self.shared.asm[&shape.symbol()].clone();
+        self.raw_call(&decl, &[frame]);
+        for (place, written, slot) in copies() {
+            if written {
+                let (address, _) = self.place(place);
+                let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
+                self.copy(address, copy, slot.size);
+            }
+        }
+        for (i, r) in asm.registers.iter().enumerate() {
+            let Some(p) = &r.output else { continue };
+            let flags = MemFlagsData::new();
+            let value = self.b.ins().load(types::I64, flags, frame, at(i));
+            let (address, ty) = self.place(p);
+            self.store(address, Value { ty, value });
+        }
     }
     fn load(&mut self, ptr: ir::Value, ty: TypeId) -> Value {
         let value = match self.scalar(ty) {
@@ -1365,6 +1420,13 @@ impl Lower<'_, '_> {
                     value: self.b.ins().icmp_imm_s(IntCC::Equal, p, 0),
                 }
             }
+            // a pointer is its address
+            proverb_erase::Value::AddressPointer(o) => {
+                Value {
+                    ty: expected,
+                    value: self.operand(o).value,
+                }
+            }
             proverb_erase::Value::TryAlloc(size, align) => {
                 let aligned_alloc = self.shared.aligned_alloc.as_ref();
                 let aligned_alloc = aligned_alloc.expect("declared for an allocation");
@@ -1725,6 +1787,7 @@ impl Lower<'_, '_> {
                 self.b.ins().trap(ir::TrapCode::user(2).unwrap());
                 return Ok(false);
             }
+            Stmt::Asm(asm) => self.asm(asm),
             Stmt::Abort => {
                 self.abort(4);
                 return Ok(false);

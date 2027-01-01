@@ -3,10 +3,10 @@
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
-    Binding, Prepared, Result,
+    ASM_SLOT_BYTES, AsmFrame, AsmOperand, AsmSlot, Binding, Prepared, Result, address_operand,
     c_call::Convention,
     native_layout::{Layout, align},
-    wait,
+    operand_size, wait,
 };
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -79,6 +79,225 @@ fn lend_local(a: &Arg) -> Option<LocalId> {
         _ => None,
     }
 }
+/// A piece of a line in an LLVM assembler string.
+fn escaped(text: &str) -> String {
+    let escape = |c| match c {
+        '$' => "$$".to_owned(),
+        '"' | '\\' => format!("\\{:02X}", c as u32),
+        c => c.to_string(),
+    };
+    text.chars().map(escape).collect()
+}
+
+/// The lines of an asm block as an LLVM assembler string: `$` names an
+/// operand of it, and a character of a string literal may need an escape.
+/// The places in memory are in the operands from `first` on.
+fn assembler(lines: &[String], memory: &[InMemory], first: usize) -> String {
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            out.push_str("\\0A");
+        }
+        out.push_str(&Asm::text(line, escaped, |n| match &memory[n] {
+            InMemory::Frame(InFrame { at, size, .. }) => {
+                let operand = first + memory[..n].iter().filter(|m| m.frame().is_some()).count();
+                format!("{} {at}${{{operand}}}", operand_size(*size))
+            }
+            InMemory::Address(text) => escaped(text),
+        }));
+    }
+    out
+}
+
+/// An operand in memory of an asm block.
+enum InMemory {
+    Frame(InFrame),
+    /// The memory at an address, as the assembler writes it.
+    Address(String),
+}
+
+impl InMemory {
+    fn frame(&self) -> Option<&InFrame> {
+        match self {
+            InMemory::Frame(m) => Some(m),
+            InMemory::Address(_) => None,
+        }
+    }
+}
+
+/// A place in memory that an asm block names: a whole object of the frame, and
+/// the bytes of it that the place is.
+///
+/// The object is the operand, and the line adds the offset. LLVM needs no
+/// register for the address of a whole object. For the address of a part it
+/// may take one, which is wrong if the block sets that register before it
+/// uses the operand, and impossible if the block uses them all.
+struct InFrame {
+    object: String,
+    object_size: u32,
+    at: u32,
+    size: u32,
+    written: bool,
+}
+
+/// The one LLVM instruction that an asm block is (`asm.exact`).
+struct AsmCall<'a> {
+    text: String,
+    /// The registers whose values the call returns, one or a struct of them.
+    outputs: Vec<&'a AsmRegister>,
+    ty: String,
+}
+
+impl<'a> AsmCall<'a> {
+    /// `arguments` are the values of the registers that have an input.
+    fn new(asm: &'a Asm, arguments: &[String], memory: &[InMemory]) -> Self {
+        let changed = || asm.registers.iter().filter(|r| r.changed);
+        // A changed register with neither value is only overwritten. One
+        // that goes in and is changed has to be an output as well, for LLVM
+        // to know that its value is gone. The block may set a register before
+        // it uses the address of a place, so `&` keeps that out of all of them.
+        let outputs: Vec<_> = changed()
+            .filter(|r| r.input.is_some() || r.output.is_some())
+            .collect();
+        let mut constraints: Vec<String> = outputs
+            .iter()
+            .map(|r| format!("=&{{{}}}", r.name))
+            .collect();
+        // A place in memory that is written is read as well: an instruction
+        // may write it in part, or not at all.
+        let places = || memory.iter().filter_map(InMemory::frame);
+        let written = || places().filter(|m| m.written);
+        constraints.extend(written().map(|_| "=*m".to_owned()));
+        for r in asm.registers.iter().filter(|r| r.input.is_some()) {
+            constraints.push(match outputs.iter().position(|o| o.name == r.name) {
+                Some(i) => i.to_string(),
+                None => format!("{{{}}}", r.name),
+            });
+        }
+        let first_in_memory = constraints.len();
+        constraints.extend(places().map(|_| "*m".to_owned()));
+        constraints.extend(
+            changed()
+                .filter(|r| r.input.is_none() && r.output.is_none())
+                .map(|r| format!("~{{{}}}", r.name)),
+        );
+        // The instructions may use any memory whose address the program took.
+        if places().count() < memory.len() {
+            constraints.push("~{memory}".to_owned());
+        }
+        constraints.extend(["dirflag", "fpsr", "flags"].map(|f| format!("~{{{f}}}")));
+        let ty = match outputs.len() {
+            0 => "void".to_owned(),
+            1 => "i64".to_owned(),
+            n => format!("{{ {} }}", vec!["i64"; n].join(", ")),
+        };
+        let place = |m: &InFrame| format!("ptr elementtype([{} x i8]) {}", m.object_size, m.object);
+        let arguments: Vec<_> = written()
+            .map(place)
+            .chain(arguments.iter().map(|v| format!("i64 {v}")))
+            .chain(places().map(place))
+            .collect();
+        let text = format!(
+            "call {ty} asm sideeffect inteldialect \"{}\", \"{}\"({}) nounwind",
+            assembler(&asm.lines, memory, first_in_memory),
+            constraints.join(","),
+            arguments.join(", ")
+        );
+        AsmCall { text, outputs, ty }
+    }
+}
+
+/// An asm block as a function that takes the address of its frame
+/// ([`AsmFrame`]). Each object that needs one has it, and the
+/// linker keeps one of those that are alike.
+pub(crate) fn asm_function(symbol: &str, frame: &AsmFrame<'_>) -> String {
+    let asm = frame.asm;
+    let slot = |i: usize| {
+        format!(
+            "getelementptr i8, ptr %frame, i64 {}",
+            i as u32 * ASM_SLOT_BYTES
+        )
+    };
+    let mut out = format!("define weak_odr hidden void @{symbol}(ptr %frame) nounwind {{\n");
+    let mut arguments = vec![];
+    for (i, r) in asm.registers.iter().enumerate() {
+        out.push_str(&format!("  %p{i} = {}\n", slot(i)));
+        if r.input.is_some() {
+            out.push_str(&format!("  %v{i} = load i64, ptr %p{i}\n"));
+            arguments.push(format!("%v{i}"));
+        }
+    }
+    // The instructions use memory of the function's own, whose address needs no
+    // register, since the block may use them all.
+    let copy = |to: &str, from: &str, size: u32| {
+        format!("  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {size}, i1 false)\n")
+    };
+    let mut memory = vec![];
+    for (i, m) in frame.memory.iter().enumerate() {
+        let (slot, written) = match m {
+            AsmOperand::Copied { slot, written } => (slot, *written),
+            &AsmOperand::Home { at, size, written } => {
+                out.push_str(&format!(
+                    "  %c{i} = getelementptr i8, ptr %frame, i64 {at}\n  %m{i} = load ptr, ptr %c{i}\n"
+                ));
+                memory.push(InMemory::Frame(InFrame {
+                    object: format!("%m{i}"),
+                    object_size: size,
+                    at: 0,
+                    size,
+                    written,
+                }));
+                continue;
+            }
+            AsmOperand::Address(text) => {
+                memory.push(InMemory::Address(text.clone()));
+                continue;
+            }
+        };
+        let AsmSlot { at, size, align } = *slot;
+        out.push_str(&format!("  %m{i} = alloca [{size} x i8], align {align}\n"));
+        out.push_str(&format!(
+            "  %c{i} = getelementptr i8, ptr %frame, i64 {at}\n"
+        ));
+        out.push_str(&copy(&format!("%m{i}"), &format!("%c{i}"), size));
+        memory.push(InMemory::Frame(InFrame {
+            object: format!("%m{i}"),
+            object_size: size,
+            at: 0,
+            size,
+            written,
+        }));
+    }
+    let call = AsmCall::new(asm, &arguments, &memory);
+    let result = if call.outputs.is_empty() { "" } else { "%r = " };
+    out.push_str(&format!("  {result}{}\n", call.text));
+    for (i, m) in frame.memory.iter().enumerate() {
+        if let AsmOperand::Copied {
+            slot,
+            written: true,
+        } = m
+        {
+            out.push_str(&copy(&format!("%c{i}"), &format!("%m{i}"), slot.size));
+        }
+    }
+    for (i, r) in asm.registers.iter().enumerate() {
+        if r.output.is_none() {
+            continue;
+        }
+        let at = call.outputs.iter().position(|o| o.name == r.name);
+        let at = at.expect("a register that is stored is changed");
+        let value = match call.outputs.len() {
+            1 => "%r".to_owned(),
+            _ => {
+                out.push_str(&format!("  %o{i} = extractvalue {} %r, {at}\n", call.ty));
+                format!("%o{i}")
+            }
+        };
+        out.push_str(&format!("  store i64 {value}, ptr %p{i}\n"));
+    }
+    out.push_str("  ret void\n}\n");
+    out
+}
 
 /// Whether an argument reads or lends a place that lies in the whole local
 /// `dest`: its root is that local, however deep the place goes.
@@ -91,6 +310,67 @@ fn lies_in(a: &Arg, dest: LocalId) -> bool {
 }
 
 impl Lower<'_> {
+    /// An asm block (`asm.exact`): the inputs are loaded into their
+    /// registers, the lines run, and the outputs are stored.
+    fn asm(&mut self, asm: &Asm) {
+        let inputs = asm.registers.iter().filter_map(|r| r.input.as_ref());
+        let arguments: Vec<_> = inputs
+            .map(|p| self.operand(&Operand::Read(p.clone())).v)
+            .collect();
+        let memory: Vec<_> = (asm.memory.iter())
+            .map(|m| match m {
+                AsmMemory::Place { place, written, .. } => {
+                    InMemory::Frame(self.in_frame(place, *written))
+                }
+                AsmMemory::Address { text, ty } => {
+                    let bytes = self.layouts[ty.0].size;
+                    InMemory::Address(address_operand(&asm.arch, text, bytes))
+                }
+            })
+            .collect();
+        let call = AsmCall::new(asm, &arguments, &memory);
+        if call.outputs.is_empty() {
+            return self.ins(call.text);
+        }
+        let result = self.expr(&call.text);
+        for (i, r) in call.outputs.iter().enumerate() {
+            let Some(p) = &r.output else { continue };
+            let v = match call.outputs.len() {
+                1 => result.clone(),
+                _ => self.expr(format!("extractvalue {} {result}, {i}", call.ty)),
+            };
+            let (address, ty) = self.place(p);
+            self.store(&address, &Val { ty, v });
+        }
+    }
+    /// Where a place that instructions name is in the frame. Core has checked
+    /// that it is part of a variable, at offsets that are known
+    /// (`core.asm.mem`).
+    fn in_frame(&self, p: &Place, written: bool) -> InFrame {
+        let Root::Local(l) = p.root else {
+            unreachable!("a static in an asm block")
+        };
+        let mut ty = self.f.locals[l.0].ty;
+        let object_size = self.layouts[ty.0].size;
+        let mut at = 0;
+        for &proj in &p.path {
+            let part = self.p.project(ty, proj).unwrap();
+            let layout = &self.layouts[ty.0];
+            at += match proj {
+                Proj::Field(i) => layout.fields[i],
+                Proj::Element(Index::Literal(i)) => i as u32 * self.layouts[part.0].size,
+                _ => unreachable!("an address that is not known in an asm block"),
+            };
+            ty = part;
+        }
+        InFrame {
+            object: self.locals[l.0].clone(),
+            object_size,
+            at,
+            size: self.layouts[ty.0].size,
+            written,
+        }
+    }
     fn id(&mut self) -> String {
         let n = self.next;
         self.next += 1;
@@ -799,6 +1079,16 @@ impl Lower<'_> {
                 Val {
                     ty: expected,
                     v: self.expr(format!("zext i1 {null} to i8")),
+                }
+            }
+            // through an empty asm statement: LLVM folds `inttoptr` of a
+            // `ptrtoint` back to the pointer, which may lead to other
+            // memory than the one that has this address now
+            Value::AddressPointer(o) => {
+                let at = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr asm \"\", \"=r,0\"(i64 {at}) nounwind")),
                 }
             }
             Value::TryAlloc(size, align) => {
@@ -1640,6 +1930,7 @@ impl Lower<'_> {
                 self.ins("unreachable");
                 return false;
             }
+            Stmt::Asm(asm) => self.asm(&asm),
             Stmt::Abort => {
                 self.abort(4);
                 return false;

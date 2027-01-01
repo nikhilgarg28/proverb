@@ -225,7 +225,7 @@ fn a_block_goes_back_to_no_allocator() {
 
 const STATIC: &str = r#"
 use foundation::corp::Fresh;
-use foundation::mem::{aligned, Loc};
+use foundation::mem::{loc_aligned, Loc};
 use std::mem::{MemBlock, StaticCell, INLINE};
 use std::ops::abort;
 use std::perm::{Abort, Globals};
@@ -316,7 +316,7 @@ fn only_a_whole_aligned_block_becomes_a_stored_one() {
              MemBlock<{n}, 16>::from_raw<a>(q)\n}}\nfn main() {{}}"
         )
     };
-    refused(&back(10, ", on: @(aligned(a, 16))"), "P0312", "");
+    refused(&back(10, ", on: @(loc_aligned(a, 16))"), "P0312", "");
     refused(&back(64, ""), "P0312", "");
 }
 

@@ -1,0 +1,90 @@
+error[P0201]: `get` reads a register and takes no argument
+  --> app/main.prvb:17:49
+   |
+17 |     asm x86_64 [rcx = 0] { mov(&mut rax, rcx.get(work())); }
+   |                                                 ^^^^^^^^ 1 given
+help: write `.get()`
+
+error[P0299]: `work` is not an instruction
+  --> app/main.prvb:17:50
+   |
+17 |     asm x86_64 [rcx = 0] { mov(&mut rax, rcx.get(work())); }
+   |                                                  ^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0201]: `u32` reads a register and takes no argument
+  --> app/main.prvb:18:42
+   |
+18 |     asm x86_64 [rcx = 0] { nop(); rcx.u32(work()) };
+   |                                          ^^^^^^^^ 1 given
+help: write `.u32()`
+
+error[P0299]: `work` is not an instruction
+  --> app/main.prvb:18:43
+   |
+18 |     asm x86_64 [rcx = 0] { nop(); rcx.u32(work()) };
+   |                                           ^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `pair` is not an instruction
+  --> app/main.prvb:22:32
+   |
+22 |     asm x86_64 { mov(&mut rax, pair().a); }
+   |                                ^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `get` is not an instruction
+  --> app/main.prvb:23:34
+   |
+23 |     asm x86_64 { mov(&mut rax, c.get()); }
+   |                                  ^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `pair` is not an instruction
+  --> app/main.prvb:24:25
+   |
+24 |     asm x86_64 { nop(); pair().b };
+   |                         ^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: asm code computes nothing by itself; compute this before the block
+  --> app/main.prvb:25:25
+   |
+25 |     asm x86_64 { nop(); (work(), 1).0 };
+   |                         ^^^^^^^^^^^ not an instruction
+
+error[P0299]: `proved` is not an instruction
+  --> app/main.prvb:26:29
+   |
+26 |     asm x86_64 { nop(); (1, proved().n) };
+   |                             ^^^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `told` is not an instruction
+  --> app/main.prvb:30:33
+   |
+30 |     asm x86_64 { let () # (h) = told(work()); nop(); }
+   |                                 ^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `proof` is not an instruction
+  --> app/main.prvb:31:38
+   |
+31 |     asm x86_64 { let h: @(3 === 3) = proof(3); nop(); }
+   |                                      ^^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `proved` is not an instruction
+  --> app/main.prvb:32:38
+   |
+32 |     asm x86_64 { let h: @(1 === 1) = proved().h; nop(); }
+   |                                      ^^^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `mem` takes one argument, the place that it lends
+  --> app/main.prvb:36:48
+   |
+36 |     asm x86_64 [rdi = x.ptr()] { mov(&mut rax, rdi.mem(&x, work())); }
+   |                                                ^^^^^^^^^^^^^^^^^^^ more than one argument
+help: lend one place, as in `rdi.mem(&x)`
+

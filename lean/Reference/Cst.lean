@@ -165,6 +165,17 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
 
+/-- Whether an attribute of a declaration has this text in it. -/
+def attrHas (f : SFile) (n : Nat) (part : String) : Bool :=
+  (f.nodes n).any fun a => f.kind a == "Attr" && ((f.text a).splitOn part).length > 1
+
+/-- Whether a declaration has an attribute that begins with this text, such
+as `instruction(`. -/
+def attrStarts (f : SFile) (n : Nat) (pre : String) : Bool :=
+  (f.nodes n).any fun a => f.kind a == "Attr" &&
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    ((if t.startsWith "#[" then (t.drop 2).toString else t)).startsWith pre
+
 /-- An import's parts (`mod.use`): its path's name tokens, its `as` name,
 and its list's entries, each a name token and that entry's `as` name. A
 file read without module declarations writes these as the item's own tokens;

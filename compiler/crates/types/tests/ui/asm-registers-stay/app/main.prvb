@@ -1,0 +1,42 @@
+use foundation::arch::x86_64::{Gpr, Rax, nop};
+
+struct Wrap<T> { x: T }
+struct Holder { r: Rax }
+trait Tr { type Out; }
+struct S { }
+impl Tr for S { type Out = Rax; }
+
+// A register's type is in no value of code that runs, by whatever way it
+// comes in.
+fn taken(_w: Wrap<Rax>) { }
+fn given() -> Holder { given() }
+fn projected(_x: <S as Tr>::Out) { }
+
+fn eat<T: Discard>(_x: T) { }
+fn keep<T>(x: T) -> T { x }
+
+fn variables() {
+    let later: Rax;
+    let one = Gpr::Set(1u64);
+    let maybe: Option<Rax> = None;
+    let pair = (1u64, maybe);
+}
+
+fn arguments() {
+    eat(Gpr::Set(1u64));
+    let _w = keep(Holder { r: Gpr::Unset });
+}
+
+// Logical code may speak of registers.
+struct Said { r: Snap<Rax>, n: u64 }
+logic fn set(r: Rax) -> Prop { exists |v: u64| r === Gpr::Set(v) }
+
+fn controls(s: Said) -> u64 {
+    asm x86_64 [rax = s.n] {
+        nop();
+        prove!(rax === Set(s.n));
+        rax.get()
+    }
+}
+
+fn main() { }

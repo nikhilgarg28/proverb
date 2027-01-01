@@ -124,7 +124,14 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::EndE { rest, .. }
-            | Stmt::Clear { rest, .. } => rest,
+            | Stmt::Clear { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest, .. } => rest,
+            Stmt::Address { q, h, rest, .. } => {
+                f(q);
+                f(h);
+                rest
+            }
             Stmt::Select { h, rest, .. } => {
                 f(h);
                 rest
@@ -173,6 +180,20 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 statement(body, f);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                for (l, body) in points {
+                    listed(&l.listed, f);
+                    typed(&l.params, f);
+                    statement(body, f);
+                }
+                rest
+            }
+            Stmt::Branch { h, taken, rest, .. } => {
+                f(h);
+                statement(taken, f);
+                rest
+            }
+            Stmt::Goto { taken, .. } => taken,
             Stmt::Loop {
                 listed: places,
                 params,

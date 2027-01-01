@@ -402,6 +402,10 @@ pub struct FnSig {
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
     pub erase: bool,
+    /// `#[instruction("..")]`: the function is one machine instruction,
+    /// with this text for the assembler (`asm.instr`, RFC 0121).
+    #[serde(default)]
+    pub instruction: Option<String>,
     /// `open logic fn` (`logic.fn.open`): proof search sees its body.
     #[serde(default)]
     pub open: bool,
@@ -4673,7 +4677,7 @@ fn collect_merged(
             resolved,
             revisions,
             &empty,
-            [0; 32],
+            [[0; 32]; 2],
             false,
             Default::default(),
         )
@@ -6817,6 +6821,7 @@ fn constant_fn(
         restated_by: None,
         restates: None,
         decidable: None,
+        instruction: None,
     }
 }
 
@@ -7358,6 +7363,7 @@ fn function(
         ret_span,
         logic,
         erase: proverb_resolve::erase_attr(n, text),
+        instruction: proverb_resolve::instruction_attr(n, text),
         open: n.child(K::OpenMark).is_some(),
         owner,
         self_ty,

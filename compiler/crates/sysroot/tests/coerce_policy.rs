@@ -40,6 +40,8 @@ fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
         fixed_layout: true,
         coerce_field: Some(0),
         c_abi: false,
+        address: false,
+        register: None,
         name: name.into(),
         type_params: vec![],
         indices: vec![],
