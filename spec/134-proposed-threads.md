@@ -322,15 +322,17 @@ rights that a root helps to obtain are separate values, and none of them can be 
 
 r[static.shared]
 A static that is not `static mut` may have a type that holds a cell (`cell.bytes`), such as an
-`Atomic` or a `Mutex`. It is then a *shared static*. `std::marker::Global` says what is written for a
-value that no constant expression can make:
+`Atomic` or a `Mutex`. It is then a *shared static*. No constant expression makes an `Atomic`, since
+`Atomic::new` is a function. So four types of std have a *starting value*, which is written in place
+of a value of theirs:
+
+| Type | What is written |
+|---|---|
+| `Atomic<T>`, `Mutex<T>` | a `T` |
+| `Once<T>` | `Unset` |
+| `Lazy<T>` | a `fn() -> T` |
 
 ```proverb
-trait Global {
-    type Start: ?Discard;
-    fn start(s: Self::Start) -> Self;       // the value that `s` stands for
-}
-
 static NEXT: Atomic<u64> = 0;
 static LOG: Mutex<Log> = Log { lines: 0 };
 static CONFIG: Once<Config> = Unset;
@@ -338,40 +340,22 @@ static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Ato
 static SLOTS: [Mutex<Log>; 2] = [Log { lines: 0 }, Log { lines: 0 }];
 ```
 
-In the initializer of a static, where a value of a type `T` that implements `Global` is expected,
-there is written a constant expression of the type `T::Start`, for which this rule holds again. An
-expression that has the type `T` already, such as a struct literal of a `T` whose fields are visible,
-is that value instead. `T` is known before the expression is looked at, as in `types.static.form`, and
-is no type parameter. `[e; N]` makes `N` values from `e`. A starting value forms a `T` nowhere else.
-A `ThreadLocal<T>` is no shared static (`static.thread`), but what is written for it may hold starting
-values too.
+In the initializer of a static, where a value of one of these types is expected, a constant
+expression of the type in the table is written, for which this rule holds again. The expected type is
+known before the expression is looked at, as in `types.static.form`. The value is the one that the
+type's `new` returns for the same argument. Nothing runs for it when the program is compiled. `[e; N]`
+makes `N` values from `e`. A starting value is an error everywhere else. A `ThreadLocal<T>` is no
+shared static (`static.thread`), but what is written for it may hold starting values too.
 
 The static is that value. It lies in writable memory for the whole run, at one address, aligned as
 its type, and nothing is allocated. Each machine of a simulation has its own (`sim.world`). Each cell
-in a static, in an element of an array and in the copy of a machine or a thread is a new cell in the sense of
-`cell.id`. No code runs before `main` or at exit.
+in a static, in an element of an array and in the copy of a machine or a thread is a new cell in the
+sense of `cell.id`. No code runs before `main` or at exit.
 
 `NAME` is a place, and so are its parts. It can only be lent with `&`, and any number of threads may
 use it at once. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
-are errors. The logic knows of its snapshot only the type.
-Nothing follows about two uses of the name. A proof that needs one value lends it once, as with
-`let log = &LOG;`.
-
-r[static.shared.start]
-The body of `start` is a constant expression in which the parameter may also stand, and in which a
-starting value may be written as in the initializer of a static. It is checked where it is written,
-with the visibility and the proofs of any other function there. It doesn't run: a static's data is this
-expression with the written value in place of the parameter. `Start` is another type than the
-implementing one. The parameter stands exactly once in the body, and not in the element of a
-`[e; N]`, unless its type is `Copy`. Nothing else uses `start`, and a call of
-it is an error. A starting value of a type `T` needs the `start` of `T`, at its type arguments, and no
-`start` may need itself, be it through others.
-
-In an implementation that is `trusted`, two more things may be written in the body: the content of a
-`PrimitiveCell` in place of the cell, and `..` at the end of a struct literal in place of fields that
-are visible there and have no bytes at any type arguments, such as ids, permissions and proofs. An implementation is `trusted` only if it does one
-of the two. It claims that for every `s` a function that takes `s` alone, needs no permission and makes
-new cells could return this value.
+are errors. The logic knows of its snapshot only the type. Nothing follows about two uses of the
+name. A proof that needs one value lends it once, as with `let log = &LOG;`.
 
 r[static.shared.globals]
 Code that names a shared static needs `&Globals`, as `acquire` of a `static mut` does. A function
@@ -663,11 +647,9 @@ parts of a location have no declaration, so asm code cannot use them.
 | `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
-| `const.expr`, `static.item`, `core.syntax.decls` | the initializer of a static, and the body of a `start`, may hold starting values (`static.shared`), and the body its parameter |
-| `const.eval.order` | a starting value needs the body of its type's `start` |
-| `syntax.body-to-come` | `..` may end a struct literal in a `trusted` `start` (`static.shared.start`) |
+| `const.expr`, `static.item`, `core.syntax.decls` | the initializer of a static may hold starting values (`static.shared`) |
 | `static.read` | a shared static is named with `&Globals`, and what lies in its cells changes |
-| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the starting values stand for, and the permissions that a `trusted` `start` leaves out |
+| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the starting values stand for, and the permissions inside a lock |
 | `types.class.literal` | the type of a shared static need not be `Literal`, as that of a `static mut` |
 | `static.class` | "holds no permission" becomes "holds no root permission"; `static.shared.class` says what else changes |
 | `static.mut.handle`, `static.mut.init` (RFC 0128) | "The program is sequential" goes, and `static.mut.shared` says why `acquire` is one step; the class is that of `static.shared.class` |

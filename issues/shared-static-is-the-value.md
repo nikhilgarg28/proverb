@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** statics of `Atomic<T>`, `Mutex<T>`, `Once<T>` and `Lazy<T>`
-- **Rules:** `static.shared`, `static.shared.start`, `static.shared.globals`, `static.shared.class`, `static.mut.init`, `types.struct.literal`
+- **Rules:** `static.shared`, `static.shared.globals`, `static.shared.class`, `static.mut.init`
 
 ## Question
 
@@ -22,3 +22,6 @@ spelling in `borrow-of-an-atomic-static` and an import in `second-handle-to-a-st
 - 2027-01-01: a fresh review found that the first draft, with a marked field and zeros for the rest, could make values of
   other authors' private types, and that its `trusted` claim was too weak. `Global::start` replaces both.
 - 2027-01-01: a second read found that a `start` could need itself or double a value. Both are ruled out.
+- 2027-01-01: the owner prefers `Atomic::new(0)`, as in Rust, and takes `= 0` for now, since the other needs functions in
+  constants, which are designed separately. So the draft drops `Global` with its `start`, and only four std types have a
+  starting value.
