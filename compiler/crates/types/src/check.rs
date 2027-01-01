@@ -15573,8 +15573,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let source = unparen(recv);
         let (of, form) = match self.kind(ty) {
             Kind::Std(Std::Snap, l) => (self.tys.at(l, 0), Some(true)),
-            Kind::Bool if source.kind() == K::SnapExpr => (ty, Some(true)),
-            _ if source.kind() == K::ModelExpr => (ty, Some(false)),
+            // For bool and logical types both captures supply the same value.
+            _ if source.kind() == K::ModelExpr && self.snap(ty) != ty => (ty, Some(false)),
             _ => (ty, None),
         };
         let mut choices = self.logic_methods(of, at, form);

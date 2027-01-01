@@ -6649,9 +6649,8 @@ partial def logicalDot (n recv : Nat) (rt : Ty) (name : String)
     return ← logicMethod n recv t name (some true) exp
   let f ← file
   let source := f.kind (throughParens f recv)
-  if rt == .bool && source == "SnapExpr" then
-    return ← logicMethod n recv rt name (some true) exp
-  let explicit := source == "ModelExpr"
+  -- For bool and logical types both captures supply the same value.
+  let explicit := source == "ModelExpr" && (← snapTy rt) != rt
   if let some ty ← logicMethod n recv rt name (if explicit then some false else none) exp then
     return some ty
   -- Keep built-in sequence and float operations on their original types.

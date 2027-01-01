@@ -3932,3 +3932,60 @@ fn logic_dot_supplies_the_declared_snapshot() {
             .collect::<String>()
     );
 }
+
+#[test]
+fn equal_model_and_snapshot_accept_either_capture() {
+    for receiver in ["ModelOf", "Snap"] {
+        for capture in ["model", "snap"] {
+            expect_accepted(&format!(
+                r#"
+                use std::logical::ModelOf;
+                trait Read {{ logic fn read(self: {receiver}<Self>) -> Nat; }}
+                impl Read for bool {{ logic fn read(self: {receiver}<Self>) -> Nat {{ 1 }} }}
+                fn flag(b: &bool) needs(@({capture}!(b).read() === 1)) {{}}
+
+                #[derive(Logical)]
+                struct View {{ v: Nat }}
+                impl View {{ logic fn read(self: {receiver}<Self>) -> Nat {{ self.v }} }}
+                logic fn concrete(b: View) -> Nat {{ {capture}!(b).read() }}
+                logic fn generic<T: Logical + Copy + Read>(b: T) -> Nat {{ {capture}!(b).read() }}
+                fn bounded<T: Logical + Read>(b: &T) needs(@({capture}!(b).read() === 1)) {{}}
+            "#
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_pointer_model_can_supply_a_snapshot_receiver() {
+    expect_accepted(
+        r#"
+        use std::logical::ModelOf;
+        use std::mem::Ptr;
+        impl Ptr<u8> {
+            logic fn read(self: Snap<Self>) -> Snap<Self> { self }
+            logic fn inspect(self: ModelOf<Self>) -> Snap<Self> { self.read() }
+            logic fn chained(self: ModelOf<Self>) -> Snap<Self> { identity(self).read() }
+        }
+        logic fn identity(p: ModelOf<Ptr<u8>>) -> ModelOf<Ptr<u8>> { p }
+        logic fn other(p: ModelOf<Ptr<u8>>) -> Snap<Ptr<u8>> { p.read() }
+    "#,
+    );
+}
+
+#[test]
+fn logic_uses_box_value_without_runtime_dereferencing() {
+    let source = r#"
+        use std::boxed::Box;
+        struct Meter { v: u32 }
+        impl Meter { logic fn read(self: Snap<Self>) -> Nat { self.v.as_nat() } }
+        fn inspect(x: &Box<Meter, Malloc>) needs(@(Box::value(snap!(x)).read() === 1)) {}
+    "#;
+    expect_accepted(source);
+    let implicit = source.replace("Box::value(snap!(x))", "x");
+    let errors = litmus::front_end(&implicit);
+    assert_eq!(
+        errors.iter().map(|e| e.code.as_str()).collect::<Vec<_>>(),
+        ["P0203"]
+    );
+}
