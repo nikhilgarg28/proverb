@@ -34,6 +34,7 @@ def failures : List (Fault × Owned.Body) :=
    (.emptyRead, .var "x" .bool (retCopy "x")),
    (.badProjection, start guardTy (.ret (.copy (.field (.loc "x") "absent")) [])),
    (.freedStorage, .var "x" .bool (.endE "x" (retCopy "x"))),
+   (.absurdReached, .absurd (.var "impossible")),
    (.badTag, .var "x" .bool (.assign (.loc "x") (.use (.const (.bool true)))
      (.casePlace false (.loc "x") "h" [("false",done)])))]
 

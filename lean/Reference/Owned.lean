@@ -39,7 +39,7 @@ inductive Event where
 inductive Fault where
   | readMoved | readDropped | dropMoved | doubleDrop
   | lostLinear (id : Identity) | missingDrop (id : Identity) | duplicateOwner (id : Identity)
-  | emptyRead | badProjection | freedStorage | badTag
+  | emptyRead | badProjection | freedStorage | badTag | absurdReached
   deriving Repr, DecidableEq
 
 structure Failure where
@@ -108,9 +108,19 @@ def writeAt (s : Slot) (value root : Stored) : Except Failure Stored := do
 
 abbrev Body := Stmt Kernel.KTm Kernel.KTy
 
+inductive JumpKind where
+  | join | loop
+  deriving BEq
+
+structure Destination where
+  kind : JumpKind
+  name : String
+  target : Body
+  afterLoop : Option Body := none
+
 structure Frame where
   locals : List (String × Nat) := []
-  joins : List (String × Body) := []
+  targets : List Destination := []
   loans : Unit := ()
 
 inductive Control where
@@ -368,6 +378,15 @@ def byValue (o : Operand KTm KTy) (arms : List (String × Option (List String) �
     for (x,(_,field)) in xs.zip parts do modify (·.alloc x field)
   return .exec k
 
+/-- Discard inner targets when jumping out of their scope. A continue
+keeps its loop target. Only emitted end/drop statements release values. -/
+def transfer (kind : JumpKind) (name : String) (repeatLoop := false) : Action Control := do
+  let m ← get
+  let targets := m.frame.targets.dropWhile fun t => t.kind != kind || t.name != name
+  let dest::outer := targets | gap "missing control target"
+  set {m with frame := {m.frame with targets := if repeatLoop then targets else outer}}
+  return .exec (if repeatLoop then dest.target else dest.afterLoop.getD dest.target)
+
 def exec (P : Program) : Body → Action Control
   | .var x _ k => do modify (·.alloc x .empty); return .exec k
   | .assign p (.call f args ..) k => do call P f args (← slot p) k
@@ -395,14 +414,19 @@ def exec (P : Program) : Body → Action Control
     let some k := arms.lookup tag | throw (.fault ⟨s,.badTag⟩)
     return .exec k
   | .join j _ _ body k => do
-    modify fun m => {m with frame := {m.frame with joins := (j,body)::m.frame.joins}}
+    let dest : Destination := {kind := .join, name := j, target := body}
+    modify fun m => {m with frame := {m.frame with targets := dest::m.frame.targets}}
     return .exec k
-  | .jump j _ => do
-    let some k := (← get).frame.joins.lookup j | gap "missing join"
-    return .exec k
+  | .jump j _ => transfer .join j
+  | .loop l _ _ _ _ _ body rest => do
+    let dest : Destination := ⟨.loop,l,body,some rest⟩
+    modify fun m => {m with frame := {m.frame with targets := dest::m.frame.targets}}
+    return .exec body
+  | .break l _ => transfer .loop l
+  | .absurd _ => do throw (.fault ⟨⟨(← get).nextBlock,[]⟩,.absurdReached⟩)
+  | .continue l _ => transfer .loop l true
   | .ret o _ => do return .deliver (← operand o)
   | .letE _ _ _ k | .bind _ _ k => pure (.exec k)
-  | .loop .. => gap "loop"
   | .hold .. | .holdCall .. | .release .. => gap "borrow"
   | _ => gap "unsupported statement"
 

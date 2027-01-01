@@ -73,7 +73,10 @@ def body : Nat → Src → Result Owned.Body
       return .casePlace false (← place p) h (← arms.mapM fun (t,k) => do return (t,← body n k))
     | .join j _ _ a k => return .join j [] [] (← body n a) (← body n k)
     | .jump j _ => return .jump j []
-    | .loop .. | .break .. | .continue .. => throw "loop"
+    | .loop l _ _ _ _ _ a k => return .loop l [] [] [] [] [] (← body n a) (← body n k)
+    | .break l _ => return .break l []
+    | .absurd _ => return .absurd (.var "$unreachable")
+    | .continue l _ => return .continue l []
     | .hold .. | .release .. | .holdCall .. => throw "borrow"
     | .letE _ _ _ k | .bind _ _ k => body n k
     | _ => throw "statement"
