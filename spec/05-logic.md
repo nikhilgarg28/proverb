@@ -673,10 +673,8 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
 
 ## Capture and versions
 
-**Draft RFC 0246 proposes the dot receiver exception below.**
-
 r[logic.capture]
-Where logical code names a runtime place, it reads the model of the place's
+**Draft RFC 0246.** Where logical code names a runtime place, it reads the model of the place's
 current value, except for a dot receiver (`logic.method.lookup`).
 `model!(x)` explicitly reads the model and `snap!(x)` asks for the snapshot. Every type has a model
 ([types.logical.model.structural](02-types.md)), so a place of any type may
