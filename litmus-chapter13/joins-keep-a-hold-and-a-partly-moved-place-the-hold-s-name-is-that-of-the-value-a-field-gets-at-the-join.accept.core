@@ -87,6 +87,8 @@ fn main(c: bool, o: (Opt, bool, bool)) -> (result: val bool) {
             var s: bool;
             s := sink(move o.0);
             end s;
+            clear o.2;
+            o.2 := false;
             jump j()
         }
         false => {
@@ -94,6 +96,8 @@ fn main(c: bool, o: (Opt, bool, bool)) -> (result: val bool) {
             var s: bool;
             s := sink(move o.0);
             end s;
+            clear o.2;
+            o.2 := false;
             jump j()
         }
     }

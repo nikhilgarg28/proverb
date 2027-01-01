@@ -2593,8 +2593,8 @@ def releaseShapeCases : List TraitCase :=
       (.unpack o (.hold "o.2" false second [] (.join "j" [] []
         (.var "w" .bool (.join "i" [{ place := "w", var := "wv", value := some (v "o.2") }] [] (.ret (.copy (loc "w")) [])
           (.assign (loc "w") (.use (.copy third)) (.jump "i" []))))
-        (.case (.copy (loc "c")) "e" [("true", none, release "o.2" (sink jump)),
-          ("false", none, release "o.2" (sink jump))])))) "ok",
+        (.case (.copy (loc "c")) "e" [("true", none, release "o.2" (sink (over third jump))),
+          ("false", none, release "o.2" (sink (over third jump)))])))) "ok",
     look "released on every path, and its name holds another place after"
       (fork only seen seen (again (.casePlace false (loc "h") "m"
         [("None", release "h" (back r)), ("Some", payload "h" (release "h" (back r)))]))) "ok",
