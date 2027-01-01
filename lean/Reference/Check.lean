@@ -1,3 +1,4 @@
+import Proverb.Blanket
 import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
@@ -4936,7 +4937,10 @@ partial def methodHolds (t : Ty) (choice : Nat × Option Nat) : B Bool := do
     | .ok (some _) => return true
     | _ => return false
   if let some j := choice.2 then
-    let goal := w.instances[j]!.application
+    let candidate := w.instances[j]!
+    if let .ok (classes, required) := Queries.comparisonPrerequisites w (← scope) candidate t then
+      return !(← fails classes required)
+    let goal := candidate.application
     return !goal.arguments.isEmpty || !(← fails [] #[{ goal with receiver := t }])
   let some owner := sig.owner | return true
   let some (at_, true) := headAt owner t | return true
@@ -6221,7 +6225,11 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
         if nameable then out := out.push (i,some j)
         else if hidden.isNone then hidden := some (i,some j)
   if out.isEmpty then return hidden.toArray
-  return preferInherent w (← read).fi associated out
+  let choices := preferInherent w (← read).fi associated out
+  if choices.size > 1 && choices.any (fun c => c.2.any fun j =>
+      w.instances[j]!.application.receiver matches .param _) then
+    return ← choices.filterM (methodHolds actual)
+  return choices
 
 /-- The type `Box<u32, A>` of a path `Box<u32, A>::f` through the item `key`,
 where the path writes its arguments. -/
@@ -6523,16 +6531,17 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   if abstract then
     let candidates ← boundMembers rt name
     let tok := (f.child n "Ident").getD n
-    -- every type has a derived trait's methods, where its bounds give it
-    -- none by that name (`gen.impl.no-blanket`)
+    -- A bound and its blanket are the same method. A different
+    -- applicable blanket is a real competitor (mod.method.clash).
+    let extra := (← concreteMembers rt name #[] #[]).filter fun (m, j) =>
+      !candidates.any (·.1 == m) && j.any fun j =>
+        w.instances[j]!.application.receiver matches .param _
+    let extra ← if candidates.isEmpty then pure extra else extra.filterM (methodHolds rt)
     if candidates.isEmpty then
-      let derived := (← concreteMembers rt name #[] #[]).filter fun (_, j) =>
-        j.any fun j => w.instances[j]!.application.receiver matches .param _
-      if let #[choice] := derived then
-        return ← concreteCall n recv rt choice exp
-    if candidates.size != 1 then
+      if let #[choice] := extra then return ← concreteCall n recv rt choice exp
+    if candidates.size + extra.size != 1 then
       unknownArgs n
-      report (if candidates.isEmpty then "P0203" else "P0219") tok
+      report (if candidates.isEmpty && extra.isEmpty then "P0203" else "P0219") tok
       return .error
     let (i,bound) := candidates[0]!
     return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
@@ -7629,7 +7638,11 @@ partial def assume (w : World) (tb : Tables) (s : FnSig) :
       assume w tb s (more.reverse ++ rest) (out.push (normalApp w tb s b))
 
 /-- A search that counts the bounds it follows, and gives up past a limit. -/
-abbrev Search := ExceptT Unit (StateM Nat)
+structure SearchState where
+  count : Nat := 0
+  used : Option (List Nat) := none
+
+abbrev Search := ExceptT Unit (StateM SearchState)
 
 /-- Whether a requirement holds by single lookups: an assumed bound, or the
 implementation whose head matches with its own bounds holding in turn.
@@ -7658,18 +7671,20 @@ partial def search (classes : TraitInstance → Array Ty → Bool) (w : World) (
         if depth.isSome || projectedBound (tb.fixed.getD ix #[]) b then some (depth.getD 0 + 1)
         else none
       if let some d := under then
-        modify (· + 1)
-        if (← get) > boundLimit || d > depthLimit then throw ()
+        modify fun st => {st with count := st.count + 1}
+        if (← get).count > boundLimit || d > depthLimit then throw ()
       if !(← search classes w tb s assumed under (substApp args b)) then
         met := false
         break
-    if met then return true
+    if met then
+      modify fun st => {st with used := st.used.map (ix :: ·)}
+      return true
   return false
 
 /-- The search's answer, with `none` where it goes past a limit. -/
 def answer (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig)
     (assumed : Array TraitApplication) (goal : TraitApplication) : Option Bool :=
-  ((search classes w tb s assumed none goal).run.run 0).1.toOption
+  ((search classes w tb s assumed none goal).run.run {}).1.toOption
 
 def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig)
     (assumed : Array TraitApplication) (goal : TraitApplication) : Bool :=
@@ -8861,16 +8876,30 @@ def traitBounds (w : World) (key : String) : Array TraitApplication :=
 def instanceScope (i : TraitInstance) : TyScope :=
   {file := i.file, generics := i.generics, selfTy := some i.application.receiver, traitContext := some i.application}
 
-/-- Whether an associated type definition names only projections below
-the head (`core.check.impl.founded.assoc`). -/
-partial def definitionOk (gs : Array Generic) (head : List Ty) (fixed : Array (Nat × Ty)) : Ty → Bool
-  | .assoc _ _ goal => !goal.any namesAssociated && below gs goal head &&
-    -- a parameter that only a binding fixes stands for an associated type
-    !(params gs goal).any fun p => fixed.any (·.1 == p)
-  | .tuple ts | .adt _ ts => ts.all (definitionOk gs head fixed)
-  | .array e _ | .slice e | .ptr e | .static e | .snap e => definitionOk gs head fixed e
-  | .arrow a b => definitionOk gs head fixed a && definitionOk gs head fixed b
-  | _ => true
+/-- Trait and goal of every outermost projection, including one nested
+inside a type constructor in an adopted default. -/
+partial def projections : Ty → List (String × List Ty)
+  | .assoc key _ ts => [(key, ts)]
+  | .tuple ts | .adt _ ts => ts.flatMap projections
+  | .array e _ | .slice e | .ptr e | .static e | .snap e | .lent e _ => projections e
+  | .arrow a b => projections a ++ projections b
+  | .fnPtr ps r _ => (r :: ps).flatMap projections
+  | _ => []
+
+private def step (i : TraitInstance) (dst : String) (goal : List Ty)
+    (edges : List Proverb.Blanket.Edge) : Option (List Proverb.Blanket.Edge) := do
+  let x :: _ := goal | none
+  let h := i.application.receiver
+  if (measure i.generics x).smaller (measure i.generics h) then return edges
+  let marked := !below i.generics goal (h :: i.application.arguments.toList)
+  guard (!marked || ((h matches .param _) && x == h))
+  return ⟨i.application.key, dst, marked⟩ :: edges
+
+private def definitionSteps (i : TraitInstance) (fixed : Array (Nat × Ty))
+    (edges : List Proverb.Blanket.Edge) (ty : Ty) : Option (List Proverb.Blanket.Edge) :=
+  (projections ty).foldlM (init := edges) fun acc (dst, goal) => do
+    guard (!goal.any namesAssociated && !(params i.generics goal).any fun p => fixed.any (·.1 == p))
+    step i dst goal acc
 
 /-- The type parameters of an implementation that only a binding fixes, `X`
 in `I: Source<Item = X>`, in the order they are fixed: the head's
@@ -8931,7 +8960,10 @@ traits whose implementations define an associated type against the rule. -/
 def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
   let mut out := #[]
   let mut rejected : List String := []
-  for ix in [:w.instances.size] do
+  let mut edges := tb.traits.toList.flatMap fun (src, bs) =>
+    bs.toList.map fun b => Proverb.Blanket.Edge.mk src b.key false
+  let mut groups := #[]
+  for ix in inDependencyOrder w (Array.range w.instances.size) (fun ix => w.instances[ix]!.file) do
     let i := w.instances[ix]!
     let f := w.files[i.file]!.src
     let gs := i.generics
@@ -8942,9 +8974,12 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let headParams := params gs head ++ fixed.toList.map (·.1)
     for b in tb.bounds[ix]! do
       let goal := b.receiver :: b.arguments.toList
-      if (params gs goal).any (!headParams.contains ·) ||
-          !(projectedBound fixed b || below gs goal head) then
+      if (params gs goal).any (!headParams.contains ·) then
         out := out.push (i.file, "P0236", i.node)
+      else unless projectedBound fixed b do
+        match step i b.key goal edges with
+        | some next => edges := next
+        | none => out := out.push (i.file, "P0236", i.node)
     -- a binding `N = U` of a bound names no associated type, and only
     -- parameters the implemented type and trait name
     for e in declarationEqualities w (instanceScope i) i.node do
@@ -8954,7 +8989,9 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
     for m in own do
       let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-      if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
+      match definitionSteps i fixed edges (readTy w (instanceScope i) v) with
+      | some next => edges := next
+      | none =>
         out := out.push (i.file, "P0236", v)
         rejected := i.application.key :: rejected
     -- the trait's defaults it takes
@@ -8965,9 +9002,18 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
       let some name := (tf.child d "Ident").map tf.text | continue
       if ownNames.contains name then continue
       let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
-      if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
+      match definitionSteps i fixed edges ((readTy w tsc v).subst head.toArray) with
+      | some next => edges := next
+      | none =>
         out := out.push (i.file, "P0236", i.node)
         rejected := i.application.key :: rejected
+    groups := groups.push (i.file, i.node, edges)
+  if !Proverb.Blanket.accepts edges then
+    -- Only failing builds need to locate the first closing declaration.
+    for (fi, n, prefixEdges) in groups do
+      unless Proverb.Blanket.accepts prefixEdges do
+        out := out.push (fi, "P0236", n)
+        break
   return (out, rejected)
 
 /-- Record the prerequisite for associated normalization, including when
@@ -9000,6 +9046,7 @@ implementation is declared, by its own bounds or by implementations
 (`P0225`), as (file, code, node). -/
 def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run do
   let mut out := #[]
+  let mut deps := []
   for ix in [:w.instances.size] do
     let i := w.instances[ix]!
     let required := tb.traits.getD i.application.key #[]
@@ -9013,8 +9060,12 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
     for r in required do
-      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
-      | some true => pure ()
+      let (result, st) := (search (fun _ _ => true) w tb s assumed none
+        (substApp head r)).run.run {used := some []}
+      match result.toOption with
+      | some true =>
+        for j in st.used.getD [] do
+          deps := Proverb.Blanket.Edge.mk (toString ix) (toString j) true :: deps
       | some false => out := out.push (i.file, "P0225", i.node)
       | none => out := out.push (i.file, "P0288", i.node)
     -- what the trait's bounds fix, `trait A: B<N = U>`, holds of the
@@ -9026,6 +9077,11 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     for e in fixes do
       if fixed (e.projection.subst head) != fixed (e.value.subst head) then
         out := out.push (i.file, "P0225", i.node)
+  unless Proverb.Blanket.accepts deps do
+    let ranks := Proverb.Blanket.ranks deps
+    if let some e := deps.find? (!·.valid ranks) then
+      let i := w.instances[e.src.toNat!]!
+      out := out.push (i.file, "P0247", i.node)
   return out
 
 end Founded
@@ -9927,7 +9983,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     if let some (.variable _) := h.parts.head? then
       let source := w.files[h.file]!.src
       if (source.children h.node).any (fun c => source.kind c == "Ident" && source.text c == "derive") then continue
-      out := out.modify h.file fun r => {r with errors := r.errors.push ("P0238", source.line h.node)}
+      let sameModule := (w.locate h.traitId).any fun (fi, _) =>
+        w.files[fi]!.pkg == w.files[h.file]!.pkg && w.files[fi]!.src.dirs == source.dirs
+      let builtin := isTyped w h.traitId || ["model", "drop", "scope", "scope_mut", "fungible"].any
+        (fun name => w.lang.get? name == some h.traitId)
+      unless sameModule && !builtin do
+        out := out.modify h.file fun r => {r with errors := r.errors.push ("P0238", source.line h.node)}
   let (headErrors, headSkipped) := coherenceErrors w
   for (fi, pos) in headErrors do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0235", w.files[fi]!.src.line pos) }
@@ -9947,6 +10008,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
+  -- A rejected growth cycle must never reach unbounded plain search.
+  if !founded.isEmpty && w.instances.any (fun i => i.application.receiver matches .param _) then
+    for (fi, code, pos) in founded do
+      out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
+    let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
+    return (keep.toArray.map (out[·]!), #[])
   for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) ++

@@ -1,3 +1,4 @@
+import Proverb.Blanket
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.TypeKey
 import Proverb.RuntimeModel
@@ -31,8 +32,8 @@ snapshot type of its values, and each bound `a: I` is the logical variable
 members and laws (a dictionary). A type argument replaces `a` by its
 snapshot type and `a::I` by the term its implementation of `I` gives, or
 by its own dictionary variable when it is a type parameter in scope
-(`core.check.trait`: an abstract receiver uses its declared bound, a
-concrete one its implementation). Runtime members of traits are not here.
+(`core.check.trait`: an abstract receiver can also use a checked
+blanket implementation). Runtime members of traits are not here.
 
 `lower` and `shapeOf` are `partial`, as the kernel adapter's own
 translation is. Nothing is proved about them.
@@ -2664,9 +2665,8 @@ after a 1. -/
 def modesNumber (ms : List Mode) : Nat :=
   ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
 
-/-- A type parameter or an associated type of one, for which no evidence is an
-implementation (`core.check.evidence`): an associated type of it stays as it
-is written. -/
+/-- A type parameter or an associated type of one, which can use either a bound
+or a blanket implementation (`core.check.evidence`). -/
 def isAbstract : Ty → Bool
   | .param _ | .assoc _ _ (.param _ :: _) _ _ => true
   | _ => false
@@ -2797,7 +2797,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
           match fixedBy P seen recv I N args with
           | some T => normTyIn P seen T
           | none =>
-            -- a type parameter that is `Discard` has a built-in `Drop`
+            -- An explicit blanket witness can now reduce here too.
             match es with
             | [e@(.impl m types idx reqs)] => ((P.evAssoc e recv I args N is m types idx reqs).map
                 (normTyIn P seen)).getD me
@@ -3039,7 +3039,7 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
           { J with args := J.args.map under
                    indices := J.indices.map (KTm.subst ι)
                    bindings := J.bindings.map fun (n, u) => (n, under u) })
-      !abstract && i.trait == b.trait &&
+      (!abstract || (i.ty matches .param _)) && i.trait == b.trait &&
         types.length == i.typeParams.length && kindsMatch i.typeParams types &&
         idx.length == i.indices.length &&
         inst i.ty == T && i.args.map inst == args &&
@@ -6736,11 +6736,13 @@ def goalBelow (vars : List String) (goal head : List Ty) : Bool :=
   | _, _ => false
 
 /-- The goals (receiver first) of the projections a type names, outermost,
-wherever in it they stand. One whose receiver a trait value type hides, such
-as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
-known for it (`isAbstract`). -/
-partial def assocGoals : Ty → List (List Ty)
-  | .assoc _ _ Ts _ _ => if Ts.head?.any hidden then Ts.tail.flatMap assocGoals else [Ts]
+wherever in it they stand. An opened binder’s own bound is opaque. A named
+implementation on that binder still contributes a step. -/
+partial def assocGoals : Ty → List (String × List Ty)
+  | .assoc I _ Ts _ es =>
+    if Ts.head?.any hidden && !es.any (fun e => e matches .impl ..) then
+      Ts.tail.flatMap assocGoals
+    else [(I, Ts)]
   | .ptr T | .static T | .slice T | .array T _ => assocGoals T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap assocGoals
@@ -6752,7 +6754,7 @@ where
   hidden (T : Ty) : Bool := isAbstract T && match T with
     | .param a | .assoc _ _ (.param a :: _) _ _ => (anyBinderDepth? a).isSome
     | _ => false
-  inForm : Form KTm KTy → List (List Ty)
+  inForm : Form KTm KTy → List (String × List Ty)
     | .plain => []
     | .snap T | .model T | .self T => assocGoals T
     | .parts fs => fs.flatMap inForm
@@ -6776,15 +6778,36 @@ def Impl.fixedParams (i : Impl) : List String := Id.run do
     fixed := fixed ++ round
   return fixed
 
-/-- Each implementation's head names no associated type; each bound names
-only parameters in the head or that a binding fixes, and is below the head
-unless it names an associated type or a fixed parameter
-(`core.check.impl.founded`): Core follows the evidence it is given, so such
-a bound may be any size here; and each associated type it gives names
-associated types only of goals below the head, not nested
-(`core.check.impl.founded.assoc`). Checked once per implementation; no
-other termination analysis runs. -/
+/-- Requirement evidence includes every nested premise, regardless of the
+types it substitutes. In particular an impl cannot justify its own law
+through a sequence of other implementations. -/
+private partial def dependencies : Ev → List String
+  | .bound .. => []
+  | .impl m _ _ rs => m :: rs.flatMap dependencies
+
+private def Program.requirementsGrounded (P : Program) : Bool :=
+  let edges := P.impls.flatMap fun i =>
+    ((i.supers ++ i.argumentEvidence).flatMap dependencies).map fun name =>
+      Blanket.Edge.mk i.name name true
+  Blanket.accepts edges
+
+/-- A non-decreasing receiver contributes an edge even for an ordinary
+implementation. Only a blanket on the very same parameter can mark it. -/
+private def searchStep (vars : List String) (head goal : List Ty)
+    (src dst : String) (edges : List Blanket.Edge) : Option (List Blanket.Edge) := do
+  let x :: _ := goal | none
+  let h :: _ := head | none
+  if sizedBelow vars true [x] [h] then return edges
+  let marked := !goalBelow vars goal head
+  guard (!marked || ((h matches .param _) && x == h))
+  return ⟨src, dst, marked⟩ :: edges
+
+/-- RFCs 0044, 0099 and 0244. Projected bounds are justified by finite
+evidence. Plain bounds and associated definitions share one rank check. -/
 def Program.foundedOk (P : Program) : Chk Unit := do
+  let mut edges := P.traits.flatMap fun t =>
+    (t.supers ++ t.paramDecls.flatMap (·.bounds)).map fun b =>
+      Blanket.Edge.mk t.name b.trait false
   for i in P.impls do
     let head := i.ty :: i.args
     -- the error is the implementation's first member's, as the trait
@@ -6792,6 +6815,10 @@ def Program.foundedOk (P : Program) : Chk Unit := do
     let owner := (i.members.head?.map (·.2)).getD i.trait
     let bad (rule detail : String) : Chk Unit :=
       throw ((err rule s!"the implementation of {i.trait}: {detail}").orDecl owner)
+    if (i.ty matches .param _) && (P.dropTrait.any (·.name == i.trait) ||
+        P.scopeTrait == some i.trait || P.scopeTraitMut == some i.trait ||
+        i.trait == "Typed") then
+      bad "core.check.trait" "a blanket overlaps a compiler-supplied implementation"
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let vars := (i.typeParams.filter (!·.const)).map (·.name)
@@ -6804,8 +6831,10 @@ def Program.foundedOk (P : Program) : Chk Unit := do
         let named := goal.flatMap (tyParamsIn vars)
         unless named.all known.contains && (goal.flatMap constParamsOf).all constInHead.contains do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
-        unless b.args.any namesAssoc || named.any fixed.contains || goalBelow vars goal head do
-          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
+        unless b.args.any namesAssoc || named.any fixed.contains do
+          match searchStep vars head goal i.trait b.trait edges with
+          | some next => edges := next
+          | none => bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
         -- a binding `N = U` names no associated type, and only parameters
         -- of the head or that a binding fixes
         for (n, u) in b.bindings do
@@ -6814,11 +6843,16 @@ def Program.foundedOk (P : Program) : Chk Unit := do
           unless (tyParamsIn vars u).all known.contains && (constParamsOf u).all constInHead.contains do
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names a parameter not in its type or arguments"
     for (N, T) in i.assocTys do
-      for g in assocGoals T do
+      for (dst, g) in assocGoals T do
         if g.any namesAssoc || (g.flatMap (tyParamsIn vars)).any fixed.contains then
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of an associated type"
-        unless goalBelow vars g head do
-          bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
+        match searchStep vars head g i.trait dst edges with
+        | some next => edges := next
+        | none => bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
+  unless Blanket.accepts edges do
+    throw (err "core.check.impl.founded" "a blanket step lies on a cycle of trait requirements")
+  unless P.requirementsGrounded do
+    throw (err "core.check.trait.acyclic" "an implementation supplies its own requirement")
 
 /-- No struct or enum holds a value of its own type inline
 (`types.decl.finite`): followed from a declaration, what it holds inline
@@ -7608,6 +7642,8 @@ def Program.check (P : Program) : Chk Unit := do
     for S in t.supers do
       if (P.boundClosure S.trait).contains t.name then
         throw { decl := t.name, rule := "core.check.trait", detail := s!"{t.name} is its own supertrait" }
+  -- Check projection steps before any normalization can follow them.
+  P.foundedOk
   let P ← P.prepareTypes
   P.argumentsOk (levels := false)
   P.foreignOk
@@ -7623,7 +7659,6 @@ def Program.check (P : Program) : Chk Unit := do
   for d in P.statics do
     unless levelsOk P [] [{ name := d.name }] [d.ty] do
       throw { decl := d.name, rule := "core.level.check", detail := "a static must have ordinary type" }
-  P.foundedOk
   P.finiteOk
   P.boundOk
   P.instancesOk

@@ -345,11 +345,88 @@ private def sharedSupertraits (env : Lean.Environment) : Bool :=
     (P.closureAt (.param "T") root).map (·.trait) == ["Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"] &&
     path "Base" == some (0, [0, 0, 0, 0]) && (path "Missing").isNone
 
+-- Acyclicity of actual witnesses is separate from the search rank.
+-- Neither the inner premise nor the second declaration can be skipped.
+run_cmd do
+  let named := fun m => Ev.impl m [] [] []
+  let i : Impl :=
+    {name := "i", trait := "X", ty := .bool, witness := star,
+     supers := [.impl "via" [] [] [named "j"]]}
+  let j : Impl := {name := "j", trait := "Y", ty := .bool, witness := star}
+  let P : Program := {env := ← Lean.getEnv, impls := [i,j]}
+  unless P.foundedOk.isOk do throwError "an independent premise was refused"
+  let Q := {P with impls := [i, {j with argumentEvidence := [named "i"]}]}
+  unless (Q.foundedOk matches .error {rule := "core.check.trait.acyclic", ..}) do
+    throwError "a transitive witness cycle escaped the check"
+
+-- RFC 0089 G6: the two open dictionaries are distinct. Both routes
+-- close to the same witness, including the nested premise of the blanket.
+run_cmd do
+  let u : Ty := .param "U"
+  let q : TyParam := {name := "U", bounds := ["A", "B"]}
+  let a : Impl := {name := "a", trait := "A", ty := .bool, witness := star}
+  let b : Impl :=
+    {name := "via", trait := "B", ty := .param "T", typeParams := [{name := "T", bounds := ["A"]}],
+     witness := star, assocTys := [("Out", .char)]}
+  let P : Program := {env := ← Lean.getEnv, scope := [q], impls := [a,b]}
+  let direct := Ev.bound u 1 []
+  let via := Ev.impl "via" [u] [] [.bound u 0 []]
+  let out := fun e => CTy.assoc "B" "Out" [u] [] [e]
+  unless provesBound P direct u "B" && provesBound P via u "B" &&
+      normTy P (out direct) == out direct && normTy P (out via) == .char do
+    throwError "a bound cannot reveal the blanket output"
+  let ea := Ev.impl "a" [] [] []
+  let eb := Ev.impl "via" [.bool] [] [ea]
+  let close := P.substEv [("U", .bool)] [] [("U", [ea,eb])] [q]
+  unless close direct == some eb && close via == some eb do
+    throwError "evidence disagrees after substitution"
+
+/-- Generate a chain of distinct traits with independently varying
+argument widths. Close its last edge back to a random earlier declaration
+in the mutant. Reversing declaration order must not affect the answer. -/
+private def randomBlanket (base : Program) (seed : Nat) (mutant : Bool) : Program := Id.run do
+  let next := fun n : Nat => (1664525 * n + 1013904223) % 4294967296
+  let n := 2 + next seed % 7
+  let name := fun i : Nat => s!"Link{i}"
+  let mut traits := []
+  let mut impls := []
+  let mut rng := next (next seed)
+  for i in [:n] do
+    let tr : TraitDecl := {name := name i, params := ["X"], interface := flagTrait.interface}
+    traits := tr :: traits
+    let dst := if i + 1 < n then i + 1 else rng % (n - 1)
+    rng := next rng
+    let arg := (List.range (rng % 5)).foldl (fun t _ => CTy.ptr t) (.param "X" : Ty)
+    let bounds : List Kernel.Bound :=
+      if i + 1 < n || mutant then [{trait := name dst, args := [arg]}] else []
+    let imp : Impl :=
+      {name := s!"link{i}", trait := name i, ty := .param "T", args := [.param "X"],
+       typeParams := [{name := "T", bounds}, {name := "X"}], witness := star}
+    impls := imp :: impls
+  return {base with traits := traits ++ base.traits, impls := (if seed % 2 == 0 then impls else impls.reverse) ++ base.impls}
+
+/-- Run in the focused test as well as in the normal suite. The filtered
+runner otherwise prints its verdicts without checking them. -/
+private def checkBlankets (base : Program) : IO Bool := do
+  let mut good := true
+  for seed in [:32] do
+    for mutant in [false, true] do
+      let got := match (randomBlanket base seed mutant).check with
+        | .ok _ => "ok"
+        | .error e => e.rule
+      if got != (if mutant then "core.check.impl.founded" else "ok") then
+        good := false
+        IO.println s!"FAIL blanket seed {seed}, mutant {mutant}: {got}"
+  IO.println s!"blanket 0244, 32 generated chains and 32 cycles: {if good then "ok" else "FAIL"}"
+  return good
+
 /-- With an argument, only the programs whose name contains it, each with
 what the checker says about it. -/
 def main (args : List String) : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
+  if args.isEmpty || args.head? == some "blanket 0244" then
+    unless ← checkBlankets base do return 1
   if let some text := args.head? then
     for (name, P) in KernelLitmus.programs base do
       if (name.splitOn text).length > 1 then
