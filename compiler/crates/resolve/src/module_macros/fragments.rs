@@ -725,13 +725,15 @@ pub(super) fn closed_member<'a>(
     Some(())
 }
 
+type FieldSpine<'a> = (Vec<(Node<'a>, Node<'a>, Option<ItemId>)>, Node<'a>);
+
 /// Keep the definition-site identity of every constructor wrapping
 /// the projected field type, including when the input is supplied by a helper.
 pub(super) fn field_spine<'a>(
     root: Node<'a>,
     mut resolve: impl FnMut(Node<'a>) -> Option<ItemId>,
     world: &World,
-) -> Option<(Vec<(Node<'a>, Node<'a>, Option<ItemId>)>, Node<'a>)> {
+) -> Option<FieldSpine<'a>> {
     let mut spine = Vec::new();
     let mut t = root;
     while t.kind() == K::PathType {

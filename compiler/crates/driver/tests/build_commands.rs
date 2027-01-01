@@ -10415,7 +10415,6 @@ fn restarted_macro_edit_checks_obligations_in_an_unselected_caller() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn live_macro_fixed_edit_preserves_computed_results() {
     let w = Workspace::new();
@@ -10466,9 +10465,10 @@ fn live_macro_fixed_edit_preserves_computed_results() {
                 .iter()
                 .filter(|s| s["stage"] == "macro-work")
                 .collect::<Vec<_>>();
-            assert_eq!(work.len(), 2);
+            assert_eq!(work.len(), 1);
             for s in work {
-                assert_eq!(s["private_bodies"], private, "{s}");
+                // Replay can retain unchanged private helpers.
+                assert!(s["private_bodies"].as_u64().unwrap() <= private, "{s}");
                 assert_eq!(s["evaluations"], u64::from(private != 0), "{s}");
                 assert_eq!(s["placements"], 3, "{s}");
             }
@@ -10477,7 +10477,7 @@ fn live_macro_fixed_edit_preserves_computed_results() {
                 .filter(|s| s["stage"] == "resident-bodies")
                 .map(|s| s["visited"].as_u64().unwrap())
                 .collect::<Vec<_>>();
-            assert_eq!(visits.len(), 2);
+            assert_eq!(visits.len(), 1);
             let limit = 3 + private.saturating_sub(1u64);
             assert!(
                 visits.iter().all(|&n| (1..=limit).contains(&n)),
@@ -10489,7 +10489,6 @@ fn live_macro_fixed_edit_preserves_computed_results() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn live_macro_initializer_edit_only_reaches_its_constant_readers() {
     let w = Workspace::new();
@@ -10540,20 +10539,19 @@ fn live_macro_initializer_edit_only_reaches_its_constant_readers() {
             .filter(|s| s["stage"] == "resident-bodies")
             .map(|s| s["visited"].as_u64().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(visits.len(), 2);
+        assert_eq!(visits.len(), 1);
         assert!(visits.iter().all(|&n| n <= 4), "{i} {visits:?}");
         let runs = stages
             .iter()
             .filter(|s| s["stage"] == "macro-work")
             .map(|s| s["evaluations"].as_u64().unwrap())
             .sum::<u64>();
-        assert_eq!(runs, if i == 3 { 0 } else { 2 }, "revision {i}");
+        assert_eq!(runs, if i == 3 { 0 } else { 1 }, "revision {i}");
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn live_macro_scalar_reads_distinguish_runtime_and_evaluation() {
     let w = Workspace::new();
@@ -10643,7 +10641,7 @@ fn live_macro_scalar_reads_distinguish_runtime_and_evaluation() {
                 .filter(|s| s["stage"] == "resident-bodies")
                 .map(|s| s["visited"].as_u64().unwrap())
                 .collect::<Vec<_>>();
-            assert_eq!(visits.len(), 2);
+            assert_eq!(visits.len(), 1);
             let guest = matches!(i, 1 | 3 | 5 | 6 | 9);
             let limit = if guest { 4 } else { 1 };
             assert!(
@@ -10654,15 +10652,14 @@ fn live_macro_scalar_reads_distinguish_runtime_and_evaluation() {
                 .iter()
                 .filter(|s| s["stage"] == "macro-work")
                 .map(|s| {
-                    assert_eq!(s["private_bodies"], 1, "{s}");
+                    assert!(s["private_bodies"].as_u64().unwrap() <= 1, "{s}");
                     s["evaluations"].as_u64().unwrap()
                 })
                 .sum::<u64>();
-            // Only the test target calls other_0. Both targets call
-            // selected, and the runtime-only changes never run a guest.
+            // A normal session builds just the test target. Only its
+            // changes to selected and other_0 run a guest.
             let expected = match i {
-                1 | 3 | 5 | 9 => 2,
-                6 => 1,
+                1 | 3 | 5 | 6 | 9 => 1,
                 _ => 0,
             };
             assert_eq!(runs, expected);
@@ -10672,7 +10669,6 @@ fn live_macro_scalar_reads_distinguish_runtime_and_evaluation() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn live_macro_helper_replaces_only_transitive_users() {
     let w = Workspace::new();
@@ -10737,15 +10733,15 @@ fn live_macro_helper_replaces_only_transitive_users() {
                 .filter(|s| s["stage"] == "resident-bodies")
                 .map(|s| s["visited"].as_u64().unwrap())
                 .collect();
-            assert_eq!(visits.len(), 2);
+            assert_eq!(visits.len(), 1);
             assert!(visits.iter().all(|&v| v > 0 && v <= 5), "{visits:?}");
             let work = stages
                 .iter()
                 .filter(|s| s["stage"] == "macro-work")
                 .collect::<Vec<_>>();
-            assert_eq!(work.len(), 2);
+            assert_eq!(work.len(), 1);
             for s in work {
-                assert_eq!(s["private_bodies"], 2, "{s}");
+                assert!(s["private_bodies"].as_u64().unwrap() <= 2, "{s}");
                 assert_eq!(s["evaluations"], if i == 3 { 0 } else { 1 }, "{s}");
                 assert_eq!(s["placements"], if i == 3 { 0 } else { 2 }, "{s}");
             }
@@ -10755,7 +10751,6 @@ fn live_macro_helper_replaces_only_transitive_users() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     let w = Workspace::new();
@@ -18781,5 +18776,58 @@ fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
     assert!(
         log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
         "{log}"
+    );
+}
+
+#[test]
+fn adding_a_function_keeps_unrelated_bodies_with_macros() {
+    // The first session builds a library prefix. Subsequent sessions
+    // restore the same prefix from its image.
+    let sysroot = Workspace::new();
+    let mut counts = vec![];
+    for decl in [
+        "",
+        "use std::macros::Expr; macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }",
+        "#[derive(Clone)] struct S { x: u32 }",
+        "use std::logical::{Equiv, PartialEquiv}; #[derive(PartialEq, Eq, Model(derive(PartialEquiv, Equiv)))] struct S { x: u32 }",
+    ] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"addition\"\n");
+        let mut command = w.command(&["test", "--session", "--timings", "report"]);
+        command.env("PROVERB_SYSROOT", &sysroot.0);
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut src = format!("{decl}\n#[test] fn report() -> Result<(),u32> {{ Ok(()) }}\n");
+        for i in 0..3000 {
+            src.push_str(&format!("fn spare{i}() -> u32 {{ {i}u32 }}\n"));
+        }
+        for i in 0..4 {
+            w.write("src/lib.prvb", &src);
+            let (events, done) = request();
+            assert_eq!(done["success"], true, "{events:?}");
+            if i > 0 {
+                let stages = done["stages"].as_array().unwrap();
+                for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+                    counts.push((decl, i, stage["visited"].as_u64().unwrap()));
+                }
+            }
+            let add = format!("fn added{i}() -> u32 {{ 1u32 }}\n");
+            if i == 0 {
+                src.push_str(&add);
+            }
+            if i == 1 {
+                src.insert_str(0, &add);
+            }
+            if i == 2 {
+                src.insert_str(src.find("#[test]").unwrap(), &add);
+                src = src.replace("Ok(())", "let _a = added2(); Ok(())");
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+    assert!(
+        counts.len() == 12 && counts.iter().all(|(_, _, n)| *n <= 2),
+        "{counts:?}"
     );
 }

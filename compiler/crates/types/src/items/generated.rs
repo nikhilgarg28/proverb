@@ -89,9 +89,27 @@ pub(crate) struct ImplQuote {
 /// resolved method path (also available during a full source rebuild)
 /// to recover the request from this revision, even for cached bodies.
 #[derive(Clone, Default)]
-pub struct DeriveSites(Option<Arc<FastMap<String, (FileId, u32)>>>);
+pub struct DeriveSites(
+    Option<Arc<FastMap<String, (FileId, u32)>>>,
+    Option<Arc<Calls>>,
+);
+
+// Keep the shared resolution tables, not a walk of every caller's syntax.
+// Resolve a macro alias only on the error path, in the current revision.
+struct Calls {
+    uses: Vec<proverb_resolve::Uses>,
+    definitions: FastMap<ItemId, (FileId, u32)>,
+}
 
 impl DeriveSites {
+    pub fn template(&self, file: u32, token: u32) -> Option<(FileId, u32)> {
+        let calls = self.1.as_ref()?;
+        let Def::Item(id) = calls.uses.get(file as usize)?.def(token)? else {
+            return None;
+        };
+        calls.definitions.get(&id).copied()
+    }
+
     pub fn request(&self, path: &str) -> Option<(FileId, u32)> {
         self.0.as_ref()?.get(path).copied()
     }
@@ -266,6 +284,30 @@ impl Sigs {
         self.generated
             .as_ref()
             .is_some_and(|g| g.represented.contains(&(file, at, interface)))
+    }
+
+    pub fn diagnostic_sites(&self, resolved: &proverb_resolve::Resolved) -> DeriveSites {
+        let mut sites = self.derive_sites();
+        let mut definitions = FastMap::default();
+        for &i in self.macro_fns.iter().chain(self.library_templates.iter()) {
+            let Some(f) = self.fns.original(i) else {
+                continue;
+            };
+            if let Some(id) = self.identities.item_at(f.file, f.node) {
+                definitions.insert(id, (f.file, f.node));
+            }
+        }
+        if !definitions.is_empty() {
+            sites.1 = Some(Arc::new(Calls {
+                uses: resolved
+                    .files
+                    .iter()
+                    .map(|file| file.uses.clone())
+                    .collect(),
+                definitions,
+            }));
+        }
+        sites
     }
 
     pub fn derive_sites(&self) -> DeriveSites {

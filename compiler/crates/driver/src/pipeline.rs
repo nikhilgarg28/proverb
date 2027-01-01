@@ -1855,7 +1855,7 @@ pub fn load_in(
             proverb_elab::entry::Refused
         })
     };
-    let derive_sites = checked.sigs.derive_sites();
+    let derive_sites = checked.sigs.diagnostic_sites(&resolved);
     use proverb_elab::from_source::{OverrideError, chapter13_override};
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(

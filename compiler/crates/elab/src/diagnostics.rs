@@ -206,7 +206,7 @@ pub fn rejection_with_derives(
         .iter()
         .find(|f| f.contract.as_ref().is_some_and(|c| c.name == decl))
         .map_or(decl, |f| f.name.as_str());
-    Ok((file, with_request(diagnostic, path, files, sites)))
+    Ok((file, with_request(file, diagnostic, path, files, sites)))
 }
 
 pub fn elaboration_with_derives(
@@ -220,16 +220,50 @@ pub fn elaboration_with_derives(
     };
     Ok((
         file,
-        with_request(diagnostic, path, &resolved.world.files, sites),
+        with_request(file, diagnostic, path, &resolved.world.files, sites),
     ))
 }
 
 fn with_request(
+    file: u32,
     mut diagnostic: Diagnostic,
     path: &str,
     files: &[impl std::borrow::Borrow<proverb_resolve::package::File>],
     sites: &proverb_types::items::DeriveSites,
 ) -> Diagnostic {
+    if let Some(caller) = files.get(file as usize)
+        && let Some(call) = caller
+            .borrow()
+            .parsed
+            .tree
+            .root()
+            .subtree()
+            .find(|n| n.kind() == Kind::BangExpr && n.span() == diagnostic.primary.span)
+        && let Some(callee) = call.children().find(|n| !n.is_token())
+        && let Some(token) = callee
+            .children()
+            .filter(|n| n.kind() == Kind::PathSeg)
+            .last()
+            .and_then(|s| s.child(Kind::Ident))
+        && let Some((source, index)) = sites.template(file, token.index())
+        && let Some(source) = files.get(source.0 as usize)
+    {
+        let source = source.borrow();
+        let decl = source.parsed.tree.node(index);
+        let mut templates = decl.subtree().filter(|n| n.kind() == Kind::TemplateExpr);
+        // Only a single quotation has an unambiguous source without a
+        // computed constructor trace.
+        if let Some(template) = templates.next()
+            && templates.next().is_none()
+            && let Some(name) = decl.child(Kind::Ident)
+        {
+            diagnostic = diagnostic.related(
+                &source.source(),
+                template.span(),
+                format!("template of macro `{}`", name.text(&source.text)),
+            );
+        }
+    }
     if let Some((request, node)) = sites.request(path)
         && let Some(f) = files.get(request.0 as usize)
     {

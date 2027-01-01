@@ -125,10 +125,9 @@ impl Placer<'_> {
                         }
                         if entry.guard.is_none()
                             && let Some(covered) = &mut coverage
+                            && std::mem::replace(&mut covered[*variant as usize], true)
                         {
-                            if std::mem::replace(&mut covered[*variant as usize], true) {
-                                return self.refuse("duplicate unguarded variant pattern");
-                            }
+                            return self.refuse("duplicate unguarded variant pattern");
                         }
                         self.remaining =
                             self.remaining

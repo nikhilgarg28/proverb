@@ -423,6 +423,9 @@ impl TypesPrefix {
         let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
         templates::freeze_producers(resolved, &mut sigs, producers);
+        // As in image::decode, library templates are already checked.
+        // Only a client declaration should disable ordinary revision.
+        sigs.declaring_templates = false;
         let _ = collect_hidden(resolved, &mut sigs, threads, 0, false, |_| true);
         sigs.hidden_reads.clear();
         TypesPrefix {
@@ -967,7 +970,13 @@ fn run(
     prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     run_attempt(
-        resolved, threads, locals, target, cache, plan, prefix, false,
+        resolved,
+        threads,
+        locals,
+        target,
+        cache,
+        (plan, false),
+        prefix,
     )
 }
 
@@ -977,9 +986,8 @@ fn run_attempt(
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
-    plan: Bodies<'_>,
+    (plan, recollect): (Bodies<'_>, bool),
     prefix: Option<&TypesPrefix>,
-    recollect: bool,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
@@ -1944,8 +1952,24 @@ fn run_attempt(
                 templates = prior.clone();
                 templates.ordinary = graph;
             }
-            for ((index, i), result) in indices.into_iter().zip(found) {
+            for ((index, i), mut result) in indices.into_iter().zip(found) {
                 let entry = expand.as_ref().filter(|_| computing(i));
+                if !computing(i)
+                    && let Some(Ok(tree)) = &result.tree
+                    && let Err(reason) = proverb_typed::place::template_signature(tree)
+                {
+                    let f = &sigs.fns[i];
+                    result.result.diags.push((
+                        f.file,
+                        proverb_syntax::Diagnostic::new(
+                            crate::codes::MACRO_UNSUPPORTED,
+                            reason,
+                            f.name_span,
+                            "this template cannot be placed",
+                        ),
+                    ));
+                    result.tree = None;
+                }
                 templates.insert(resolved, &sigs, i, result.tree.as_ref(), entry);
                 prepared.insert(index, std::sync::Mutex::new(Some(result)));
             }
@@ -2306,9 +2330,8 @@ fn run_attempt(
             locals,
             target,
             cache.map(|c| (c, verify)),
-            plan,
+            (plan, true),
             prefix,
-            true,
         );
         let work = macro_counts.report(private_bodies.get());
         reuse.macros.private_bodies += work.private_bodies;

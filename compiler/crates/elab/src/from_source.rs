@@ -188,7 +188,7 @@ pub struct Stop {
     pub why: String,
     pub declaration: Option<Box<str>>,
     /// A source error at a particular node.
-    pub diagnostic: Option<(crate::from_typed::SourceError, proverb_typed::NodeId)>,
+    pub diagnostic: Option<(Box<crate::from_typed::SourceError>, proverb_typed::NodeId)>,
     /// A compiler bug, not a form left for later (P0907).
     pub internal: bool,
     /// The source node the stop is about, when its declaration is known.
@@ -290,12 +290,12 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                 stage: "typed trees",
                 declaration: None,
                 diagnostic: Some((
-                    SourceError {
+                    Box::new(SourceError {
                         file,
                         code,
                         message,
                         help: help.into(),
-                    },
+                    }),
                     proverb_typed::NodeId(why.node),
                 )),
                 why: why.what,
@@ -336,7 +336,7 @@ pub(crate) fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     Stop {
         stage: "elaboration",
         why: e.to_string(),
-        diagnostic: e.diagnostic.map(|d| (d, e.node)),
+        diagnostic: e.diagnostic.map(|d| (Box::new(d), e.node)),
         internal: e.internal,
         at: e.origin.as_ref().map(|o| (o.file, e.node)),
         declaration: e.origin.and_then(|o| o.declaration),

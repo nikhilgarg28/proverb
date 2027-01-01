@@ -199,6 +199,41 @@ impl From<&str> for ExpansionFailure {
 type Lookup<'f> =
     dyn Fn(&str, &[Expr], Option<NodeId>) -> Result<Option<Template<'f>>, ExpansionFailure> + 'f;
 
+/// Declaration-only restrictions are shared by preparation and placement.
+/// No instantiation can supply a missing template dependency.
+pub fn template_signature(m: &TypedDecl) -> Result<&FnDecl, &'static str> {
+    let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &m.kind else {
+        return Err("a macro that is not one template");
+    };
+    let Some(_) = &f.body else {
+        return Err("a macro with no body");
+    };
+    if !m.strategies.is_empty()
+        || !m.opened_bodies.is_empty()
+        || !m.langs.is_empty()
+        || !m.type_impls.is_empty()
+        || !f.passed_on.is_empty()
+    {
+        return Err("a template with additional evidence or body dependencies");
+    }
+    if f.type_params.iter().any(|p| p.r#const) {
+        return Err("a fixed expression macro cannot have a const parameter");
+    }
+    if !f.generic.is_empty() {
+        return Err("a macro with logical parameters");
+    }
+    if !f.wheres.is_empty() {
+        return Err("a macro with a `where` clause");
+    }
+    if !f.needs.is_empty() || !f.gives.is_empty() {
+        return Err("a macro with `needs` or `gives`");
+    }
+    if m.tys.iter().any(|ty| matches!(ty, Ty::Closure(_))) {
+        return Err("a closure in a fixed expression template");
+    }
+    Ok(f)
+}
+
 struct Placer<'f> {
     record_subject: bool,
     // Count copied evidence, including copies hidden in a non-tail
@@ -1614,31 +1649,19 @@ impl<'f> Placer<'f> {
         if self.open.len() >= 64 {
             return self.refuse("placement nesting budget exhausted");
         }
-        let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &m.kind else {
-            return self.refuse("a macro that is not one template");
-        };
-        let Some(body) = &f.body else {
-            return self.refuse("a macro with no body");
-        };
-        if !m.strategies.is_empty()
-            || !m.opened_bodies.is_empty()
-            || !m.langs.is_empty()
-            || !m.type_impls.is_empty()
-            || !f.passed_on.is_empty()
-        {
-            return self.refuse("a template with additional evidence or body dependencies");
-        }
-        if !callee.outputs.is_empty()
-            || !callee.agree.is_empty()
-            || f.type_params.iter().any(|p| p.r#const)
-        {
+        let f = template_signature(m).map_err(|what| NotPlaced {
+            node,
+            what: what.into(),
+        })?;
+        let body = f.body.as_ref().expect("validated template");
+        if !callee.outputs.is_empty() || !callee.agree.is_empty() {
             return self
                 .refuse("a macro call with outputs, inferred equalities or const arguments");
         }
-        if !f.generic.is_empty() || !callee.logical.is_empty() {
+        if !callee.logical.is_empty() {
             return self.refuse("a macro with logical parameters");
         }
-        if !f.needs.is_empty() || !f.gives.is_empty() || !needs.is_empty() {
+        if !needs.is_empty() {
             return self.refuse("a macro with `needs` or `gives`");
         }
         if f.params.len() != args.len() || f.type_params.len() != callee.types.len() {
@@ -1649,7 +1672,7 @@ impl<'f> Placer<'f> {
             .iter()
             .flat_map(|p| p.bounds.iter().map(|b| (p.name.clone(), b.clone())))
             .collect();
-        if !f.wheres.is_empty() || bounds.len() != callee.impls.len() {
+        if bounds.len() != callee.impls.len() {
             return self.refuse("a macro with a `where` clause");
         }
         let mut c = Copy {

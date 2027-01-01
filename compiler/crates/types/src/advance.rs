@@ -347,8 +347,7 @@ impl ResidentBodies {
                     resolved,
                     threads,
                     is_generated,
-                    base.as_mut(),
-                    &mut pending,
+                    (base.as_mut(), &mut pending),
                 );
                 let Some(followed) = followed else {
                     return;
@@ -500,8 +499,7 @@ impl ResidentBodies {
         resolved: &Resolved,
         threads: usize,
         is_generated: IsGenerated,
-        base: Option<&mut Snapshot>,
-        unchecked: &mut Unchecked,
+        (base, unchecked): (Option<&mut Snapshot>, &mut Unchecked),
     ) -> Option<Option<Followed<'a>>> {
         let world = &resolved.world;
         // A change to free functions can retain the code graph when
@@ -515,8 +513,24 @@ impl ResidentBodies {
         // closure, including ordinary helpers, and new code signatures.
         let free_functions = (members || local)
             && edit.changed.is_empty()
-            && edit.bodies.is_empty()
             && (!edit.added.is_empty() || !edit.removed.is_empty());
+        if free_functions && !edit.bodies.is_empty() {
+            // A caller can start using the added function in the same edit.
+            // Recheck it in reach(), unless the old body helped produce
+            // declarations or is part of the private macro program.
+            let snapshot = base.as_ref()?;
+            for at in &edit.bodies {
+                let Job::Function(i) = snapshot.jobs[*snapshot.positions.get(at)?] else {
+                    return None;
+                };
+                if saved.sigs.is_template(i)
+                    || snapshot.templates.ordinary.reads(i)
+                    || snapshot.templates.affects_lookup(&saved.sigs, i)
+                {
+                    return None;
+                }
+            }
+        }
         let constants_only = !members && local && !free_functions;
         // A fixed trait body edit can coexist with unrelated computed
         // requests. Never include a simultaneous edit to their helpers.

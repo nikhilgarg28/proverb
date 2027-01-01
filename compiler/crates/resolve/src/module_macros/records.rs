@@ -125,10 +125,7 @@ impl NamedMethod {
                             | MethodCapture::Receiver,
                         ) => (),
                         (K::Splice, MethodCapture::Input(_) | MethodCapture::Selector(_))
-                            if n.parent()?.kind() == K::FieldExpr =>
-                        {
-                            ()
-                        }
+                            if n.parent()?.kind() == K::FieldExpr => {}
                         _ => return None,
                     }
                     skip = n.end_index();

@@ -998,7 +998,7 @@ fn optional_attribute_values_survive_edits_and_keep_source_errors() {
         ("Some(false)", 1),
         ("Some(40u32)", 43),
     ] {
-        project.write("main.prvb", &src.replace("Some(40u32)", value));
+        project.write("main.prvb", src.replace("Some(40u32)", value));
         let output = project.run(&["run", "--threads", "1", "main.prvb"]);
         let err = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(expected), "{value}: {err}");
@@ -1476,7 +1476,7 @@ macro fn tagged<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {
     `$b impl $(b.ty) { fn first(&self) -> u32 { BODY } }`
 }
 "#;
-        project.write("main.prvb", &source.replace("BODY", body));
+        project.write("main.prvb", source.replace("BODY", body));
         let result = project.run(&["check", "--threads", "1", "main.prvb"]);
         let err = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(expected), "{err}");
@@ -2819,16 +2819,16 @@ fn main() -> u32 { Item::chosen() }"#;
 }
 
 #[test]
-fn universal_implementation_survives_edits_without_opting_in_to_a_derive() {
+fn blanket_implementation_survives_edits_without_opting_in_to_a_derive() {
     let run = program_runner();
     let src = "trait Count { fn count(&self) -> u32; }\n\
-               universal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n\
+               impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n\
                fn read<T>(x: &T) -> u32 { x.count() }\n\
                fn main() -> u32 { let x = true; read(&x) }";
     run(src, 43, None);
     run(&src.replace("43u32", "7u32"), 7, None);
     run(
-        &src.replace("universal impl", "derive impl"),
+        &src.replace("impl<T>", "derive impl<T>"),
         1,
         Some(("`derive impl` is no longer supported", "main.prvb:2:1")),
     );
@@ -2855,9 +2855,9 @@ fn main() -> u32 { inspect("猫") }"#;
 }
 
 #[test]
-fn universal_methods_keep_their_trait_identity() {
+fn blanket_methods_keep_their_trait_identity() {
     let run = program_runner();
-    let first = "trait Count { fn count(&self) -> u32; }\nuniversal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n";
+    let first = "trait Count { fn count(&self) -> u32; }\nimpl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n";
     let second = first.replace("Count", "Tally").replace("43u32", "7u32");
     let main = "fn main() -> u32 { true.count() }";
     run(&format!("{first}{main}"), 43, None);
@@ -2902,4 +2902,25 @@ fn an_earlier_user_derive_supplies_evidence_to_a_template() {
         )),
     );
     run(&src, 80, None);
+}
+
+#[test]
+fn a_fixed_const_parameter_is_rejected_even_without_a_call() {
+    program_runner()(
+        "use std::macros::Expr; macro fn first<T: Copy, const N: usize>(x: Expr<[T; N]>) -> Expr<usize> { `{ let _v = $x; N }` }\nfn main() -> u32 { 0u32 }",
+        1,
+        Some((
+            "a fixed expression macro cannot have a const parameter",
+            "main.prvb:1:",
+        )),
+    );
+}
+
+#[test]
+fn placed_overflow_reports_the_call_and_the_template() {
+    program_runner()(
+        "use std::macros::Expr; macro fn inc(x: Expr<u32>) -> Expr<u32> {\n    `{ let v = $x; v + 1u32 }`\n}\nfn f(n: u32) -> u32 { inc!(n) }\nfn main() -> u32 { f(1u32) }",
+        1,
+        Some(("template of macro `inc`", "main.prvb:2:5")),
+    );
 }

@@ -1892,7 +1892,7 @@ pub(crate) fn before_lookup(
                 };
                 if deps.iter().any(|i| {
                     code.binary_search_by_key(i, |&(_, j)| j)
-                        .map_or(true, |k| failed(k))
+                        .map_or(true, failed)
                 }) {
                     return false;
                 }

@@ -775,7 +775,7 @@ fn edits_track_the_set_of_open_logic_definitions() {
         "open logic fn renamed(v: bool) -> bool { v }",
         "",
     ] {
-        w.0.write("src/main.prvb", &format!("{main}{helper}\n"));
+        w.0.write("src/main.prvb", format!("{main}{helper}\n"));
         let out = w.run(&["run", "--threads", "1"]);
         assert_eq!(out.status.code(), Some(43), "{helper}: {}", said(&out));
     }

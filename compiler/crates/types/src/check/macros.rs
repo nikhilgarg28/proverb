@@ -40,6 +40,13 @@ pub(super) fn fixed(cx: &Cx<'_>, f: &FnSig, decl: Node<'_>) -> Result<(), Box<Di
     {
         return Err(Box::new(unsupported(decl)));
     }
+    // Placement substitutes types, but has no substitution for LenKey::Param.
+    if let Some(param) = decl.child(K::Generics).and_then(|g| g.child(K::ConstParam)) {
+        return Err(stage(
+            param,
+            "a fixed expression macro cannot have a const parameter",
+        ));
+    }
     let Some(code) = first_expr(template) else {
         return Err(Box::new(unsupported(template)));
     };
@@ -1014,7 +1021,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(rhs) = at.children().filter(|v| !v.is_token()).nth(1) else {
                     return;
                 };
-                if let Err(error) = validate(&self.cx, &self.f, rhs, false, false) {
+                if let Err(error) = validate(self.cx, &self.f, rhs, false, false) {
                     self.report(*error);
                     return;
                 }

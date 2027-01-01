@@ -988,9 +988,7 @@ fn main() -> u32 {
             panic!("expected a function")
         };
         f.attrs.module_output = true;
-        let failure = try_compile(&limited, None)
-            .err()
-            .expect("a fact is required");
+        let failure = try_compile(&limited, None).expect_err("a fact is required");
         assert_eq!(failure.decl, who, "{failure:?}");
         assert_eq!(failure.rule, c::error::Rule::ElabHole, "{failure:?}");
         assert!(
@@ -1008,7 +1006,7 @@ fn main() -> u32 {
     compile(&decls, None);
     let different = fact.replace("prove!(x === 43u32)", "prove!(x === x)");
     let mut decls = export(&different, 4).unwrap();
-    let failure = try_compile(&decls, None).err().expect("no identical fact");
+    let failure = try_compile(&decls, None).expect_err("no identical fact");
     assert_eq!(failure.decl, "example::answer", "{failure:?}");
     assert_eq!(failure.rule, c::error::Rule::ElabHole, "{failure:?}");
     let answer = decls
@@ -1047,7 +1045,7 @@ fn main() -> u32 {
         ),
     ] {
         let decls = export(&source, 4).unwrap();
-        let failure = try_compile(&decls, None).err().expect("proof required");
+        let failure = try_compile(&decls, None).expect_err("proof required");
         assert_eq!(failure.decl, who, "{failure:?}");
         assert_eq!(failure.rule, c::error::Rule::ElabHole, "{failure:?}");
     }
