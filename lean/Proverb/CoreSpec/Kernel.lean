@@ -5842,6 +5842,20 @@ where
       (n, if one then { oneThread := true } else r)
     if next == table then table else go next
 
+/-- Whether a value of the type has a cell in it (`cell.holds`), not behind a
+pointer. -/
+partial def holdsCell (P : Program) (T : Ty) : Bool :=
+  match T with
+  | .tuple ts .. => ts.any (holdsCell P)
+  | .array u _ => holdsCell P u
+  | .named n ts _ es =>
+    let variants : Option (List (String × List Ty)) := do
+      let d ← P.enums.find? (·.name == n)
+      d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
+    (cellOf P T).isSome || ((fieldsOf P T).getD []).any (holdsCell P ·.2) ||
+      (variants.getD []).any (·.2.any (holdsCell P))
+  | _ => false
+
 /-- A value of the type may go to another thread (`types.class.send`): it
 does not reach `OneThread`. A type parameter and an abstract associated type
 have `Send` unless they are marked. `seen` has the associated types that are
@@ -5926,17 +5940,6 @@ def variantsOf (P : Program) : Ty → Option (List (String × List Ty))
     let d ← P.enums.find? (·.name == n)
     d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
   | _ => none
-
-/-- Whether a value of the type has a cell in it (`cell.holds`), not behind a
-pointer. -/
-partial def holdsCell (P : Program) (T : Ty) : Bool :=
-  match T with
-  | .tuple ts .. => ts.any (holdsCell P)
-  | .array u _ => holdsCell P u
-  | .named .. =>
-    (cellOf P T).isSome || ((fieldsOf P T).getD []).any (holdsCell P ·.2) ||
-      ((variantsOf P T).getD []).any (·.2.any (holdsCell P))
-  | _ => false
 
 /-! Byte offsets must be the same in the source interpreter and in
 the check for a common range of a union. -/
