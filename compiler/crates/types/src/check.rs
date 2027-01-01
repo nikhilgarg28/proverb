@@ -7162,15 +7162,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         )
                         && !self.is_place(c);
                     if !owned {
-                        self.report(
-                            Diagnostic::new(
-                                codes::NOT_A_PLACE,
-                                "the head of a `using` block must name a place",
-                                value.span(),
-                                "this expression does not name a place",
-                            )
-                            .help("bind the value with `let` before entering it"),
-                        );
+                        self.report(Diagnostic::new(
+                            codes::NOT_A_PLACE,
+                            "the head of a `using` block must name a place",
+                            value.span(),
+                            "this expression does not name a place",
+                        ));
                         return (self.error_ty(), self.error_ty(), false);
                     }
                 }
