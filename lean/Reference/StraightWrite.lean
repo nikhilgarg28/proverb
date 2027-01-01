@@ -5,7 +5,7 @@ unrelated locals and suspended callers in the heap. -/
 namespace Reference.Straight
 open Proverb.CoreSpec Kernel Owned Shared.Sample
 
-private theorem byName {xs : List (String × α)} {x a}
+theorem byName {xs : List (String × α)} {x a}
     (unique : (xs.map Prod.fst).Nodup) (mem : (x,a) ∈ xs) : xs.lookup x = some a := by
   induction xs with
   | nil => contradiction
