@@ -1372,6 +1372,17 @@ enum K { A(I, G, G), B(G), N }
 fn nested(e: K) { let K::A(I::A(_, _), b, _) = e else { return; }; marker(); }
 fn rest(e: K) { let K::A(I::A(..), b, _) = e else { return; }; marker(); }
 fn empty(e: K) { let K::A(I::N, b, _) = e else { return; }; marker(); }
+struct U { e: I, h: G, n: u32 }
+enum Z2 { A(U, G), N }
+fn z() -> Z2 {
+    Z2::A(U { e: I::A(g(65i32), g(66i32)), h: g(67i32), n: 0u32 }, g(68i32))
+}
+fn conditional(e: Z2) { if let Z2::A(U { e: I::A(a, _), .. }, _) = e { marker(); } }
+fn inside(e: Z2) { let Z2::A(U { e: I::A(a, _), .. }, _) = e else { return; }; marker(); }
+fn explicit(e: Z2) { let Z2::A(U { e: I::A(a, _), h: _, n: _ }, _) = e else { return; }; marker(); }
+fn sibling(e: Z2) { let Z2::A(U { e: I::A(a, _), h, .. }, _) = e else { return; }; marker(); }
+fn both(e: Z2) { let Z2::A(U { e: I::A(a, b), .. }, _) = e else { return; }; marker(); }
+fn last(e: Z2) { let Z2::A(U { e: I::A(a, _), .. }, d) = e else { return; }; marker(); }
 fn guarded(e: E, c: bool) {
     match e {
         E::X(_, b) | E::Y(_, b) if c => { marker(); },
@@ -1386,6 +1397,9 @@ fn main() -> u32 {
     nested(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
     rest(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
     empty(K::A(I::N, g(67i32), g(68i32)));
+    conditional(z()); conditional(Z2::A(U { e: I::N, h: g(67i32), n: 0u32 }, g(68i32)));
+    inside(z()); explicit(z()); sibling(z()); both(z()); last(z());
+    inside(Z2::A(U { e: I::N, h: g(67i32), n: 0u32 }, g(68i32)));
     guarded(E::X(g(65i32), g(66i32)), true);
     guarded(E::Y(g(65i32), g(66i32)), false);
     0
@@ -1399,7 +1413,8 @@ fn main() -> u32 {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(
-            out.stdout, b"1BAC1BAC1BAC1AB1AB1BA1AB1BA1AB1CABD1CABD1CD1BA2AB",
+            out.stdout,
+            b"1BAC1BAC1BAC1AB1AB1BA1AB1BA1AB1CABD1CABD1CD1ABCDCD1ABCD1ABCD1CABD1BACD1DABCCD1BA2AB",
             "{profile}"
         );
     }

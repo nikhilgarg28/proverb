@@ -23989,6 +23989,16 @@ impl<'a> Body<'a> {
                 } else {
                     operand
                 };
+                // A nested case can take a field of a product bound by
+                // the outer case. Record that move before walking the arms
+                // so cleanup keeps only the siblings of the consumed enum.
+                if every
+                    && !copied
+                    && matches!(col.place, c::Place::Field { .. })
+                    && root(&col.place).is_some_and(|x| x.starts_with("$p"))
+                {
+                    self.moved(col.pat.node, &col.place)?;
+                }
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
