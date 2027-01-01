@@ -894,7 +894,7 @@ impl<'tcx> Reader<'tcx> {
             return None;
         }
         // one that its crate doesn't name in public
-        if !of.def_id.is_local() && !tcx.visible_parent_map(()).contains_key(&of.def_id) {
+        if !self.visible(of.def_id) {
             return None;
         }
         // a function has no `Self`, so its bound is `T: Into<T>`
@@ -2778,8 +2778,35 @@ impl<'tcx> Reader<'tcx> {
                     _ => tcx.mk_param_from_def(p),
                 })
         });
-        // the `T` of `I: IntoIterator<Item = T>` is no choice beside `I`
         let mut whole = whole;
+        // `R: Try<Output = T>`, which only the crate can name, is a `Result<T, R>`:
+        // the caller picks the error
+        for p in &tcx.generics_of(id).own_params {
+            let me = match whole[p.index as usize].as_type() {
+                Some(me) if me.is_param(p.index) => me,
+                _ => continue,
+            };
+            let clauses = tcx.clauses_of(id).instantiate(tcx, whole).into_iter();
+            let is = clauses.map(|(c, _)| c.skip_norm_wip()).find_map(|c| {
+                let of = c.as_projection_clause()?.no_bound_vars()?;
+                let asks = of.projection_term.trait_ref(tcx);
+                let term = of.term.as_type()?;
+                if asks.self_ty() != me || asks.args.len() != 1 || self.visible(asks.def_id) {
+                    return None;
+                }
+                let result = tcx.get_diagnostic_item(sym::Result)?;
+                let args = tcx.mk_args(&[term.into(), me.into()]);
+                let is = Ty::new_adt(tcx, tcx.adt_def(result), args);
+                (!term.walk().any(|x| x == me.into()) && self.always(asks.def_id, is)).then_some(is)
+            });
+            if let Some(is) = is {
+                whole = tcx.mk_args_from_iter(whole.iter().map(|a| match a.as_type() {
+                    Some(t) if t == me => is.into(),
+                    _ => a,
+                }));
+            }
+        }
+        // the `T` of `I: IntoIterator<Item = T>` is no choice beside `I`
         for p in &tcx.generics_of(id).own_params {
             let me = match whole[p.index as usize].as_type() {
                 Some(me) if me.is_param(p.index) => me,
@@ -2903,7 +2930,11 @@ impl<'tcx> Reader<'tcx> {
                 ty::GenericParamDefKind::Const { .. } => return Err("a const parameter".into()),
                 ty::GenericParamDefKind::Type { .. } => {}
             }
-            if !(whole[p.index as usize].as_type()).is_some_and(|t| t.is_param(p.index)) {
+            let still = |t: Ty<'tcx>| {
+                t.walk()
+                    .any(|x| x.as_type().is_some_and(|x| x.is_param(p.index)))
+            };
+            if !(whole[p.index as usize].as_type()).is_some_and(still) {
                 continue;
             }
             let bounds: Vec<_> = (asked.iter().copied())
@@ -3567,6 +3598,51 @@ impl<'tcx> Reader<'tcx> {
         })
     }
 
+    /// Whether a path names it in public.
+    fn visible(&self, id: DefId) -> bool {
+        id.is_local() || self.tcx.visible_parent_map(()).contains_key(&id)
+    }
+
+    /// Whether a type has a trait, whatever its parameters are.
+    fn always(&self, of: DefId, t: Ty<'tcx>) -> bool {
+        let tcx = self.tcx;
+        let sized = tcx.lang_items().sized_trait().unwrap();
+        let params = t.walk().filter_map(|x| x.as_type());
+        let params = params.filter(|x| matches!(x.kind(), ty::Param(_)));
+        let sized = params.map(|x| ty::TraitRef::new(tcx, sized, [x]).upcast(tcx));
+        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(ty::TypingEnv::new(
+            ty::ParamEnv::new(tcx, sized),
+            ty::TypingEnv::fully_monomorphized().typing_mode(),
+        ));
+        infcx
+            .type_implements_trait(of, [t], env)
+            .must_apply_modulo_regions()
+    }
+
+    /// What `c` asks of the types in a `Result`, if it is about one.
+    fn of_result(&self, c: ty::Clause<'tcx>) -> Option<Vec<ty::Clause<'tcx>>> {
+        let tcx = self.tcx;
+        let result = |t: Ty<'tcx>| match t.kind() {
+            ty::Adt(def, args) if tcx.is_diagnostic_item(sym::Result, def.did()) => Some(*args),
+            _ => None,
+        };
+        if let Some(of) = c.as_projection_clause().and_then(|c| c.no_bound_vars()) {
+            let of = of.projection_term.trait_ref(tcx);
+            return (result(of.self_ty()).is_some() && !self.visible(of.def_id)).then(Vec::new);
+        }
+        let of = c.as_trait_clause()?.no_bound_vars()?.trait_ref;
+        let args = result(of.self_ty())?;
+        if tcx.trait_is_auto(of.def_id) {
+            let parts = args.types().filter(|t| t.has_param());
+            return Some(
+                parts
+                    .map(|t| ty::TraitRef::new(tcx, of.def_id, [t]).upcast(tcx))
+                    .collect(),
+            );
+        }
+        (of.args.len() == 1 && self.always(of.def_id, of.self_ty())).then(Vec::new)
+    }
+
     /// Why a type has a trait that names a type parameter of the type around the
     /// function, if all types have it that have others: `str: Equivalent<K>` because
     /// of `K: Borrow<str>`, which is a bound on `K`.
@@ -3605,6 +3681,9 @@ impl<'tcx> Reader<'tcx> {
         (clauses.into_iter())
             .map(|(c, _)| self.named_through(c.skip_norm_wip()))
             .flat_map(|c| {
+                if let Some(all) = self.of_result(c) {
+                    return all;
+                }
                 let of = c.as_trait_clause().and_then(|c| c.no_bound_vars());
                 match of.and_then(|of| self.because(of.trait_ref)) {
                     Some(all) => all.into_iter().map(|of| of.upcast(self.tcx)).collect(),

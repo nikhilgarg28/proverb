@@ -626,6 +626,7 @@ fn callback(
     let given = |i: usize| types.get(i.checked_sub(1)?).map(|t| quote!([t]));
     let signature_type = |t| indexed_type(&view, t, &given, site, &mut |_, _| None);
     let inferred = enclosing.exprs.get(&expr.index()).copied();
+    let mut set = std::collections::HashSet::new();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
         if let Kind::Associated(owner, member, _, _) = view.kind(t)
             && owner == bound.interface
@@ -641,7 +642,10 @@ fn callback(
                     })
                     .or_else(|| types.first().map(|t| quote!([t])))?,
             };
-            associated = quote!("type" [name] "=" [output] ";");
+            // one that the result names twice is still one type
+            if set.insert(member.index()) {
+                associated.splice(&quote!("type" [name] "=" [output] ";"));
+            }
             Some(output)
         } else {
             signature_type(t)

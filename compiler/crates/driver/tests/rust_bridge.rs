@@ -1363,6 +1363,66 @@ struct P { a: u32 }";
     f.fails(&["check"], "rust_Hash");
 }
 
+/// `R: Try<Output = T>` with a trait that only its crate can name, as rayon
+/// has it. It is a `Result`, and the caller picks the error.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn the_caller_picks_the_error_of_a_result() {
+    let uses = "use rust::helpers::{Row, Token, tokens};
+struct Bad { at: u8 }";
+    let f = Fixture::new(
+        "mod private {
+             pub trait Try { type Output; fn done(x: Self::Output) -> Self; fn failed(&self) -> bool; }
+             impl<T, E> Try for Result<T, E> { type Output = T; fn done(x: T) -> Self { Ok(x) } fn failed(&self) -> bool { self.is_err() } }
+             impl<T> Try for Option<T> { type Output = T; fn done(x: T) -> Self { Some(x) } fn failed(&self) -> bool { self.is_none() } }
+         }
+         use private::Try;
+         use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+         static ALIVE: AtomicU32 = AtomicU32::new(0);
+         pub fn tokens() -> u32 { ALIVE.load(SeqCst) }
+         pub struct Token(u8);
+         impl Token { pub fn new(n: u8) -> Self { ALIVE.fetch_add(1, SeqCst); Token(n) } pub fn n(&self) -> u8 { self.0 } }
+         impl Drop for Token { fn drop(&mut self) { ALIVE.fetch_sub(1, SeqCst); } }
+         pub struct Row(Vec<u8>);
+         impl Row {
+             pub fn new(n: u8) -> Self { Row((0..n).collect()) }
+             pub fn each<OP: Fn(u8) -> R + Sync + Send, R: Try<Output = ()> + Send>(&self, op: OP) -> R {
+                 for x in &self.0 { let r = op(*x); if r.failed() { return r; } }
+                 R::done(())
+             }
+             pub fn last<T, R: Try<Output = T>, OP: Fn(u8) -> R>(&self, first: T, op: OP) -> R {
+                 let mut last = R::done(first);
+                 for x in &self.0 { last = op(*x); if last.failed() { break; } }
+                 last
+             }
+         }",
+        uses,
+        "    let row = Row::new(5);
+    let limit = 3u8;
+    match row.each([limit] |x| -> Result<(), u32> { if x == limit { Err(40u32) } else { Ok(()) } }) {
+        Ok(_) => abort(),
+        Err(e) => check(e == 40),
+    }
+    match row.each([] |x| -> Result<(), u32> { Ok(()) }) { Ok(_) => {}, Err(_) => abort() }
+    match row.each([limit] |x| -> Result<(), Bad> { if x == limit { Err(Bad { at: x }) } else { Ok(()) } }) {
+        Ok(_) => abort(),
+        Err(e) => check(e.at == 3),
+    }
+    match row.last(Token::new(9), [] |x| -> Result<Token, Bad> { Ok(Token::new(x)) }) {
+        Ok(t) => check(t.n() == 4 && tokens() == 1),
+        Err(_) => abort(),
+    }
+    check(tokens() == 0);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    f.main(
+        uses,
+        "let row = Row::new(5); let _ = row.each([] |x| -> Option<()> { None });",
+    );
+    f.fails(&["check"], "Result");
+}
+
 /// Traits of a crate with types of their own, as serde has them
 /// (`rust.generic.picked`). Each value that Rust picks counts itself.
 const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
