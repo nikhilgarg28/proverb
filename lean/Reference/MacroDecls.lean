@@ -45,6 +45,9 @@ structure Plan where
   requests : List Request
   /-- Written uses which can be resolved once generation has finished. -/
   pending : List Slot := []
+  /-- Only implementation headers of local derives can cross the barrier.
+  The checker identifies each header's producer before scheduling. -/
+  derives : List (Site × Header) := []
 
 structure Batch where
   outputs : List Output
@@ -81,10 +84,27 @@ The import set includes checked generated declarations of dependencies. -/
 def schedule (p : Plan) : Except Error (List Site) := do
   let sites := p.requests.map (·.site)
   if !sites.Nodup then throw .duplicateSite
-  let available := p.written ++ p.imports
-  for req in p.requests do
-    if !req.reads.all available.contains then throw (.early req.site)
-  return sites
+  let mut available := p.written ++ p.imports
+  let mut waiting := p.requests
+  let mut order := []
+  -- One pass always removes at least one request, or reports a missing
+  -- dependency (including cycles). Post-merge requirements are not reads.
+  for _ in p.requests do
+    let some first := waiting.head? | break
+    let (ready, rest) := waiting.partition fun r => r.reads.all available.contains
+    if ready.isEmpty then throw (.early first.site)
+    for req in ready do
+      order := req.site :: order
+      for (producer, header) in p.derives do
+        if producer == req.site then available := header :: available
+    waiting := rest
+  return order.reverse
+
+private def dependency : Header := ⟨⟨0, 0, "Evidence"⟩, 1⟩
+example : schedule ⟨[], [], [⟨1, [dependency]⟩, ⟨2, []⟩], [], [(2, dependency)]⟩ =
+    .ok [2, 1] := by rfl
+example : schedule ⟨[], [], [⟨1, [dependency]⟩], [], [(1, dependency)]⟩ =
+    .error (.early 1) := by rfl
 
 structure Snapshot where
   generated : List (Site × Output)
@@ -93,8 +113,8 @@ structure Snapshot where
 def Snapshot.interface (v : Snapshot) := v.generated.map fun (site, out) =>
   (site, out.localKey, out.header)
 
-/-- Gather in request order. No output becomes visible to another
-computation. Only after collecting all headers may we use them to
+/-- Gather in stable dependency order. Only declared derive evidence
+can be read before publication. Only after collecting all headers may we use them to
 resolve pending references or satisfy requirements. -/
 def publish (p : Plan) (results : Results) : Except Error Snapshot := do
   let sites ← schedule p
@@ -104,6 +124,9 @@ def publish (p : Plan) (results : Results) : Except Error Snapshot := do
   for site in sites do
     let some answer := results site | throw (.absent site)
     let some batch := answer | throw (.failed site)
+    for (producer, header) in p.derives do
+      if producer == site && !batch.outputs.any (·.header == header) then
+        throw (.requirement site header)
     if !(batch.outputs.map (·.localKey)).Nodup then throw (.duplicateOutput site)
     for out in batch.outputs do
       if headers.any (·.slot == out.header.slot) then throw (.collision site out.header.slot)
@@ -174,7 +197,7 @@ theorem accepts (guards : List Guard) (arg : Bool)
 refusal. The identical invocation with a successful result must collide. -/
 private def slot : Slot := ⟨0, 0, "two"⟩
 private def out : Output := ⟨0, ⟨slot, 1⟩, 2⟩
-private def plan : Plan := ⟨[out.header], [], [⟨3, []⟩], []⟩
+private def plan : Plan := ⟨[out.header], [], [⟨3, []⟩], [], []⟩
 private def attempt (fail : Bool) : Results :=
   finish empty 3 (run [⟨Bool.not, ⟨1, "generation refused"⟩⟩] fail (.ok ⟨[out], []⟩))
 
@@ -1039,7 +1062,7 @@ theorem no_capture (left right : Site) (x y : Slot) (f g : View)
 /-- Generator inputs participate in the ordinary declaration barrier.
 A pending slot in the output batch is too late to supply a function. -/
 def inputPlan (f : View) (written imported : List Header) : Plan :=
-  ⟨written, imported, [⟨1, [f.header]⟩], []⟩
+  ⟨written, imported, [⟨1, [f.header]⟩], [], []⟩
 
 example (v : View) : schedule (inputPlan v [] []) = .error (.early 1) := by
   rfl
