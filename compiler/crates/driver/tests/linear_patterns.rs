@@ -751,3 +751,39 @@ fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
         );
     }
 }
+
+#[test]
+fn payload_free_enum_ends_on_the_winning_path() {
+    for body in [
+        "fn f(x: U) { match x { U::A | U::B => {}, } }",
+        "fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => {}, U::B => {}, } }",
+        "fn f(x: U) { match x { U::A => { return; }, U::B => {}, } }",
+        "fn f(x: U) { loop { match x { U::A => {}, U::B => {}, } break; } }",
+        "fn f(x: U) -> U { match &x { U::A => {}, U::B => {}, } x }",
+    ] {
+        check(
+            &format!("#[derive(!Discard)] enum U {{ A, B }}\n{body}"),
+            None,
+        );
+    }
+    check(
+        "#[derive(!Discard)] enum O { A } fn f(x: O) { let O::A = x; }",
+        None,
+    );
+}
+
+#[test]
+fn payload_free_enum_unavailable_inside_the_arm() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        "#[derive(!Discard)] enum U { A, B } fn f(x: U) -> U { match x { U::A => x, U::B => x, } }",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        errors.contains("P0310") && errors.contains("match &x"),
+        "{errors}"
+    );
+}

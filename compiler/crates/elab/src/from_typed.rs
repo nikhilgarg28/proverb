@@ -229,6 +229,8 @@ pub struct Env {
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
+    /// RFC 0239 counts erased payloads too. Record eligibility before erasure.
+    linear_tokens: LayeredSet<String>,
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
@@ -665,6 +667,7 @@ impl Env {
         self.structs.freeze();
         self.perms.freeze();
         self.enums.freeze();
+        self.linear_tokens.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
         self.models.freeze();
@@ -1552,6 +1555,7 @@ impl Env {
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
             enums: LayeredMap::new(),
+            linear_tokens: LayeredSet::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
             type_levels: LayeredMap::new(),
@@ -1988,6 +1992,12 @@ impl Env {
                         (v.clone(), runtime)
                     })
                     .collect();
+                if e.linear
+                    && !e.variants.is_empty()
+                    && e.variants.iter().all(|(_, fs)| fs.is_empty())
+                {
+                    env.linear_tokens.insert(path.clone());
+                }
                 env.enums.insert(path, variants);
             }
         }
@@ -22973,6 +22983,20 @@ impl<'a> Body<'a> {
             || !self.binder_ty(node, x).is_ok_and(|ty| self.copy(&ty))
     }
 
+    fn ends_token(&self, ty: t::TyId, names: impl Fn(&str) -> bool) -> bool {
+        let t::Ty::Adt { path, .. } = self.tys.d.ty(ty) else {
+            return false;
+        };
+        let name = self.tys.d.path_of(*path);
+        self.tys.env.linear_tokens.contains(name)
+            && self
+                .tys
+                .env
+                .enums
+                .get(name)
+                .is_some_and(|vs| vs.iter().all(|(v, _)| names(v)))
+    }
+
     fn pattern_moves(&mut self, pat: &t::Pat) -> bool {
         pat_bindings(pat)
             .into_iter()
@@ -23019,9 +23043,16 @@ impl<'a> Body<'a> {
         // match where one arm binds a part another arm tests inside, whose
         // test must not move that part. A Copy value is simply copied at
         // each binding.
+        // Test in place, then commit exactly once on the winning path.
+        // A failed guard leaves the token available to later tests.
+        let ends_token = by_value
+            && self.ends_token(scrutinee.ty, |v| {
+                arms.iter()
+                    .any(|a| a.guard.is_none() && a.pat.names_variant(v))
+            });
         let mut commit = None;
         if by_value
-            && delayed
+            && (delayed || ends_token)
             && field_path(&place, &mut vec![]).is_some_and(|x| self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
@@ -23043,7 +23074,8 @@ impl<'a> Body<'a> {
             .enumerate()
             .map(|(i, (a, states))| ArmRef {
                 commit: commit.clone().filter(|_| {
-                    !pat_locals(&a.pat).is_empty()
+                    ends_token
+                        || !pat_locals(&a.pat).is_empty()
                         || moves
                             && !matches!(a.pat.kind, t::PatKind::Wild | t::PatKind::Bind { .. })
                 }),
@@ -24046,7 +24078,13 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let jk = self.fresh("j");
         let matched = self.matched_value(pat, 0, &place);
-        let commit = if by_value && els.is_some() {
+        let commit = if by_value
+            && els.is_none()
+            && self.ends_token(pat.ty, |v| pat.names_variant(v))
+            && let c::Ty::Named { name, args, .. } = self.body_ty(pat.node, pat.ty)?
+        {
+            Some((place.clone(), name, args))
+        } else if by_value && els.is_some() {
             self.conditional_commit(&place, pat)?
         } else {
             None
