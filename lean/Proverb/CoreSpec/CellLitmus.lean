@@ -399,7 +399,7 @@ def madePrograms (base : Program) : List (String × Program) :=
   let reads : TraitDecl := { name := "Reads", interface := .lam (.sort 1) boolTy, members := [("read", erasedSig)] }
   let readsImpl : Impl := { name := "reads_u32", ty := u32, trait := "Reads", witness := star, members := [("read", "probe")] }
   let throughErased := proofCase "an erased member reads the proof" make
-    (let_ "out" unit (.call { callee := .fn "via", types := [u32], evidence := [.impl "reads_u32" [] [] []] }
+    (let_ "out" unit (.call { callee := .fn "run_via_erased", types := [u32], evidence := [.impl "reads_u32" [] [] []] }
       [] [] ["h"] []) (build (.var "h")))
   let viaSig : Sg := { erasedSig with typeParams := [{ name := "T", bounds := ["Reads"] }] }
   let viaBody := let_ "out" unit (.call { callee := .member "Reads" [T] "read", evidence := [.bound T 0 []] }
@@ -429,7 +429,7 @@ def madePrograms (base : Program) : List (String × Program) :=
    extra erased erasedSig (some erasedBody),
    (throughErased.1, { viaProgram with
        traits := viaProgram.traits ++ [reads], impls := viaProgram.impls ++ [readsImpl]
-       fns := ("via", viaSig) :: viaProgram.fns, bodies := ("via", viaBody) :: viaProgram.bodies }),
+       fns := ("run_via_erased", viaSig) :: viaProgram.fns, bodies := ("run_via_erased", viaBody) :: viaProgram.bodies }),
    (dynCall.1, { dynCall.2 with traits := dynCall.2.traits ++ [invoke], impls := dynCall.2.impls ++ [impl] }),
    ("made statics, shared access through a parameter bound", { through with
        fns := ("make", make) :: through.fns, bodies := ("make", atBound) :: through.bodies }),
