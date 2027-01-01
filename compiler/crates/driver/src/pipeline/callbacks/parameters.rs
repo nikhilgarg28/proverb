@@ -4,7 +4,8 @@ use super::{Edit, K, Node, Round, Tokens, item_path};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Tree, expansion::closure_parameter};
 use proverb_types::{
-    Body, BodyCall, FnSig, Selected, closure_inputs, implied_places, takes_closure,
+    Body, BodyCall, FnSig, Selected, closure_inputs, closure_interface, implied_places,
+    takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -68,13 +69,10 @@ pub(super) fn fits(checked: &Selected, call: &BodyCall, pos: usize, literal: Nod
     let callee = &sigs.fns[call.function.0 as usize];
     let formal = callee.params[pos].ty;
     let bound = callee.bounds.iter().find(|b| b.receiver == formal);
-    let methods = bound.and_then(|b| Some(&sigs.traits.get(&b.interface)?.methods));
-    methods.is_some_and(|methods| match methods.as_slice() {
-        [method] => {
-            let method = &sigs.fns[method.0 as usize];
-            closure_inputs(sigs, callee, pos, method).len() == arity(literal)
-        }
-        _ => false,
+    let interface = bound.and_then(|b| closure_interface(sigs, b.interface));
+    interface.is_some_and(|interface| {
+        let method = &sigs.fns[interface.method.0 as usize];
+        closure_inputs(sigs, callee, pos, method).len() == arity(literal)
     })
 }
 

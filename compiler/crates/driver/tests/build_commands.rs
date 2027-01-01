@@ -17033,6 +17033,66 @@ fn wrong_facts_in_a_closures_list_are_explained() {
     }
 }
 
+/// A closure's body is also the `logic fn` of the trait that it stands for
+/// (`fn.closure.function`), and its caller knows what it says.
+#[test]
+fn closures_are_also_read_as_logic() {
+    returns_42_everywhere(
+        "closure_read_as_logic",
+        include_str!("../../elab/tests/closure-read-as-logic.prvb"),
+    );
+}
+
+/// What the logic has no reading for is named at that part of the closure
+/// (`fn.closure.function`), and the caller knows only what the closure says.
+#[test]
+fn what_a_closure_says_is_read_from_its_body() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conditions\"\n");
+    let unread = "proofs cannot follow this part of the closure's body";
+    let silent = "the contract of `silent` does not say what it returns";
+    for (body, said) in [
+        ("told(|v| silent(&v), &n)", silent),
+        ("told(|v| v > 3 && !silent(&v), &n)", silent),
+        ("told(|v| v < count(), &n)", "the contract of `count`"),
+        ("told(|v| (v as u8) > 3, &n)", unread),
+        ("told(|v| v >> 1 > 3, &n)", unread),
+        ("told(|v| (if v < 2 { 1 } else { v }) > 3, &n)", unread),
+        ("told(|v| { let low = v < 9; low }, &n)", unread),
+        (
+            "told([n] |v| match Some(v) { Some(v) => v < n, None => false }, &n)",
+            unread,
+        ),
+        (
+            "if told(|v| v < 10, &n) { let _ = small(n); } true",
+            "the facts in scope do not imply it",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::logical::ModelOf;\n\
+                 trait Condition<T: ?Discard> {{\n\
+                 open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+                 fn holds(&self, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> Self::answer(self, v)));\n}}\n\
+                 fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> C::answer(c, v))) {{ c.holds(&v) }}\n\
+                 fn silent(n: &u32) -> bool {{ n > 3 }}\n\
+                 fn count() -> u32 {{ 3 }}\n\
+                 fn small(n: u32) -> u32 needs(@(n < 9)) {{ n }}\n\
+                 fn run(n: u32) -> bool {{ {body} }}\n\
+                 fn main() -> u32 {{ 0 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{body}");
+    }
+}
+
 /// A proof by cases in a closure of a run-time function, of a goal that
 /// holds a proof itself, as `s[j]` does.
 #[test]
