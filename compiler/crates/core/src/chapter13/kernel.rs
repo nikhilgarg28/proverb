@@ -494,7 +494,20 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         r#const: false,
         bounds: vec![Bound {
             r#trait: t.name.clone().into(),
-            args: t.params.iter().map(|p| Ty::Param { name: (*p) }).collect(),
+            args: t
+                .params
+                .iter()
+                .enumerate()
+                .map(|(j, &name)| {
+                    if t.param_decls.get(j).is_some_and(|q| q.r#const) {
+                        Ty::Const {
+                            arg: super::Len::Param { name },
+                        }
+                    } else {
+                        Ty::Param { name }
+                    }
+                })
+                .collect(),
             indices: indices.into(),
             bindings: List::new(),
         }],
@@ -2391,16 +2404,17 @@ impl LibraryKernel {
     }
 
     pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
-        // Each termination judgment reads one implementation. Reuse
-        // only the decisions derived from this exact immutable prefix.
-        // The finite-type graph still needs the whole client program.
-        if !client.impls.starts_with(&self.prefix.impls) {
+        // A client can close a return path through a library impl.
+        if client.impls.len() != self.prefix.impls.len()
+            || client.traits.len() != self.prefix.traits.len()
+            || !client.impls.starts_with(&self.prefix.impls)
+            || !client.traits.starts_with(&self.prefix.traits)
+        {
             return super::founded::founded_ok(st, client);
         }
         self.founded
             .get_or_init(|| super::founded::founded_ok(st, &self.prefix))
-            .clone()?;
-        super::founded::check_impls(st, client.impls.iter().skip(self.prefix.impls.len()))
+            .clone()
     }
 
     /// Only for an extension accepted by `prefix`. The index is derived
@@ -4947,7 +4961,7 @@ impl<'p> Impls<'p, '_> {
                 let Some(m) = self.impl_named(st, name) else {
                     return false;
                 };
-                if abstract_
+                if (abstract_ && !matches!(m.ty, Ty::Param { .. }))
                     || m.r#trait != b.r#trait
                     || !super::kinds_match(&m.type_params, types)
                     || idx.len() != m.indices.len()

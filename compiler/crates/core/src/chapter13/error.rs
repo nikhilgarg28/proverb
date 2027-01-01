@@ -123,6 +123,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.trait.acyclic")]
+    CheckTraitAcyclic,
     #[serde(rename = "core.check.evidence")]
     CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
@@ -230,6 +232,7 @@ impl Rule {
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
+            Rule::CheckTraitAcyclic => "core.check.trait.acyclic",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",

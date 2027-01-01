@@ -66,9 +66,90 @@ pub fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
     cyclic
 }
 
+/// Indices of edges on a cycle through a marked edge (RFC 0244).
+/// A single SCC pass finds a witness. Only on failure, recover one
+/// return path by breadth first search. Both passes are linear.
+pub fn marked_cycle<K: Copy + Eq + std::hash::Hash>(steps: &[(K, K, bool)]) -> Option<Vec<usize>> {
+    marked_cycle_with(steps, |_| {})
+}
+
+/// Also quarantine every marked step on a cycle, even in independent
+/// components, before continuing diagnostics on a rejected program.
+pub fn marked_cycle_with<K: Copy + Eq + std::hash::Hash>(
+    steps: &[(K, K, bool)],
+    mut reject: impl FnMut(K),
+) -> Option<Vec<usize>> {
+    if !steps.iter().any(|e| e.2) {
+        return None;
+    }
+    let mut ids = std::collections::HashMap::new();
+    let mut id = |key| {
+        let n = ids.len();
+        *ids.entry(key).or_insert(n)
+    };
+    let arcs: Vec<_> = steps.iter().map(|&(a, b, m)| (id(a), id(b), m)).collect();
+    let mut edges = vec![Vec::new(); ids.len()];
+    for &(a, b, _) in &arcs {
+        edges[a].push(b);
+    }
+    let mut component = vec![0; ids.len()];
+    components(&edges, |members| {
+        for &v in members {
+            component[v] = members[0];
+        }
+    });
+    let mut first = None;
+    for (i, &(a, b, m)) in arcs.iter().enumerate() {
+        if m && component[a] == component[b] {
+            reject(steps[i].0);
+            first.get_or_insert(i);
+        }
+    }
+    let first = first?;
+    let (end, start, _) = arcs[first];
+    let mut from = vec![usize::MAX; ids.len()];
+    let mut todo = std::collections::VecDeque::from([start]);
+    from[start] = start;
+    while let Some(v) = todo.pop_front() {
+        if v == end {
+            break;
+        }
+        for &w in &edges[v] {
+            if from[w] == usize::MAX {
+                from[w] = v;
+                todo.push_back(w);
+            }
+        }
+    }
+    let mut incoming = vec![0; ids.len()];
+    for (i, &(a, b, _)) in arcs.iter().enumerate().rev() {
+        if from[b] == a {
+            incoming[b] = i;
+        }
+    }
+    let mut path = vec![];
+    let mut at = end;
+    while at != start {
+        path.push(incoming[at]);
+        at = from[at];
+    }
+    path.push(first);
+    path.reverse();
+    Some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_returns() {
+        let mut edges = vec![(0, 1, false), (1, 0, false), (1, 2, true)];
+        assert_eq!(marked_cycle(&edges), None);
+        edges.extend([(2, 3, false), (3, 1, false)]);
+        assert_eq!(marked_cycle(&edges), Some(vec![2, 3, 4]));
+        assert_eq!(marked_cycle(&[(5, 5, true)]), Some(vec![0]));
+    }
 
     #[test]
     fn every_three_node_graph_agrees_with_transitive_closure() {

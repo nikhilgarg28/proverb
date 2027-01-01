@@ -136,11 +136,24 @@ impl<'a> Goal<'a> {
 /// wherever in it they stand. One whose receiver a trait value type hides, such
 /// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
 /// known for it (`Ty::is_abstract`, `Kernel.assocGoals`).
-fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
+fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<(&'t str, &'t [Ty])>) {
     match t {
-        Ty::Assoc { args, .. } => match &**args {
-            [r, rest @ ..] if hidden(r) => rest.iter().for_each(|t| assoc_goals(t, out)),
-            _ => out.push(args),
+        Ty::Assoc {
+            args,
+            r#trait,
+            evidence,
+            ..
+        } => match &**args {
+            [r, rest @ ..]
+                if hidden(r)
+                    && !evidence
+                        .0
+                        .iter()
+                        .any(|e| matches!(e, super::Ev::Impl { .. })) =>
+            {
+                rest.iter().for_each(|t| assoc_goals(t, out))
+            }
+            _ => out.push((r#trait, args)),
         },
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
@@ -230,14 +243,34 @@ pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<Name> {
 /// that only a binding fixes, may be any size: Core follows the evidence it
 /// is given and looks for no implementation.
 pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
-    check_impls(st, p.impls.iter())
-}
-
-// The only input to this judgment is the implementation itself, with the
-// terms it writes. In particular it cannot resolve associated types against
-// later impls.
-pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
-    for i in impls {
+    let mut steps = vec![];
+    let mut witnesses = vec![];
+    for t in &p.traits {
+        for b in t
+            .supers
+            .iter()
+            .chain(t.param_decls.iter().flat_map(|q| &q.bounds))
+        {
+            steps.push((t.name.as_str(), b.r#trait.as_str(), false));
+        }
+    }
+    for i in &p.impls {
+        let src = i.r#trait.as_str();
+        // Each supertrait has a different identity (checked independently).
+        // Naming this very impl at the root is therefore malformed evidence.
+        // Leave its specific diagnosis to impl_ok. A nested occurrence can
+        // have the right trait and must still take part in the cycle test.
+        let supers = i
+            .supers
+            .iter()
+            .filter(|e| !matches!(e, super::Ev::Impl{name,..} if name.as_str() == i.name.as_str()));
+        let mut pending: Vec<_> = supers.chain(&i.argument_evidence).collect();
+        while let Some(ev) = pending.pop() {
+            if let super::Ev::Impl { name, reqs, .. } = ev {
+                witnesses.push((i.name.as_str(), name.as_str(), true));
+                pending.extend(reqs.iter());
+            }
+        }
         let terms = Terms {
             st,
             params: &i.type_params,
@@ -255,6 +288,17 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
             )
             .or_decl(owner))
         };
+        if matches!(i.ty, Ty::Param { .. })
+            && (super::kernel::drop_trait(p).is_some_and(|t| t.name == src)
+                || p.scope_trait.as_deref() == Some(src)
+                || p.scope_trait_mut.as_deref() == Some(src)
+                || src == super::typeid::TYPED)
+        {
+            return bad(
+                Rule::CheckTrait,
+                "a blanket overlaps a compiler-supplied implementation".into(),
+            );
+        }
         let head = Goal::new(terms, &i.ty, &i.args);
         if head.full.associated {
             return bad(
@@ -285,7 +329,14 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
                     );
                 }
                 let projected = goal.full.associated || names_fixed(&goal.full);
-                if !projected && !goal.below(&head) {
+                if !projected && goal.receiver.size >= head.receiver.size {
+                    let marked = !goal.below(&head);
+                    steps.push((src, b.r#trait.as_str(), marked));
+                }
+                if !projected
+                    && !goal.below(&head)
+                    && !matches!(&i.ty,Ty::Param{name} if *name == q.name)
+                {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} is not below the implemented type"),
@@ -315,7 +366,7 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
         for (n, t) in &i.assoc_tys {
             let mut goals = vec![];
             assoc_goals(t, &mut goals);
-            for g in goals {
+            for (dst, g) in goals {
                 let goal = g.split_first().map(|(t, args)| Goal::new(terms, t, args));
                 if (goal.as_ref()).is_some_and(|x| x.full.associated || names_fixed(&x.full)) {
                     return bad(
@@ -323,7 +374,14 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
                         format!("{n} names an associated type of an associated type"),
                     );
                 }
-                if !goal.is_some_and(|x| x.below(&head)) {
+                if let Some(x) = &goal
+                    && x.receiver.size >= head.receiver.size
+                {
+                    steps.push((src, dst, !x.below(&head)));
+                }
+                if !goal.is_some_and(|x| {
+                    x.below(&head) || (matches!(i.ty, Ty::Param { .. }) && g.first() == Some(&i.ty))
+                }) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!(
@@ -333,6 +391,18 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
                 }
             }
         }
+    }
+    if proverb_work::graph::marked_cycle(&steps).is_some() {
+        return Err(CoreError::new(
+            Rule::CheckImplFounded,
+            "a blanket step lies on a cycle of trait requirements",
+        ));
+    }
+    if proverb_work::graph::marked_cycle(&witnesses).is_some() {
+        return Err(CoreError::new(
+            Rule::CheckTraitAcyclic,
+            "an implementation supplies its own requirement",
+        ));
     }
     Ok(())
 }
@@ -770,6 +840,32 @@ mod tests {
                 founded_ok(st, &invalid)
             );
         }
+    }
+
+    #[test]
+    fn client_closes_a_blanket_cycle() {
+        let st = &mut crate::chapter13::new_store();
+        let step = |src: &str, dst: &str| {
+            imp(
+                param("T"),
+                src,
+                json!([{"name":"T","bounds":[{"trait":dst,"args":[]}]}]),
+                json!([]),
+            )
+        };
+        let base = program_in(st, json!({"impls":[step("B","A")]}));
+        let checks = super::super::kernel::LibraryKernel::admit(st, &base)
+            .ok()
+            .unwrap();
+        assert!(checks.founded_ok(st, &base).is_ok());
+        let mut client = base.clone();
+        let extra = program_in(st, json!({"impls":[step("A","C"),step("C","B")]}));
+        client.impls.extend(extra.impls);
+        assert_eq!(
+            rule(checks.founded_ok(st, &client)),
+            "core.check.impl.founded"
+        );
+        assert!(checks.founded_ok(st, &base).is_ok());
     }
 
     #[test]
