@@ -174,13 +174,6 @@ impl<'a> Finder<'a> {
         });
     }
 
-    /// The last one found has no text that means the same before and after.
-    fn only_later(&mut self) {
-        if let Some(last) = self.out.last_mut() {
-            last.later = true;
-        }
-    }
-
     /// The mode of the borrow that the name `n` is, if it is one. A
     /// permission of the contract is none.
     fn name(&self, n: Node<'_>) -> Option<Mode> {
@@ -328,11 +321,7 @@ impl<'a> Finder<'a> {
                 let parts = n.children().filter(|c| !c.is_token());
                 for (c, &mode) in parts.zip(self.places) {
                     let outer = std::mem::replace(&mut self.returns, mode);
-                    let before = self.out.len();
                     self.walk(c, Use::Result);
-                    for r in &mut self.out[before..] {
-                        r.later |= r.form == Form::Result && r.span == c.span();
-                    }
                     self.returns = outer;
                 }
             }
@@ -513,8 +502,11 @@ impl<'a> Finder<'a> {
         let Some(e) = inner(n) else { return };
         let (from, to) = (n.span().start, e.span().start);
         if self.borrows(e) {
+            // as one place, also of a name, the tuple is still lent
+            if used != Use::Subject(None) {
+                return self.walk(e, Use::Either);
+            }
             self.found(n, Form::Again, vec![(Span::new(from, to), String::new())]);
-            self.only_later();
             return self.walk(e, Use::Either);
         }
         if self.borrow(e).is_none() {
