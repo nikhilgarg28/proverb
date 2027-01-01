@@ -1,0 +1,12 @@
+use rust::helpers::answer;
+use rust::memchr::memchr;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    let bytes = [10u8, 11, 12, 13];
+    match memchr(12, &bytes[..]) {
+        Some(i) => answer(u32::truncate(i)),
+        None => 1,
+    }
+}

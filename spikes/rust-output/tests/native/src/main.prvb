@@ -1,0 +1,7 @@
+import c "answer.h" {
+    trusted "returns a number" fn native_answer() -> u32;
+}
+
+fn main() -> u32 {
+    native_answer()
+}

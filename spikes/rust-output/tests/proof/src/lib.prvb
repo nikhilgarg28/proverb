@@ -1,0 +1,15 @@
+//! A byte selected by its index.
+
+/// Read a byte after the caller proves the bound.
+pub fn at(bytes: &[u8], i: usize) -> u8 needs(@(i < bytes.len())) {
+    bytes[i]
+}
+
+/// A caller can pass any index.
+pub fn byte(bytes: &[u8], i: usize) -> Option<u8> {
+    if i >= bytes.len() {
+        return None;
+    }
+    // Here the proof is available.
+    Some(at(&bytes, i))
+}
