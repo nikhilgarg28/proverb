@@ -182,3 +182,35 @@ fn unrelated(x:u32)->u32 {x.wrapping_add(1u32)}
     check(&w, "ambiguous", &hit, "P0219");
     check(&w, "unique again", &extra, "");
 }
+
+/// Keep the standard library resident on both revisions. Each check has
+/// 3,000 entirely new ordinary bodies, not a replay of a previous check.
+#[test]
+#[ignore = "paired full-check timings"]
+fn full_check_cost() {
+    let w = Workspace::new();
+    w.0.write("src/lib.prvb", "fn warmup() {}");
+    assert!(w.run(&["check"]).status.success());
+    for trial in 0..5 {
+        let src = (0..3000)
+            .map(|i| format!("fn f{trial}_{i}(x:u32)->u32 {{ x.wrapping_add({i}u32) }}\n"))
+            .collect::<String>();
+        w.0.write("src/lib.prvb", src);
+        let start = Instant::now();
+        let output = w.run(&["check", "--timings"]);
+        let elapsed = start.elapsed();
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}");
+        assert!(
+            text.lines().any(|line| line.split_whitespace().eq([
+                "typed-body",
+                "0",
+                "reused,",
+                "3000",
+                "recomputed"
+            ])),
+            "{text}"
+        );
+        eprintln!("full {elapsed:?}");
+    }
+}
