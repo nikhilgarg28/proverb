@@ -4303,12 +4303,14 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
             continue;
         }
         match def.and_then(|d| std_name(Some(d))).map(|(name, _, _)| name) {
-            Some("Copy") => class.copy = true,
             Some("Discard") if bang => class.not_discard = true,
+            // `!` before any other name is an error (`derive_name`)
+            _ if bang => {}
+            Some("Copy") => class.copy = true,
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
-            Some("Ambient") if !bang => class.ambient = true,
-            Some("Literal") if !bang => class.literal = true,
+            Some("Ambient") => class.ambient = true,
+            Some("Literal") => class.literal = true,
             _ => {}
         }
     }
@@ -4316,22 +4318,99 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
     class
 }
 
-/// The arguments of the derives of a declaration (`gen.derive.args`): a
-/// derive that generates a type, `Model`, takes `derive(..)`, the derives
-/// of the generated type; any other derive takes none.
-fn derive_arguments(
+/// Whether each entry of the derive list of a declaration says something
+/// there: its name (`types.class.derive`), and its arguments
+/// (`gen.derive.args`). A derive that generates a type, `Model`, takes
+/// `derive(..)`, the derives of the generated type; any other derive takes
+/// none.
+fn derive_entries(
     reader: &Reader<'_>,
     file: FileId,
     decl: Node<'_>,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) {
     if let Some(bounds) = decl.child(K::Bounds) {
-        derive_list_arguments(reader, file, bounds, diags);
+        derive_list(reader, file, bounds, diags);
     }
 }
 
-/// The arguments of the derives of one list, and of the lists in them.
-fn derive_list_arguments(
+/// What is wrong with the name of one entry of a derive list. A list names
+/// the classes that a type declares, `!Discard`, and traits to implement.
+/// The compiler works out every other class from the parts of the type.
+fn derive_name(reader: &Reader<'_>, file: FileId, bound: Node<'_>) -> Option<Diagnostic> {
+    let bang = bound.child(K::Bang).is_some();
+    let written = bound.children().find(|c| !c.is_token())?;
+    let def = last_segment(written).and_then(|n| reader.def(file, n.index()));
+    let name = match def {
+        // an error has been reported
+        Some(Def::Unresolved) => return None,
+        Some(Def::Item(id)) if reader.item(id).kind == ItemKind::Interface => {
+            reader.item(id).name.clone()
+        }
+        _ => match std_name(def) {
+            Some((name, proverb_resolve::names::Standing::Trait, _)) => name.to_string(),
+            _ => {
+                let written = written.text(reader.text(file));
+                return Some(
+                    Diagnostic::new(
+                        codes::DERIVE_NAME,
+                        format!("`{written}` is not a trait, so it cannot be derived"),
+                        bound.span(),
+                        "not a trait",
+                    )
+                    .help("name a trait, or remove it"),
+                );
+            }
+        },
+    };
+    let built_in = matches!(def, Some(Def::Builtin(_)));
+    let error = |message: String, label: &str| {
+        Diagnostic::new(codes::DERIVE_NAME, message, bound.span(), label)
+    };
+    match (name.as_str(), bang) {
+        ("Discard", true) if built_in => None,
+        ("Discard", false) if built_in => Some(
+            error(
+                "`Discard` cannot be derived".into(),
+                "a type has it without saying so",
+            )
+            .note("a type is `Discard` unless it derives `!Discard`")
+            .help("remove `Discard`"),
+        ),
+        ("Send", true) if built_in => Some(
+            error(
+                "a type cannot derive `!Send`".into(),
+                "does not take `Send` away",
+            )
+            .note("a type lacks `Send` when one of its parts does, and `std::marker::OneThread` is a part of no size that lacks it")
+            .help("give the type a part of the type `std::marker::OneThread`, such as a field `_stays: OneThread`; a type parameter that may stand for such a type is marked `T: ?Send`"),
+        ),
+        ("Send" | "Closed", _) if built_in => Some(
+            error(
+                format!("`{name}` cannot be derived"),
+                "follows from the parts of the type",
+            )
+            .note(format!(
+                "the compiler works out from the parts of a type whether it is `{name}`"
+            ))
+            .help("remove it"),
+        ),
+        (_, true) => Some(
+            error(
+                format!("a type cannot derive `!{name}`"),
+                "only `Discard` takes a `!` here",
+            )
+            .note(format!(
+                "a type is `{name}` only where a declaration says so"
+            ))
+            .help(format!("remove `!{name}`")),
+        ),
+        (_, false) => None,
+    }
+}
+
+/// The entries of one derive list, and of the lists in their arguments.
+fn derive_list(
     reader: &Reader<'_>,
     file: FileId,
     list: Node<'_>,
@@ -4339,12 +4418,16 @@ fn derive_list_arguments(
 ) {
     let text = reader.text(file);
     for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        if let Some(error) = derive_name(reader, file, bound) {
+            diags.push((file, error));
+            continue;
+        }
         let (Some(path), Some(args)) = (bound.child(K::PathType), bound.child(K::DeriveArgs))
         else {
             continue;
         };
         for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
-            derive_list_arguments(reader, file, arg, diags);
+            derive_list(reader, file, arg, diags);
         }
         let Some(last) = last_segment(path) else {
             continue;
@@ -5317,7 +5400,7 @@ fn data(
     } = declared_class(reader, id);
     let (class_file, class_node) = world.attributed(id);
     let class_decl = reader.node(class_file, class_node);
-    derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
+    derive_entries(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
     let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
     let spec_generics = (align.is_some() && class_file != file)

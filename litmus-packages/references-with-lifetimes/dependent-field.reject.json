@@ -1,0 +1,17 @@
+{
+  "question": "May a field that another field's proof is about be lent exclusively?",
+  "spec": [
+    "refs.part",
+    "refs.final.rules"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Small { n: u32, h: @(n < 10) }\n\nfn n_of(s: &mut Small) -> &mut u32 { &mut s.n }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`h`"
+  }
+}

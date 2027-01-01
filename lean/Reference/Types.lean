@@ -819,6 +819,36 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
         if f.kind t == "GenericArgs" then args := some t
   return (segs, args)
 
+/-- Whether an entry of a derive list may have a name: `!` stands before
+`Discard` alone. Without it the entry names a class that a type declares or a
+trait. The compiler works out `Send` and `Closed` from the parts of a type,
+which is `Discard` without saying so (`types.class.derive`). -/
+def derivable (w : World) (bang : Bool) : RDef → Bool
+  | .unresolved => true
+  | .builtin "marker" name =>
+    if bang then name == "Discard"
+    else ["Copy", "Logical", "Phantom", "Literal", "Ambient"].contains name
+  | .planned module name =>
+    !bang && [("iter", "Iterate"), ("iter", "IterateMut"), ("hash", "Hash"),
+      ("fmt", "Debug"), ("logical", "ModelOf")].contains (module, name)
+  | .item key => !bang && w.kinds[key]? == some "TraitItem"
+  | _ => false
+
+/-- The entries of a derive list, and of the lists in their arguments, whose
+names say nothing there. -/
+partial def deriveNameErrors (w : World) (fi list : Nat) : Array Nat :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  ((f.nodes list).filter (f.kind · == "Bound")).flatMap fun b =>
+    let named : Option RDef := do
+      let name ← (segments f (← f.child b "PathType")).1.back?
+      tf.names[name]?
+    let known := match f.child b "PathType" with
+      | none => false
+      | some _ => derivable w (f.has b "Bang") (named.getD .unresolved)
+    if !known then #[b] else
+      (((f.child b "DeriveArgs").map f.nodes).getD #[]).flatMap (deriveNameErrors w fi)
+
 /-- Whether the entry `b` of a `derive` stands for implementations written
 beside the declaration, or for the model that every type has. Either asks
 nothing of the classes of the type itself (`gen.derive.impl`). A derived
