@@ -341,6 +341,9 @@ pub struct Reader<'tcx> {
     declared: HashMap<DefId, Vec<TypeParam>>,
     /// The traits in bounds, where `Self` is the type that has the bound.
     bounding: RefCell<BTreeMap<String, ty::TraitRef<'tcx>>>,
+    /// What one of them asks of the types that belong to it, as `Item = char` of an
+    /// `IntoIterator`, with `Self` for the type that has it.
+    parts: RefCell<BTreeMap<String, Vec<ty::Clause<'tcx>>>>,
     /// Whether types that belong to a parameter have a form now, as `S::Ok`.
     projects: bool,
     /// Whether a program can implement these, and if not why.
@@ -383,6 +386,7 @@ impl<'tcx> Reader<'tcx> {
             generic: HashMap::new(),
             declared: HashMap::new(),
             bounding: RefCell::default(),
+            parts: RefCell::default(),
             projects: false,
             tried: HashMap::new(),
             called: HashMap::new(),
@@ -927,6 +931,157 @@ impl<'tcx> Reader<'tcx> {
         Some((name, crate::named!(path.to_string())))
     }
 
+    /// The same with what is asked of the types that belong to it, as
+    /// `IntoIterator<Item: Into<Str>>`.
+    fn bound_with(
+        &self,
+        of: ty::TraitRef<'tcx>,
+        me: Ty<'tcx>,
+        parts: &[ty::Clause<'tcx>],
+    ) -> Option<(String, String)> {
+        let tcx = self.tcx;
+        let (name, path) = self.bound(of, me)?;
+        let own = Ty::new_param(tcx, 0, kw::SelfUpper);
+        let mut asked: BTreeMap<Symbol, BTreeSet<String>> = BTreeMap::new();
+        let mut label = name.clone();
+        let mut all = vec![];
+        for c in parts {
+            let (on, which) = part(tcx, *c).expect("a part");
+            if on != of {
+                continue;
+            }
+            let c = self.replaced(*c, me, own);
+            let (says, short) = match c.kind().skip_binder() {
+                ty::ClauseKind::Trait(t) => {
+                    let id = t.def_id();
+                    if self.sized().contains(&Some(id)) {
+                        continue;
+                    }
+                    let rest = &t.trait_ref.args.as_slice()[1..];
+                    if rest.iter().any(|a| a.as_type().is_none_or(|t| !closed(t)))
+                        || !id.is_local() && !tcx.visible_parent_map(()).contains_key(&id)
+                    {
+                        return None;
+                    }
+                    let rest: String = (rest.iter().filter_map(|a| a.as_type()))
+                        .map(|t| format!("_{}", self.short(t)))
+                        .collect();
+                    let path = t.trait_ref.print_only_trait_path().to_string();
+                    (path, format!("{}{rest}", tcx.item_name(id)))
+                }
+                ty::ClauseKind::Projection(p) => {
+                    let is = p.term.as_type().filter(|t| closed(*t))?;
+                    (format!("= {is}"), self.short(is))
+                }
+                ty::ClauseKind::TypeOutlives(o) if o.1.is_static() => {
+                    ("'static".into(), "static".into())
+                }
+                _ => return None,
+            };
+            if asked.entry(which).or_default().insert(crate::named!(says)) {
+                label += &format!("_{which}_{short}");
+            }
+            all.push(c);
+        }
+        if asked.is_empty() {
+            return Some((name, path));
+        }
+        let asked = asked.into_iter().map(|(which, says)| {
+            let (is, rest): (Vec<_>, Vec<_>) = says.into_iter().partition(|x| x.starts_with("= "));
+            match &is[..] {
+                [] => format!("{which}: {}", rest.join(" + ")),
+                // rustc has checked the rest of a type that is known
+                [is, ..] => format!("{which} {is}"),
+            }
+        });
+        let asked = asked.collect::<Vec<_>>().join(", ");
+        let path = match path.strip_suffix('>') {
+            Some(path) => format!("{path}, {asked}>"),
+            None => format!("{path}<{asked}>"),
+        };
+        let of = self.bounding.borrow()[&name];
+        let (mut known, mut bounding) = (self.parts.borrow_mut(), self.bounding.borrow_mut());
+        while self.taken.contains_key(&label)
+            || (bounding.get(&label))
+                .is_some_and(|other| *other != of || known.get(&label) != Some(&all))
+        {
+            label += "_";
+        }
+        bounding.insert(label.clone(), of);
+        known.insert(label.clone(), all);
+        Some((label, path))
+    }
+
+    /// With one type in place of another.
+    fn replaced(&self, c: ty::Clause<'tcx>, old: Ty<'tcx>, new: Ty<'tcx>) -> ty::Clause<'tcx> {
+        c.fold_with(&mut ty::BottomUpFolder {
+            tcx: self.tcx,
+            ty_op: |t| if t == old { new } else { t },
+            lt_op: |r| r,
+            ct_op: |c| c,
+        })
+    }
+
+    fn for_self(&self, c: ty::Clause<'tcx>, t: Ty<'tcx>) -> ty::Clause<'tcx> {
+        self.replaced(c, Ty::new_param(self.tcx, 0, kw::SelfUpper), t)
+    }
+
+    /// Whether rustc says that it is so, for every lifetime in it.
+    fn holds(&self, c: ty::Clause<'tcx>) -> bool {
+        let (tcx, mode) = (self.tcx, ty::TypingEnv::fully_monomorphized());
+        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(mode);
+        let ocx = rustc_trait_selection::traits::ObligationCtxt::new(&infcx);
+        let cause = rustc_middle::traits::ObligationCause::dummy();
+        ocx.register_obligation(rustc_infer::traits::Obligation::new(tcx, cause, env, c));
+        matches!(
+            ocx.evaluate_obligations_error_on_ambiguity(),
+            rustc_infer::traits::TraitErrors::NoErrors
+        ) && (ocx.resolve_regions(rustc_hir::def_id::CRATE_DEF_ID, env, [])).is_empty()
+    }
+
+    /// What the type parameters in `t` have to be, or else to have, which is added
+    /// to `clauses`, if `parts` are asked of `t`. `None` if they can't hold.
+    fn parts_of(
+        &self,
+        parts: &[ty::Clause<'tcx>],
+        t: Ty<'tcx>,
+        mut known: Known<'tcx>,
+        clauses: &mut Vec<ty::Clause<'tcx>>,
+    ) -> Option<Known<'tcx>> {
+        for c in parts {
+            let c = self.for_self(*c, t);
+            match c.kind().skip_binder() {
+                ty::ClauseKind::Projection(p) => {
+                    let item = p
+                        .projection_term
+                        .expect_ty()
+                        .to_ty(self.tcx, ty::IsRigid::No);
+                    let item = self.named_through(item);
+                    if !same(item, p.term.as_type()?, &mut known) {
+                        return None;
+                    }
+                }
+                _ => clauses.push(self.named_through(c)),
+            }
+        }
+        // they have to hold for the types that are known now
+        let put = |c: &ty::Clause<'tcx>| {
+            (known.iter()).fold(*c, |c, (old, new)| match (old.as_type(), new.as_type()) {
+                (Some(old), Some(new)) => self.replaced(c, old, new),
+                _ => c,
+            })
+        };
+        let now: Vec<_> = clauses.iter().map(put).collect();
+        if now
+            .iter()
+            .any(|c| !c.has_non_region_param() && !self.holds(*c))
+        {
+            return None;
+        }
+        *clauses = now;
+        Some(known)
+    }
+
     /// The type with a lifetime of its own in each place, and their names.
     fn for_each_lifetime(&self, t: Ty<'tcx>) -> (Ty<'tcx>, Vec<String>) {
         let mut keys = vec![];
@@ -940,14 +1095,16 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// What each implementation of a trait for `t` asks, if it is one for every
-    /// lifetime in `t`, and not only for `'static` or for two that are one.
+    /// lifetime in `t`, and not only for `'static` or for two that are one. With
+    /// what the type parameters in `t` have to be: `char`, for `Vec<T>` to be a
+    /// `FromIterator<char>`.
     fn headers(
         &self,
         of: DefId,
         t: Ty<'tcx>,
         args: GenericArgs<'tcx>,
         lifetimes: usize,
-    ) -> Vec<Vec<ty::Clause<'tcx>>> {
+    ) -> Vec<(Vec<ty::Clause<'tcx>>, Known<'tcx>)> {
         let tcx = self.tcx;
         let mut all = vec![];
         for imp in tcx.all_impls(of) {
@@ -964,13 +1121,21 @@ impl<'tcx> Reader<'tcx> {
             let own = ty::GenericArgs::identity_for_item(tcx, imp);
             let own = own.iter().map(|a| to.get(&a).copied().unwrap_or(a));
             let own = tcx.mk_args_from_iter(own);
-            if header.trait_ref.instantiate(tcx, own).skip_norm_wip().args != args {
+            let has = header.trait_ref.instantiate(tcx, own).skip_norm_wip().args;
+            let mut known = HashMap::new();
+            let fits = |(has, asks): (GenericArg<'tcx>, GenericArg<'tcx>)| {
+                has == asks
+                    || (has.as_type().zip(asks.as_type()))
+                        .is_some_and(|(has, asks)| same(has, asks, &mut known))
+            };
+            if !has.iter().zip(args).all(fits) {
                 continue;
             }
+            known.retain(|old, new| old != new);
             let clauses = tcx.clauses_of(imp).instantiate(tcx, own);
             let clauses: Vec<_> = (clauses.into_iter()).map(|c| c.0.skip_norm_wip()).collect();
             if clauses.iter().all(|c| free(*c).all(|r| r.is_static())) {
-                all.push(clauses);
+                all.push((clauses, known));
             }
         }
         all
@@ -1037,6 +1202,10 @@ impl<'tcx> Reader<'tcx> {
             && (known.is_ok() || !chosen)
         {
             return known.clone();
+        }
+        // rustc says who has such a bound, and the program can't call its members
+        if self.parts.borrow().contains_key(name) {
+            return Err("a bound on a type that belongs to another".into());
         }
         // one that needs itself needs no more
         self.tried.insert(name.into(), Ok(()));
@@ -1352,6 +1521,7 @@ impl<'tcx> Reader<'tcx> {
             };
             done.insert(name.clone());
             self.facts.bounds.push(name.clone());
+            let parts = self.parts.borrow().get(&name).cloned().unwrap_or_default();
             let _ = self.trait_members(&name, of);
             let at = |t: Ty<'tcx>| {
                 tcx.mk_args_from_iter(of.args.iter().map(|a| match a.as_type() {
@@ -1372,6 +1542,7 @@ impl<'tcx> Reader<'tcx> {
                 if infcx
                     .type_implements_trait(of.def_id, at(t), env)
                     .must_apply_modulo_regions()
+                    && parts.iter().all(|c| self.holds(self.for_self(*c, t)))
                 {
                     let shown = crate::form::applied(shown, &keys);
                     let one = (name.clone(), keys, vec![], shown);
@@ -1396,14 +1567,42 @@ impl<'tcx> Reader<'tcx> {
                 if params.is_empty() {
                     continue;
                 }
-                for clauses in self.headers(of.def_id, t, at(t), keys.len()) {
-                    self.env = self.assume(t, &self.sized());
+                for (mut clauses, known) in self.headers(of.def_id, t, at(t), keys.len()) {
+                    let plain = self.assume(t, &self.sized());
+                    // `Item = char` of a `Vec<T>` says that `T` is `char`. The type
+                    // has an `Item` only where the implementation applies
+                    let asks = ty::elaborate::elaborate(tcx, clauses.iter().copied());
+                    let asks: Vec<_> = asks.collect();
+                    self.env = ty::ParamEnv::new(tcx, asks);
+                    let known = self.parts_of(&parts, t, known, &mut clauses);
+                    self.env = plain;
+                    let Some(known) = known else {
+                        continue;
+                    };
+                    let mut names = vec![];
+                    for (x, name) in &params {
+                        names.push(match known.get(&GenericArg::from(*x)) {
+                            Some(is) => match self.form(is.expect_ty()) {
+                                Ok(form) => form.proverb(),
+                                Err(_) => break,
+                            },
+                            None => name.to_string(),
+                        });
+                    }
+                    if names.len() != params.len() {
+                        continue;
+                    }
+                    let open = |x: &Ty<'tcx>| !known.contains_key(&GenericArg::from(*x));
                     let asked: Answer<Vec<_>> = (params.iter())
-                        .map(|(x, name)| self.bounds(&clauses, *x, name.as_str(), true))
+                        .zip(&self.declared[id])
+                        .filter(|((x, _), _)| open(x))
+                        .map(|((x, name), own)| {
+                            Ok((self.bounds(&clauses, *x, name.as_str(), true)?, own))
+                        })
                         .collect();
                     if let Ok(mut asked) = asked {
                         // and what the type asks itself
-                        for (one, own) in asked.iter_mut().zip(&self.declared[id]) {
+                        for (one, own) in asked.iter_mut() {
                             one.send |= own.send;
                             one.copy |= own.copy;
                             one.closed |= own.closed;
@@ -1412,9 +1611,9 @@ impl<'tcx> Reader<'tcx> {
                             let more: Vec<_> = more.cloned().collect();
                             one.traits.extend(more);
                         }
-                        let names = params.iter().map(|p| p.1.to_string());
                         let names: Vec<_> = keys.iter().cloned().chain(names).collect();
                         let shown = crate::form::applied(shown, &names);
+                        let asked = asked.into_iter().map(|(one, _)| one).collect();
                         self.facts
                             .implement
                             .push((name.clone(), keys.clone(), asked, shown));
@@ -1422,6 +1621,18 @@ impl<'tcx> Reader<'tcx> {
                 }
             }
         }
+    }
+
+    /// Whether a type has a trait whatever the type parameters are, as what a trait
+    /// asks of its `Self`.
+    fn known(&self, c: ty::Clause<'tcx>) -> bool {
+        let ty::ClauseKind::Trait(of) = c.kind().skip_binder() else {
+            return false;
+        };
+        let (infcx, env) = self.tcx.infer_ctxt().build_with_typing_env(self.env());
+        infcx
+            .type_implements_trait(of.def_id(), self.still(of.trait_ref.args), env)
+            .must_apply_modulo_regions()
     }
 
     /// The bounds on a type parameter, if Proverb has each of them: with `traits`
@@ -1436,7 +1647,15 @@ impl<'tcx> Reader<'tcx> {
         let tcx = self.tcx;
         let lang = tcx.lang_items();
         let mut out = TypeParam::new(name);
+        // `I::Item: Into<Str>`, which is a part of the bound by `IntoIterator`
+        let parts: Vec<_> = (clauses.iter().copied())
+            .filter(|c| traits && part(tcx, *c).is_some_and(|(of, _)| of.self_ty() == me))
+            .filter(|c| !self.known(*c))
+            .collect();
         for c in clauses {
+            if parts.contains(c) {
+                continue;
+            }
             match c.kind().skip_binder() {
                 ty::ClauseKind::Trait(of)
                     if of
@@ -1458,12 +1677,7 @@ impl<'tcx> Reader<'tcx> {
                             .push(known.ok_or("a closure of an unknown type")?.clone());
                         continue;
                     }
-                    // true of every type, as what a trait asks of its `Self`
-                    let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
-                    if infcx
-                        .type_implements_trait(id, self.still(of.trait_ref.args), env)
-                        .must_apply_modulo_regions()
-                    {
+                    if self.known(*c) {
                         continue;
                     }
                     if plain
@@ -1486,7 +1700,7 @@ impl<'tcx> Reader<'tcx> {
                             || lang.clone_trait() == Some(id) && out.copy)
                     {
                         out.copy = true;
-                    } else if traits && let Some(one) = self.bound(of.trait_ref, me) {
+                    } else if traits && let Some(one) = self.bound_with(of.trait_ref, me, &parts) {
                         if !out.traits.contains(&one) {
                             out.traits.push(one);
                         }
@@ -1527,6 +1741,16 @@ impl<'tcx> Reader<'tcx> {
                 }
                 _ => {}
             }
+        }
+        let bound = |c: &ty::Clause<'tcx>| {
+            let (of, _) = part(tcx, *c).expect("a part");
+            clauses.iter().any(|c| {
+                c.as_trait_clause()
+                    .is_some_and(|c| c.skip_binder().trait_ref == of)
+            })
+        };
+        if !parts.iter().all(bound) {
+            return Err(format!("a bound on a type that belongs to `{name}`"));
         }
         Ok(out)
     }
@@ -2543,11 +2767,37 @@ impl<'tcx> Reader<'tcx> {
                     _ => tcx.mk_param_from_def(p),
                 })
         });
-        let clauses = tcx.clauses_of(id).instantiate(tcx, whole);
+        // the `T` of `I: IntoIterator<Item = T>` is no choice beside `I`
+        let mut whole = whole;
+        for p in &tcx.generics_of(id).own_params {
+            let me = match whole[p.index as usize].as_type() {
+                Some(me) if me.is_param(p.index) => me,
+                _ => continue,
+            };
+            let inside = |t: Ty<'tcx>| t.walk().any(|x| x == me.into());
+            let is = tcx.clauses_of(id).instantiate(tcx, whole).into_iter();
+            let is = is.map(|(c, _)| c.skip_norm_wip()).find_map(|c| {
+                let of = c.as_projection_clause()?.no_bound_vars()?;
+                let on = of.projection_term.args.types().next()?;
+                let own = matches!(on.kind(), ty::Param(p) if p.index < OWN);
+                let fits = own
+                    && of.term.as_type() == Some(me)
+                    && Some(of.def_id()) != tcx.lang_items().fn_once_output()
+                    && !of.projection_term.args.types().any(inside);
+                fits.then(|| of.projection_term.expect_ty().to_ty(tcx, ty::IsRigid::No))
+            });
+            if let Some(is) = is {
+                let args = whole.iter().map(|a| match a.as_type() {
+                    Some(t) => put(tcx, t, p.index, is).into(),
+                    None => a,
+                });
+                whole = tcx.mk_args_from_iter(args);
+            }
+        }
+        let asked = self.clauses(id, whole);
         let sig = tcx.fn_sig(id).instantiate(tcx, whole).skip_norm_wip();
         let shown = tcx.liberate_late_bound_regions(id, sig).inputs_and_output;
-        let clauses: Vec<_> = (clauses.into_iter())
-            .map(|c| c.0.skip_norm_wip())
+        let clauses: Vec<_> = (asked.iter().copied())
             .filter(|c| !self.implied(*c, shown))
             .collect();
         for clause in &clauses {
@@ -2580,8 +2830,11 @@ impl<'tcx> Reader<'tcx> {
                 let item = self.plain(of.projection_term.expect_ty().to_ty(tcx, ty::IsRigid::No));
                 let item =
                     tcx.try_normalize_erasing_regions(self.env(), ty::Unnormalized::new(item));
-                if item.ok() != Some(self.plain(term)) {
-                    return Err(format!("a type that has to be `{term}`"));
+                let item = item.ok();
+                if item != Some(self.plain(term)) {
+                    let other = item.is_some_and(|t| !t.has_aliases() && !t.has_param());
+                    let end = if other { UNTRUE } else { "" };
+                    return Err(format!("a type that has to be `{term}`{end}"));
                 }
             }
             // `Box<str>` has no `write`, whose `T` is `Sized`
@@ -2614,11 +2867,8 @@ impl<'tcx> Reader<'tcx> {
                 .any(|x| matches!(x.kind(), ty::Param(p) if p.index >= OWN));
         // what it asks of the type parameters of its type
         let on_types = |reader: &Self, args| -> Answer<Vec<TypeParam>> {
-            let clauses = tcx.clauses_of(id).instantiate(tcx, args);
-            let clauses: Vec<_> = (clauses.into_iter())
-                .map(|c| c.0.skip_norm_wip())
-                .filter(|c| !reader.implied(*c, shown))
-                .collect();
+            let mut clauses = reader.clauses(id, args);
+            clauses.retain(|c| !reader.implied(*c, shown));
             let mut found = vec![];
             let mut seen = HashSet::new();
             for x in around
@@ -2642,11 +2892,10 @@ impl<'tcx> Reader<'tcx> {
                 ty::GenericParamDefKind::Const { .. } => return Err("a const parameter".into()),
                 ty::GenericParamDefKind::Type { .. } => {}
             }
-            let bounds: Vec<_> = tcx
-                .clauses_of(id)
-                .instantiate(tcx, whole)
-                .into_iter()
-                .map(|(c, _)| c.skip_norm_wip())
+            if !(whole[p.index as usize].as_type()).is_some_and(|t| t.is_param(p.index)) {
+                continue;
+            }
+            let bounds: Vec<_> = (asked.iter().copied())
                 .filter(|c| match c.kind().skip_binder() {
                     // also `K: Borrow<Q>`, which decides `Q`
                     ty::ClauseKind::Trait(t) => t.trait_ref.args.types().any(|x| {
@@ -2784,20 +3033,26 @@ impl<'tcx> Reader<'tcx> {
                     let item = self.plain(item);
                     let found =
                         tcx.try_normalize_erasing_regions(self.env(), ty::Unnormalized::new(item));
+                    let found = found.ok();
                     let mut to = HashMap::new();
-                    let found = (found.ok())
+                    let is = found
                         .filter(|found| same(term, *found, &mut to))
                         .and_then(|_| to.get(&me.into())?.as_type());
-                    Some(found)
+                    let other =
+                        is.is_none() && found.is_some_and(|t| !t.has_aliases() && !t.has_param());
+                    let untrue = other.then(|| format!("the bound `{c}`{UNTRUE}"));
+                    Some((is, untrue))
                 }
                 _ => None,
             });
-            if let Some(found) = decided {
+            if let Some((found, untrue)) = decided {
+                // `unzip` of an iterator over characters isn't there in Rust either
                 let Some(found) = found.filter(|t| fits(t)) else {
-                    return Err(format!(
-                        "the type parameter `{}`, which a type of a trait decides",
-                        p.name
-                    ));
+                    let why = || {
+                        let name = p.name;
+                        format!("the type parameter `{name}`, which a type of a trait decides")
+                    };
+                    return Err(untrue.unwrap_or_else(why));
                 };
                 choices.push((p.clone(), vec![found]));
                 continue;
@@ -2806,7 +3061,13 @@ impl<'tcx> Reader<'tcx> {
                 types.push(one);
                 continue;
             }
-            if open && let Ok(one) = self.bounds(&clauses, me, named(p).as_str(), true) {
+            // what only the result has is the caller's to choose, as in `collect`
+            let takes = (shown.iter().take(shown.len() - 1)).flat_map(|t| t.walk());
+            let chosen =
+                !takes.filter_map(|x| x.as_type()).any(|x| x == me) && shown[shown.len() - 1] == me;
+            if (open || chosen)
+                && let Ok(one) = self.bounds(&clauses, me, named(p).as_str(), true)
+            {
                 types.push(one);
                 continue;
             }
@@ -2818,12 +3079,15 @@ impl<'tcx> Reader<'tcx> {
                 .filter(fits)
                 .collect();
             if fit.is_empty() || bounds.len() < 2 {
-                if let Ok(one) = self.bounds(&clauses, me, named(p).as_str(), true) {
-                    types.push(one);
-                    continue;
-                }
+                let why = match self.bounds(&clauses, me, named(p).as_str(), true) {
+                    Ok(one) => {
+                        types.push(one);
+                        continue;
+                    }
+                    Err(why) => why,
+                };
                 return Err(format!(
-                    "the type parameter `{}`, which nothing here decides",
+                    "the type parameter `{}`, which nothing here decides, because of {why}",
                     p.name
                 ));
             }
@@ -2842,11 +3106,8 @@ impl<'tcx> Reader<'tcx> {
             return Err("more than one type parameter".into());
         }
         let closures = |reader: &mut Self, args, types: &[TypeParam]| {
-            let clauses = tcx.clauses_of(id).instantiate(tcx, args);
-            let clauses: Vec<_> = (clauses.into_iter())
-                .map(|c| c.0.skip_norm_wip())
-                .filter(|c| !reader.implied(*c, shown))
-                .collect();
+            let mut clauses = reader.clauses(id, args);
+            clauses.retain(|c| !reader.implied(*c, shown));
             let known = reader.closures(&clauses);
             let mut types = types.to_vec();
             for (at, me) in &kept_closures {
@@ -2940,30 +3201,8 @@ impl<'tcx> Reader<'tcx> {
             .liberate_late_bound_regions(id, tcx.fn_sig(id).instantiate(tcx, args).skip_norm_wip());
         // before the next step, which looks through `impl Future`
         let awaited = self.awaited(sig.output());
-        // `<Utc as TimeZone>::Offset` is a type that rustc can name
-        let env = self.env();
-        let mut named = ty::BottomUpFolder {
-            tcx,
-            ty_op: |t| match t.kind() {
-                ty::Alias(_, a)
-                    if !t.has_escaping_bound_vars()
-                        // `impl Display` is no name for what it stands for
-                        && !matches!(a.kind, ty::AliasTyKind::Opaque { .. }) =>
-                {
-                    match free(t).next() {
-                        None => tcx
-                            .try_normalize_erasing_regions(env, ty::Unnormalized::new(t))
-                            .unwrap_or(t),
-                        Some(_) => self.with_lifetimes(t).unwrap_or(t),
-                    }
-                }
-                _ => t,
-            },
-            lt_op: |r| r,
-            ct_op: |c| c,
-        };
-        let sig = sig.fold_with(&mut named);
-        let awaited = awaited.map(|t| t.fold_with(&mut named));
+        let sig = self.named_through(sig);
+        let awaited = awaited.map(|t| self.named_through(t));
         if sig.safety().is_unsafe() {
             return Err("`unsafe`, which needs a contract written by hand".into());
         }
@@ -3279,6 +3518,51 @@ impl<'tcx> Reader<'tcx> {
             types,
             on: around,
         })
+    }
+
+    /// The same with the types that it names through a trait, as
+    /// `<Utc as TimeZone>::Offset`, where rustc knows them.
+    fn named_through<T: ty::TypeFoldable<TyCtxt<'tcx>>>(&self, x: T) -> T {
+        let (tcx, env) = (self.tcx, self.env());
+        x.fold_with(&mut ty::BottomUpFolder {
+            tcx,
+            ty_op: |t| match t.kind() {
+                ty::Alias(_, a)
+                    if !t.has_escaping_bound_vars()
+                        // `impl Display` is no name for what it stands for
+                        && !matches!(a.kind, ty::AliasTyKind::Opaque { .. }) =>
+                {
+                    match free(t).next() {
+                        None => tcx
+                            .try_normalize_erasing_regions(env, ty::Unnormalized::new(t))
+                            .unwrap_or(t),
+                        Some(_) => self.with_lifetimes(t).unwrap_or(t),
+                    }
+                }
+                _ => t,
+            },
+            lt_op: |r| r,
+            ct_op: |c| c,
+        })
+    }
+
+    /// What a function asks of its type arguments.
+    fn clauses(&self, id: DefId, args: GenericArgs<'tcx>) -> Vec<ty::Clause<'tcx>> {
+        let clauses = self.tcx.clauses_of(id).instantiate(self.tcx, args);
+        (clauses.into_iter())
+            .map(|(c, _)| self.named_through(c.skip_norm_wip()))
+            // `I::Item` is `I::Item`, once it stands for `T`
+            .filter(|c| match c.kind().skip_binder() {
+                ty::ClauseKind::Projection(p) if !c.has_escaping_bound_vars() => {
+                    let is = p
+                        .projection_term
+                        .expect_ty()
+                        .to_ty(self.tcx, ty::IsRigid::No);
+                    p.term.as_type() != Some(is)
+                }
+                _ => true,
+            })
+            .collect()
     }
 
     /// The type that `<Chars<'a> as ParallelIterator>::Item` stands for, with the
@@ -3968,6 +4252,34 @@ fn with_types(check: &str, types: &[TypeParam]) -> String {
 }
 
 /// `x` with a type in the place of one parameter.
+/// The bound that has `c` as a part, and the type that `c` is about: for
+/// `I::Item: Into<Str>` these are `I: IntoIterator` and `Item`.
+fn part<'tcx>(tcx: TyCtxt<'tcx>, c: ty::Clause<'tcx>) -> Option<(ty::TraitRef<'tcx>, Symbol)> {
+    let on = match c.kind().skip_binder() {
+        ty::ClauseKind::Trait(t) => t.self_ty(),
+        ty::ClauseKind::TypeOutlives(o) => o.0,
+        ty::ClauseKind::Projection(p) if Some(p.def_id()) != tcx.lang_items().fn_once_output() => {
+            p.projection_term.expect_ty().to_ty(tcx, ty::IsRigid::No)
+        }
+        _ => return None,
+    };
+    if c.has_escaping_bound_vars() || on.has_escaping_bound_vars() {
+        return None;
+    }
+    match on.kind() {
+        ty::Alias(_, a) if let ty::AliasTyKind::Projection { def_id } = a.kind => {
+            let of = a.trait_ref(tcx);
+            (a.args.len() == of.args.len()).then(|| (of, tcx.item_name(def_id)))
+        }
+        _ => None,
+    }
+}
+
+/// A type without parameters and lifetimes.
+fn closed(t: Ty<'_>) -> bool {
+    !t.has_param() && free(t).next().is_none()
+}
+
 fn mentions<'tcx>(c: ty::Clause<'tcx>, index: u32) -> bool {
     let args = match c.kind().skip_binder() {
         ty::ClauseKind::Trait(of) => of.trait_ref.args,
@@ -3986,12 +4298,11 @@ fn put<'tcx>(tcx: TyCtxt<'tcx>, x: Ty<'tcx>, index: u32, by: Ty<'tcx>) -> Ty<'tc
     })
 }
 
+/// What type parameters stand for.
+type Known<'tcx> = HashMap<GenericArg<'tcx>, GenericArg<'tcx>>;
+
 /// What the parameters in `a` stand for if it is `b`.
-fn same<'tcx>(
-    a: Ty<'tcx>,
-    b: Ty<'tcx>,
-    to: &mut HashMap<GenericArg<'tcx>, GenericArg<'tcx>>,
-) -> bool {
+fn same<'tcx>(a: Ty<'tcx>, b: Ty<'tcx>, to: &mut Known<'tcx>) -> bool {
     if let ty::Param(_) = a.kind() {
         return *to.entry(a.into()).or_insert(b.into()) == b.into();
     }

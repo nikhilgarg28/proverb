@@ -1207,7 +1207,7 @@ fn types_named_through_a_trait_keep_their_lifetimes() {
     let (_, said) = f.proverb(&["bridge", "status"]);
     assert!(said.contains("5 of 6 functions cross"), "{said}");
     let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
-    assert!(said.contains("Item: Iterator`, which isn't true"), "{said}");
+    assert!(said.contains("str: Iterator`, which isn't true"), "{said}");
     // the word borrows the page
     f.main(
         "use rust::helpers::{Page, Parts, Words};",
@@ -1216,6 +1216,94 @@ fn types_named_through_a_trait_keep_their_lifetimes() {
     drop(p);",
     );
     f.fails(&["check"], "P0");
+}
+
+/// The caller picks the type of a result or of a list, as in `collect`, if Rust
+/// has the bounds, also those on the items.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn the_caller_picks_lists_and_results() {
+    let uses =
+        "use rust::helpers::{letters, names, lengths, sum_of, Bag, Chars, Gives, Numbers, Only};
+use rust::rust_std::string::String as Text;
+use rust::rust_std::vec::Vec as List;";
+    let f = Fixture::new(
+        "pub struct Name(String);
+         impl From<String> for Name { fn from(x: String) -> Self { Name(x) } }
+         pub struct Chars(Vec<char>);
+         pub trait Gives: Sized {
+             type Item;
+             fn all(self) -> Vec<Self::Item>;
+             fn collect<C: FromIterator<Self::Item>>(self) -> C { self.all().into_iter().collect() }
+             fn total<S: std::iter::Sum<Self::Item>>(self) -> S { self.all().into_iter().sum() }
+         }
+         impl Gives for Chars { type Item = char; fn all(self) -> Vec<char> { self.0 } }
+         pub struct Numbers(Vec<u32>);
+         impl Gives for Numbers { type Item = u32; fn all(self) -> Vec<u32> { self.0 } }
+         impl Chars { pub fn new(s: &str) -> Self { Chars(s.chars().collect()) } }
+         impl Numbers { pub fn up_to(n: u32) -> Self { Numbers((0..=n).collect()) } }
+         pub struct Bag(Vec<u32>);
+         impl Bag { pub fn new() -> Self { Bag(vec![3, 4]) } }
+         impl IntoIterator for Bag { type Item = u32; type IntoIter = std::vec::IntoIter<u32>; fn into_iter(self) -> Self::IntoIter { self.0.into_iter() } }
+         pub trait Number {}
+         impl Number for u32 {}
+         pub struct Only<T>(Option<T>);
+         impl<T> Only<T> { pub fn new(x: T) -> Self { Only(Some(x)) } }
+         impl<T: Number> IntoIterator for Only<T> { type Item = T; type IntoIter = std::option::IntoIter<T>; fn into_iter(self) -> Self::IntoIter { self.0.into_iter() } }
+         pub struct Twice<T>(Option<T>);
+         impl<T> Twice<T> { pub fn new(x: T) -> Self { Twice(Some(x)) } }
+         impl<T: Clone> IntoIterator for Twice<T> { type Item = (T, T); type IntoIter = std::option::IntoIter<(T, T)>; fn into_iter(self) -> Self::IntoIter { self.0.map(|x| (x.clone(), x)).into_iter() } }
+         pub fn sum_of(all: impl IntoIterator<Item = u32>) -> u32 { all.into_iter().sum() }
+         pub fn letters(all: impl IntoIterator<Item = char>) -> u32 { all.into_iter().map(|c| c as u32).sum() }
+         pub fn names(all: impl IntoIterator<Item = impl Into<Name>>) -> usize { all.into_iter().map(|n| n.into().0.len()).sum() }
+         pub fn lengths<I, T>(all: I) -> usize where I: IntoIterator<Item = T>, T: AsRef<[u8]> { all.into_iter().map(|n| n.as_ref().len()).sum() }",
+        uses,
+        "    let mut l = List<char>::new(); l.push('a'); l.push('b');
+    check(letters(l) == 195);
+    let n: u32 = Numbers::up_to(4).total();
+    check(n == 10);
+    let all: List<char> = Chars::new(\"abc\").collect();
+    check(all.len() == 3);
+    let all: Text = Chars::new(\"abcd\").collect();
+    check(all.len() == 4);
+    let mut w = List<Text>::new(); let mut x = Text::new(); x.push_str(\"four\"); w.push(x);
+    check(names(w) == 4);
+    let mut w = List<Text>::new(); let mut x = Text::new(); x.push_str(\"fives\"); w.push(x);
+    check(lengths(w) == 5);
+    check(sum_of(Bag::new()) == 7);
+    check(sum_of(Only::new(8u32)) == 8);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    for (main, missing) in [
+        (
+            "let mut l = List<u32>::new(); l.push(1u32); check(letters(l) == 1);",
+            "`Vec<u32>` does not satisfy `rust_IntoIterator_Item_char`",
+        ),
+        (
+            "let mut l = List<char>::new(); l.push('a'); check(names(l) == 1);",
+            "`Vec<char>` does not satisfy `rust_IntoIterator_Item_Into_Name`",
+        ),
+        (
+            "let l: List<u32> = Chars::new(\"a\").collect(); check(l.len() == 1);",
+            "`Vec<u32>` does not satisfy `rust_FromIterator_char`",
+        ),
+        (
+            "check(letters(Bag::new()) == 7);",
+            "`Bag` does not satisfy `rust_IntoIterator_Item_char`",
+        ),
+        (
+            "check(letters(Only::new('a')) == 97);",
+            "`Only<char>` does not satisfy `rust_IntoIterator_Item_char`",
+        ),
+        (
+            "check(letters(rust::helpers::Twice::new('a')) == 97);",
+            "`Twice<char>` does not satisfy `rust_IntoIterator_Item_char`",
+        ),
+    ] {
+        f.main(uses, main);
+        f.fails(&["check"], missing);
+    }
 }
 
 /// Traits of a crate with types of their own, as serde has them
