@@ -14,7 +14,7 @@ fn tick(n: u32) -> u32 needs(&Abort) { n ^ 1 }
 fn tock(n: u32) -> u32 needs(&Abort) { n ^ 2 }
 fn stamp(n: u32) -> u32 needs(t: Ticket) gives(Ticket) { n # (t) }
 fn issue() gives(Ticket) { let t = Ticket { }; () # (t) }
-fn swap(n: &mut u32) -> u32 needs(&mut Abort, &Heap) { let old = n; n = 9; old }
+fn swap(n: &mut u32) -> u32 needs(&mut Abort, &Heap) { let old = *n; *n = 9; old }
 fn hold<T: Fungible>(n: u32) -> u32 needs(&T) { n }
 
 struct Timer { run: fn(u32) -> u32 needs(&Abort) }

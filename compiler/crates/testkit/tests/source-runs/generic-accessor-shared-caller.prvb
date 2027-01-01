@@ -4,16 +4,16 @@
 struct Two<T> { a: T, b: T }
 
 fn pick<T>(t: &Two<T>, left: bool) -> &T {
-    if left { t.a } else { t.b }
+    if left { &t.a } else { &t.b }
 }
 
 fn second<T: Copy>(t: &Two<T>) -> T {
-    pick(&t, false)
+    *pick(t, false)
 }
 
 fn main() -> u32 {
     let t = Two { a: 3, b: 7 };
     let x = second(&t);
-    let y = pick(&t, true);
+    let y = *pick(&t, true);
     if y == 3 { x } else { 0 }
 }

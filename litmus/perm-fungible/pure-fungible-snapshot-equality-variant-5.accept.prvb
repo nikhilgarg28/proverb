@@ -20,12 +20,12 @@ impl EqualViews for Marker {
 }
 
 fn compare<T: EqualViews>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
-    T::same(&a, &b)
+    T::same(a, b)
 }
 
 fn witness(m: &Marker) -> @(snap!(m) === snap!(m)) {
-    let known = <Marker as EqualViews>::same(&m, &m);
-    compare<Marker>(&m, &m)
+    let known = <Marker as EqualViews>::same(m, m);
+    compare<Marker>(m, m)
 }
 
 fn main() -> u32 { 42 }

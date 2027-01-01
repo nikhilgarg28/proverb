@@ -1,15 +1,15 @@
 logic fn key(n: Nat) -> Nat { n }
 fn choose(n: &mut u32) -> (r: u32) gives(@(key(r) === key(42))) {
-    match &mut n {
+    match &mut *n {
         3 => 42u32,
         7 => 42u32,
-        value => { value = 42u32; prove(value === 42); value },
+        value => { *value = 42u32; prove(value === 42); *value },
     }
 }
 fn boolean(b: &mut bool) -> (r: u32) gives(@(key(r) === key(42))) {
-    match &mut b {
+    match &mut *b {
         false => 42u32,
-        value => { value = true; prove(value === true); 42u32 },
+        value => { *value = true; prove(value === true); 42u32 },
     }
 }
 

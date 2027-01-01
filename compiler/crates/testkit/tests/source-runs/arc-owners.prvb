@@ -15,7 +15,7 @@ fn less(a: Arc<u64>) -> Option<u64> needs(&Heap, m: &mut Malloc) {
 }
 
 fn read(a: &Arc<u64>) -> u64 {
-    a.get()
+    *a.get()
 }
 
 fn weaker(a: &Arc<u64>) -> Weak<u64> needs(&Abort) {

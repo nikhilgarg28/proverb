@@ -5,15 +5,15 @@
 union Slot { Uninit, Init(u32) }
 
 fn put(s: &mut Slot, x: u32) needs(@(s === Slot::Uninit)) gives(@(final!(s) === Slot::Init(x))) {
-    s = Slot::Init(x);
+    *s = Slot::Init(x);
 }
 
 fn take(s: &mut Slot) -> (x: u32)
     needs(@(matches!(s, Slot::Init(_))))
     gives(@(s === Slot::Init(x)), @(final!(s) === Slot::Uninit))
 {
-    let old = s;
-    s = Slot::Uninit;
+    let old = *s;
+    *s = Slot::Uninit;
     match old {
         Slot::Init(v) => v,
         Slot::Uninit => unreachable(_),

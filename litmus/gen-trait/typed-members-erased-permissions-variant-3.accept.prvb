@@ -51,8 +51,8 @@ impl ChangeRuntime for bool {
     fn change<R: ?Discard + Charter, key: Asset<R>>(
         &mut self, input: u32, value: R, share: &Share<R, key, value>
     ) -> (output: u32, proof: @(R::valid(value))) {
-        self = false;
-        let valid = Share::validate(&share);
+        *self = false;
+        let valid = Share::validate(share);
         (input, valid)
     }
 }

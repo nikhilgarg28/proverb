@@ -8,12 +8,12 @@ fn require_full<T>(x: &Slot<T>)
 
 fn forward<T>(x: &Slot<T>)
     needs(@(match x { Slot::Full(_) => true, Slot::Empty => false })) {
-    require_full(&x);
+    require_full(x);
 }
 
 fn require_witness<T>(x: &Slot<T>, h: @(match x { Slot::Full(_) => true, Slot::Empty => false })) {
     prove(match x { Slot::Full(_) => true, Slot::Empty => false }) by prove(0 === 0); //~ error[P0200]: the term does not have the expected logical type
-    require_full(&x);
+    require_full(x);
 }
 
 fn main() -> u32 {

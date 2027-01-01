@@ -43,7 +43,7 @@ fn through(s: &mut Slot, i: Option<u32>) -> (o: Option<u32>)
     let q = &mut s.m;
     try {
         let x = i?;
-        q = x;
+        *q = x;
         x
     }
 }

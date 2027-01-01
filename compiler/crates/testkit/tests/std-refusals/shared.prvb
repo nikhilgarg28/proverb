@@ -49,7 +49,7 @@ fn a_waiting_handle_reads_nothing(w: &Weak<u32>) -> u32 {
 }
 
 fn an_owner_changes_nothing(a: &Arc<u32>) {
-    let n = a.get();
+    let n = *a.get();
     n = 5; //~ error[P0210]
 }
 
