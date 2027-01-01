@@ -13629,12 +13629,16 @@ fn fallible_using_head_diagnostics() {
 #[test]
 fn using_head_permissions_and_linear_owners() {
     let w = Workspace::new();
+    let mut failures = Vec::new();
     for source in [
         include_str!("using-head/suspend-before-lock.prvb"),
         include_str!("using-head/permission-after-call.prvb"),
     ] {
         w.write("main.prvb", source);
-        success(w.run(&["check", "main.prvb"]));
+        let out = w.run(&["check", "main.prvb"]);
+        if !out.status.success() {
+            failures.push(format!("expected a valid using head:\n{}", text(&out)));
+        }
     }
     let cases = [
         (
@@ -13663,7 +13667,6 @@ fn using_head_permissions_and_linear_owners() {
             "Bind the scope to a local with `let`",
         ),
     ];
-    let mut failures = Vec::new();
     for (source, code, message) in cases {
         w.write("main.prvb", source);
         for backend in backends() {
