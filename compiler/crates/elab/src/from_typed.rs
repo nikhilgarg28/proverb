@@ -10447,7 +10447,9 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
     ) {
         let (tag, parts) = match &p.kind {
             t::PatKind::Bind { mode, sub, .. } => {
-                if *mode == t::BindMode::ByValue && !at.is_empty() {
+                // A whole fallback also needs the intact enum when
+                // another arm tests only the outer tag.
+                if *mode == t::BindMode::ByValue && (!at.is_empty() || sub.is_none()) {
                     binds.push(at.clone());
                 }
                 if let Some(sub) = sub {
@@ -10492,22 +10494,6 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
     let (mut tests, mut binds) = (vec![], vec![]);
     for a in arms {
         walk(&a.pat, &mut vec![], &mut tests, &mut binds);
-    }
-    // A whole fallback must wait for inner tests too. The outer tag
-    // alone cannot establish that a nested pattern won.
-    if tests.iter().any(|t| !t.is_empty())
-        && arms.iter().any(|a| {
-            matches!(
-                a.pat.kind,
-                t::PatKind::Bind {
-                    mode: t::BindMode::ByValue,
-                    sub: None,
-                    ..
-                }
-            )
-        })
-    {
-        return true;
     }
     binds.iter().any(|b| tests.iter().any(|t| t.starts_with(b)))
 }

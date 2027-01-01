@@ -875,6 +875,25 @@ fallback(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
 }
 
 #[test]
+fn whole_fallback_survives_a_single_variant_test() {
+    assert_drop_trace(
+        r#"fn flat(e: E) {
+    match e {
+        E::C(_, _, _last) => pc(45i32),
+        _rest => pc(48i32),
+    }
+    pc(46i32);
+}
+fn main() -> u32 {
+    flat(E::C(g(65i32), F::X(g(66i32), g(67i32)), g(68i32)));
+    flat(E::A(F::Z, g(65i32)));
+    0
+}"#,
+        "-DABC.0A.",
+    );
+}
+
+#[test]
 fn repacked_field_ends_before_rejoining_an_open_sibling() {
     assert_drop_trace(
         r#"struct Pair { a: G, b: G }
