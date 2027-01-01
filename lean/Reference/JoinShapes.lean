@@ -189,19 +189,6 @@ inductive Site where
   deriving DecidableEq
 
 -- spec: core.check.join core.check.loop
-def Permitted (site : Site) (s : Shape) :=
-  site = .exit → Atomic s
-
--- spec: core.check.join core.check.loop
-def permitted (site : Site) (s : Shape) :=
-  decide (site ≠ .exit) || atomic s
-
--- spec: core.check.join core.check.loop
-theorem legal (site : Site) (s : Shape) : permitted site s = true ↔ Permitted site s := by
-  simp only [permitted,Bool.or_eq_true,decide_eq_true_eq,atom,Permitted]
-  cases site <;> simp
-
--- spec: core.check.join core.check.loop
 def Flex (site : Site) (p : Policy) :=
   site ≠ .top ∧ p.home = .freeLocal ∧ p.duty = .plain
 
@@ -216,7 +203,7 @@ theorem flexible (site : Site) (p : Policy) : flex site p = true ↔ Flex site p
 -- spec: core.check.join core.check.loop
 def Result (site : Site) (p : Policy) (xs : List Shape) (dst : Option Shape) :=
   (xs = [] ∧ dst = none) ∨
-  (∃ s, Same xs s ∧ Permitted site s ∧ dst = some s) ∨
+  (∃ s, Same xs s ∧ dst = some s) ∨
   (Mixed xs ∧ Flex site p ∧ dst = some .moved)
 
 -- spec: core.check.join core.check.loop
@@ -224,7 +211,7 @@ def resolve (site : Site) (p : Policy) (xs : List Shape) : Except Unit (Option S
   if xs.isEmpty then .ok none
   else if mixed xs && flex site p then .ok (some .moved)
   else match uniform xs with
-    | some a => if permitted site a then .ok (some a) else .error ()
+    | some a => .ok (some a)
     | none => .error ()
 
 -- spec: core.check.join core.check.loop
@@ -239,16 +226,13 @@ theorem resolved (site : Site) (p : Policy) (xs : List Shape) (dst : Option Shap
       · next m => intro eq; cases eq; exact .inr (.inr ⟨(mix.mp m).1,(mix.mp m).2,rfl⟩)
       · split
         · next s eq =>
-          split
-          · intro h; cases h
-            exact .inr (.inl ⟨_,(uniform_iff ..).mp eq,(legal ..).mp ‹_›,rfl⟩)
-          · intro h; cases h
+          intro h; cases h
+          exact .inr (.inl ⟨_,(uniform_iff ..).mp eq,rfl⟩)
         · intro h; cases h
-  · rintro (⟨rfl,rfl⟩|⟨a,same,ok,rfl⟩|⟨m,allow,rfl⟩)
+  · rintro (⟨rfl,rfl⟩|⟨a,same,rfl⟩|⟨m,allow,rfl⟩)
     · rfl
     · rw [resolve,ite_eq_right (fun h => same.1 (List.isEmpty_iff.mp h)),
         ite_eq_right (fun h => disjoint same (mix.mp h).1),(uniform_iff ..).mpr same]
-      exact ite_eq_left ((legal ..).mpr ok)
     · have ne : xs.isEmpty ≠ true := by
         intro h; rw [List.isEmpty_iff.mp h] at m; cases m.1
       rw [resolve,ite_eq_right ne,ite_eq_left (mix.mpr ⟨m,allow⟩)]
@@ -256,22 +240,20 @@ theorem resolved (site : Site) (p : Policy) (xs : List Shape) (dst : Option Shap
 -- spec: core.check.join core.check.loop
 theorem at_entry (h : Result .top p (a::xs) dst) :
     dst = some a ∧ ∀ b ∈ xs, b = a := by
-  rcases h with ⟨bad,_⟩|⟨s,eq,_,rfl⟩|⟨_,no,_⟩
+  rcases h with ⟨bad,_⟩|⟨s,eq,rfl⟩|⟨_,no,_⟩
   · cases bad
   · cases eq.2 a List.mem_cons_self
     exact ⟨rfl,fun b m => eq.2 b (.tail _ m)⟩
   · exact (no.1 rfl).elim
 
 -- spec: core.check.join core.check.loop
-theorem no_partial (h : Result .exit p xs (some s)) : Atomic s := by
-  rcases h with ⟨_,eq⟩|⟨_,_,ok,eq⟩|⟨_,_,eq⟩
-  · cases eq
-  · cases eq; exact ok rfl
-  · cases eq; exact .inr rfl
+theorem exit_agrees_with_join (p : Policy) (xs : List Shape) :
+    resolve .exit p xs = resolve .ordinary p xs := by
+  simp [resolve,flex]
 
 -- spec: core.check.join core.check.loop values.open.join
 theorem agrees (h : Result site p xs dst) : Rule p xs dst := by
-  rcases h with empty|⟨s,e,_,rfl⟩|⟨m,⟨_,a,b⟩,rfl⟩
+  rcases h with empty|⟨s,e,rfl⟩|⟨m,⟨_,a,b⟩,rfl⟩
   · exact .inl empty
   · exact .inr (.inl ⟨_,e,rfl⟩)
   · exact .inr (.inr ⟨⟨m,a⟩,by rw [b]; decide,rfl⟩)

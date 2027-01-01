@@ -34,6 +34,7 @@ mod members;
 mod objects;
 mod projection;
 mod queries;
+pub mod readings;
 pub mod record;
 mod recursive;
 pub mod replay;
@@ -2741,6 +2742,45 @@ pub(crate) fn is_added(
         .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
 }
 
+/// What a trait says of a closure that stands for it (`fn.closure.move.trait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClosureInterface {
+    /// the method that the closure's body is
+    pub method: FnId,
+    /// the open function of the logic that says what the method answers
+    /// (`fn.closure.function`)
+    pub answer: Option<FnId>,
+}
+
+/// The members of `interface` as those of a closure's trait: one method, and
+/// with it at most one open `logic fn` that gives a proposition about the
+/// closure and the method's arguments.
+pub fn closure_interface(sigs: &Sigs, interface: ItemId) -> Option<ClosureInterface> {
+    let members = sigs.traits.get(&interface)?.methods.as_slice();
+    if let &[method] = members {
+        let answer = None;
+        return Some(ClosureInterface { method, answer });
+    }
+    let &[a, b] = members else { return None };
+    let sig = |id: FnId| &sigs.fns[id.0 as usize];
+    let (answer, method) = if sig(a).logic { (a, b) } else { (b, a) };
+    let (f, m) = (sig(answer), sig(method));
+    let agree = f.logic
+        && f.open
+        && f.receiver.is_none()
+        && matches!(sigs.interner.kind(f.ret), Kind::Prop)
+        && f.params.len() == m.params.len() + 1
+        && !m.logic
+        && !m.erase
+        && matches!(m.receiver, Some((Mode::Shr, _)))
+        && m.params.iter().all(|p| p.mode != Mode::Mut)
+        && matches!(sigs.interner.kind(m.ret), Kind::Bool);
+    agree.then_some(ClosureInterface {
+        method,
+        answer: Some(answer),
+    })
+}
+
 /// What a callback passed at `position` of `f` is called with by `method`,
 /// the one method of its interface, without the places that it borrows.
 pub fn closure_inputs<'a>(
@@ -3180,6 +3220,15 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
 fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     let mut store = ty::Types::new(&sigs.interner);
     dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
+}
+
+/// Whether a value of one of `tys`, types of a body of `f`, must be used
+/// exactly once (`values.drop.discard`).
+pub fn any_linear(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> bool {
+    let mut store = ty::Types::with_local(view.global, view.local.clone());
+    (tys.iter()).any(|&t| {
+        dropping::ending(&mut store, sigs, &f.bounds, t) == Some(dropping::Ending::Linear)
+    })
 }
 
 /// What the class a struct or enum declares requires of its fields

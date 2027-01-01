@@ -134,7 +134,7 @@ impl CStr {
     pub fn to_bytes(&self) -> (b: &[u8])
         gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()))
     {
-        let n = strlen(&self);
+        let n = strlen(self);
         self.first_bytes(n + 1)
     }
 

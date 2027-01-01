@@ -342,11 +342,12 @@ fn signature_reserves_the_return_type() {
 #[test]
 fn capture_headers_and_parenthesized_array_pipe_expressions() {
     golden(
-        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;let c=[& x,& mut y,mut z,&Alive<k>]| q | q;}",
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;let c=[& x,& mut y,mut z,&Alive<k>]| q | q;let d=[x] <t,u :Id> | | x;}",
         "fn test() {
     let a = [x] |y| z;
     let b = ([x]) | y | z;
     let c = [&x, &mut y, mut z, &Alive<k>] |q| q;
+    let d = [x]<t, u: Id> || x;
 }
 ",
     );
@@ -364,6 +365,19 @@ fn f(t:fn(u32)->u32   needs( &Abort ),u:u32)->(fn()  gives(Heap)) needs(&Abort){
 fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort) {
     t(u) # (_);
     g
+}
+",
+    );
+}
+
+#[test]
+fn a_prefix_star_stands_close() {
+    golden(
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) { * n = * n * * * b; g(& * n, &mut * n, (* b).x); h([& * n] |x| x); }",
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) {
+    *n = *n * **b;
+    g(&*n, &mut *n, (*b).x);
+    h([&*n] |x| x);
 }
 ",
     );

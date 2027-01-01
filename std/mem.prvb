@@ -57,8 +57,8 @@ impl<T: Literal> Deref for Static<T> {
 pub fn replace<T: ?Discard + ?Send>(dest: &mut T, value: T) -> (old: T)
     gives(@(old === dest), @(final!(dest) === value))
 {
-    let old = dest;
-    dest = value;
+    let old = *dest;
+    *dest = value;
     old
 }
 
@@ -66,9 +66,9 @@ pub fn replace<T: ?Discard + ?Send>(dest: &mut T, value: T) -> (old: T)
 pub fn swap<T: ?Discard + ?Send>(a: &mut T, b: &mut T)
     gives(@(final!(a) === b), @(final!(b) === a))
 {
-    let x = a;
-    a = b;
-    b = x;
+    let x = *a;
+    *a = *b;
+    *b = x;
 }
 
 // Lets a value go here instead of at the end of its scope: the parameter is

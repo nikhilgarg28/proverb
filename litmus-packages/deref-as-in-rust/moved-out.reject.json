@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "cannot be moved out of"
-  },
-  "unparsed": {
-    "app/main.prvb": "a prefix `*` awaits a parser build"
   }
 }

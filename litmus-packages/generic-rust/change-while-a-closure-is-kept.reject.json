@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/main.prvb",
     "contains": "n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "RFC 0227 and 0229 write `&'a T` as a type, and `*r` before the value"
   }
 }

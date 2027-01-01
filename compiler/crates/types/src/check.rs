@@ -383,6 +383,11 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
                 }
             }
         }
+        // the entries of `&x # (p)` and `*x # (p)` belong to the exit
+        K::RefExpr | K::DerefExpr => match first_expr(e) {
+            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            _ => found(e),
+        },
         _ => found(e),
     }
 }
@@ -2462,11 +2467,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.resolved_type(t)
                 })
                 .collect();
-            let method = self.cx.sigs.traits.get(&bound.interface);
-            let method = method.and_then(|tr| match tr.methods.as_slice() {
-                [id] => Some(&self.cx.sigs.fns[id.0 as usize]),
-                _ => None,
-            });
+            let method = crate::closure_interface(self.cx.sigs, bound.interface);
+            let method = method.map(|i| &self.cx.sigs.fns[i.method.0 as usize]);
             if let Some(method) = method
                 && let Some(d) = self.closure_count(
                     c,
@@ -2490,6 +2492,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 let mut sub = vec![self.unknown()];
                 sub.extend(&inputs);
+                sub.extend(self.closure_generics(c, method));
+                if c.child(K::Generics).is_some() {
+                    self.closure_needs(c);
+                }
                 for (pat, p) in params
                     .children()
                     .filter(|n| n.kind() == K::ClosureParam)
@@ -2532,6 +2538,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let def = self.cx.reader.def(self.file, name.index());
                 matches!(def, Some(Def::Local(l)) if self.locals.contains_key(&l.decl))
             });
+            let star = entry.child(K::Star);
+            if let Some(star) = star
+                && !entry
+                    .captured_name()
+                    .is_some_and(|name| self.holds_borrow(name))
+            {
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "`*` in a closure's list follows a name that is a borrow",
+                        star.span(),
+                        "this is no borrow",
+                    )
+                    .help("list it without the `*`"),
+                );
+            }
             if local {
                 continue;
             }
@@ -2544,6 +2566,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.exprs.push((written.index(), ty));
             }
         }
+    }
+
+    /// Whether the local that `name` names is bound by `&` or `&mut`.
+    fn holds_borrow(&self, name: Node<'r>) -> bool {
+        let def = self.cx.reader.def(self.file, name.index());
+        matches!(def, Some(Def::Local(l))
+        if self.locals.get(&l.decl).is_some_and(|l| {
+            l.mode != Mode::Val && l.origin != Origin::ContractPermission
+        }))
     }
 
     /// Whether `ty`, written at `written`, is `Fungible`; reported if not.
@@ -2572,6 +2603,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(crate::not_fungible(&shown, written.span()).help(help));
         }
         known
+    }
+
+    /// What stands for the parameters of `method` itself in the body of a
+    /// closure that implements it, with the closure's names for them
+    /// (`fn.closure.generics`). Each is a value that nothing else names. The
+    /// driver reports names that fit no parameter.
+    fn closure_generics(&mut self, closure: Node<'r>, method: &FnSig) -> Vec<Ty> {
+        let own = &method.generics[method.inherited_generics..];
+        let named: Vec<_> = (closure.child(K::Generics).into_iter())
+            .flat_map(|l| l.children())
+            .filter_map(|p| p.child(K::Ident))
+            .collect();
+        let mut each = Vec::new();
+        for (i, parameter) in own.iter().enumerate() {
+            let key = named
+                .get(i)
+                .map_or(closure.index() + i as u32, |n| n.index());
+            let ty = match parameter.opaque_index {
+                Some(item) => self.mk(Kind::ScopedIndex(key, item)),
+                None => self.unknown(),
+            };
+            if parameter.opaque_index.is_some() && named.get(i).is_some() {
+                self.named_scope_keys.insert(key, ty);
+            }
+            each.push(ty);
+        }
+        each
     }
 
     /// The entries of a run-time closure's `needs` (`fn.closure.needs`), each
@@ -7987,7 +8045,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (function.params.iter().zip(arguments))
             .filter(|(param, _)| about.contains(&param.decl))
             .find_map(|(_, mut argument)| {
-                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr) {
+                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr)
+                    || self.same_place(argument)
+                {
                     argument = first_expr(argument)?;
                 }
                 let name = last_segment(argument)?;
@@ -8249,6 +8309,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         path.clear();
                     }
                 }
+                K::DerefExpr if self.same_place(e) => {}
                 K::IndexExpr | K::DerefExpr => path.clear(),
                 K::MethodCall if self.is_element(e) => path.clear(),
                 K::ParenExpr | K::WithPerms | K::ByExpr => {}
@@ -8528,7 +8589,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// step before its receiver `e` (`ops.deref.dot`).
     fn require_mutable_through(&mut self, own: Option<Node<'r>>, e: Node<'r>, doing: &str) {
         let mut place = e;
-        while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+        while (matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+            || self.same_place(place))
             && let Some(inner) = first_expr(place)
         {
             place = inner;
@@ -8730,7 +8792,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let logical = exp.is_some_and(|e| {
                 matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
             });
-            if !logical {
+            // its entries may mention the names of the method's parameters,
+            // which `closure_generics` gives their meaning
+            if !logical && n.child(K::Generics).is_none() {
                 self.closure_needs(n);
             }
         }
@@ -12436,7 +12500,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
-        if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        // `*f(..)` is the place that an `f` which returns by a borrow returns
+        let borrows = self.f.ret_mode != Mode::Val || f.ret_mode != Mode::Val;
+        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -13309,13 +13375,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
+        // what a call returns by is known once it is checked, and a name
+        // that is a borrow is one already (`refs.reborrow`)
+        let reborrowed = written == Mode::Val && mode != Mode::Val;
+        let early = match inner {
+            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            _ => None,
+        };
+        let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
+        let written = match held {
+            Some(held) if held == mode || mode == Mode::Shr => mode,
+            Some(held) => held,
+            None => written,
+        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
         let Some(e) = inner else {
             return self.unknown();
         };
-        let t = self.check_place(e, exp, written == Mode::Mut);
+        let t = match early {
+            Some(t) => t,
+            None => self.check_place(e, exp, written == Mode::Mut),
+        };
         if is_ref && !self.is_place(e) {
             self.report(
                 Diagnostic::new(
@@ -13381,7 +13463,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
             (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
-            (Mode::Mut, Mode::Shr) => d.fix(
+            // a name held by `&` cannot be lent by `&mut` either
+            (Mode::Mut, Mode::Shr) if arg.kind() == K::RefExpr => d.fix(
                 "borrow it exclusively",
                 Span::new(start, inner_start),
                 "&mut ",
@@ -17350,7 +17433,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether a place is a local by itself, not a part of one.
     fn whole_local(&self, e: Node<'r>) -> bool {
         let mut inner = e;
-        while inner.kind() == K::ParenExpr
+        while (inner.kind() == K::ParenExpr || self.same_place(inner))
             && let Some(of) = first_expr(inner)
         {
             inner = of;
