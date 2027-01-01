@@ -9289,7 +9289,13 @@ pub fn emit_adt(
                     }
                 }
             }
-            let fields = out;
+            let mut fields = out;
+            // what a cell holds is written as a field, which no code reaches
+            // (`cell.primitive`)
+            let cell = match e.lang_item(decl).as_deref() {
+                Some("cell.content") => fields.pop().map(|f| f.ty),
+                _ => None,
+            };
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             let align = (adt.align.map(|n| e.length(decl, n, None))).transpose()?;
@@ -9299,6 +9305,7 @@ pub fn emit_adt(
                 c_abi: decl.child(K::Extern).is_some(),
                 foreign_object: adt.foreign_object,
                 merged,
+                cell,
                 type_params,
                 indices,
                 fields,

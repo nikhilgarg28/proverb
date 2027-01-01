@@ -33,3 +33,8 @@ step that builds it: `mach.type`, `types.logical.held`, `corp.apart`, `mach.atom
 ## Log
 
 - 2026-12-31: opened when RFC 0217 was accepted.
+- 2026-12-31: `PrimitiveCell`, `Cell` and `Atomic` in place are built (steps 1 to 3). A struct declaration in the core
+  says what type its cell holds, and five memory operations work on it. Left of these steps: `Atomic<u64>` aligned to
+  its size on 32-bit x86, pointers in an `Atomic`, `FrozenRight`, protocols of one's own, and `load` that also gives
+  what lies with the value. `PrimitiveCell::new` gives the cell's id as a result of its own, because of
+  [a limit of the compiler](result-parts-indexed-by-a-call.md).
