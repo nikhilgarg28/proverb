@@ -213,3 +213,22 @@ fn f(m: E) -> u32 {{ {body} }}"
         );
     }
 }
+
+#[test]
+fn while_let_keeps_the_enum_on_the_failing_test() {
+    let prefix = "#[derive(!Discard)] enum L { A(Ticket), N }
+fn finish(l: L) { match l { L::A(t) => eat(t), L::N => {} } }";
+    for (after, expected) in [("", Some("P0311")), ("finish(m);", None)] {
+        check(
+            &format!(
+                "{prefix}
+fn f(l: L) {{
+    let mut m = l;
+    while let L::A(t) = m {{ eat(t); m = L::N; }}
+    {after}
+}}"
+            ),
+            expected,
+        );
+    }
+}

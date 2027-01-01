@@ -22985,7 +22985,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// A failing if-let or let-else pattern is a wildcard arm. Test the
+    /// A failing if-let, while-let or let-else pattern is a wildcard arm. Test the
     /// owned enum in place and commit only the successful arm, as for
     /// an explicit match with a wildcard (ops.match.if-let).
     fn conditional_commit(
@@ -23144,7 +23144,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 self.matched_types(&place, [pat])?;
-                let commit = if by_value && matches!(ce, ChainEnd::If { .. }) {
+                let commit = if by_value {
                     self.conditional_commit(&place, pat)
                 } else {
                     None
