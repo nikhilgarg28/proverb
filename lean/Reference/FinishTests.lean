@@ -10,6 +10,7 @@ import Reference.FinishOwnedTests
 import Reference.StraightWitness
 import Reference.StraightSearch
 import Reference.BranchSearch
+import Reference.NestedTests
 import Reference.LoopSearch
 
 namespace Reference.Shared.Sample

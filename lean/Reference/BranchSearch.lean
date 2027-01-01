@@ -14,14 +14,14 @@ inductive Branching (calls drops : List String) : Body → Prop where
   | choose {x h yes no} : Branching calls drops yes → Branching calls drops no →
       Branching calls drops (.case (.copy (.loc x)) h
         [("true",none,yes),("false",none,no)])
-  | join {k arms} : Branching calls drops k → Branching calls drops arms →
-      Branching calls drops (.join "j" [] [] k arms)
+  | join {j k arms} : Branching calls drops k → Branching calls drops arms →
+      Branching calls drops (.join j [] [] k arms)
   | loop {body rest} : Branching calls drops body → Branching calls drops rest →
       Branching calls drops (.loop "again" [] [] [] [] [] body rest)
   | break : Branching calls drops (.break "again" [])
   | continue : Branching calls drops (.continue "again" [])
   | clear {x k} : Branching calls drops k → Branching calls drops (.clear (.loc x) k)
-  | jump : Branching calls drops (.jump "j" [])
+  | jump {j} : Branching calls drops (.jump j [])
   | var {x T k} : Branching calls drops k → Branching calls drops (.var x T k)
   | assign {p r k} : Path p → Value calls drops r → Branching calls drops k →
       Branching calls drops (.assign p r k)
@@ -83,23 +83,24 @@ def branch (yes no : S) : S :=
   .case (.copy (.loc "flag")) "choice" [("true",none,yes),("false",none,no)]
 
 inductive Bug where
-  | clean | skipArrival | restoreField | loseLive
+  | clean | skipArrival | restoreField | loseLive | firstTwo
   deriving BEq, Repr
 
 /-- A test copy of the outer join rule, specialized to an unlisted
 join with no arguments. Both arms and the continuation still go through
 the real checker. The clean copy must agree with checkFn on every case. -/
-def joinRule (bug : Bug) (arms body : S) : M Term SortOf Unit := do
+def joinRule (bug : Bug) (arms body : S) (h : Shared.Header := header) : M Term SortOf Unit := do
+  let envW : Shared.World := {w with functions := ("probe",h)::w.functions}
   let K := logicFor envW
   let D := Shared.declarations K envW
   let O := oracle envW
-  let sig := header.sig K
+  let sig := h.sig K
   let base := entryState K sig
   let params ← paramsHere K D O base [] []
   checkStmt K D O sig [("j",{listed := [],params,base})] base arms
-  if bug == .skipArrival then
+  if bug == .skipArrival || bug == .firstTwo then
     let arrivals ← takeJumps "j"
-    putJumps "j" (arrivals.take 1)
+    putJumps "j" (arrivals.take (if bug == .firstTwo then 2 else 1))
   let (unavailable,moved,shaped) ← takeDiffs K D "j" (some base)
   let target ← enters K D O base [] params unavailable moved shaped
   let next := match bug with
