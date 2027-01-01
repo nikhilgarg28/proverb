@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** building these forms in the bridge
-- **Rules:** `rust.types.wide`, `rust.types.arrays`, `rust.never`, `rust.instances.simple`, `rust.instances.into`, `rust.instances.named`, `rust.instances.items`, `rust.instances.clash`
+- **Rules:** `rust.types.wide`, `rust.types.arrays`, `rust.never`, `rust.instances.into`, `rust.instances.simple`, `rust.instances.full`, `rust.instances.items`, `rust.instances.named`, `rust.instances.clash`, `rust.instances.two`, `rust.rights.stated`
 
 ## Question
 
@@ -17,8 +17,8 @@ They don't depend on each other. The numbers are functions left out for that rea
 1. **128-bit integers** (79). *Recommended.*
 2. **Arrays of a fixed length** (about 26). *Recommended.*
 3. **The type `!`** (13). *Recommended.*
-4. **More types for a type parameter** (about 120 of 248, by their bounds): other simple types, `Vec<X>` for an iterator, and the Rust types that the program names. *Recommended, last.* Each
-   form for such a type has the type in its name, as `pick_Counter`, and needs all of `Rust`.
+4. **More types for a type parameter** (101 of 248): other simple types, `Vec<X>` for an iterator, and the Rust types that the program names. *Recommended, last.* Each
+   form for such a type has the type in its name, as `pick_Counter`.
 5. **None of them.** A program can write a wrapper in a Rust crate of its own.
 
 ## Log
@@ -33,3 +33,9 @@ An agent that hadn't seen the draft reviewed it. The main changes: a form for a 
 struct with an array or a 128-bit integer stays a handle, since functions that cross today would have been lost. The rule about type parameters is split
 into five, with names, order and clashes defined. A new version of a crate no longer takes a form away by adding an implementation for a number.
 The bounds of the 248 functions were looked at, and about 120 can be helped. The rewritten text hasn't had a review of its own.
+
+### 2026-12-31, a second review and a count
+
+Another fresh agent reviewed the rewritten text. It found that a byte could take a plain name from the type of `Into<X>`, that forms could clash, that the rule for `!` left out
+functions that cross today, and that a stated permission could cover code of a third crate also through the type a method belongs to. So the list now only grows at its end, names with the type are
+always there, and `rust.rights.stated` counts only for types that the author can know. A trial version of the bridge counted 101 functions that would cross of the 248.

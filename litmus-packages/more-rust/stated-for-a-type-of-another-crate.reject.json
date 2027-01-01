@@ -1,0 +1,20 @@
+{
+  "question": "Does a stated permission hold for a type that the function's author can't know?",
+  "spec": [
+    "rust.rights.stated"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\ntimers = { path = \"timers\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&mut self) -> u32; }\npub struct Counter { n: u32 }\n\nimpl Counter { pub fn new() -> Self { Counter { n: 6 } } }\nimpl Source for Counter { fn next(&mut self) -> u32 { self.n += 1; self.n } }\n\n#[proverb::needs(why = \"no source in this crate does anything else\")]\npub fn pick<S: Source>(s: &mut S) -> u32 { s.next() }\n",
+    "app/timers/Cargo.toml": "[package]\nname = \"timers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nhelpers = { path = \"../rust\" }\n",
+    "app/timers/src/lib.rs": "pub struct Timer(u32);\n\nimpl Timer { pub fn new() -> Self { Timer(1) } }\n\nimpl helpers::Source for Timer {\n    fn next(&mut self) -> u32 { let n = self.0; std::thread::spawn(move || n + 1).join().unwrap() }\n}\n",
+    "app/src/main.prvb": "use rust::helpers::pick_Timer;\nuse rust::timers::Timer;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn quiet(t: &mut Timer) -> u32 { pick_Timer(t) }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut t = Timer::new();\n    quiet(&mut t)\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Abort"
+  }
+}

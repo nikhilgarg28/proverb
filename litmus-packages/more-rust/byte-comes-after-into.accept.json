@@ -1,0 +1,14 @@
+{
+  "question": "Does a byte take the plain name from the type that `Into` asks for?",
+  "spec": [
+    "rust.instances.simple"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Name(u32);\nimpl Name { pub fn new(n: u32) -> Self { Name(n) } }\nimpl From<u8> for Name { fn from(n: u8) -> Self { Name(n.into()) } }\n\npub fn number(n: impl Into<Name>) -> u32 { n.into().0 }\n",
+    "app/src/main.prvb": "use rust::helpers::{Name, number, number_u8};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    if number(Name::new(7)) == 7 && number_u8(8u8) == 8 { 0 } else { 1 }\n}\n"
+  }
+}

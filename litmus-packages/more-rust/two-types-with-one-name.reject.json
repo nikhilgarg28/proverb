@@ -1,0 +1,18 @@
+{
+  "question": "Which type has the form, if two named types have the same name?",
+  "spec": [
+    "rust.instances.clash"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&self) -> u32; }\n\npub mod a { pub struct Counter(u32); impl Counter { pub fn new() -> Self { Counter(1) } } impl super::Source for Counter { fn next(&self) -> u32 { self.0 } } }\npub mod b { pub struct Counter(u32); impl Counter { pub fn new() -> Self { Counter(2) } } impl super::Source for Counter { fn next(&self) -> u32 { self.0 } } }\n\npub fn pick<S: Source>(s: S) -> u32 { s.next() }\n",
+    "app/src/main.prvb": "use rust::helpers::a::Counter;\nuse rust::helpers::b::Counter as Other;\nuse rust::helpers::pick_Counter;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let other = Other::new();\n    pick_Counter(Counter::new())\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "pick_Counter"
+  }
+}

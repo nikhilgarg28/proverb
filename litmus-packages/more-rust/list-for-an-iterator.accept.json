@@ -9,6 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub type Words = Vec<String>;\n\npub fn letters(words: impl IntoIterator<Item = String>) -> usize { words.into_iter().map(|w| w.len()).sum() }\npub fn words(text: &str) -> Words { text.split(' ').map(String::from).collect() }\n",
-    "app/src/main.prvb": "use rust::helpers::{letters_Vec, words};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    if letters_Vec(words(\"fig plum\")) == 7usize { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "use rust::helpers::{letters_Vec_String, words};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    if letters_Vec_String(words(\"fig plum\")) == 7usize { 0 } else { 1 }\n}\n"
   }
 }
