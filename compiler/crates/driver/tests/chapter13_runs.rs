@@ -1216,3 +1216,65 @@ fn repeated_trait_dispatch_is_independent_of_bound_order() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn enum_payloads_drop_in_declaration_order() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+enum E { D(G, G), N }
+enum F { X(G, G, G), Y(G), N }
+struct S { a: G, e: E, z: G }
+fn a() -> G { G { tag: 65i32 } }
+fn b() -> G { G { tag: 66i32 } }
+fn c() -> G { G { tag: 67i32 } }
+fn make() -> E { E::D(a(), c()) }
+fn pair(_e: E) {}
+fn triple(_f: F) {}
+fn record(_s: S) {}
+fn generic<T>(_t: T) {}
+fn local() { let _e = make(); }
+fn early(stop: bool) { let _e = make(); if stop { return; } }
+fn leaving() { loop { let _e = make(); break; } }
+fn ignored(e: E) { match e { E::D(_, _) => {}, E::N => {} } }
+fn named(e: E) { match e { E::D(_a, _b) => {}, E::N => {} } }
+fn sep() { let _ = putchar(124i32); }
+fn main() -> u32 {
+    pair(make()); sep();
+    triple(F::X(a(), b(), c())); sep();
+    record(S { a: a(), e: E::D(b(), c()), z: G { tag: 68i32 } }); sep();
+    local(); sep();
+    let _ = make(); sep();
+    early(true); sep();
+    leaving(); sep();
+    ignored(make()); sep();
+    generic(make()); sep();
+    generic((a(), c())); sep();
+    named(make());
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, b"AC|ABC|ABCD|AC|AC|AC|AC|AC|AC|AC|CA",
+            "{profile}"
+        );
+    }
+}
