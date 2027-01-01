@@ -6448,6 +6448,28 @@ impl Types<'_> {
         Some((ty, args[n + 3..].to_vec()))
     }
 
+    /// Generated calls must discharge a missing entry from an exact
+    /// fact, including calls nested inside a proof or a logic method.
+    fn implicit_entry(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        if matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
+            if f.attrs.derived_method || f.attrs.module_output)
+        {
+            s.asked += 1;
+            let id = self.fresh_hole(node, callee, s)?;
+            return Ok(super::holes::written(
+                goal,
+                super::strategy::exact_request(id),
+            ));
+        }
+        self.hole(node, goal, callee, s)
+    }
+
     /// A proof of `goal` for the search to find where it stands, in a
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
@@ -9805,7 +9827,7 @@ impl Types<'_> {
                 t::Entry::Given(p) => self.given_proof(p, Arc::unwrap_or_clone(domain), s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
-                    self.hole(e.node, Arc::unwrap_or_clone(domain), callee, s)?
+                    self.implicit_entry(e.node, Arc::unwrap_or_clone(domain), callee, s)?
                 }
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -10367,7 +10389,7 @@ impl Types<'_> {
             let goal = rebase(&domains[j], j, &vals);
             let proof = match need {
                 t::Entry::Given(p) => self.given_proof(p, goal, s)?,
-                t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
+                t::Entry::Hole => self.implicit_entry(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
                 }

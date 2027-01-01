@@ -2982,3 +2982,20 @@ fn generated_local_proof_holes_use_only_matching_facts() {
         Some(("error[P0312]", "matching fact in scope")),
     );
 }
+
+#[test]
+fn generated_logic_calls_require_exact_preconditions() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-computed-law.prvb")
+        .replace(
+            "trait Law",
+            "logic fn require(p: Prop) -> Prop needs(@(p)) { p }\ntrait Law",
+        )
+        .replace("let k:", "let _v = require(a === b); let k:");
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("needs(@(p))", "needs(@(p || p))"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}
