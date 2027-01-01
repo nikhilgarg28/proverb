@@ -274,8 +274,11 @@ them today (`replace_cell_ok`). Nothing was tried in Lean.
 | `mach.value.fits` | `litmus-packages/change-stored-types/generic-fits.accept.json`, `litmus-packages/change-stored-types/size-of-over-the-limit.reject.json`, `litmus-packages/change-stored-types/size-of-empty-array.reject.json`, `litmus-packages/change-stored-types/size-of-in-a-constant.reject.json` |
 | `heap.convert` | `litmus-packages/change-stored-types/own-container.accept.json`, `litmus-packages/change-stored-types/shared-cells.reject.json` |
 | `reprchange.inner` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/empty-vec-size.reject.json`, `litmus-packages/change-stored-types/other-alignment.reject.json` |
+| `corp.trait` | `litmus-packages/threads/claim-to-nothing.accept.json`, `litmus-packages/threads/claim-given-up.reject.json` |
+| `coerce.inner` | `litmus/coerce/inner.accept.prvb`, `litmus/coerce/empty-vec-size.reject.prvb` |
 
-The examples are written by hand, and run only once the functions exist.
+The examples in `change-stored-types` are written by hand, and run only once
+the functions exist.
 
 Three rules keep their examples. Two of them get new words. In
 `corp.trait`, the sentence "At a Corp's asset, a claim is created only by a
