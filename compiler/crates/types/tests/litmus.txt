@@ -25,6 +25,8 @@ bytes-class/proof-field.reject.prvb: P0341
 bytes-class/without-derive.reject.prvb: P0225
 bytes-class/without-repr.reject.prvb: P0341
 bytes-class/written-by-hand.reject.prvb: P0225 P0225 P0223
+cell-views/bytes-as-an-argument.reject.prvb: P0225
+cell-views/bytes-derived.reject.prvb: P0341 P0341 P0341
 coerce/same-type-lifetime.reject.prvb: P0225
 coerce/text-by-value.reject.prvb: P0263
 conservative-extern/alias-target.reject.prvb: P0222

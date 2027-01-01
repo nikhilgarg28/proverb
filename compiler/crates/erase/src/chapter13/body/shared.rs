@@ -968,7 +968,10 @@ impl Fx<'_, '_> {
             Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => None,
             Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::Static { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
-            Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
+            // what lies in a cell gives no spare values (`cell.bytes`)
+            Ty::Named { name, .. }
+                if declared(&self.cx.p.structs, name).is_some_and(|d| d.cell.is_none()) =>
+            {
                 let word = u64::from(self.cx.target.pointer_width.bits() / 8);
                 if self.cx.declared_align(t).is_some_and(|n| n > word) {
                     None
@@ -1997,6 +2000,16 @@ impl Fx<'_, '_> {
             };
             return self.mark_static(op, mark.then(FULL), ret);
         }
+        if op == c::MemOp::CellAt {
+            let Some(CArg::Shr { p }) = args.first() else {
+                return Err(unsupported("a cell's address without its place"));
+            };
+            let PlaceL::Dyn(l, _) = self.place(p)? else {
+                return Err(unsupported("a cell of a known type"));
+            };
+            self.write_pointer(dest, Value::Use(Operand::Read(Place::local(l))))?;
+            return Ok(Value::Use(Operand::Unit));
+        }
         if matches!(
             op,
             c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed
@@ -2107,6 +2120,14 @@ impl Fx<'_, '_> {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            // a cell has the bytes of its content
+            (M::CellNew | M::CellInto, [CArg::Val { o }]) => {
+                let Some(d) = dest else {
+                    return Err(unsupported("a generic result with nowhere to go"));
+                };
+                let src = self.dyn_source(o)?;
+                self.emit(Stmt::CopyBytes(d, Operand::Read(Place::local(src)), size));
             }
             (M::Offset, [p, _, i]) => {
                 let base = self.ptr_arg(t, p)?;
@@ -2884,6 +2905,23 @@ impl Fx<'_, '_> {
             self.emit(Stmt::Assign(Place::local(r), Value::Use(v)));
             self.flush(start, out);
             self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
+            return Ok(true);
+        }
+        // a cell has the bytes of its content
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CellGet | c::MemOp::CellGetMut
+            })
+        ) {
+            let (Some(t), Some(CArg::Shr { p })) = (types.first(), args.first()) else {
+                return Err(unsupported("a cell's content without its place"));
+            };
+            let PlaceL::Dyn(l, _) = self.place(p)? else {
+                return Err(unsupported("a cell of a known type"));
+            };
+            self.flush(start, out);
+            self.names.insert(x.to_string(), Bind::Dyn(l, t.clone()));
             return Ok(true);
         }
         let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
@@ -5012,7 +5050,17 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                             let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
                             let outer = trait_subst(cx, r#trait, &args).ok()?;
                             let own = target.own_evidence(&sig.type_params);
-                            needs_concrete_record(cx, &sig.type_params, &types, outer, own)
+                            // the table's entry takes the address of one tuple
+                            Some(
+                                cx.lends_apart_in(outer.clone(), sig, &types, own)
+                                    || needs_concrete_record(
+                                        cx,
+                                        &sig.type_params,
+                                        &types,
+                                        outer,
+                                        own,
+                                    )?,
+                            )
                         };
                         needs.concrete |= record() == Some(true);
                         continue;

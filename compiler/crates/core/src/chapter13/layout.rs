@@ -686,7 +686,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let field_types = s.fields.iter().map(|f| &f.1);
+                let field_types = s.parts();
                 let ls = fields(w, depth, field_types.clone(), Some(at))?;
                 let l = if w.written {
                     // Decide whether the fields repeat on the declaration.

@@ -362,7 +362,7 @@ fn inline_struct(d: &StructDecl) -> InlineDecl<'_> {
     (
         &d.name,
         d.type_params.iter().map(|q| q.name.as_str()).collect(),
-        d.fields.iter().map(|f| &f.1).collect(),
+        d.parts().collect(),
     )
 }
 
@@ -564,7 +564,7 @@ fn reaches<'p>(
     let mut next = vec![name];
     while let Some(n) = next.pop() {
         let fields: Vec<&Ty> = if let Some(d) = declared(&p.structs, n) {
-            d.fields.iter().map(|f| &f.1).collect()
+            d.parts().collect()
         } else if let Some(d) = declared(&p.enums, n) {
             d.variants.iter().flat_map(|v| &v.1).collect()
         } else {

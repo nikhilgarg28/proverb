@@ -104,6 +104,10 @@ structure Heap where
   `o` sits in the cells from `o` (a value has no more cells than bytes). The
   memory operations reach only these blocks. -/
   machine : List (Nat × Nat) := []
+  /-- The places in cells whose address was asked for (`cell.primitive`), with
+  the type of what each holds: a pointer to one reaches that value and
+  nothing around it. -/
+  cells : List (Loc × Kernel.Ty) := []
   /-- The places entered as mem blocks and not left (`mem.block`),
   each with its block of `machine`. Its bytes are a block of their own here,
   since a place has one cell per scalar and a block one per byte. -/
@@ -195,7 +199,7 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
     if let some vs := variantsOf P T then
       let sizes ← vs.mapM fun v => v.2.foldlM (fun n T => return n + (← size P T)) 0
       return 1 + sizes.foldl max 0
-    match fieldsOf P T with
+    match storedOf P T with
     | some fs => fs.foldlM (fun n f => return n + (← size P f.2)) 0
     | none => throw (.stuck s!"no layout for {n}")
   | _ => throw (.stuck "no layout for an unsized, abstract or parameter type")
@@ -204,7 +208,7 @@ def sizeM (P : Kernel.Program) (T : Kernel.Ty) : M Nat := liftM (size P T)
 
 /-- The offset and type of a component P of a struct or tuple value. -/
 def component (P : Kernel.Program) (T : Kernel.Ty) (f : String) : M (Nat × Kernel.Ty) := do
-  let some fs := fieldsOf P T | stuck "a field of a value P that is not a struct"
+  let some fs := storedOf P T | stuck "a field of a value P that is not a struct"
   let rec go : List (String × Kernel.Ty) → Nat → M (Nat × Kernel.Ty)
     | [], _ => stuck s!"no field {f}"
     | (g, U) :: rest, off =>
@@ -263,6 +267,10 @@ the block is live, and the run is inside it. Actual accesses also require alignm
 def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat)
     (access := true) : M Nat := do
   let h ← get
+  if h.cells.contains (l, T) then
+    if n > 1 then stuck "a memory operation outside its cell"
+    let some (some _) := h.blocks[l.block]? | stuck "a memory operation on a cell that is gone"
+    return (← bytesM P T).1
   let some al := h.machine.lookup l.block | stuck "a memory operation on memory the environment did not give"
   let some (some b) := h.blocks[l.block]? | stuck "a memory operation on a retired block"
   let (size, align) ← bytesM P T
@@ -298,7 +306,7 @@ partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except St
         if !ok then return (false, [])
         rest := r
       return (true, cs.drop n)
-    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    let some fs := storedOf P T | throw (.stuck "no layout for a type")
     let mut rest := cs
     for (_, U) in fs do
       let (ok, r) ← decodes P U rest
@@ -480,7 +488,7 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
       let some (_, us) := vs[t]? | return List.replicate n .empty
       let payload ← us.flatMapM (filled P b)
       return (.tag t :: payload ++ List.replicate (n - 1 - payload.length) .empty)
-    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    let some fs := storedOf P T | throw (.stuck "no layout for a type")
     fs.flatMapM fun (_, U) => filled P b U
   | _ => throw (.stuck "no layout for an unsized, abstract or parameter type")
 
@@ -981,7 +989,7 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
     for i in [0:n] do
       dropAt P (.at ⟨l.block, l.off + i * w⟩ U none)
     return
-  if let some fs := fieldsOf P T then
+  if let some fs := storedOf P T then
     for (f, _) in fs do
       let (off, U) ← component P T f
       dropAt P (.at ⟨l.block, l.off + off⟩ U none)
@@ -1149,6 +1157,16 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     | [.ptr blk off] => return .retPlaces [.at ⟨blk, off⟩ T none]
     | [.ptr blk off, .int n] => return .retPlaces [.at ⟨blk, off⟩ T (some n.toNat)]
     | _ => stuck "a handle that is not an address"
+  if op matches .cellNew | .cellInto then
+    let [v] := args | stuck "a value put into a cell or taken out without it"
+    return .ret (← read P v)
+  if op matches .cellGet | .cellGetMut then
+    let .at l _ _ :: _ := args | stuck "a cell's content without its place"
+    return .retPlaces [.at l T none]
+  if op == .cellAt then
+    let ([.at l _ _], [T]) := (args, types) | stuck "a cell's address without its place"
+    modify fun h => if h.cells.contains (l, T) then h else { h with cells := (l, T) :: h.cells }
+    return .ret [.ptr l.block l.off]
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p
@@ -1496,7 +1514,7 @@ builds. -/
 partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
   | .const c => pure (constCells c)
   | .fields xs => do
-    let some fs := fieldsOf P T | stuck "a static of a type that has no fields"
+    let some fs := storedOf P T | stuck "a static of a type that has no fields"
     return (← (fs.zip xs).mapM fun (f, x) => datumCells P f.2 x).flatten
   | .variant v xs => do
     let some vs := variantsOf P T | stuck "a static of a type that has no variants"

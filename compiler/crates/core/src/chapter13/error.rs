@@ -169,6 +169,8 @@ pub enum Rule {
     LogicTransport,
     #[serde(rename = "foreign.object.foreign")]
     ForeignObject,
+    #[serde(rename = "cell.primitive")]
+    CellPrimitive,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "layout.repr.common")]
@@ -265,6 +267,7 @@ impl Rule {
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::ForeignObject => "foreign.object.foreign",
+            Rule::CellPrimitive => "cell.primitive",
             Rule::PermStruct => "perm.struct",
             Rule::LayoutReprCommon => "layout.repr.common",
             Rule::LayoutReprTag => "layout.repr.tag",

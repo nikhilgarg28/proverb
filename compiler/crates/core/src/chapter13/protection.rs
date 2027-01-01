@@ -63,8 +63,16 @@ fn select(fields: Vec<(String, Ty)>) -> Option<Vec<(usize, Ty)>> {
     Some(slots)
 }
 
+/// A cell is never taken apart: its content is no field, and may change
+/// behind a `&` (`cell.bytes`). As a part of another record it stays whole.
 fn opens(d: &StructDecl) -> bool {
-    d.fixed_layout && !d.c_abi && d.plain && !d.linear && d.drop.is_none() && !d.phantom
+    d.cell.is_none()
+        && d.fixed_layout
+        && !d.c_abi
+        && d.plain
+        && !d.linear
+        && d.drop.is_none()
+        && !d.phantom
 }
 
 /// Only project the fields whose declaration the caller can open.
@@ -758,6 +766,7 @@ mod tests {
     fn record_duties_are_nominal_and_caller_scoped() {
         let mut p = Program::default();
         let decl = StructDecl {
+            cell: None,
             fixed_layout: true,
             c_abi: false,
             coerce_field: None,
@@ -788,6 +797,7 @@ mod tests {
             |d: &mut StructDecl| d.c_abi = true,
             |d: &mut StructDecl| d.fixed_layout = false,
             |d: &mut StructDecl| d.plain = false,
+            |d: &mut StructDecl| d.cell = Some(Ty::Bool),
         ] {
             let mut bad = decl.clone();
             mutate(&mut bad);
@@ -827,6 +837,7 @@ mod tests {
             size: false,
         };
         p.structs.push(StructDecl {
+            cell: None,
             name: "Number".into(),
             type_params: vec![],
             indices: vec![],

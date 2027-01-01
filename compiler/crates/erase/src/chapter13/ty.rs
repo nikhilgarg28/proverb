@@ -1226,7 +1226,7 @@ impl<'p> Cx<'p> {
                     })
                 };
                 let structs = (self.p.structs.iter())
-                    .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
+                    .filter(|d| d.parts().any(names))
                     .map(|d| Name::from(&d.name));
                 let enums = (self.p.enums.iter())
                     .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
@@ -1284,8 +1284,8 @@ impl<'p> Cx<'p> {
         };
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
-        let close = |(_, t): &(String, Ty)| self.close_ev(t, &s, &evs, &d.type_params, &[]);
-        let fields: Vec<Ty> = d.fields.iter().map(close).collect();
+        let close = |t: &Ty| self.close_ev(t, &s, &evs, &d.type_params, &[]);
+        let fields: Vec<Ty> = d.parts().map(close).collect();
         let mut around = false;
         for t in &fields {
             around |= self.descriptor(t)?;
@@ -1319,8 +1319,7 @@ impl<'p> Cx<'p> {
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
-        d.fields
-            .iter()
+        d.stored()
             .map(|(f, ft)| {
                 let ty = self.close_ev(ft, &s, &evs, &d.type_params, &[]);
                 // A reference carries the descriptor of its place.
@@ -1331,11 +1330,31 @@ impl<'p> Cx<'p> {
                     && let Ty::Ptr { target } = &ty
                     && self.descriptor(target)?
                 {
-                    return Ok((f.clone(), (**target).clone()));
+                    return Ok((f.to_string(), (**target).clone()));
                 }
-                Ok((f.clone(), ty))
+                Ok((f.to_string(), ty))
             })
             .collect()
+    }
+
+    /// Whether a value of type `t` has a cell in it (`cell.holds`), not
+    /// behind a pointer. A static's place counts as one.
+    pub(crate) fn holds_cell(&self, t: &Ty) -> bool {
+        let any = |ts: &[Ty]| ts.iter().any(|t| self.holds_cell(t));
+        match t {
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::Array { elem, .. } => self.holds_cell(elem),
+            Ty::Named { name, .. } if declared(&self.p.structs, name).is_some() => {
+                declared(&self.p.structs, name).is_some_and(|d| d.cell.is_some())
+                    || self.static_mut_of(t).is_some()
+                    || (self.struct_fields(t))
+                        .is_ok_and(|fs| fs.iter().any(|(_, t)| self.holds_cell(t)))
+            }
+            Ty::Named { .. } => {
+                (self.enum_variants(t)).is_ok_and(|vs| vs.iter().any(|(_, ts)| any(ts)))
+            }
+            _ => false,
+        }
     }
 
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`), by its shape:

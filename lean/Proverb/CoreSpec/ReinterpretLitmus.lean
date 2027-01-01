@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.PartsContract
+import Proverb.CoreSpec.CellLitmus
 
 /-!
 # A value read as another type (`reprchange.image`, `reprchange.parts`)
@@ -45,6 +46,10 @@ def record (name : String) (fields : List (String × Ty)) (home : Option String 
 def ticket : StructDecl := { name := "Ticket", fields := [("id", u32)], linear := true, phantom := false }
 /-- A duty without bytes. -/
 def duty : StructDecl := { name := "Duty", fields := [], linear := true, phantom := true }
+
+/-- A cell's content whose layout is known to all, as with `#[repr(C)]`. -/
+def cell : StructDecl := { CellLitmus.contentDecl with fixedLayout := true }
+def content : Ty → Ty := CellLitmus.content
 
 /-- The relation at the type parameters, each exact type as the variable
 that a call replaces. -/
@@ -129,7 +134,17 @@ def cases (P : Program) : List TraitCase :=
       l w [same "a" u32] refused,
     case_ P "a duty without bytes that is doubled"
       [record "Local" [("a", u32), ("d", D)], record "Wire" [("a", u32), ("d", D), ("e", D)]]
-      l w [same "a" u32, same "d" D] refused ]
+      l w [same "a" u32, same "d" D] refused,
+    case_ P "a cell that stays behind a shared borrow"
+      [cell, record "Local" [("c", content u32), ("a", u32)], record "Wire" [("c", content u32), ("a", u32)]]
+      l w [same "c" (content u32), same "a" u32] "ok" (lent := true),
+    case_ P "a cell read as data"
+      [cell, record "Local" [("c", content u32), ("a", u32)], record "Wire" [("c", u32), ("a", u32)]]
+      l w [same "a" u32] refused (lent := true),
+    -- `main` may open both, and neither has a field that could differ
+    case_ P "a cell read as a cell of another type" [cell] (content u32) (content (.int 32 true false)) [] refused,
+    case_ P "a cell read as a cell of another type behind a shared borrow" [cell]
+      (content u32) (content (.int 32 true false)) [] refused (lent := true) ]
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

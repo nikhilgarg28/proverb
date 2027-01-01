@@ -48,6 +48,7 @@ import Proverb.CoreSpec.ViewFuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.CellLitmus
 import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.ReinterpretLitmus
 import Proverb.CoreSpec.AtomicLitmus
@@ -138,6 +139,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
+        ++ CoreSpec.Kernel.CellLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
         ++ CoreSpec.Kernel.ReinterpretLitmus.programs base
         ++ CoreSpec.Kernel.AtomicLitmus.programs base

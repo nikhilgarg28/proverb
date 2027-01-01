@@ -700,6 +700,12 @@ inductive MemOp where
   /-- `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
   that `h` is the address of. No permission is needed to read it. -/
   | staticGet
+  /-- A cell's content (`cell.primitive`): a value put into one, taken out
+  again, and the address of the one that a place lent with `&` holds. The
+  first two change no byte. What may be done at the address is for a right
+  to say (`cell.right`), not for the borrow. The last two lend the content as
+  a place, for as long as the cell and the right are both lent. -/
+  | cellNew | cellInto | cellAt | cellGet | cellGetMut
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The operation hands out the bytes of a mem block, so that a program is
