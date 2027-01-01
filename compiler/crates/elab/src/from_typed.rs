@@ -15976,6 +15976,25 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The fields of an open place that are whole, at every depth.
+    fn whole_fields(
+        &mut self,
+        ty: &c::Ty,
+        open: &Opened,
+        at: &[String],
+        out: &mut Vec<Vec<String>>,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let path = [at, std::slice::from_ref(&f)].concat();
+            match open.get(&f) {
+                None => out.push(path),
+                Some(Part::Moved) => {}
+                Some(Part::Open(inner)) => self.whole_fields(&u, inner, &path, out)?,
+            }
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`), with a fresh name for each whole place written
@@ -16005,6 +16024,15 @@ impl<'a> Body<'a> {
         for (x, fields) in &flow.open {
             if self.seg.flow.whole.contains(x) && !all_there(fields) {
                 flow.written.write(x.clone(), vec![], self.write_time());
+            } else if let Some(before) = self.seg.flow.open.get(x)
+                && before != fields
+                && let Some(ty) = self.owned.get(x).cloned()
+            {
+                let mut paths = vec![];
+                self.whole_fields(&ty, fields, &[], &mut paths)?;
+                for path in paths {
+                    flow.written.write(x.clone(), path, self.write_time());
+                }
             }
         }
         // A local open before the join and whole after it has a new value as a
