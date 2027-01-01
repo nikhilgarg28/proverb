@@ -241,6 +241,8 @@ pub(crate) struct Cx<'p> {
     constraints: std::sync::Mutex<body::Constraints>,
     specialization: Specialization,
     entries: Entries,
+    /// The generic Rust code that the program can use.
+    pub(crate) rust: Option<&'p crate::Rust>,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
     prebuilt: usize,
@@ -411,6 +413,7 @@ impl<'p> Cx<'p> {
             constraints: Default::default(),
             specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
+            rust: None,
             prebuilt: 0,
             overridden: Default::default(),
             may_misalign: Default::default(),
@@ -627,6 +630,8 @@ impl Instance {
             | InstanceKey::RecordDrop(_)
             | InstanceKey::CResult { .. }
             | InstanceKey::ForeignCall(_)
+            | InstanceKey::Rust { .. }
+            | InstanceKey::RustDrop(_)
             | InstanceKey::SharedTupleGlue(_)
             | InstanceKey::SharedArrayGlue(_) => {}
         }
@@ -684,6 +689,15 @@ pub enum InstanceKey {
     },
     /// The call through a pointer of this `extern fn` type.
     ForeignCall(ClosedType),
+    /// The function of Rust that a generic import is at these arguments.
+    Rust {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
+    /// What Rust calls to drop a value of this type.
+    RustDrop(ClosedType),
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -733,10 +747,16 @@ impl InstanceKey {
             }
             | Self::CResult {
                 arguments, chosen, ..
+            }
+            | Self::Rust {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => t.parts(),
+            Self::Glue(t)
+            | Self::RecordDrop(Some(t))
+            | Self::ForeignCall(t)
+            | Self::RustDrop(t) => t.parts(),
             _ => (&[], &[]),
         }
     }
@@ -761,6 +781,15 @@ pub(crate) const C_RESULT: &str = "<result>";
 /// The name of every call through a pointer to foreign code
 /// ([`InstanceKey::ForeignCall`]).
 pub(crate) const FOREIGN_CALL: &str = "$call";
+
+/// What the name of a function of Rust has behind the name of the import
+/// ([`InstanceKey::Rust`]).
+pub(crate) const RUST: &str = "<rust>";
+
+/// The name of every function by which Rust drops a value
+/// ([`InstanceKey::RustDrop`]).
+pub(crate) const RUST_DROP: &str = "$drop.rust";
+
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.

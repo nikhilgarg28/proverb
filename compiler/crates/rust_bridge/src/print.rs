@@ -1,6 +1,6 @@
 //! The two sides of the bridge: `shim.rs` in Rust, and a Proverb package.
-use crate::facts::{Arg, Callback, Facts, Function, Handle, Method};
-use crate::form::{Element, Form, Lang, Wire, applied, fresh, helper, lent, slice};
+use crate::facts::{Arg, Callback, Facts, Function, Handle, Method, Param, TypeParam};
+use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -15,6 +15,13 @@ struct Out {
     traits: BTreeMap<String, String>,
     arrays: BTreeSet<String>,
     count: usize,
+    /// The imports and types of `generic.prvb`, for code with type parameters.
+    generic: String,
+    /// What erasure and the driver need to know of these.
+    table: String,
+    generic_imports: String,
+    /// The structs for results of several parts, by their number.
+    many: BTreeSet<usize>,
 }
 
 /// `shim.rs`, and the files of the Proverb package by path.
@@ -31,7 +38,10 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         out.api += &text;
     }
     for h in &facts.handles {
-        out.value(h);
+        match h.room {
+            Some(room) => out.value(h, room),
+            None => out.generic_type(h),
+        }
     }
     for (form, functions, copy) in &facts.mirrors {
         let Form::Mirror {
@@ -81,6 +91,21 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
+    for name in &facts.bounds {
+        let _ = writeln!(
+            out.api,
+            "\n/// A trait of Rust, which rustc says who has.\npub trait {name}: ?Send {{}}"
+        );
+    }
+    for (name, keys, types, of) in &facts.implement {
+        let keys = keys.iter().map(|k| format!("{k}: Lifetime"));
+        let all: Vec<_> = keys.chain(types.iter().map(TypeParam::proverb)).collect();
+        let types = applied("", &all);
+        let _ = writeln!(out.api, "impl{types} {name} for {of} {{}}");
+    }
+    for (name, of) in &facts.aliases {
+        let _ = writeln!(out.api, "\npub type {name} = {of};");
+    }
     // a trait that the program names only for its methods
     for name in &facts.traits {
         out.traits
@@ -124,6 +149,17 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
             }
         }
     }
+    let any = !(out.generic.is_empty() && out.generic_imports.is_empty());
+    if any {
+        modules += "mod generic;\n";
+        let (text, rust) = out.generic_file(facts);
+        files.insert("src/generic.prvb".into(), text);
+        out.rust += &rust;
+    }
+    files.insert(
+        "generic.txt".into(),
+        if any { out.table } else { String::new() },
+    );
     let text = format!("{API}{traits}{}", out.api);
     let uses = uses(&text);
     files.insert(
@@ -153,11 +189,18 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
     (out.rust, files)
 }
 
+/// The words of Proverb code, without those in strings and comments.
+fn words(text: &str) -> BTreeSet<&str> {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.split('"').step_by(2))
+        .flat_map(|code| code.split(|c: char| !c.is_alphanumeric() && c != '_'))
+        .collect()
+}
+
 /// The names of std that a file uses.
 fn uses(text: &str) -> String {
-    let words: BTreeSet<_> = text
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .collect();
+    let words = words(text);
     [
         ("cell", &["PrimitiveCell"][..]),
         ("ffi", &["c_void"]),
@@ -190,10 +233,9 @@ fn declare(keys: &[String]) -> String {
 impl Out {
     /// A Rust type. Its value lies in a cell, and the right to the cell is
     /// gone, so a program knows nothing of what is in it.
-    fn value(&mut self, h: &Handle) {
-        let Handle {
-            name, rust, room, ..
-        } = h;
+    fn value(&mut self, h: &Handle, room: Room) {
+        let Handle { name, rust, .. } = h;
+        let _ = writeln!(self.table, "type\t{PACKAGE}::{name}\t{rust}\t");
         let me = applied(name, &h.keys);
         let declared = declare(&h.keys);
 
@@ -208,7 +250,8 @@ impl Out {
             );
             let _ = writeln!(
                 self.imports,
-                "    pub struct Bytes_{name} {{ v: [{word}; {many}] }}
+                "    #[derive(Copy)]
+    pub struct Bytes_{name} {{ pub v: [{word}; {many}] }}
     pub trusted \"Rust has the value now\"
     fn rs_{name}_bytes{declared}(x: crate::{me}) -> Bytes_{name};"
             );
@@ -298,6 +341,327 @@ impl{declared} Drop for {me} {{
         if !methods.is_empty() {
             let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
         }
+    }
+
+    /// A Rust type with type parameters. Only rustc knows how large its
+    /// instances are, so they have a struct that the compiler gives its size.
+    fn generic_type(&mut self, h: &Handle) {
+        let Handle { name, rust, .. } = h;
+        let names: Vec<_> = h.types.iter().map(|t| t.name.clone()).collect();
+        let all = |types: &[TypeParam]| {
+            let keys = h.keys.iter().map(|k| format!("{k}: Lifetime"));
+            keys.chain(types.iter().map(TypeParam::proverb))
+                .collect::<Vec<_>>()
+        };
+        let arguments = [h.keys.clone(), names.clone()].concat();
+        let declared = applied("", &all(&h.types));
+        let me = applied(name, &arguments);
+        // without its arguments, except that its lifetimes are all `'static`
+        let path = rust.split('<').next().unwrap();
+        let lives = "'static, ".repeat(h.keys.len());
+        let _ = writeln!(self.table, "type\t{PACKAGE}::{name}\t{path}\t{lives}");
+        let _ = writeln!(
+            self.table,
+            "room\t{PACKAGE}::generic::Bytes_{name}\t{path}\t{lives}"
+        );
+        let bounds = applied(
+            "",
+            &h.types.iter().map(TypeParam::proverb).collect::<Vec<_>>(),
+        );
+        let fields: String = names
+            .iter()
+            .map(|t| format!("of_{t}: Ptr<{t}>, "))
+            .collect();
+        let _ = writeln!(
+            self.generic,
+            "// As large as Rust makes it. What it declares says only what it is made of.
+pub struct Bytes_{name}{bounds} {{ {fields}}}"
+        );
+        let stays = match h.send {
+            true => "",
+            false => ", stays: std::marker::OneThread",
+        };
+        let of = applied("", &names);
+        let _ = writeln!(
+            self.api,
+            "
+pub struct {name}{declared} {{ it: PrimitiveCell<generic::Bytes_{name}{of}>{stays} }}"
+        );
+        if h.drops {
+            let _ = writeln!(self.table, "function\t{PACKAGE}::generic::free_{name}\t1");
+            let alive: String = h.keys.iter().map(|k| format!("Alive<{k}>, ")).collect();
+            let needs = match alive.is_empty() {
+                true => "Rust".into(),
+                false => format!("({alive}Rust)"),
+            };
+            let _ = writeln!(
+                self.generic_imports,
+                "    pub trusted \"Rust's destructor\"
+    fn free_{name}{declared}(x: &mut crate::{me}) needs(&Rust);"
+            );
+            let rust_bounds: Vec<_> = h.types.iter().map(TypeParam::rust).collect();
+            let _ = writeln!(
+                self.rust,
+                "pub unsafe fn generic_free_{name}<{}>(_: *mut u8, x: *mut u8) {{ {}unsafe {{ std::ptr::drop_in_place(x.cast::<{rust}>()) }} }}",
+                rust_bounds.join(", "),
+                if h.enters { "let _in = enter(); " } else { "" },
+            );
+            let _ = write!(
+                self.api,
+                "
+impl{declared} Drop for {me} {{
+    type Needs = {needs};
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ generic::free_{me}(&mut self) }}
+}}
+"
+            );
+        }
+        // the methods that ask the same of the type parameters, together
+        let mut groups: Vec<(&[TypeParam], String)> = vec![];
+        for f in &h.functions {
+            let on = if f.on.is_empty() { &h.types } else { &f.on };
+            let text = self.generic_function(f, &h.keys, on);
+            match groups.iter_mut().find(|(of, _)| of == on) {
+                Some((_, all)) => *all += &text,
+                None => groups.push((on, text)),
+            }
+        }
+        for (on, methods) in groups {
+            let declared = applied("", &all(on));
+            let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
+        }
+    }
+
+    /// The module for generic code, and what it needs on Rust's side.
+    fn generic_file(&mut self, facts: &Facts) -> (String, String) {
+        let mut text = String::new();
+        let mut rust = "#[path = \"instances.rs\"]
+pub mod instances;
+// for what stands where there is no value
+pub unsafe fn generic_nothing<T>(out: *mut u8) { unsafe { out.cast::<MaybeUninit<T>>().write(MaybeUninit::zeroed()) } }
+pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
+"
+        .to_string();
+        for n in &self.many {
+            let each = |f: &dyn Fn(usize) -> String| (0..*n).map(f).collect::<Vec<_>>().join(", ");
+            let _ = writeln!(
+                text,
+                "pub struct Many{n}<{}> {{ {} }}",
+                each(&|i| format!("A{i}: ?Discard + ?Send")),
+                each(&|i| format!("pub a{i}: A{i}"))
+            );
+            let _ = writeln!(
+                rust,
+                "#[repr(C)]\npub struct Many{n}<{}> {{ {} }}",
+                each(&|i| format!("A{i}")),
+                each(&|i| format!("a{i}: A{i}"))
+            );
+        }
+        for (name, count) in [("nothing", 0), ("forget", 1)] {
+            let _ = writeln!(self.table, "function\t{PACKAGE}::generic::{name}\t{count}");
+        }
+        let text = format!(
+            "{text}{}import c \"shim.h\" {{
+    pub trusted \"nothing looks at it\"
+    fn nothing<T: ?Discard + ?Send>() -> T;
+    pub trusted \"there is no value\"
+    fn forget<T: ?Discard + ?Send>(x: T);
+{}}}
+",
+            self.generic, self.generic_imports
+        );
+        let words = words(&text);
+        let handles = facts.handles.iter().map(|h| &*h.name);
+        let mirrors = facts.mirrors.iter().filter_map(|m| match &m.0 {
+            Form::Mirror { name, .. } => Some(&**name),
+            _ => None,
+        });
+        let lent = (words.iter().copied()).filter(|w| w.starts_with("Slice_"));
+        let bounds = facts.bounds.iter().map(String::as_str);
+        let all =
+            (handles.chain(mirrors).chain(lent).chain(bounds)).chain(["Rust", "Str", "Bytes"]);
+        let root: BTreeSet<_> = all.filter(|w| words.contains(w)).collect();
+        let declared: BTreeSet<_> = text
+            .split("pub struct ")
+            .skip(1)
+            .filter_map(|s| s.split(['<', ' ']).next())
+            .collect();
+        let raw = words.iter().copied().filter(|w| {
+            (w.starts_with("Bytes_") || w.starts_with("Many_")) && !declared.contains(w)
+        });
+        let list = |of: &str, names: Vec<&str>| match names.is_empty() {
+            true => String::new(),
+            false => format!("use crate::{of}{{{}}};\n", names.join(", ")),
+        };
+        let root = list("", root.into_iter().collect());
+        let raw = list("raw::", raw.collect());
+        (format!("{MADE}{root}{raw}{}\n{text}", uses(&text)), rust)
+    }
+
+    /// One whose arguments or result have a type that only its caller knows.
+    /// Everything crosses by address (`rust.generic.instances`).
+    fn generic_function(&mut self, f: &Function, own: &[String], on: &[TypeParam]) -> String {
+        self.count += 1;
+        let shim = format!("rs{}_{}", self.count, f.name);
+        let mut n = 0;
+        let mut keys: Vec<String> = vec![];
+        let (mut params, mut raw, mut calls) = (vec![], vec![], vec![]);
+        let (mut before, mut read) = (String::new(), String::new());
+        let mut given = vec![];
+        let mut count = 0;
+        for (i, a) in f.args.iter().enumerate() {
+            let Arg::Plain(p) = a else {
+                unreachable!("a generic function has no closure yet")
+            };
+            keys.extend(p.form.keys());
+            let (param, value) = parameter(p, i == 0 && f.method);
+            params.push(param);
+            let name = match i == 0 && f.method {
+                true => "me",
+                false => &p.name,
+            };
+            // lent for the call, so Rust gets the address of the value itself
+            if let Form::WholeRef {
+                proverb,
+                rust,
+                key: None,
+                exclusive,
+                ..
+            } = &p.form
+            {
+                let (by, of) = match exclusive {
+                    true => ("&mut ", rust.trim_start_matches("&'static mut ")),
+                    false => ("&", rust.trim_start_matches("&'static ")),
+                };
+                raw.push(format!("{name}: {by}{}", proverb));
+                calls.push(format!("{by}{value}"));
+                given.push(format!("{by}*p{count}.cast::<{of}>()"));
+                count += 1;
+                continue;
+            }
+            let wires = p.form.wires();
+            let names: Vec<_> = (0..wires.len()).map(|j| format!("{name}_{j}")).collect();
+            before += &bind(&p.form, Lang::Proverb, &value, &names, &mut n);
+            for (w, x) in wires.iter().zip(&names) {
+                raw.push(format!("{x}: {}", w.proverb()));
+                let _ = write!(read, "let {x} = p{count}.cast::<{}>().read(); ", w.rust());
+                count += 1;
+            }
+            calls.extend(names.iter().cloned());
+            let by = match p.form {
+                Form::Mirror { .. } | Form::Array(..) if p.mode == "&" => "&",
+                _ => "",
+            };
+            given.push(format!("{by}{}", p.form.lift(Lang::Rust, &names)));
+        }
+        keys.extend(f.ret.keys());
+        keys.extend(own.iter().cloned());
+        keys.sort();
+        keys.dedup();
+        let needs: Vec<String> = match &f.needs {
+            None => vec!["&Rust".into()],
+            Some((roots, _)) => roots.iter().map(|r| root(r)).collect(),
+        };
+        let trusted = match &f.needs {
+            Some((_, why)) if !why.is_empty() => format!("`{}` needs no more: {why}", f.rust),
+            _ => format!("`{}`, as rustc describes it", f.rust),
+        };
+        let alive = keys.iter().map(|k| format!("&Alive<{k}>"));
+        let alive = alive.chain(needs).collect::<Vec<_>>().join(", ");
+        let declared = |keys: &[String], types: &[&TypeParam]| {
+            let keys = keys.iter().map(|k| format!("{k}: Lifetime"));
+            let types = types.iter().map(|t| t.proverb());
+            applied("", &keys.chain(types).collect::<Vec<_>>())
+        };
+        let types: Vec<_> = on.iter().chain(&f.types).collect();
+        let wires = f.ret.wires();
+        let names: Vec<_> = (0..wires.len()).map(|j| format!("a{j}")).collect();
+        let (ret, rust_ret, got) = match &wires[..] {
+            [] => (String::new(), "()".into(), vec![]),
+            [one] => (
+                format!(" -> {}", one.proverb()),
+                one.rust(),
+                vec!["r".to_string()],
+            ),
+            _ => {
+                self.many.insert(wires.len());
+                let of: Vec<_> = wires.iter().map(|w| w.proverb()).collect();
+                let rust: Vec<_> = wires.iter().map(Wire::rust).collect();
+                let name = format!("Many{}", wires.len());
+                (
+                    format!(" -> {}", applied(&name, &of)),
+                    applied(&name, &rust),
+                    names.iter().map(|x| format!("r.{x}")).collect(),
+                )
+            }
+        };
+        let _ = writeln!(
+            self.generic_imports,
+            "    pub trusted \"{}\"\n    fn {shim}{}({}){ret} needs({alive});",
+            trusted.replace('"', "'"),
+            declared(&keys, &types),
+            raw.join(", ")
+        );
+        let give = match &names[..] {
+            [] => "()".into(),
+            [one] => one.clone(),
+            _ => format!("Many{} {{ {} }}", names.len(), names.join(", ")),
+        };
+        let _ = writeln!(self.table, "function\t{PACKAGE}::generic::{shim}\t{count}");
+        let addresses: String = (0..count).map(|i| format!(", p{i}: *mut u8")).collect();
+        let bounds: Vec<_> = types.iter().map(|t| t.rust()).collect();
+        let call = format!("{}({})", f.rust, given.join(", "));
+        let mut m = 0;
+        let _ = writeln!(
+            self.rust,
+            "{}\npub unsafe fn generic_{shim}<{}>(out: *mut u8{addresses}) {{ unsafe {{
+    {}{read}match {} {{ r => {{ {}out.cast::<{rust_ret}>().write({give}) }} }}
+}} }}",
+            f.check
+                .replacen("fn check_", &format!("fn check{}_", self.count), 1),
+            bounds.join(", "),
+            if f.waits || f.enters {
+                "let _in = enter(); "
+            } else {
+                ""
+            },
+            if f.waits {
+                format!("wait({call})")
+            } else {
+                call
+            },
+            bind(&f.ret, Lang::Rust, "r", &names, &mut m),
+        );
+        let arguments: Vec<_> = (keys.iter().cloned())
+            .chain(types.iter().map(|t| t.name.clone()))
+            .collect();
+        let call = format!(
+            "{}({})",
+            applied(&format!("generic::{shim}"), &arguments),
+            calls.join(", ")
+        );
+        let ret = match &f.ret {
+            Form::Unit => String::new(),
+            Form::Text { of, key: None, .. } => format!(" -> &{}", slice(*of)),
+            _ => format!(" -> {}", f.ret.proverb()),
+        };
+        let end = match wires.is_empty() {
+            true if f.ret == Form::Unit => format!("{call};"),
+            true => format!("{call};\n        {}", f.ret.lift(Lang::Proverb, &got)),
+            false => format!(
+                "let r = {call};\n        {}",
+                f.ret.lift(Lang::Proverb, &got)
+            ),
+        };
+        let of_call: Vec<_> = keys.iter().filter(|k| !own.contains(k)).cloned().collect();
+        format!(
+            "    pub fn {}{}({}){ret} needs({alive}) {{\n        {before}{end}\n    }}\n",
+            f.name,
+            declared(&of_call, &f.types.iter().collect::<Vec<_>>()),
+            params.join(", ")
+        )
     }
 
     /// What the slices that cross need, for each type of element. Text has
@@ -396,6 +760,13 @@ impl<k: Lifetime> {0}<k> {{
 
     fn function(&mut self, f: &Function, on: Option<(&str, &[String])>) -> String {
         let (_, own) = on.unwrap_or(("", &[]));
+        let params = f.args.iter().filter_map(|a| match a {
+            Arg::Plain(p) => Some(&p.form),
+            Arg::Call(_) => None,
+        });
+        if !f.types.is_empty() || params.chain([&f.ret]).any(Form::whole) {
+            return self.generic_function(f, own, &[]);
+        }
         self.count += 1;
         let id = self.count;
         let shim = format!("rs{id}_{}", f.name);
@@ -410,74 +781,11 @@ impl<k: Lifetime> {0}<k> {{
             match a {
                 Arg::Plain(p) => {
                     keys.extend(p.form.keys());
-                    let is_self = i == 0 && f.method;
-                    let name = if is_self {
-                        "me".to_string()
-                    } else {
-                        p.name.clone()
-                    };
-                    // the Proverb parameter, and its value
-                    let value = if is_self {
-                        match (&p.form, p.mode) {
-                            (
-                                Form::Lent {
-                                    name,
-                                    keys,
-                                    key: Some(k),
-                                    exclusive,
-                                    ..
-                                },
-                                _,
-                            ) => {
-                                let of = if *exclusive { "RefMut" } else { "Ref" };
-                                params.push(format!("this: {of}<{k}, {}>", applied(name, keys)));
-                                "this.*".into()
-                            }
-                            (_, mode) => {
-                                params.push(if mode == "&mut" {
-                                    "&mut self".into()
-                                } else {
-                                    format!("{mode}self")
-                                });
-                                "self".into()
-                            }
-                        }
-                    } else {
-                        let of = match &p.form {
-                            Form::Text { of, .. } => Some(slice(*of)),
-                            Form::Lent { name, keys, .. } => Some(applied(name, keys)),
-                            _ => None,
-                        };
-                        let key = match &p.form {
-                            Form::Text { key, .. } | Form::Lent { key, .. } => key.clone(),
-                            _ => None,
-                        };
-                        match (of, key) {
-                            (Some(of), Some(k)) => {
-                                let by = if matches!(
-                                    p.form,
-                                    Form::Lent {
-                                        exclusive: true,
-                                        ..
-                                    }
-                                ) {
-                                    "RefMut"
-                                } else {
-                                    "Ref"
-                                };
-                                params.push(format!("{name}: {by}<{k}, {of}>"));
-                                format!("{name}.*")
-                            }
-                            (of, _) => {
-                                params.push(format!(
-                                    "{name}: {}{}{}",
-                                    p.mode,
-                                    if p.mode == "&mut" { " " } else { "" },
-                                    of.unwrap_or_else(|| p.form.proverb())
-                                ));
-                                name.clone()
-                            }
-                        }
+                    let (param, value) = parameter(p, i == 0 && f.method);
+                    params.push(param);
+                    let name = match i == 0 && f.method {
+                        true => "me".to_string(),
+                        false => p.name.clone(),
                     };
                     if let Form::Text { of, exclusive, .. } = &p.form {
                         // a slice is a pointer and a length there already
@@ -559,16 +867,7 @@ impl<k: Lifetime> {0}<k> {{
         fn_generics.extend(generics);
         let needs = match &f.needs {
             None => vec!["&Rust".to_string()],
-            Some((roots, _)) => roots
-                .iter()
-                .map(|r| {
-                    if r == "Suspend" {
-                        "&mut Suspend".into()
-                    } else {
-                        format!("&{r}")
-                    }
-                })
-                .collect(),
+            Some((roots, _)) => roots.iter().map(|r| root(r)).collect(),
         };
         alive.extend(needs.iter().cloned());
         let trusted = match &f.needs {
@@ -854,6 +1153,66 @@ impl<k: Lifetime> {0}<k> {{
     }
 }
 
+/// A permission as a function asks for it.
+fn root(name: &str) -> String {
+    match name {
+        "Suspend" => "&mut Suspend".into(),
+        name => format!("&{name}"),
+    }
+}
+
+/// The Proverb parameter, and its value.
+fn parameter(p: &Param, is_self: bool) -> (String, String) {
+    let lent = |k: &str, exclusive: bool, of: String| {
+        let by = if exclusive { "RefMut" } else { "Ref" };
+        format!("{by}<{k}, {of}>")
+    };
+    let by = if p.mode == "&mut" { "&mut " } else { p.mode };
+    if is_self {
+        return match &p.form {
+            Form::Lent {
+                name,
+                keys,
+                key: Some(k),
+                exclusive,
+                ..
+            } => (
+                format!("this: {}", lent(k, *exclusive, applied(name, keys))),
+                "this".into(),
+            ),
+            Form::WholeRef { key: Some(_), .. } => {
+                (format!("this: {}", p.form.proverb()), "this".into())
+            }
+            _ => (format!("{by}self"), "self".into()),
+        };
+    }
+    let name = &p.name;
+    let (of, key, exclusive) = match &p.form {
+        Form::Text { of, key, .. } => (slice(*of), key, false),
+        Form::Lent {
+            name,
+            keys,
+            key,
+            exclusive,
+            ..
+        } => (applied(name, keys), key, *exclusive),
+        Form::WholeRef {
+            proverb, key: None, ..
+        } => (proverb.clone(), &None, false),
+        _ => (p.form.proverb(), &None, false),
+    };
+    match key {
+        Some(k) => {
+            let value = match &p.form {
+                Form::Lent { .. } => name.clone(),
+                _ => format!("{name}.*"),
+            };
+            (format!("{name}: {}", lent(k, exclusive, of)), value)
+        }
+        None => (format!("{name}: {by}{of}"), name.clone()),
+    }
+}
+
 /// The types of a callback's parameters in Proverb, C and Rust.
 fn wire_types(m: &Method) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (mut p, mut c, mut r) = (vec![], vec![], vec![]);
@@ -902,6 +1261,9 @@ fn bind(form: &Form, lang: Lang, value: &str, names: &[String], n: &mut usize) -
 
 /// `&Rust` one by one: C code can lend only roots.
 const EACH: &str = "&Abort, &Heap, &Globals, &Spawn, &Deadlock";
+
+/// What the package is called in the program.
+const PACKAGE: &str = "rust";
 
 const MADE: &str = "// Printed by the Proverb compiler from what rustc says. Do not edit.\n";
 

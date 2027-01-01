@@ -210,7 +210,7 @@ fn a_name_that_cannot_be_used_says_why() {
     let f = Fixture::new(
         "pub fn kept(f: impl Fn() + Send + 'static) { std::thread::spawn(f); }
          struct Hidden;
-         pub struct Many<T>(pub T, Hidden);",
+         pub struct Many<const N: usize>(pub [u8; N], Hidden);",
         "use rust::helpers::Hidden;",
         "",
     );
@@ -218,7 +218,7 @@ fn a_name_that_cannot_be_used_says_why() {
     f.main("use rust::helpers::kept;", "");
     f.fails(&["check"], "`rust::helpers::kept` in line 6 can't be used");
     f.main("use rust::helpers::Many;", "");
-    f.fails(&["check"], "`Many` has type parameters");
+    f.fails(&["check"], "a const parameter");
     f.main("use rust::other::thing;", "");
     f.fails(&["check"], "no Rust crate `other` is listed");
 }
@@ -367,7 +367,8 @@ fn a_person_can_ask_what_crosses() {
         "helpers",
         &[
             "pub fn two() -> u32",
-            "helpers::Wrap: `Wrap` has type parameters",
+            "rust::helpers::Wrap",
+            "pub fn more(self) -> Wrap<Wrap<T>> needs(&Rust)",
             "helpers::inner",
         ],
     );
@@ -380,10 +381,9 @@ fn a_person_can_ask_what_crosses() {
         &["bridge", "show", "other"],
         "no Rust crate `other` is listed",
     );
-    // `new`, `pages`, `deeper`, `two` and `one`, but not `each`; `Wrap` has a type parameter
+    // `new`, `pages`, `deeper`, `more`, `two` and `one`, but not `each`
     let (output, said) = f.proverb(&["bridge", "status"]);
-    let status =
-        "helpers 0.0.0: 5 of 6 functions cross; generic types that need a named instance: 1";
+    let status = "helpers 0.0.0: 6 of 7 functions cross";
     assert!(output.status.success() && said.contains(status), "{said}");
     let nothing = "names nothing after `rust::`";
     let (_, said) = f.proverb(&["bridge", "generate"]);
@@ -806,4 +806,205 @@ fn main() {}
 ",
     );
     f.fails(&["check"], "cannot give `Ref`");
+}
+
+/// Gives the number of the first thing that is wrong, or 0.
+const SHELVES: &str = r#"struct Pair { a: u64, b: u8 }
+struct Held { t: Token, n: u32 }
+impl Drop for Held { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
+struct Node { n: u32, kids: Shelf<Node> }
+impl Drop for Node { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _k = self.kids; } }
+fn held(n: u32) -> Held needs(&rust::Rust) { Held { t: Token::new(n), n: n } }
+fn plain() -> u32 needs(&rust::Rust) {
+    if same(7u32) != 7 { return 1; }
+    let p = same(Pair { a: 5, b: 6 });
+    if p.a != 5 || p.b != 6 { return 2; }
+    let (q, n) = pick(p, 9u64, 3);
+    if q.a != 5 || n != 4 { return 3; }
+    let mut s = Shelf::new();
+    s.put(q);
+    s.put(Pair { a: 8, b: 9 });
+    if s.count() != 2 { return 4; }
+    match s.take() { Some(x) => { if x.a != 8 { return 5; } }, None => { return 6; } }
+    let _ = s.take();
+    match s.take() { Some(_) => { return 7; }, None => {} }
+    0
+}
+fn owned() -> u32 needs(&rust::Rust) {
+    {
+        let mut s = Shelf::new();
+        s.put(held(1)); s.put(held(2)); s.put(held(4));
+        match s.take() { Some(h) => { if h.n != 4 || h.t.n() != 4 { return 11; } }, None => { return 12; } }
+        if gone() != 4 { return 13; }
+    }
+    if gone() != 3 { return 14; }
+    { let e = either(held(1), held(2), false); if e.n != 2 { return 15; } if gone() != 1 { return 16; } }
+    if gone() != 2 { return 17; }
+    match tried(held(8), false) { Ok(_) => { return 18; }, Err(n) => { if n != 7 { return 19; } } }
+    if gone() != 8 { return 20; }
+    match tried(held(8), true) { Ok(h) => { if h.n != 8 { return 21; } }, Err(_) => { return 22; } }
+    if gone() != 8 { return 23; }
+    let mut a = held(1); let mut b = held(2);
+    swap(&mut a, &mut b);
+    if a.n != 2 || b.t.n() != 1 { return 24; }
+    0
+}
+fn nested() -> u32 needs(&rust::Rust) {
+    let mut top = Node { n: 1, kids: Shelf::new() };
+    let mut mid = Node { n: 2, kids: Shelf::new() };
+    mid.kids.put(Node { n: 3, kids: Shelf::new() });
+    top.kids.put(mid);
+    if top.kids.count() != 1 { return 31; }
+    match top.kids.take() { Some(k) => { if k.n != 2 || k.kids.count() != 1 { return 32; } }, None => { return 33; } }
+    let mut of: Shelf<Shelf<u8>> = Shelf::new();
+    let mut one = Shelf::new(); one.put(1u8); one.put(2);
+    of.put(one);
+    match of.take() { Some(x) => { if x.count() != 2 { return 34; } }, None => { return 35; } }
+    let mut t: Shelf<Token> = Shelf::new();
+    let _ = gone();
+    t.put(Token::new(16));
+    std::mem::drop(t);
+    if gone() != 16 { return 36; }
+    0
+}
+fn lent() -> u32 needs(&rust::Rust) {
+    let mut a = Shelf::new(); a.put(held(1));
+    let mut b = Shelf::new(); b.put(held(2)); b.put(held(3));
+    let n = using (a.lend(), b.lend()) as (x, y) { longer(x, y).count() };
+    if n != 2 { return 41; }
+    let n = using b.lend() as y { match Shelf::at_(y, 1) { Some(h) => h.n, None => 0 } };
+    if n != 3 { return 42; }
+    0
+}
+fn all() -> u32 needs(&rust::Rust) {
+    let n = plain(); if n != 0 { return n; }
+    let n = owned(); if n != 0 { return n; }
+    let _ = gone();
+    let n = nested(); if n != 0 { return n; }
+    let _ = gone();
+    let n = lent(); if n != 0 { return n; }
+    if gone() != 6 { return 50; }
+    0
+}"#;
+
+/// The program's own types are arguments of generic Rust code (RFC 0234).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn generic_rust_takes_the_types_of_the_program() {
+    let rust = r#"pub struct Shelf<T> { all: Vec<T> }
+impl<T> Shelf<T> {
+    pub fn new() -> Self { Shelf { all: vec![] } }
+    pub fn put(&mut self, x: T) { self.all.push(x) }
+    pub fn take(&mut self) -> Option<T> { self.all.pop() }
+    pub fn count(&self) -> usize { self.all.len() }
+    pub fn at(&self, i: usize) -> Option<&T> { self.all.get(i) }
+}
+pub fn same<T>(x: T) -> T { x }
+pub fn pick<A, B>(a: A, _b: B, n: u32) -> (A, u32) { (a, n + 1) }
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static GONE: AtomicU32 = AtomicU32::new(0);
+pub struct Token(u32);
+impl Token { pub fn new(n: u32) -> Self { Token(n) } pub fn n(&self) -> u32 { self.0 } }
+impl Drop for Token { fn drop(&mut self) { GONE.fetch_add(self.0, SeqCst); } }
+pub fn gone() -> u32 { GONE.swap(0, SeqCst) }
+pub fn either<T>(a: T, b: T, first: bool) -> T { if first { a } else { b } }
+pub fn swap<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b) }
+pub fn tried<T>(x: T, ok: bool) -> Result<T, u32> { if ok { Ok(x) } else { Err(7) } }
+pub fn longer<'a, T>(a: &'a Shelf<T>, b: &'a Shelf<T>) -> &'a Shelf<T> { if a.count() >= b.count() { a } else { b } }"#;
+    let uses = "use rust::helpers::{Shelf, Token, either, gone, longer, pick, same, swap, tried};";
+    let main = "    check(all() == 0);";
+    let f = Fixture::new(rust, &format!("{uses}\n{SHELVES}"), main);
+    for options in [
+        &["run"][..],
+        &["run", "--backend", "c"],
+        &["run", "--backend", "c", "--profile", "release"],
+    ] {
+        f.succeeds(options);
+    }
+    let test =
+        "#[test]\nfn works() needs(Abort, Heap, Globals, Spawn, Deadlock) { check(all() == 0) }";
+    f.main(&format!("{uses}\n{SHELVES}\n{test}"), main);
+    f.succeeds(&["test"]);
+    // a type that gets larger has another size in Rust then, too
+    let larger = SHELVES.replace("a: u64, b: u8", "a: u64, b: u8, c: [u64; 9]");
+    let larger = larger
+        .replace("b: 6 }", "b: 6, c: [1; 9] }")
+        .replace("b: 9 }", "b: 9, c: [2; 9] }");
+    f.main(&format!("{uses}\n{larger}\n{test}"), main);
+    f.succeeds(&["run"]);
+    f.succeeds(&["test"]);
+}
+
+/// Rust's traits are bounds, and rustc says which types have them.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn bounds_by_rust_traits_are_kept() {
+    let uses = "use rust::rust_std::collections::HashMap;
+use rust::rust_std::string::String as Text;
+struct P { a: u32 }";
+    let main = "    let k = 1u32;
+    let mut a: HashMap<u32, P> = HashMap::new();
+    match a.insert(k, P { a: 7 }) { Some(_) => abort(), None => {} }
+    check(a.contains_key(&k));
+    match a.remove(&k) { Some(p) => check(p.a == 7), None => abort() }
+    check(!a.contains_key(&k));
+    let mut b: HashMap<Text, u32> = HashMap::new();
+    let mut s = Text::new();
+    s.push_str(\"x\");
+    let _ = b.insert(s, 5u32);
+    check(b.contains_key_str(\"x\") && !b.contains_key_str(\"y\"));";
+    let f = Fixture::new("", uses, main);
+    f.succeeds(&["run"]);
+    // no lookup by text among numbers
+    f.main(
+        uses,
+        "    let a: HashMap<u32, u32> = HashMap::new();\n    check(!a.contains_key_str(\"x\"));",
+    );
+    f.fails(&["check"], "`rust_Borrow_str`");
+    // nobody says how a `P` is hashed
+    f.main(
+        uses,
+        "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
+    );
+    f.fails(&["check"], "`P` does not satisfy `rust_Eq`");
+    // and only Rust can
+    f.main(
+        &format!("{uses}\nimpl rust::rust_Hash for P {{}}\nimpl rust::rust_Eq for P {{}}"),
+        "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
+    );
+    f.fails(&["build"], "Hash");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn generic_rust_refuses_what_it_may_not_have() {
+    let f = Fixture::new(
+        "pub fn keep<T>(x: T) { std::mem::forget(x) }
+         pub fn send<T: Send + 'static>(x: T) -> T { std::thread::spawn(move || x).join().unwrap() }
+         pub fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }",
+        "use rust::helpers::{keep, send, twice};
+struct P { a: u32 }
+#[derive(Copy)]
+struct C { a: u32 }",
+        "    keep(P { a: 1 });
+    check(send(P { a: 2 }).a == 2);
+    let (a, b) = twice(C { a: 3 });
+    check(a.a == 3 && b.a == 3);",
+    );
+    f.succeeds(&["run"]);
+    let linear = "use rust::helpers::keep;\n#[derive(!Discard)]\nstruct L { a: u32 }";
+    f.main(linear, "    keep(L { a: 1 });");
+    f.fails(&["build"], "generic Rust code, which may lose it");
+    f.main(
+        "use rust::helpers::send;\nstruct S { a: u32, stays: std::marker::OneThread }",
+        "    let _ = send(S { a: 1, stays: std::marker::OneThread {} });",
+    );
+    f.fails(&["check"], "`S` does not satisfy `Send`");
+    f.main(
+        "use rust::helpers::twice;\nstruct P { a: u32 }",
+        "    let _ = twice(P { a: 1 });",
+    );
+    f.fails(&["check"], "`P` does not satisfy `Copy`");
 }

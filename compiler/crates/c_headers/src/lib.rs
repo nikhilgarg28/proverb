@@ -186,7 +186,8 @@ pub fn probes(
     };
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
-        if world.beside_std(file) {
+        let generic = proverb_resolve::generic_for_rust(&source.path);
+        if world.beside_std(file) || generic {
             continue;
         }
         let tree = &source.parsed.tree;

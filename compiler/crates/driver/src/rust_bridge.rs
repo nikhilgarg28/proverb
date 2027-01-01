@@ -10,6 +10,7 @@
 //!
 //! - `names`: a crate that names each Rust crate, for rustc to look at
 //! - `shim`: the C functions, in Rust
+//! - `sizes`: the generic Rust types that the program has values of, for rustc to lay out
 //! - `proverb`: the Proverb package that calls them
 //! - `views`: one package for each set of Rust crates that a crate lists
 //! - `lib`: the built library
@@ -17,14 +18,14 @@
 use crate::build_options::{Mode, Options};
 use crate::manifest::{bad, rust_crates};
 use crate::pipeline::{Failure, Result};
+use proverb_erase::{Program, Rust, RustArgument, RustType};
 use proverb_syntax::lex::lex;
 use rust_crates::{Crates, write};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{fs, time::UNIX_EPOCH};
 use toml::{Table, Value};
 
@@ -45,7 +46,25 @@ pub struct Bridge {
     flags: String,
     /// The manifests of all packages, and whether each lists Rust crates.
     packages: Vec<(PathBuf, bool)>,
-    made: OnceCell<Option<Made>>,
+    made: OnceLock<Option<Made>>,
+    linked: Mutex<Linked>,
+}
+
+/// What the program is linked to, once the library is built.
+#[derive(Clone, Default)]
+pub struct Linked {
+    pub arguments: Vec<String>,
+    /// The same C functions for a program in memory.
+    pub library: Option<Library>,
+}
+
+/// The generic Rust code that the program names.
+pub struct Generic {
+    /// As erasure wants it, without sizes.
+    rust: Rust,
+    /// The Rust types and their bytes, by the paths of the declarations: the
+    /// type without its type arguments, and its lifetimes.
+    types: BTreeMap<String, (String, String)>,
 }
 
 /// A dynamic library, and the C functions in it that Proverb code calls.
@@ -58,13 +77,11 @@ pub struct Library {
 pub struct Made {
     /// The manifest of the package with everything that the program uses.
     pub manifest: PathBuf,
-    pub link_arguments: Vec<String>,
-    /// The same C functions for a program in memory.
-    pub library: Option<Library>,
     pub folder: PathBuf,
     /// The modules of its root, one for each Rust crate, and its other names.
     modules: Vec<String>,
     items: Vec<String>,
+    pub generic: Option<Generic>,
 }
 
 impl Bridge {
@@ -91,7 +108,8 @@ impl Bridge {
             flags: cpu.map_or_else(String::new, |cpu| format!("-Ctarget-cpu={cpu}")),
             crates,
             packages,
-            made: OnceCell::new(),
+            made: OnceLock::new(),
+            linked: Mutex::default(),
         }
     }
 
@@ -120,7 +138,13 @@ impl Bridge {
 
         self.name(used)?;
         self.ask(used)?;
-        let (link_arguments, library) = self.build()?;
+        let generic = self.generic()?;
+        // the library has one function for each instance that the program uses,
+        // and nobody knows yet which ones those are
+        if generic.is_none() {
+            write(&folder.join(INSTANCES), b"")?;
+            self.build()?;
+        }
         let root = folder.join("proverb/src/lib.prvb");
         let text = fs::read_to_string(&root).map_err(io(&root))?;
         let manifest = folder.join("proverb/Proverb.toml");
@@ -143,11 +167,10 @@ impl Bridge {
         }
         Ok(Made {
             manifest,
-            link_arguments,
-            library,
             folder: folder.clone(),
             modules,
             items,
+            generic,
         })
     }
 
@@ -173,7 +196,7 @@ impl Bridge {
         write(&self.folder.join("names/src/lib.rs"), text.as_bytes())?;
         write(
             &self.folder.join("Cargo.toml"),
-            b"[workspace]\nmembers = [\"names\", \"shim\"]\nresolver = \"3\"\n\n\
+            b"[workspace]\nmembers = [\"names\", \"shim\", \"sizes\"]\nresolver = \"3\"\n\n\
               [profile.release]\npanic = \"abort\"\n",
         )?;
         let mut names = package("proverb-rust-names");
@@ -184,11 +207,16 @@ impl Bridge {
             &self.folder.join("names/Cargo.toml"),
             names.to_string().as_bytes(),
         )?;
-        // Cargo wants the other member to be there.
-        let shim = self.folder.join("shim/Cargo.toml");
-        if !shim.exists() {
-            write(&shim, package("proverb-rust-shim").to_string().as_bytes())?;
-            write(&self.folder.join("shim/src/lib.rs"), b"")?;
+        // Cargo wants the other members to be there.
+        for (member, name) in [
+            ("shim", "proverb-rust-shim"),
+            ("sizes", "proverb-rust-sizes"),
+        ] {
+            let manifest = self.folder.join(member).join("Cargo.toml");
+            if !manifest.exists() {
+                write(&manifest, package(name).to_string().as_bytes())?;
+                write(&self.folder.join(member).join("src/lib.rs"), b"")?;
+            }
         }
         // Start from the program's versions. Cargo adds these two packages.
         let lock = self.crates.lock.to_string();
@@ -296,23 +324,27 @@ impl Bridge {
         Ok(out)
     }
 
-    fn ask(&self, used: &Used) -> Result<()> {
-        let uses = self.folder.join("used.txt");
-        write(&uses, self.asked(used).as_bytes())?;
-        let errors = self.folder.join("errors.txt");
-        write(&errors, b"")?;
+    /// Runs the bridge in the place of rustc on a crate that is made for it.
+    fn by_bridge(&self, package: &str) -> Result<std::process::Output> {
         let libraries = self.crates.toolchain.join("lib");
-        let output = self
-            .cargo("proverb-rust-names")
+        self.cargo(package)
             .env("RUSTC_WORKSPACE_WRAPPER", program()?)
             .env("RUSTC_BOOTSTRAP", "1")
-            .env("PROVERB_BRIDGE_USED", &uses)
+            .env("PROVERB_BRIDGE_USED", self.folder.join("used.txt"))
             .env("PROVERB_BRIDGE_TO", &self.folder)
             // where the bridge finds rustc's own library
             .env("DYLD_LIBRARY_PATH", &libraries)
             .env("LD_LIBRARY_PATH", &libraries)
             .output()
-            .map_err(|error| Failure::io(&self.folder, error))?;
+            .map_err(|error| Failure::io(&self.folder, error))
+    }
+
+    fn ask(&self, used: &Used) -> Result<()> {
+        let uses = self.folder.join("used.txt");
+        write(&uses, self.asked(used).as_bytes())?;
+        let errors = self.folder.join("errors.txt");
+        write(&errors, b"")?;
+        let output = self.by_bridge("proverb-rust-names")?;
         if output.status.success() {
             return Ok(());
         }
@@ -356,11 +388,12 @@ impl Bridge {
         Err(failure)
     }
 
-    /// Builds the library, and gives what the linker needs for it.
-    fn build(&self) -> Result<(Vec<String>, Option<Library>)> {
+    /// Builds the library.
+    fn build(&self) -> Result<()> {
         let folder = &self.folder;
         let source = folder.join("shim/src/lib.rs");
-        let text = fs::read_to_string(&source).map_err(|error| Failure::io(&source, error))?;
+        let mut text = fs::read_to_string(&source).map_err(|error| Failure::io(&source, error))?;
+        text += &fs::read_to_string(folder.join(INSTANCES)).unwrap_or_default();
         let mut dependencies = self.listed();
         dependencies.extend(self.others(|name| names_crate(&text, name)));
         let tokio = self.tokio();
@@ -390,13 +423,7 @@ impl Bridge {
             .output()
             .map_err(|error| Failure::io(folder, error))?;
         if !output.status.success() {
-            let mut failure = Failure::new(
-                903,
-                "rustc refuses the bridge to the Rust crates of this program",
-                String::from_utf8_lossy(&output.stderr).trim(),
-            );
-            failure.file = Some(source);
-            return Err(failure);
+            return Err(refused(&source, &output));
         }
         let built = folder
             .join("target")
@@ -424,7 +451,148 @@ impl Bridge {
             .split_whitespace()
             .filter(|name| !ours.contains(name));
         arguments.extend(native.map(String::from));
-        Ok((arguments, library))
+        *self.linked.lock().unwrap_or_else(|e| e.into_inner()) = Linked { arguments, library };
+        Ok(())
+    }
+
+    pub fn linked(&self) -> Linked {
+        self.linked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// What the bridge listed of generic code, if the program uses any.
+    fn generic(&self) -> Result<Option<Generic>> {
+        let path = self.folder.join("generic.txt");
+        let text = fs::read_to_string(&path).map_err(|error| Failure::io(&path, error))?;
+        let mut rust = Rust::default();
+        let mut types = BTreeMap::new();
+        for line in text.lines() {
+            let mut parts = line.split('\t');
+            let mut next = || parts.next().unwrap_or_default().to_string();
+            match &*next() {
+                "function" => {
+                    let (name, count) = (next(), next().parse().unwrap_or(0));
+                    rust.functions.insert(name, count);
+                }
+                "type" => {
+                    let (name, of) = (next(), (next(), next()));
+                    rust.types.insert(name.clone());
+                    types.insert(name, of);
+                }
+                "room" => {
+                    let (name, of) = (next(), (next(), next()));
+                    rust.rooms.insert(name.clone());
+                    types.insert(name, of);
+                }
+                _ => {}
+            }
+        }
+        let any = !(rust.functions.is_empty() && rust.rooms.is_empty());
+        Ok(any.then_some(Generic { rust, types }))
+    }
+
+    /// Erases the program. One that uses generic Rust code is erased until the
+    /// sizes that its Rust types had there are those that rustc gives them
+    /// (`rust.generic.sizes`). If it is to run, the library is built for its
+    /// instances then.
+    pub fn settle<E>(
+        &self,
+        package: &str,
+        mut erase: impl FnMut(Option<&Rust>) -> std::result::Result<Program, E>,
+        fail: impl Fn(E) -> Failure,
+        runs: bool,
+    ) -> Result<Program> {
+        let generic = self.made()?.and_then(|made| made.generic.as_ref());
+        let Some(generic) = generic else {
+            return erase(None).map_err(fail);
+        };
+        let guard = self.folder.join("in-use");
+        let file = fs::File::create(&guard).map_err(|error| Failure::io(&guard, error))?;
+        file.lock().map_err(|error| Failure::io(&guard, error))?;
+        let generic = &generic.within(package);
+        let mut rust = generic.rust.clone();
+        // what the last build found is most often right
+        let known = self.folder.join("sizes/known.txt");
+        for line in fs::read_to_string(&known).unwrap_or_default().lines() {
+            if let Some((room, name)) = read_room(line) {
+                rust.sizes.insert(name.into(), room);
+            }
+        }
+        for _ in 0..ROUNDS {
+            let program = erase(Some(&rust)).map_err(&fail)?;
+            let sizes = self.sizes(generic, &program)?;
+            let same = (program.rust_rooms.iter())
+                .all(|room| sizes.get(&room.shown) == Some(&(room.size, room.align)));
+            if same {
+                if !runs {
+                    return Ok(program);
+                }
+                let lines = sizes
+                    .iter()
+                    .map(|(name, (size, align))| format!("{size} {align} {name}\n"));
+                write(&known, lines.collect::<String>().as_bytes())?;
+                let text = generic.instances(&program)?;
+                write(&self.folder.join(INSTANCES), text.as_bytes())?;
+                self.build()?;
+                return Ok(program);
+            }
+            rust.sizes = sizes;
+        }
+        let mut failure = Failure::new(
+            903,
+            "a type of this program holds itself through a Rust type",
+            "Put one of the values behind a pointer, as in a `Box`.",
+        );
+        failure.file = None;
+        Err(failure)
+    }
+
+    /// What rustc gives the program's generic Rust types, if its own types have
+    /// the sizes that they have in this program.
+    fn sizes(&self, generic: &Generic, program: &Program) -> Result<BTreeMap<String, (u64, u64)>> {
+        if program.rust_rooms.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut own = Own::new(program)?;
+        let mut types = String::new();
+        for (i, room) in program.rust_rooms.iter().enumerate() {
+            let arguments = own.write(generic, &room.arguments, &room.own);
+            let of = generic.named(&room.name, &arguments);
+            writeln!(types, "pub type Room{i} = {of};").unwrap();
+        }
+        let text = format!("{MADE}{}{types}", own.text());
+        let source = self.folder.join("sizes/src/lib.rs");
+        let answer = self.folder.join("sizes.txt");
+        let bridge = stamp(&self::program()?);
+        let asked = self.folder.join("sizes/asked.txt");
+        let question = format!("{bridge}\n{}\n{text}", self.crates.lock);
+        if fs::read_to_string(&asked).ok().as_ref() != Some(&question) || !answer.exists() {
+            let _ = fs::remove_file(&answer);
+            let mut manifest = package("proverb-rust-sizes");
+            let mut dependencies = self.listed();
+            dependencies.extend(self.others(|name| names_crate(&text, name)));
+            manifest.insert("dependencies".into(), Value::Table(dependencies));
+            write(
+                &self.folder.join("sizes/Cargo.toml"),
+                manifest.to_string().as_bytes(),
+            )?;
+            write(&source, text.as_bytes())?;
+            let output = self.by_bridge("proverb-rust-sizes")?;
+            if !output.status.success() {
+                return Err(refused(&source, &output));
+            }
+            write(&asked, question.as_bytes())?;
+        }
+        let text = fs::read_to_string(&answer).map_err(|error| Failure::io(&answer, error))?;
+        let rooms = text.lines().filter_map(read_room);
+        let rooms: BTreeMap<_, _> = rooms.map(|(room, name)| (name.to_string(), room)).collect();
+        let named = program.rust_rooms.iter().enumerate().map(|(i, room)| {
+            let found = rooms.get(&format!("Room{i}")).copied();
+            (room.shown.clone(), found.unwrap_or_default())
+        });
+        Ok(named.collect())
     }
 
     /// Copies a library to a name that has its content, since a program is
@@ -492,6 +660,205 @@ impl Made {
         let manifest = folder.join("Proverb.toml");
         write(&manifest, HEAD.as_bytes())?;
         Ok(manifest)
+    }
+}
+
+/// How often the sizes may change. Each round after the first adds what the
+/// one before found out, so a program would need types of that depth.
+const ROUNDS: usize = 64;
+/// The functions of the library for one choice of type arguments each.
+const INSTANCES: &str = "shim/src/instances.rs";
+const MADE: &str = "// Made by the Proverb compiler. Do not edit.
+#![allow(unused, private_interfaces)]
+use std::cell::UnsafeCell;
+use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+";
+
+fn refused(source: &Path, output: &std::process::Output) -> Failure {
+    let mut failure = Failure::new(
+        903,
+        "rustc refuses the bridge to the Rust crates of this program",
+        String::from_utf8_lossy(&output.stderr).trim(),
+    );
+    failure.file = Some(source.into());
+    failure
+}
+
+/// `24 8 Vec<u32>`: a size, an alignment and a name.
+fn read_room(line: &str) -> Option<((u64, u64), &str)> {
+    let (size, rest) = line.split_once(' ')?;
+    let (align, name) = rest.split_once(' ')?;
+    Some(((size.parse().ok()?, align.parse().ok()?), name))
+}
+
+/// The program's types that Rust code is used with, as Rust types that have
+/// only a size (`rust.generic.bytes`).
+struct Own {
+    layouts: Vec<proverb_codegen::native_layout::Layout>,
+    /// By name: the number, the declaration.
+    found: BTreeMap<String, (usize, String)>,
+}
+
+impl Own {
+    fn new(program: &Program) -> Result<Self> {
+        let layouts = proverb_codegen::native_layout::layouts(program);
+        Ok(Self {
+            layouts: layouts.map_err(|e| Failure::new(902, e, ""))?,
+            found: BTreeMap::new(),
+        })
+    }
+
+    fn number(&mut self, t: &RustType) -> usize {
+        if let Some((n, _)) = self.found.get(&t.name) {
+            return *n;
+        }
+        let n = self.found.len();
+        let layout = &self.layouts[t.ty.0];
+        let (size, align) = (layout.size, layout.align);
+        let mut text = format!("// {}\n", t.name.replace('\n', " "));
+        let bytes = format!("[MaybeUninit<u8>; {size}]");
+        let held = match t.cell {
+            true => format!("UnsafeCell<{bytes}>"),
+            false => bytes,
+        };
+        let copies = t.copy && !t.cell;
+        if copies {
+            text += "#[derive(Clone, Copy)]\n";
+        }
+        writeln!(
+            text,
+            "#[repr(C, align({align}))]\npub struct Own{n}({held});"
+        )
+        .unwrap();
+        // Proverb asks for what Rust's bounds ask for (`rust.generic.bounds`)
+        writeln!(
+            text,
+            "unsafe impl Send for Own{n} {{}}\nunsafe impl Sync for Own{n} {{}}"
+        )
+        .unwrap();
+        if !copies {
+            write!(
+                text,
+                "static DROP{n}: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+impl Drop for Own{n} {{
+    fn drop(&mut self) {{
+        let f = DROP{n}.load(Relaxed);
+        if !f.is_null() {{
+            let f: extern \"C\" fn(*mut u8) = unsafe {{ std::mem::transmute(f) }};
+            f((self as *mut Self).cast());
+        }}
+    }}
+}}
+"
+            )
+            .unwrap();
+        }
+        self.found.insert(t.name.clone(), (n, text));
+        n
+    }
+
+    /// Type arguments as Rust writes them.
+    fn write(&mut self, generic: &Generic, of: &[RustArgument], own: &[RustType]) -> String {
+        let one = |a: &RustArgument| match a {
+            RustArgument::Same(name) => name.clone(),
+            RustArgument::Own(i) => format!("Own{}", self.number(&own[*i])),
+            RustArgument::Rust(name, inside) => {
+                let inside = self.write(generic, inside, own);
+                generic.named(name, &inside)
+            }
+        };
+        of.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
+    fn text(&self) -> String {
+        let mut all: Vec<_> = self.found.values().collect();
+        all.sort();
+        all.into_iter().map(|(_, text)| &**text).collect()
+    }
+}
+
+impl Generic {
+    /// A Rust type at these type arguments.
+    fn named(&self, name: &str, arguments: &str) -> String {
+        let (path, lifetimes) = &self.types[name];
+        match arguments.is_empty() {
+            true => path.clone(),
+            false => format!("{path}<{lifetimes}{arguments}>"),
+        }
+    }
+
+    /// With the name that the bridge's package has in a program.
+    fn within(&self, package: &str) -> Self {
+        let path = |path: &String| path.replacen("rust::", &format!("{package}::"), 1);
+        let all = |paths: &BTreeSet<String>| paths.iter().map(path).collect();
+        Self {
+            rust: Rust {
+                functions: (self.rust.functions.iter())
+                    .map(|(name, count)| (path(name), *count))
+                    .collect(),
+                types: all(&self.rust.types),
+                rooms: all(&self.rust.rooms),
+                ..Rust::default()
+            },
+            types: self
+                .types
+                .iter()
+                .map(|(k, v)| (path(k), v.clone()))
+                .collect(),
+        }
+    }
+
+    /// A C function for each instance that the program uses.
+    fn instances(&self, program: &Program) -> Result<String> {
+        let mut own = Own::new(program)?;
+        let mut calls: Vec<_> = program.rust_calls.values().collect();
+        calls.sort_by_key(|call| &call.symbol);
+        let mut functions = String::new();
+        for call in calls {
+            let arguments = own.write(self, &call.arguments, &call.own);
+            let first = call.parameters - call.own.len();
+            let all: Vec<_> = (0..call.parameters)
+                .map(|i| format!("p{i}: *mut u8"))
+                .collect();
+            let given: Vec<_> = (0..first).map(|i| format!("p{i}")).collect();
+            let drops = call
+                .own
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.copy || t.cell);
+            let drops: String = drops
+                .map(|(i, t)| {
+                    let (n, p) = (own.number(t), first + i);
+                    format!("    if !p{p}.is_null() {{ DROP{n}.store(*p{p}.cast::<*mut u8>(), Relaxed) }}\n")
+                })
+                .collect();
+            write!(
+                functions,
+                "#[unsafe(no_mangle)]
+pub unsafe extern \"C\" fn {}({}) {{ unsafe {{
+{drops}    super::generic_{}::<{arguments}>({})
+}} }}
+",
+                call.symbol,
+                all.join(", "),
+                call.function,
+                given.join(", "),
+            )
+            .unwrap();
+        }
+        // a size that rustc gave is checked where it is used
+        for (i, room) in program.rust_rooms.iter().enumerate() {
+            let arguments = own.write(self, &room.arguments, &room.own);
+            let (size, align) = (room.size, room.align);
+            let of = self.named(&room.name, &arguments);
+            writeln!(
+                functions,
+                "type Room{i} = {of};\nconst _: () = assert!(size_of::<Room{i}>() == {size} && align_of::<Room{i}>() == {align});"
+            )
+            .unwrap();
+        }
+        Ok(format!("{MADE}{}{functions}", own.text()))
     }
 }
 

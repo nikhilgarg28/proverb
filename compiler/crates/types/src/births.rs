@@ -87,13 +87,10 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             if i == 0 && returns_box(reader, sigs, f) {
                 continue;
             }
-            // Rust lends a value for one of its lifetimes, which rustc has
-            // checked (`rust.references.checked`).
-            if i == 0
-                && matches!(sigs.interner.global_kind(ty), Kind::Adt(id, _)
-                    if world.is_lang(id, "ref") || world.is_lang(id, "ref_mut"))
-                && proverb_resolve::made_for_rust(&world.file(f.file).path)
-            {
+            // What Rust gives, rustc has checked (`rust.references.checked`): a
+            // reference for one of its lifetimes, or a value of a Rust type,
+            // whose cell no right belongs to.
+            if i == 0 && proverb_resolve::made_for_rust(&world.file(f.file).path) {
                 continue;
             }
             if let Some(id) = given.within(f.file, ty, &[]) {
@@ -105,7 +102,10 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .chain(f.params.iter().map(|p| (p.ty, p.mode, p.span)))
             .chain(needs.iter().map(|q| (q.ty, q.mode, span(q.node))));
         for (ty, mode, at) in inputs {
+            // Rust may change a value of a type of its own. Nothing says what it
+            // is then, and no right to its cell exists.
             if mode == Mode::Mut
+                && !proverb_resolve::generic_for_rust(&world.file(f.file).path)
                 && let Some(id) = changed.within(f.file, ty, &[])
             {
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Change)));
