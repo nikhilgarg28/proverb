@@ -3,9 +3,19 @@
 `emit` accepts the typed IR produced by `proverb-erase` and verifies it through
 `proverb-codegen`. `emit_prepared` reuses a `Prepared` value so drivers can time
 shared preparation independently of C generation. It emits one C11
-translation unit, with dense generated names, declarations before bodies,
-and bodies generated independently in parallel. Only validated foreign names and extern field names are inserted into
-C syntax. The output is deterministic across thread counts.
+translation unit with declarations before bodies and bodies generated
+independently in parallel. Implementation identifiers carry source names
+and use the backend's reserved namespace where needed. The output is
+deterministic across thread counts.
+
+`emit_modules` uses the same printer for a directory of C sources. Each
+module has a source and header. The directory also contains runtime helpers
+(`proverb.h`), shared layouts and declarations (`types.h`), and a header
+for use by the generated sources (`modules.h`). Standard-library bodies
+go in `std.c` and runtime bindings in `bindings.c`. Shared data storage goes
+in `data.c` when needed. Compile and link all the generated `.c` files.
+The module headers expose internal representation details to those files.
+Use `--emit header` for a foreign caller's public header.
 
 The internal representation is C structs in runtime field order, enums
 with a `uint32_t` tag and payload union, and pointers for references and
@@ -62,8 +72,10 @@ they require. Namespaced private type names keep generated headers from
 unrelated libraries independent. Type publication creates declarations,
 not binary symbols. Extern fields retain their source names.
 
-Generated implementation functions have internal linkage. Exported
-wrappers perform only ABI adaptation (notably internal unit to C void),
+In single-file output, implementation functions have internal linkage.
+In module output, cross-module references use namespaced symbols with
+hidden visibility on compilers that support it. Exported wrappers live in
+their module's source file and perform only ABI adaptation (notably internal unit to C void),
 without validating inputs or synthesizing proofs. Private extern wrappers
 also have internal linkage; future function-address lowering can select
 those wrappers for callbacks. Function-address values select the checked internal implementation;
