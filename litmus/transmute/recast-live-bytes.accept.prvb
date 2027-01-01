@@ -1,0 +1,45 @@
+//~ question: Does recasting change the unit of both the length and capacity without moving the elements?
+//~ spec: mem.recast
+
+use std::alloc::Malloc;
+use foundation::mem::{FromBytes, IntoBytes};
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut pixels: Vec<Rgb, Malloc> = Vec::new();
+    pixels.push(Rgb { r: 10, g: 15, b: 17 }).or_abort();
+    let cap = pixels.capacity();
+    let res: Result<Vec<u8, Malloc>, Vec<Rgb, Malloc>> = pixels.recast();
+    match res {
+        Ok(mut bytes) => {
+            let kept = bytes.len() == 3 && bytes.capacity() / 3 == cap;
+            let mut total: u8 = 0;
+            while let Some(n) = bytes.pop() {
+                total = total.wrapping_add(n);
+            }
+            bytes.clear();
+            bytes.deinit();
+            if kept && total == 42 {
+                42
+            } else {
+                0
+            }
+        }
+        Err(mut old) => {
+            old.clear();
+            old.deinit();
+            1
+        },
+    }
+}
+
+//~ run: main() => 42

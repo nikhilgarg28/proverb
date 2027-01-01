@@ -64,6 +64,26 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// Both counts come from the same validated prefix. A declaration
+/// without a body in that prefix cannot be used to inline a client body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Prebuilt {
+    pub(super) fns: usize,
+    pub(super) bodies: usize,
+}
+
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> Prebuilt {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or_else(Prebuilt::default, |library| Prebuilt {
+        fns: library.fns.len(),
+        bodies: library.bodies.len(),
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     /// Every function that can start a program, but for those of a library
@@ -449,7 +469,7 @@ pub(super) fn link_with<M: Send>(
         }
     } else {
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in cx.prebuilt..cx.p.fns.len() {
+        for i in cx.prebuilt.fns..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;
@@ -984,6 +1004,16 @@ impl<'a, 'p> Linker<'a, 'p> {
             let imported = &mut self.image().imported_instances;
             imported.insert(slot, declared.clone());
         }
+        if let Some(call) = &l.rust {
+            let mut call = call.clone();
+            for own in &mut call.own {
+                // a type without bytes at run time is as one that is empty
+                own.ty = self
+                    .id(&l.types[own.ty.0])?
+                    .unwrap_or(self.runtime(&RTy::unit())?);
+            }
+            self.image().rust_calls.insert(slot, call);
+        }
         let data: Vec<_> = l
             .data
             .iter()
@@ -1056,7 +1086,11 @@ impl<'a, 'p> Linker<'a, 'p> {
             let item = &mut self.image().statics[slot];
             item.ty = types[item.ty.0];
             for word in &mut item.init {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
+                if let Operand::SizeOf(t)
+                | Operand::AlignOf(t)
+                | Operand::OffsetOf(t, _)
+                | Operand::IsPointer(t) = word
+                {
                     *t = types[t.0];
                 }
             }
@@ -1117,12 +1151,18 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
             logicals: List::new(),
             body: Box::new(runtime_type(payload)),
         },
-        RTyKind::Named { name, args } => Ty::Named {
-            name: *name,
-            args: all(args).into(),
-            indices: List::new(),
-            evidence: Default::default(),
-        },
+        RTyKind::Named { name, args, impls } => {
+            let mut ty = Ty::Named {
+                name: *name,
+                args: all(args).into(),
+                indices: List::new(),
+                evidence: Default::default(),
+            };
+            if let Ty::Named { evidence, .. } = &mut ty {
+                evidence.0 = super::ty::RImpl::list(impls).into();
+            }
+            ty
+        }
         RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
             let modes = ps.iter().map(|p| match p.0 {
                 Mode::Value => c::Mode::Val,
@@ -1206,6 +1246,7 @@ impl Linker<'_, '_> {
             let ty = RTyKind::Named {
                 name: name.as_str().into(),
                 args: vec![],
+                impls: vec![],
             };
             let id = self.runtime(&ty.into())?;
             let linkage = match self.program.types[id.0] {
@@ -1432,6 +1473,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: true,
                     tag: None,
+                    tag_values: vec![],
                 });
                 let mut variants = vec![];
                 for (name, held) in super::body::result::payloads(self.cx, of)? {
@@ -1504,7 +1546,7 @@ impl Linker<'_, '_> {
             }
             // the pointer is all of the struct that runs, and foreign code
             // sees no more (`foreign.own.cross`)
-            RTyKind::Named { name, args }
+            RTyKind::Named { name, args, .. }
                 if let [object] = &args[..]
                     && let Some(decl) = declared(&self.cx.p.structs, name)
                     && decl.owns_foreign() =>
@@ -1552,6 +1594,41 @@ impl Linker<'_, '_> {
                             .collect();
                         return Ok(Some(id));
                     }
+                    if let Some(rust) = self.cx.rust.filter(|r| r.rooms.contains(&**name)) {
+                        let RTyKind::Named { args, .. } = &**t else {
+                            unreachable!("a struct has a name")
+                        };
+                        let known = rust.sizes.get(&t.to_string()).copied();
+                        let (size, align) = known.unwrap_or((0, 1));
+                        let bytes = RTy::array(RTy::int(8, false), size);
+                        let ty = self.runtime(&bytes)?;
+                        let mut own = vec![];
+                        let arguments = super::body::rust::arguments(self.cx, args, &mut own);
+                        let own = own.iter().map(|t| {
+                            Ok(crate::RustType {
+                                name: t.to_string(),
+                                ty: self.id(t)?.unwrap_or(self.runtime(&RTy::unit())?),
+                                copy: self.cx.plain(&runtime_type(t)),
+                                cell: self.cx.holds_cell(&runtime_type(t)),
+                            })
+                        });
+                        let own = own.collect::<Result<Vec<_>>>()?;
+                        let program = self.image();
+                        program.structs[s].align = Some(align);
+                        program.structs[s].fields = vec![Field {
+                            name: "bytes".into(),
+                            ty,
+                        }];
+                        program.rust_rooms.push(crate::RustRoom {
+                            shown: t.to_string(),
+                            name: name.to_string(),
+                            arguments,
+                            own,
+                            size,
+                            align,
+                        });
+                        return Ok(Some(id));
+                    }
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
                     for (f, ft) in &decl_fields {
@@ -1572,6 +1649,7 @@ impl Linker<'_, '_> {
                 let id = self.reserve(t, Type::Enum(e));
                 let decl = declared(&self.cx.p.enums, name);
                 let tag = decl.and_then(|d| d.tag.as_ref());
+                let tag_values = decl.map(|d| d.tag_values.clone()).unwrap_or_default();
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: match tag {
@@ -1581,6 +1659,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: decl.is_some_and(|d| d.union),
                     tag: None,
+                    tag_values,
                 });
                 if let Some(tag) = tag {
                     let tag = self.runtime(&self.cx.rty(tag)?)?;

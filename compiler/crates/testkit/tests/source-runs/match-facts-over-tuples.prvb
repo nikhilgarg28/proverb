@@ -17,7 +17,7 @@ fn insert(slots: &mut [u32], key: u32) -> (r: Result<u32, (u32, u32)>)
 }
 
 fn with_room(slots: &mut [u32], key: u32, room: @(!Full(snapshots(snap!(slots)), key))) -> u32 {
-    match insert(&mut slots, key) {
+    match insert(slots, key) {
         Ok(_) => 1,
         Err(_) => { unreachable(room(_)) }
     }
@@ -25,7 +25,7 @@ fn with_room(slots: &mut [u32], key: u32, room: @(!Full(snapshots(snap!(slots)),
 
 fn named(slots: &mut [u32], key: u32) -> u32 {
     let xs = snapshots(snap!(slots));
-    match insert(&mut slots, key) {
+    match insert(slots, key) {
         Ok(_) => 1,
         Err(pair) => {
             let (k, _) = pair;

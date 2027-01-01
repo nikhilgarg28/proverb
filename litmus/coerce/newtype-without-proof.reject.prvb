@@ -1,0 +1,17 @@
+//~ question: May a value be coerced to a newtype with no proof of what the newtype says of it?
+//~ spec: coerce.value
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn any(n: &u32) -> &NonZero {
+    n.coerce_ref() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

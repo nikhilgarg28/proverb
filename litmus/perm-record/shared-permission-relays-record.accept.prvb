@@ -57,10 +57,10 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 }
 
 #[attr(Erase)] fn relay(view: &PackedRight) -> @(view.count === 42) {
-    inspect(&view)
+    inspect(view)
 }
 
-fn from_shared(view: &PackedRight) -> u32 { let proof = relay(&view); 42 }
+fn from_shared(view: &PackedRight) -> u32 { let proof = relay(view); 42 }
 
 fn main() -> u32 {
     let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());

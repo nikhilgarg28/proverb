@@ -29,7 +29,7 @@ fn field() -> u32 {
 }
 fn replace_doc(d: &mut Doc) -> u32 {
     let old = d.name;
-    d = doc(8);
+    *d = doc(8);
     old.len
 }
 fn parameter() -> u32 {

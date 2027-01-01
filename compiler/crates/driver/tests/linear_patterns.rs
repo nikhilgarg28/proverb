@@ -704,36 +704,18 @@ fn t(c: bool, run: bool, s0: P) {{ let mut s = s0; {body} }}"
 
 #[test]
 fn a_partial_join_must_preserve_the_type_of_a_proof_field() {
-    for (body, expected) in [
-        ("if c { take(v.a); } else { take(v.a); } take(v.b);", None),
-        (
-            "match c { true => take(v.a), false => take(v.a) } take(v.b);",
-            None,
-        ),
-        ("if c { take(v.a); } take(v.b);", None),
-        ("loop { take(v.a); break; } take(v.b);", None),
-        (
-            "if c { take(v.a); } else { take(v.a); } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        ("if c { take(v.a); } v.a = g(97i32);", Some("P0300")),
-        (
-            "let mut w = V { d: dd(65i32) }; if c { take(w.d.a); } w.d.a = g(97i32);",
-            Some("P0300"),
-        ),
-        ("loop { take(v.a); break; } v.a = g(97i32);", Some("P0300")),
-        (
-            "if c { take(v.a); } if c { } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        (
-            "if c { take(v.a); } while c { } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        (
-            "if c { take(v.a); } v = dd(66i32); take(v.a); v.a = g(97i32);",
-            None,
-        ),
+    for body in [
+        "if c { take(v.a); } else { take(v.a); } take(v.b);",
+        "match c { true => take(v.a), false => take(v.a) } take(v.b);",
+        "if c { take(v.a); } take(v.b);",
+        "loop { take(v.a); break; } take(v.b);",
+        "if c { take(v.a); } else { take(v.a); } v.a = g(97i32);",
+        "if c { take(v.a); } v.a = g(97i32);",
+        "let mut w = V { d: dd(65i32) }; if c { take(w.d.a); } w.d.a = g(97i32);",
+        "loop { take(v.a); break; } v.a = g(97i32);",
+        "if c { take(v.a); } if c { } v.a = g(97i32);",
+        "if c { take(v.a); } while c { } v.a = g(97i32);",
+        "if c { take(v.a); } v = dd(66i32); take(v.a); v.a = g(97i32);",
     ] {
         check(
             &format!(
@@ -747,15 +729,14 @@ struct V {{ d: D }}
 fn dd(t: i32) -> D {{ D {{ a: g(t), n: 3u32, p: _, b: g(66i32) }} }}
 fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
             ),
-            expected,
+            None,
         );
     }
 }
 
-#[test]
-fn nested_enum_payloads_end_at_the_arm_exit() {
+fn assert_drop_trace(body: &str, expected: &str) {
     let w = workspace::Workspace::new();
-    w.write("main.prvb", r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+    let declarations = r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
 struct G { tag: i32 }
 impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = ();
  fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); } }
@@ -768,8 +749,23 @@ fn eate(x: E) { let _ = putchar(43i32); }
 enum F { X(G, G), Y(G), Z }
 struct P { a: F, b: G }
 enum E { A(F, G), B(P, G), C(G, F, G), D }
+"#;
+    w.write("main.prvb", format!("{declarations}{body}"));
+    for profile in ["dev", "release"] {
+        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{profile}");
+    }
+}
 
-fn m7(e: E) { let E::B(P { a: _, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
+#[test]
+fn nested_enum_payloads_end_at_the_arm_exit() {
+    assert_drop_trace(
+        r#"fn m7(e: E) { let E::B(P { a: _, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
 fn m1(e: E) { let E::B(P { a: F::Z, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
 fn s389(e: E) { let E::B(P { a: F::X(_, _), b: _ }, v1) = e else { pc(47i32); return; }; eat(v1); pc(46i32); }
 
@@ -789,15 +785,365 @@ fn main() -> u32 {
     o5(E::C(g(65i32), F::X(g(66i32), g(67i32)), g(68i32)));
     o3(E::A(F::Y(g(65i32)), g(66i32)));
     0
-}"#);
-    for profile in ["dev", "release"] {
-        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+}"#,
+        concat!(".CAB", ".CB", "(D.ABC", "-BA.", "-BA.", "(B-ACD.", "-AB."),
+    );
+}
+
+#[test]
+fn alternative_payloads_end_after_the_shared_body() {
+    assert_drop_trace(
+        r#"fn wild(e: E) { match e { E::A(_, _) | E::B(_, _) => pc(45i32), E::C(v, _, _) => { eat(v); } E::D => {} } pc(46i32); }
+fn named(e: E) { match e { E::A(_, v) | E::B(_, v) => { eat(v); pc(45i32); } E::C(v, _, _) => { eat(v); } E::D => {} } pc(46i32); }
+fn main() -> u32 {
+wild(E::A(F::Z, g(65i32)));
+wild(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+named(E::A(F::Y(g(65i32)), g(66i32)));
+named(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+ 0
+}"#,
+        "-A.-AB.(B-A.(B-A.",
+    );
+}
+
+#[test]
+fn different_outer_variants_do_not_share_an_inner_test() {
+    assert_drop_trace(
+        r#"#[derive(!Discard)] struct L { n: i32 }
+fn end(l: L) { let L { n } = l; pc(n); }
+#[derive(!Discard)] enum Q { Y(L), Z }
+#[derive(!Discard)] enum W { A(Q), B(G), C }
+
+fn t(e: W) {
+  match e {
+    W::A(Q::Y(l)) => end(l),
+    W::A(Q::Z) => pc(49i32),
+    W::B(_) => pc(50i32),
+    W::C => pc(51i32),
+  }
+  pc(46i32);
+}
+
+fn main() -> u32 {
+t(W::A(Q::Y(L { n: 65i32 })));
+t(W::A(Q::Z));
+t(W::B(g(66i32)));
+t(W::C);
+ 0
+}"#,
+        "A.1.2B.3.",
+    );
+}
+
+#[test]
+fn whole_fallback_keeps_the_scrutinee_after_a_failed_inner_test() {
+    assert_drop_trace(
+        r#"fn fallback(e: E) {
+    match e {
+        E::A(F::Y(v2), v3) => { eat(v2); }
+        v4 => { eate(v4); }
+    }
+}
+
+fn main() -> u32 {
+fallback(E::A(F::Y(g(65i32)), g(66i32)));
+fallback(E::A(F::X(g(65i32), g(66i32)), g(67i32)));
+fallback(E::A(F::Z, g(65i32)));
+fallback(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+ 0
+}"#,
+        "(AB+ABC+A+AB",
+    );
+}
+
+#[test]
+fn whole_fallback_survives_a_single_variant_test() {
+    assert_drop_trace(
+        r#"fn flat(e: E) {
+    match e {
+        E::C(_, _, _last) => pc(45i32),
+        _rest => pc(48i32),
+    }
+    pc(46i32);
+}
+fn main() -> u32 {
+    flat(E::C(g(65i32), F::X(g(66i32), g(67i32)), g(68i32)));
+    flat(E::A(F::Z, g(65i32)));
+    0
+}"#,
+        "-DABC.0A.",
+    );
+}
+
+#[test]
+fn repacked_field_ends_before_rejoining_an_open_sibling() {
+    assert_drop_trace(
+        r#"struct Pair { a: G, b: G }
+fn d3(mut s: Pair, d: bool) { eat(s.a); if d { loop { s.a = g(97i32); break; } } eat(s.b); }
+fn main() -> u32 {
+d3(Pair { a: g(65i32), b: g(66i32) }, true);
+d3(Pair { a: g(65i32), b: g(66i32) }, false);
+ 0
+}"#,
+        "(Aa(B(A(B",
+    );
+}
+
+#[test]
+fn nested_unnamed_alternatives_drop_at_each_arm_exit() {
+    assert_drop_trace(
+        r#"enum T { A(G), B(G, G), C(G, G, G), Z(G) }
+fn nested(x: T, y: T) {
+    match x {
+        T::A(_) | T::B(_, _) | T::C(_, _, _) => {
+            match y {
+                T::A(_) | T::B(_, _) | T::C(_, _, _) => pc(45i32),
+                T::Z(v) => eat(v),
+            }
+            pc(46i32);
+        }
+        T::Z(v) => eat(v),
+    }
+    pc(124i32);
+}
+fn main() -> u32 {
+    nested(T::A(g(65i32)), T::B(g(66i32), g(67i32)));
+    nested(T::B(g(65i32), g(66i32)), T::C(g(67i32), g(68i32), g(69i32)));
+    nested(T::C(g(65i32), g(66i32), g(67i32)), T::A(g(68i32)));
+    0
+}"#,
+        "-BC.A|-CDE.AB|-D.ABC|",
+    );
+}
+
+#[test]
+fn nested_unnamed_alternatives_share_the_body_in_core() {
+    let size = |n: usize, consumes: bool| {
+        let w = workspace::Workspace::new();
+        let mut variants = vec![];
+        let mut patterns = vec![];
+        for i in 0..n {
+            let fields = i % 3 + 1;
+            variants.push(format!("V{i}({})", vec!["G"; fields].join(", ")));
+            patterns.push(format!("T::V{i}({})", vec!["_"; fields].join(", ")));
+        }
+        // A move in the other arm forces the shared arm to take ownership.
+        let (last, other) = if consumes {
+            ("Z(G)", "T::Z(v) => { eat(v); }")
+        } else {
+            ("Z", "T::Z => {}")
+        };
+        let pat = patterns.join(" | ");
+        let mut body = "r = r ^ 1u32;".to_owned();
+        for i in 0..4 {
+            body = format!("match e{i} {{ {pat} => {{ {body} }} {other} }}");
+        }
+        w.write(
+            "main.prvb",
+            format!(
+                "struct G {{ n: u32 }}
+impl Drop for G {{ type Needs = (); type NeedsMut = (); type Gives = ();
+ fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ }} }}
+fn eat(x: G) {{}}
+enum T {{ {}, {last} }}
+fn f(e0: T, e1: T, e2: T, e3: T) -> u32 {{ let mut r = 0u32; {body} r }}",
+                variants.join(", ")
+            ),
+        );
+        let out = w.run(&["elab", "--core", "main.prvb"]);
         assert!(
             out.status.success(),
-            "{profile}: {}",
+            "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let expected = concat!(".CAB", ".CB", "(D.ABC", "-BA.", "-BA.", "(B-ACD.", "-AB.");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{profile}");
+        out.stdout.len()
+    };
+    for consumes in [false, true] {
+        let four = size(4, consumes);
+        let eight = size(8, consumes);
+        assert!(
+            four > 0 && eight < 3 * four,
+            "consumes={consumes}, 4 alternatives: {four}, 8 alternatives: {eight}"
+        );
+    }
+}
+
+#[test]
+fn nested_cleanup_uses_the_tag_tested_before_commit() {
+    let program = "#[derive(!Discard)]
+struct L { n: u32 }
+fn end(l: L) { let L { n: _ } = l; }
+enum R<T: ?Discard> { A(T), C }
+enum O<T: ?Discard> { X(R<T>), Y(T) }
+fn h(r: R<L>) { match r { R::A(t) => end(t), R::C => {} } }
+fn f(o: O<L>) {
+    match o {
+        O::Y(t) => end(t),
+        O::X(R::C) => {}
+        O::X(r) => h(r),
+    }
+}";
+    check(program, None);
+    check(
+        &program.replace("O::X(R::C)", "O::X(R::A(_))"),
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn nested_cleanup_keeps_the_tested_tag_beside_a_binding() {
+    let program = "#[derive(!Discard)]
+struct L { n: u32 }
+fn end(l: L) { let L { n: _ } = l; }
+enum R<T: ?Discard> { A(T), C }
+enum O<T: ?Discard> { Z(R<T>, R<T>), Y(T) }
+fn h(r: R<L>) { match r { R::A(t) => end(t), R::C => {} } }
+fn f(o: O<L>) {
+    match o {
+        O::Y(t) => end(t),
+        O::Z(R::C, b) => h(b),
+        O::Z(a, b) => { h(a); h(b); }
+    }
+}";
+    check(program, None);
+    check(
+        &program.replace("O::Z(R::C, b)", "O::Z(R::A(_), b)"),
+        Some("P0245"),
+    );
+}
+
+#[test]
+fn payload_free_enum_ends_on_the_winning_path() {
+    for body in [
+        "fn f(x: U) { match x { U::A | U::B => {}, } }",
+        "fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => {}, U::B => {}, } }",
+        "fn f(x: U) { match x { U::A => { return; }, U::B => {}, } }",
+        "fn f(x: U) { loop { match x { U::A => {}, U::B => {}, } break; } }",
+        "fn f(x: U) -> U { match &x { U::A => {}, U::B => {}, } x }",
+    ] {
+        check(
+            &format!("#[derive(!Discard)] enum U {{ A, B }}\n{body}"),
+            None,
+        );
+    }
+    check(
+        "#[derive(!Discard)] enum O { A } fn f(x: O) { let O::A = x; }",
+        None,
+    );
+}
+
+#[test]
+fn payload_free_enum_unavailable_inside_the_arm() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        "#[derive(!Discard)] enum U { A, B } fn f(x: U) -> U { match x { U::A => x, U::B => x, } }",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        errors.contains("P0310") && errors.contains("match &x"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn guarded_enum_consumes_the_winning_variant_before_its_body() {
+    check(
+        "#[derive(!Discard)] enum U { A, B }
+fn fin(x: U) { match x { U::A => {}, U::B => {}, } }
+fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => {}, U::B => fin(x), } }",
+        Some("P0310"),
+    );
+    check(
+        "#[derive(!Discard)] enum U { A, B }
+fn fin(x: U) { match x { U::A => {}, U::B => {}, } }
+fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => fin(x), U::B => {}, } }",
+        Some("P0310"),
+    );
+}
+
+#[test]
+fn partial_join_dependent_fields() {
+    let declarations = r#"struct G { n: u32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+fn take(_x: G) {}
+struct D { a: G, n: u32, p: @(n < 10u32), b: G }
+fn make() -> D { D { a: G { n: 1u32 }, n: 3u32, p: _, b: G { n: 2u32 } } }
+struct Q { a: G, p: @(a.n < 10u32), b: G }
+fn mq() -> Q { Q { a: G { n: 1u32 }, p: _, b: G { n: 2u32 } } }
+"#;
+    for body in [
+        "fn f(c: bool) {
+    let mut v = make();
+    if c { take(v.a); }
+    v.a = G { n: 4u32 };
+}",
+        "struct W { d: D }
+fn f(c: bool) {
+    let mut w = W { d: make() };
+    loop {
+        if c { take(w.d.a); break; }
+        break;
+    }
+    w.d.a = G { n: 4u32 };
+}",
+        "fn w(c: bool) { let mut v = make(); take(v.a); if c { v.n = 4u32; } take(v.b); }",
+        "fn x(c: bool) { let q = mq(); if c { take(q.a); } take(q.b); }",
+        "fn y(c: bool) { let mut q = mq(); if c { q = mq(); take(q.a); } take(q.b); }",
+    ] {
+        check(&format!("{declarations}{body}"), None);
+    }
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        format!(
+            "{declarations}{}",
+            "fn f(c: bool) {
+    let mut v = make();
+    if c { take(v.a); v.n = 4u32; } else { take(v.a); }
+    v.a = G { n: 4u32 };
+}
+"
+        ),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        errors.contains("P0200") && errors.contains("proof") && !errors.contains("P0907"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn rebuild_then_move_again_with_a_sibling_proof() {
+    let declarations = r#"struct G { n: u32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+fn take(_x: G) {}
+struct D { a: G, n: u32, p: @(n < 10u32), b: G }
+fn make() -> D { D { a: G { n: 1u32 }, n: 3u32, p: _, b: G { n: 2u32 } } }
+"#;
+    for (body, expected) in [
+        (
+            "fn f(c: bool) { let mut v = make(); take(v.a); if c { v = D { a: G { n: 1u32 }, n: 5u32, p: _, b: G { n: 2u32 } }; take(v.a); } take(v.b); }",
+            None,
+        ),
+        (
+            "fn f(c: bool) { let mut v = make(); take(v.a); loop { if c { v = D { a: G { n: 1u32 }, n: 5u32, p: _, b: G { n: 2u32 } }; take(v.a); break; } break; } take(v.b); }",
+            None,
+        ),
+        (
+            "fn f(c: bool, d: bool) { let mut v = make(); take(v.a); let mut c = c; while c { v = make(); take(v.a); c = d; } take(v.b); }",
+            Some("P0305"),
+        ),
+    ] {
+        check(&format!("{declarations}{body}"), expected);
     }
 }

@@ -101,7 +101,7 @@ fn flag() -> u32 {
             bad = 32;
         },
     }
-    a.get_mut() = true;
+    *a.get_mut() = true;
     if !a.into_inner() {
         bad = 33;
     }

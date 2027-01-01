@@ -435,13 +435,25 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
     /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // The executable test of a proof field (`bytes.class.derive`).
+        if self.at_word(0, "check") {
+            let check = self.open();
+            self.bump();
+            self.expect(LParen, "`(` before the field test");
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(check, FieldCheck);
+            self.expect(RBracket, "`]` after the field test");
+            self.close(m, Attr);
+            return;
+        }
         // `#[decreases(e)]`: the measure is an expression of the function's
         // parameters (logic.fn.total), so it is parsed as one.
         if self.at_word(0, "decreases") && self.nth(1) == LParen {
@@ -462,13 +474,19 @@ impl P<'_> {
         }
         // `#[repr(align(e))]`: a const argument, an expression of the
         // struct's const parameters (layout.repr.align)
+        let align_at = if self.at_word(2, "C") && self.nth(3) == Comma {
+            4
+        } else {
+            2
+        };
         if self.at_word(0, "repr")
             && self.nth(1) == LParen
-            && self.at_word(2, "align")
-            && self.nth(3) == LParen
+            && self.at_word(align_at, "align")
+            && self.nth(align_at + 1) == LParen
         {
-            self.bump();
-            self.bump();
+            for _ in 0..align_at {
+                self.bump();
+            }
             let align = self.open();
             self.bump();
             self.bump();
@@ -1231,6 +1249,10 @@ impl P<'_> {
                             P::at_type_element,
                             P::type_element,
                         );
+                    }
+                    if p.eat(Eq) {
+                        p.eat(Minus);
+                        p.expect(Int, "the integer tag");
                     }
                     p.close(m, Variant);
                 },

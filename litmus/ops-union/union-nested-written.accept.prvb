@@ -12,7 +12,7 @@ fn f(s: &mut Nest)
         Nest::In(i) => {
             prove!(matches!(i, Slot::Full(_)));
             match i {
-                Slot::Full(v) => { v = 8; }
+                Slot::Full(v) => { *v = 8; }
                 Slot::Empty => unreachable(_),
             }
         }

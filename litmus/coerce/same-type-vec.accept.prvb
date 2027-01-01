@@ -1,0 +1,13 @@
+//~ question: May two types of vector be compared at run time?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::same_type;
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+fn same() -> bool {
+    same_type<Vec<u8, Malloc>, Vec<u32, Malloc>>()
+}
+
+fn main() {}

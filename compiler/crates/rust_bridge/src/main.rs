@@ -28,16 +28,31 @@ use std::process::{Command, exit};
 
 /// The name of the crate that this program is for. Cargo has it compile others too.
 const ASKED: &str = "proverb_rust_names";
+/// The crate that the driver makes to ask for sizes.
+const SIZES: &str = "proverb_rust_sizes";
 
 struct Ask {
     /// What the program uses, as the driver found it.
     used: facts::Used,
+    /// Only the sizes of the types that the crate names are asked for.
+    sizes: bool,
     /// Where the files are printed.
     to: PathBuf,
 }
 
 impl Callbacks for Ask {
+    // when rustc has found everything right
+    fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        match self.sizes {
+            true => sizes(tcx, &self.to.join("sizes.txt")),
+            false => Compilation::Continue,
+        }
+    }
+
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        if self.sizes {
+            return Compilation::Continue;
+        }
         let used = std::mem::take(&mut self.used);
         if !used.count.is_empty() {
             let (mut counts, mut left_out) = (String::new(), String::new());
@@ -59,7 +74,7 @@ impl Callbacks for Ask {
         }
         let left_out: String = found.left_out.iter().map(|e| format!("{e}\n")).collect();
         write(&self.to.join("left-out.txt"), &left_out);
-        let (shim, files) = print::print(&found);
+        let (shim, mut files) = print::print(&found);
         if !found.shown.is_empty() || !found.refused.is_empty() || !found.modules.is_empty() {
             write(&self.to.join("show.txt"), &show::text(&found, &files));
             return Compilation::Stop;
@@ -70,11 +85,46 @@ impl Callbacks for Ask {
             .replace("crate::rust_std::", "std::")
             .replace("crate::", "");
         write(&self.to.join("shim/src/lib.rs"), &shim);
+        let table = files.remove("generic.txt").unwrap_or_default();
+        let table = table
+            .replace("crate::rust_std::", "std::")
+            .replace("crate::", "");
+        write(&self.to.join("generic.txt"), &table);
         for (path, text) in files {
             write(&self.to.join("proverb").join(path), &text);
         }
         Compilation::Continue
     }
+}
+
+/// A line for each type alias of the crate: the size and alignment that rustc
+/// gives the type, and the alias's name (`rust.generic.sizes`).
+fn sizes(tcx: TyCtxt<'_>, to: &Path) -> Compilation {
+    let mut text = String::new();
+    for child in tcx.module_children_local(rustc_hir::def_id::CRATE_DEF_ID) {
+        let rustc_hir::def::Res::Def(rustc_hir::def::DefKind::TyAlias, id) = child.res else {
+            continue;
+        };
+        if !id.is_local() {
+            continue;
+        }
+        let env = rustc_middle::ty::TypingEnv::fully_monomorphized();
+        let of = tcx.type_of(id).instantiate_identity().skip_norm_wip();
+        let of = tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new(of));
+        match tcx.layout_of(env.as_query_input(of)) {
+            Ok(at) => {
+                let (size, align) = (at.size.bytes(), at.align.bytes());
+                text += &format!("{size} {align} {}\n", child.ident);
+            }
+            Err(e) => {
+                let why = format!("`{of}` has no size: {e}");
+                tcx.dcx().err(why);
+                return Compilation::Stop;
+            }
+        }
+    }
+    write(to, &text);
+    Compilation::Stop
 }
 
 fn main() {
@@ -84,10 +134,12 @@ fn main() {
         eprintln!("the Proverb compiler runs this program");
         exit(2);
     };
-    let asked = args
-        .windows(2)
-        .any(|a| a[0] == "--crate-name" && a[1] == ASKED);
-    if !asked {
+    let is = |name| {
+        args.windows(2)
+            .any(|a| a[0] == "--crate-name" && a[1] == name)
+    };
+    let sizes = is(SIZES);
+    if !sizes && !is(ASKED) {
         let status = Command::new(rustc).args(&args[2..]).status();
         exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
@@ -95,6 +147,7 @@ fn main() {
     let used = std::fs::read_to_string(folder("PROVERB_BRIDGE_USED")).expect("the driver wrote it");
     let mut ask = Ask {
         used: facts::Used::read(&used),
+        sizes,
         to: folder("PROVERB_BRIDGE_TO"),
     };
     let mut to = vec![rustc.clone()];

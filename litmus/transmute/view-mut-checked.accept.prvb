@@ -1,0 +1,13 @@
+//~ question: Are bytes changed through a view as `bool`s, with a proof that they are some?
+//~ spec: transmute.view.mut
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn set(n: &mut u8)
+    needs(@(n < 2))
+{
+    n.view_mut<bool>() = true;
+}
+
+fn main() {}

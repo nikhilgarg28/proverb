@@ -173,6 +173,8 @@ structure Header where
   needs : List Need := []
   dropDef : Bool := false
   finalEquals : List (String × String) := []
+  writtenStars : List String := []
+  xorPrimitive : Bool := false
 
 structure World where
   records : List (String × Record) := []
@@ -289,6 +291,7 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
     needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K h.params⟩
     gives := h.finalEquals.filterMap fun (x,y) =>
       (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
+    intrinsic := if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=
@@ -418,6 +421,15 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
 
 theorem fragmentValue (K : Logic T L) (w : World) (ty : CTy T L) :
     ¬ (declarations K w).lentOnly ty := id
+
+/-- No type of the fragment is a slice or text. -/
+theorem sizedCore (K : Logic T L) (w : World) (t : Ty) :
+    (declarations K w).unsized (t.core : CTy T L) = false := by
+  cases t <;> simp [declarations, Ty.core, CTy.unsized]
+
+theorem sizedHeader (K : Logic T L) (w : World) (h : Header) :
+    (declarations K w).sizedSignature (h.sig K) = true := by
+  simp [Decls.sizedSignature, Header.sig, sizedCore]
 
 theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
     {p : RPlace T} {c : Content T L}

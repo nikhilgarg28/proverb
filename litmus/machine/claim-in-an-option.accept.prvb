@@ -22,7 +22,7 @@ fn maybe<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> Option<Holding<Hea
 }
 
 fn count<x: HeapStake>(claim: &Holding<HeapStake, Heap, x>) -> u32 {
-    <Holding<HeapStake, Heap, x> as Counted>::count(&claim)
+    <Holding<HeapStake, Heap, x> as Counted>::count(claim)
 }
 
 fn main() -> u32 {

@@ -1,0 +1,19 @@
+{
+  "question": "May a `const fn` call a method of a trait?",
+  "spec": [
+    "const.fn"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Sized2 { fn size(&self) -> u32; }\nstruct Box2 { n: u32 }\nimpl Sized2 for Box2 { fn size(&self) -> u32 { self.n } }\nconst fn size_of_box(b: &Box2) -> u32 { b.size() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "trait"
+  }
+}

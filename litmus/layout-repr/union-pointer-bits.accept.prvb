@@ -1,0 +1,41 @@
+//~ question: Can a whole union word be observed as an address for every runtime variant?
+//~ spec: layout.repr.common, ptr.tag
+
+use std::heap;
+use std::perm::Heap;
+use foundation::mem::pow2_is_pow2;
+
+#[repr(C)]
+union Word {
+    Num(usize),
+    Obj(Ptr<u8>),
+    Maybe(Option<Ptr<u8>>),
+}
+
+fn bits(w: &Word) -> usize {
+    w.common(0)
+}
+
+fn main() -> u32 needs(Heap) {
+    let power = pow2_is_pow2(3);
+    match heap::system_alloc(8, 8) {
+        Some((_a, _n, block, h)) => {
+            let p = block.ptr.cast<u8>();
+            let obj = Word::Obj(p);
+            let num = Word::Num(43);
+            let some = Word::Maybe(Some(p));
+            let none = Word::Maybe(None);
+            let same = bits(&obj) == p.address() && bits(&num) == 43
+                && bits(&some) == p.address() && bits(&none) == 0;
+            heap::system_free(block);
+            if same {
+                42
+            } else {
+                1
+            }
+        }
+        None => 2,
+    }
+}
+
+//~ run: main() => 42

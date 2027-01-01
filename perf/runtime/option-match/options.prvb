@@ -1,5 +1,5 @@
 fn is_some<T>(value: &Option<T>) -> u32 {
-    match &value {
+    match &*value {
         Some(_) => 1,
         None => 0,
     }

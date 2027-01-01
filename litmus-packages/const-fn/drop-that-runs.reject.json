@@ -1,0 +1,19 @@
+{
+  "question": "May a `const fn` drop a value whose type has a `drop`?",
+  "spec": [
+    "const.fn"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Loud { n: u32 }\nimpl Drop for Loud {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}\n}\nconst fn lose(_l: Loud) -> u32 { 1 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "drop"
+  }
+}

@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\n#[derive(!Discard)]\nstruct Kept<k: Lifetime> { alive: Alive<k> }\n\nfn put_away<k: Lifetime>() -> Kept<k> needs(a: Alive<k>) { Kept { alive: a } }\nfn put_back<k: Lifetime>(kept: Kept<k>) gives(Alive<k>) {\n    let Kept { alive } = kept;\n    () # (alive)\n}\n\nfn total(a: u32, b: u32) -> u32 {\n    let mut n = 0u32;\n    using<k> (a.lend(), b.lend()) as (x, y) {\n        let kept = put_away<k>();\n        n = y.get();\n        put_back<k>(kept);\n    }\n    n\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\n#[derive(!Discard)]\nstruct Kept<k: Lifetime> { alive: Alive<k> }\n\nfn put_away<k: Lifetime>() -> Kept<k> needs(a: Alive<k>) { Kept { alive: a } }\nfn put_back<k: Lifetime>(kept: Kept<k>) gives(Alive<k>) {\n    let Kept { alive } = kept;\n    () # (alive)\n}\n\nfn total(a: u32, b: u32) -> u32 {\n    let mut n = 0u32;\n    using<k> (*a.lend(), *b.lend()) as (x, y) {\n        let kept = put_away<k>();\n        n = y.get();\n        put_back<k>(kept);\n    }\n    n\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

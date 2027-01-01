@@ -57,7 +57,8 @@ pub fn count(facts: &Facts) -> String {
     let cross = functions.filter(|f| !f.again).count();
     let generic = |why: &str| why.contains("has type parameters");
     let generic = facts.refused.iter().filter(|(_, why)| generic(why)).count();
-    format!("{cross}\t{}\t{generic}", cross + facts.left_out.len())
+    let missing = (facts.left_out.iter()).filter(|why| !why.ends_with(crate::facts::UNTRUE));
+    format!("{cross}\t{}\t{generic}", cross + missing.count())
 }
 
 /// The signatures in the package that the bridge printed: by type, and of functions.

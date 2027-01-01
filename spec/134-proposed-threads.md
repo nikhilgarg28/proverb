@@ -16,9 +16,9 @@ r[types.borrow.still]
 While a place is held with `&`, no thread changes a byte or a logical part of the value in it,
 except for the bytes of a cell (`cell.primitive`), which are used only with a right to it
 (`cell.right`). No other type is an exception, and no declaration makes one. Anything else that
-changes while it is shared lies behind a pointer in the shared value, which itself stays the same. So `Atomic<T>`, `Mutex<T>` and
-`Arc<T>` are handles: each is a pointer with a right to use what it leads to, and a copy of its
-bytes would be the same handle.
+changes while it is shared lies behind a pointer in the shared value, which itself stays the same. So `Atomic<T>` and
+`Mutex<T>` hold their value in cells, and an `Arc<T>` is a handle: a pointer with a right to use what it
+leads to.
 
 ## Steps of several threads
 
@@ -321,49 +321,37 @@ rights that a root helps to obtain are separate values, and none of them can be 
 ## Values that several threads reach
 
 r[static.shared]
-A static may have a type that implements `std::marker::Global`. What is written after `=` is then
-a constant of the type `Global::Start`:
+A static that is not `static mut` may have a type that holds a cell (`cell.bytes`), such as an
+`Atomic` or a `Mutex`. It is then a *shared static*. Its initializer is a constant expression
+(`const.expr`), which may call a `const fn`. The `new` of `Atomic`, `Mutex`, `Once` and `Lazy` is
+one, and so may a function be that makes a type of a program's own. A `ThreadLocal<T>` is no shared
+static, and `static.thread` says how it is written and what is known of it.
 
 ```proverb
-trait Global {
-    type Start;                                 // what is written after `=`
-    type Storage;                               // where it is kept
-    fn at(place: Ptr<Self::Storage>) -> Self;   // the handle to its storage
-}
-#[repr(C)] struct Stored<S, T> { start: S, state: T }
-
-static NEXT: Atomic<u64> = 0;
-static LOG: Mutex<Log> = Log { lines: 0 };
-static CONFIG: Once<Config> = Unset;
-static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Atomic<u64>`
-static SLOTS: [Mutex<Log>; 2] = [Log { lines: 0 }, Log { lines: 0 }];
+static NEXT: Atomic<u64> = Atomic::new(0);
+static LOG: Mutex<Log> = Mutex::new(Log { lines: 0 });
+static CONFIG: Once<Config> = Once::new();
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };
+static DOOR: Gate = Gate::new(true);            // a type of one's own, with private fields
 ```
 
-An `impl` of `Global` has a `Stored<Start, T>` for some `T` as its `Storage`, or it is an error.
-Its `start` has the written value at first. Its `state` is for what else the type needs, as a lock
-does, and has only zero bytes at first. The storage exists for the whole run, at one address, and
-nothing is allocated. (Each machine of a simulation has its own, `sim.world`.) No code runs before
-`main` or at exit.
+The value has the type of the static. So `static NEXT: Atomic<u64> = 0;` is an error, as
+`let a: Atomic<u64> = 0;` is.
 
-A struct, a tuple or an array that has parts, all of which implement `Global`, does so too. Its
-`Start` and its `Storage` are a struct, a tuple or an array of those of the parts, and its handle
-has the handle of each part, made from the address of that part's storage. So the storage of
-`SLOTS` is a `[Stored<Log, T>; 2]`, where each lock lies beside its own value.
+The static is that value. It lies in writable memory for the whole run, at one address, aligned as
+its type, and nothing is allocated. Each machine of a simulation has its own (`sim.world`). Each cell
+in a static, in an element of an array and in the copy of a machine or a thread is a new cell in the
+sense of `cell.id`. No code runs before `main` or at exit.
 
-`NAME` is the handle. It never changes, so `types.borrow.still` holds of it, and any number of
-threads may use it at once. As with every static that is not `static mut`, it can only be lent
-with `&`. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
-are errors.
-
-Only the use of a static calls `at`, as only `using` calls `enter` (`ops.using.only`). `at` has no
-`needs` and only works out the handle from the address, so every use gives the same one. An
-implementation outside std is `trusted` for three claims: that its handle is all that reaches the
-storage, that two calls of `at` for one place give one handle, and that zero bytes are a good
-`state`.
+`NAME` is a place, and so are its parts. It can only be lent with `&`, and any number of threads may
+use it at once. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
+are errors. The logic knows of its snapshot only the type. Nothing follows about two uses of the
+name, and a proposition can't name it. A proof that needs one value lends it once, as with
+`let log = &LOG;`, and names `log`.
 
 r[static.shared.globals]
-Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does. A
-function that is given the handle, as with `add_line(&LOG)`, needs no root for that.
+Code that names a shared static needs `&Globals`, as `acquire` of a `static mut` does. A function
+that is given the value by `&`, as with `add_line(&LOG)`, needs no root for that.
 
 r[static.shared.class]
 What a shared static or a `static mut` holds has a type with `Send` that may be dropped with no
@@ -387,7 +375,7 @@ wait, so `get` needs `&mut Suspend`. The function has no `Globals` and no `Suspe
 no other static that is still being made, this one included, and waits for nobody, and no two
 threads can wait for each other's.
 
-`Once<T>` is for a value whose making needs more. It starts as `Unset`. `set(v) -> Result<(), T>`
+`Once<T>` is for a value whose making needs more. `Once::new()` has none yet. `set(v) -> Result<(), T>`
 sets it at most once, does not wait, and gives `v` back if it is or is being set. `get()` is a
 scope that gives an `Option<Ref<k, T>>`.
 
@@ -651,9 +639,11 @@ parts of a location have no declaration, so asm code cannot use them.
 | `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
-| `static.item` | for a type that implements `Global`, `e` is a constant of the type `Start` |
-| `static.read` | a static of such a type is read with `&Globals` |
-| `static.class` | "holds no permission" becomes "holds no root permission"; `static.shared.class` says what else changes |
+| `static.item`, `core.syntax.decls` | a static may have a type that holds a cell (`static.shared`) |
+| `static.read` | a shared static is named with `&Globals`, and what lies in its cells changes |
+| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the initializer gives, the permissions inside a lock included |
+| `asm.mem.address` (chapter 121) | the name of a shared static has no `ptr()` in logical code; a place lent from it has |
+| `static.class` (chapters 3 and 52) | the type of a shared static, as that of a `static mut`, need not be `Literal`; "holds no permission" becomes "holds no root permission"; `static.shared.class` says what else changes |
 | `static.mut.handle`, `static.mut.init` (RFC 0128) | "The program is sequential" goes, and `static.mut.shared` says why `acquire` is one step; the class is that of `static.shared.class` |
 | `fn.entry.roots`, `test.permissions` | an entry may have a logical parameter `t: ThreadId` and list `&Current<t>` and `&mut Suspend` |
 | `trust.abi.definition` | a defined `extern fn` may have such a parameter and these entries, and may take a root by value, a new one at each call |

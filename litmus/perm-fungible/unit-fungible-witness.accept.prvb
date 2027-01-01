@@ -5,7 +5,7 @@
 use std::perm::Fungible;
 
 fn compare<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
-    T::same(&a, &b)
+    T::same(a, b)
 }
 
 fn main() -> u32 {

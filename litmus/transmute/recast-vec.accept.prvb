@@ -1,0 +1,22 @@
+//~ question: Does an owned buffer change the type of its elements in place?
+//~ spec: mem.recast
+//~ rfc: 0111
+
+use std::alloc::Malloc;
+use foundation::mem::{FromBytes, IntoBytes};
+use std::vec::Vec;
+
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+fn raw(v: Vec<Rgb, Malloc>) -> Result<Vec<u8, Malloc>, Vec<Rgb, Malloc>> {
+    v.recast()
+}
+
+fn main() {}

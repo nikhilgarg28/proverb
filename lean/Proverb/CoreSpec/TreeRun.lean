@@ -15,13 +15,13 @@ scalar, or a struct, an enum or an array of values. Every local of a call
 is a cell holding one value, and a pointer is the name of a cell and a
 path into its value. So what a pointer may reach is decided by the shape
 of values alone, and nothing here depends on a layout except
-the constants `sizeOf`, `alignOf` and `isPointer`. The local storage charge
+the constants `sizeOf`, `offsetOf`, `alignOf` and `isPointer`. The local storage charge
 is independent of the target layout.
 
 It runs only code erased for its exact types
 (`Policy.alwaysSpecialize`). The forms a shared generic body uses to move
 values whose size it does not know (`offset`, `slot`, `slotMark`,
-`copyBytes`, `slotRelease`) are refused. A cast to the same pointer type
+`slotRelease`) and representation copies (`copyBytes`) are refused. A cast to the same pointer type
 preserves its address. A change of referent is refused.
 
 ## The bounds
@@ -326,6 +326,9 @@ def constant (P : IProgram) : IOperand → M (Val × IType)
   | .char c => pure (.char c, .char)
   | .unit => pure (.unit, .unit)
   | .sizeOf t => do pure (.int (← lay P t).size, usize P)
+  | .offsetOf t i => do
+    let some off := (← lay P t).fields[i]? | stuck "no such record field"
+    pure (.int off, usize P)
   | .alignOf t => do pure (.int (← lay P t).align, usize P)
   | .isPointer t => pure (.bool (isPointer P t), .bool)
 
@@ -511,6 +514,15 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Val
     let hi ← index fr hi
     if lo > hi || hi > n then stuck "a range outside its sequence"
     pure (.slice base.cell base.path (first + lo) (hi - lo))
+  | .sliceData p => do
+    let (r, t) ← placeOf P fr p
+    let (base, first, _, elem) ← sequence r t
+    if dest != .ptr elem then stuck "pointerCast"
+    if base.path.length >= 256 then throw (.over .depth)
+    pure (.ref base.cell (base.path ++ [.element first]))
+  | .pointerAddress _ => stuck "pointerAddress"
+  | .pointerTag .. => stuck "pointerTag"
+  | .pointerClear .. => stuck "pointerClear"
   | .len p _ => do
     let (r, t) ← placeOf P fr p
     let (_, _, n, _) ← sequence r t
@@ -579,7 +591,7 @@ partial def execStmt (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .moveBytes _ _ _ => stuck "moveBytes"
   | .setBytes _ _ _ => stuck "setBytes"
   | .free _ => stuck "free"
-  | .copyBytes _ _ _ => refused "copyBytes"
+  | .copyBytes _ _ _ => stuck "copyBytes"
   | .slotRelease _ => refused "slotRelease"
 
 partial def loop (P : IProgram) (fr : Frame) (l : Nat) (body : IStmt) : M Flow := do
@@ -647,11 +659,12 @@ def argWork : IArg → List Work
 def valueWork : IValue → List Work
   | .call n args => .call n :: args.flatMap argWork
   | .callPtr o args => .indirect :: .op o :: args.flatMap argWork
-  | .address p | .range p .. | .len p _ => placeWork p
+  | .address p | .sliceData p | .range p .. | .len p _ => placeWork p
   | .struct _ os | .enum _ _ os | .array os => os.map Work.op
+  | .pointerTag a b | .pointerClear a b
   | .prim _ _ a b | .offset a b | .slot a b | .tryAlloc a b => [.op a, .op b]
   | .use o | .count _ o | .not o | .neg _ o | .floatBits o | .charConversion o
-  | .convert _ o _ | .arrayRepeat o | .isNull o | .pointerCast o _ => [.op o]
+  | .pointerAddress o | .convert _ o _ | .arrayRepeat o | .isNull o | .pointerCast o _ => [.op o]
   | .slotMark | .emptyPtr | .nullPtr => []
 
 def stmtWork : IStmt → List Work
@@ -683,7 +696,9 @@ partial def reachable (P : IProgram) (follow : Bool) (r : Reach) : List Work →
       | .op (.read p) => placeWork p
       | .op (.address n) => [.storage n]
       | .op (.function n) => if follow then [.call n] else []
-      | .op _ | .indirect => []
+      | .op (.foreignFn _) | .op (.u32 _) | .op (.integer ..) | .op (.bool _) | .op (.char _)
+      | .op .unit | .op (.sizeOf _) | .op (.alignOf _) | .op (.offsetOf ..)
+      | .op (.isPointer _) | .indirect => []
     let next := match w with
       | .call n => { r with functions := r.functions.insert n }
       | .storage n => { r with statics := r.statics.insert n }
@@ -815,6 +830,18 @@ private def sliceOfSlice : IProgram := {
 
 #guard render (run sliceOfSlice) == "returns 42"
 
+private def sliceStart : IProgram := {
+  sliceOfSlice with functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("a", .array .u32 2), ("s", .slice .u32), ("p", .ptr .u32)],
+    body := some (.block [
+      .assign ⟨.local 0, []⟩ (.array [.u32 1, .u32 42]),
+      .assign ⟨.local 1, []⟩ (.range ⟨.local 0, []⟩ (.literal 1) (.literal 2)),
+      .assign ⟨.local 2, []⟩ (.sliceData ⟨.local 1, []⟩),
+      .ret (.read ⟨.local 2, [.deref]⟩)]) }] }
+
+#guard render (run sliceStart) == "returns 42"
+
 /-- A function that calls itself without end meets the bound on nested
 calls before any other. -/
 private def endless : IProgram := {
@@ -933,6 +960,9 @@ private def stopAt (body : IStmt) : IProgram := {
   functions := [{
     name := "main", cAbi := false, params := [], result := .u32, locals := [("p", .u32)],
     body := some body }] }
+
+#guard render (run { stopAt (.ret (.offsetOf (.struct "S") 1)) with
+  structs := [("S", [("b", .bool), ("x", .u32)])] }) == "returns 4"
 
 #guard render (run (stopAt .abort)) == "aborts"
 #guard render (run (stopAt .abort) { steps := 0 }) == "over the bound on steps"

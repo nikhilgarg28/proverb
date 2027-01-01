@@ -31,7 +31,7 @@ impl Scope for Gate {
 fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go }
 
 fn bad(g: &Gate, stop: bool) -> u32 {
-    using<k> g as x {
+    using<k> *g as x {
         if stop { let ended = end<k>(true); } //~ error[P0311]: a linear value is there on only one of the two paths
         x
     }

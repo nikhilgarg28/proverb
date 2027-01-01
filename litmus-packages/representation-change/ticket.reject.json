@@ -1,0 +1,17 @@
+{
+  "question": "May reinterpreting a visible payload erase the enclosing declared obligation?",
+  "spec": [
+    "reprchange.parts"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::reinterpret;\n\n#[repr(transparent)]\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nfn strip(x: Ticket) -> u32 {\n    let y: Snap<u32> = snap!(x).n;\n    reinterpret(x, y)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "protected part",
+    "code": "P0312"
+  }
+}

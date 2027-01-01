@@ -13,6 +13,7 @@ use proverb_codegen::{Reference, references};
 use proverb_erase::*;
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
@@ -176,7 +177,13 @@ fn declaration(
             if !d.untagged {
                 for i in 0..d.variants.len() {
                     let tag = names::tag(p, id, i);
-                    writeln!(out, "#define {tag} UINT32_C({i})").unwrap();
+                    writeln!(
+                        out,
+                        "#define {tag} UINT{}_C({})",
+                        p.tag_bits(id),
+                        p.tag_value(id, i)
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -422,6 +429,29 @@ fn generate(
 "#);
         out.push_str(include_str!("int128_native.c"));
         out.push_str("#else\n");
+        // Each limb is already in target byte order. Order the limbs as the
+        // target orders the bytes of a single 128-bit scalar (bytes.order).
+        let (first, second) = match p.target.unwrap_or_default().endian {
+            proverb_target::Endian::Little => ("lo", "hi"),
+            proverb_target::Endian::Big => ("hi", "lo"),
+        };
+        // The C compiler independently checks the target layout in
+        // layout_assertions. Do not take the fallback's alignment from
+        // the very table those assertions are meant to check. The wide
+        // integer ABI on s390x and AMDGPU uses eight-byte alignment.
+        writeln!(
+            out,
+            r#"typedef struct {{
+#if defined(__s390x__) || defined(__AMDGCN__) || defined(__amdgcn__)
+    _Alignas(8)
+#else
+    _Alignas(16)
+#endif
+    uint64_t {first};
+    uint64_t {second};
+}} pv_u128;"#
+        )
+        .unwrap();
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
         out.push_str(WIDE_SHIFTS);
@@ -438,6 +468,7 @@ fn generate(
         }
         slot_stack(&mut out, split.is_some());
     }
+    out.push_str("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n");
     if p.uses_threads() {
         out.push_str(THREADS);
     }
@@ -599,7 +630,9 @@ fn generate(
                     }
                 }
                 // A witness in a member table.
-                Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
+                    emit::layout_word(p, o, t)
+                }
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
@@ -624,6 +657,10 @@ fn generate(
     if split.is_none() {
         out.push_str(&data);
     }
+    // A borrowed argument may point into an object of another effective
+    // type. Emit a reader only for types actually loaded through a loan.
+    let readers: Vec<_> = (0..p.types.len()).map(|_| AtomicBool::new(false)).collect();
+    let stores = AtomicBool::new(false);
     let mut views = false;
     foreign::addresses(prepared, split.as_ref(), &mut views, &mut out);
     let bodies = map_items(p.functions.len(), options.threads, |id| {
@@ -633,7 +670,7 @@ fn generate(
         }
         let prefix = split.as_ref().map_or("static inline ", |s| s.prefix(id));
         if f.body.is_some() {
-            Ok(emit::function(p, id, prefix))
+            Ok(emit::function(p, id, prefix, &readers, &stores))
         } else if let Some(address) = f.through() {
             if has_wide_integer && signature_uses_wide_integer(p, f) {
                 return Err(format!(
@@ -650,6 +687,35 @@ fn generate(
             trusted(p, id, binding, has_wide_integer, prefix)
         }
     });
+    if stores.into_inner() {
+        // Ubuntu GCC 13.3 at -O2 loses updates through projections of
+        // returned pointer pairs when the store uses fortified memcpy
+        // (source-runs/tuple-of-places). Character accesses are valid
+        // for every effective type. The source is a disjoint local.
+        // With GCC or Clang a program of scalar stores alone never calls it.
+        out.push_str(
+            "static inline PV_UNUSED void pv_store_bytes(void *dst, const void *src, size_t n) {\n\
+              \x20 unsigned char *d = dst; const unsigned char *s = src;\n\
+              \x20 for (size_t i = 0; i < n; ++i) d[i] = s[i];\n\
+             }\n",
+        );
+        // GCC cannot vectorize a word loop containing the byte loop.
+        // Put may_alias on a typedef. On a cast alone GCC and Clang can
+        // still reuse a stale load after writing a different integer type.
+        out.push_str(
+            "#if defined(__GNUC__) || defined(__clang__)\n\
+             #define pv_store_scalar(T, dst, src) do { typedef T pv_alias_t __attribute__((__may_alias__)); *(pv_alias_t *)(dst) = (src); } while (0)\n\
+             #else\n\
+             #define pv_store_scalar(T, dst, src) pv_store_bytes((dst), &(src), sizeof(src))\n\
+             #endif\n",
+        );
+    }
+    for (i, used) in readers.into_iter().enumerate() {
+        if used.into_inner() {
+            let t = c_type(p, TypeId(i));
+            writeln!(out, "static inline {t} pv_read{i}(const void *p) {{ {t} x; memcpy(&x, p, sizeof x); return x; }}").unwrap();
+        }
+    }
     if let Some(mut layout) = split {
         for (id, body) in bodies.into_iter().enumerate() {
             let body = body?;
@@ -775,6 +841,7 @@ pub fn field_name(p: &Program, id: usize, field: usize) -> String {
 const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 representation. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -808,9 +875,28 @@ typedef void (*pv_foreign)(void);
 #define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
 /* The address of a value with no bytes: a pointer is never null. */
 #define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
+/* The arithmetic library includes all operations of each width.
+   Clang diagnoses even unused inline helpers in the main file. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();
+}
+/* Manipulate the pointer object's representation in native byte order.
+   This also works on null and on tags outside the allocation. No C
+   pointer arithmetic crosses an object boundary. */
+static inline void *pv_pointer_tag(void *p, uintptr_t add, uintptr_t clear) {
+  _Static_assert(sizeof p == sizeof add, "pointer tag word");
+  unsigned char *bytes = (unsigned char *)&p;
+  const unsigned char *set = (const unsigned char *)&add;
+  const unsigned char *unset = (const unsigned char *)&clear;
+  for (size_t i = 0; i < sizeof p; ++i) {
+    bytes[i] = (unsigned char)((bytes[i] | set[i]) & ~unset[i]);
+  }
+  return p;
 }
 static inline uint32_t pv_add(uint32_t a, uint32_t b) {
   uint64_t r = (uint64_t)a + b;

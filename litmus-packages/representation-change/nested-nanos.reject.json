@@ -1,0 +1,17 @@
+{
+  "question": "May a mutable view of a struct open a field whose proof rules out some numbers?",
+  "spec": [
+    "reprchange.derived"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "do not match",
+    "code": "P0312"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::Coerce;\n\n#[repr(transparent)]\nstruct Nanos { n: u32, ok: @(n < 1000000000) }\n\n#[repr(C)]\nstruct Time { secs: u64, nanos: Nanos }\n#[repr(C)]\nstruct Wire { secs: u64, nanos: u32 }\n\nfn edit(x: &mut Time) -> &mut Wire { x.coerce_mut() }\n\nfn main() {}\n"
+  }
+}
