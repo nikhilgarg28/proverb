@@ -34,7 +34,7 @@ impl Index<usize> for Repeated {
             let ok: @(Self::in_bounds(self, i)) = _;
             let v =
                 prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
-            self.value # (ok, sym(v))
+            &self.value # (ok, sym(v))
         } else {
             A::fail(bound, _)
         }

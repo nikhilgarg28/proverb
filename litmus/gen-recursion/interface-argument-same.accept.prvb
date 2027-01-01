@@ -8,7 +8,7 @@ struct Runner {}
 
 impl<T> Step<T> for Runner {
     fn step(&self, more: bool, x: T) -> u32 {
-        if more { again(false, x, &self) } else { 1 }
+        if more { again(false, x, self) } else { 1 }
     }
 }
 

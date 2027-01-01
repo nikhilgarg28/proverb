@@ -46,7 +46,7 @@ use std::perm::{Asset, Charter, Share as Permission};
 
 #[attr(Erase)] fn inspected<R: ?Discard + Charter>(at: Asset<R>, value: R, borrowed: &Permission<R, at, value>)
     -> @(R::valid(value)) {
-    Permission::validate(&borrowed)
+    Permission::validate(borrowed)
 }
 
 fn main() -> u32 { 42 }
@@ -54,5 +54,5 @@ fn main() -> u32 { 42 }
         #[attr(Erase)] fn unrelated<R: ?Discard + Charter>(
             at: Asset<R>, other: Asset<R>, a: R, b: R,
             left: &Permission<R, at, a>, right: &Permission<R, other, b>, distinct: @(a !== b)
-        ) -> @(R::valid(R::join(a,b))) { Permission::validate_two(&left, &right, distinct) } //~ error[P0200]: expected `Share<R, at, _>`, found `Share<R, other, b>`
+        ) -> @(R::valid(R::join(a,b))) { Permission::validate_two(left, right, distinct) } //~ error[P0200]: expected `Share<R, at, _>`, found `Share<R, other, b>`
         

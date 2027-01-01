@@ -7,7 +7,7 @@ fn redeem(t: Ticket) -> (r: u32) gives(@(match t { Ticket::Seat(n) => r === n, T
 
 fn choose(t: Ticket, take: bool, visited: &mut bool) -> (r: u32) gives(@(match t { Ticket::Seat(n) => r === n, Ticket::Row(n) => r === n })) {
     match t {
-        Ticket::Seat(n) if { visited = true; take && n == 42 } => n,
+        Ticket::Seat(n) if { *visited = true; take && n == 42 } => n,
         _ => redeem(t),
     }
 }

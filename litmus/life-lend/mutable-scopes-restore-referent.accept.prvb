@@ -8,12 +8,12 @@
         fn replace<k: Lifetime, T: Copy>(r: &mut RefMut<k, T>, value: T)
             needs(&Alive<k>)
         {
-            let view = &mut r.deref_mut();
-            view = value;
+            let view = &mut *r.deref_mut();
+            *view = value;
         }
 
         fn write_through<T: Copy>(x: &mut T, value: T) -> T {
-            using x.lend_mut() as mut r {
+            using *x.lend_mut() as mut r {
                 replace(&mut r, value);
                 let shared = r.freeze();
                 return shared.get();
@@ -23,9 +23,9 @@
         fn main() -> u32 {
             let mut x = 5u32;
             loop {
-                using x.lend_mut() as mut y {
-                    y.deref_mut() = 1u32;
-                    y.deref_mut() = 2u32;
+                using *x.lend_mut() as mut y {
+                    *y.deref_mut() = 1u32;
+                    *y.deref_mut() = 2u32;
                     break;
                 }
             }

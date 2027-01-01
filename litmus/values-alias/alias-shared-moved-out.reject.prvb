@@ -6,5 +6,5 @@ struct Holder { name: Name, id: u32 }
 
 fn f(h: &mut Holder) -> Name {
     let r = &h.name;
-    r                           //~ error[P0308]: as from a parameter taken by &, nothing is moved out through r
+    *r                           //~ error[P0308]: as from a parameter taken by &, nothing is moved out through r
 }

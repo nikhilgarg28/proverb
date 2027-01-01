@@ -18,6 +18,6 @@ fn total<a: AllocId, A: Allocator<a>>(alloc: &mut A, v: VecIn<a, Ticket>) -> u32
             None => unreachable(_),
         }
     }
-    v.deinit(alloc);            // empty on leaving the loop
+    v.deinit(*alloc);            // empty on leaving the loop
     sum
 }

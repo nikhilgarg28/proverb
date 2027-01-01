@@ -3,5 +3,5 @@
 
 fn bad(mut n: u32) -> u32 {
         let alias = &n;
-        match &mut n { 7 => alias, _ => 0 } //~ error[P0307]: two places overlap
+        match &mut n { 7 => *alias, _ => 0 } //~ error[P0307]: two places overlap
     }

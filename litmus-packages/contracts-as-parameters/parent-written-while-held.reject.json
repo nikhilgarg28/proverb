@@ -9,7 +9,7 @@
  "entry": "app",
  "files": {
   "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &mut Pair) -> (x: &mut u32, n: u32) { (p.x, 1) }\nfn f(p: &mut Pair) {\n    let (x, _n) = &mut first(&mut p);\n    p.x = 7;\n    x = 1;\n}\n"
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &mut Pair) -> (x: &mut u32, n: u32) { (p.x, 1) }\nfn f(p: &mut Pair) {\n    let (x, _n) = &mut first(p);\n    p.x = 7;\n    *x = 1;\n}\n"
  },
  "error": {
   "path": "app/src/lib.prvb",

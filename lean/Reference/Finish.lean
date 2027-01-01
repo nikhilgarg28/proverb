@@ -1075,7 +1075,20 @@ def dropHeader (h : Header) : Build Unit :=
     | [(_, .mut, .record _)], .unit => pure ()
     | _, _ => .blocked (atType "declarations" "core.check.drop-def") "Drop receiver outside fragment"
 
+-- spec: ops.deref.star
+-- A written step on a parameter denotes its existing borrowed place.
+-- A non-reference record needs trait selection, outside this fragment.
+def writtenDeref (h : Header) (x : String) : Build Unit := do
+  let site := atType x "ops.deref.star"
+  match h.params.lookup x with
+  | some (.shr, _) | some (.mut, _) => Build.act site ()
+  | some (.val, .record _) | some (.val, .enumType _) =>
+    .blocked site "ops.deref.trait"
+  | some (.val, _) => .reject site
+  | none => .blocked site "dereference outside parameter fragment"
+
 def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
+  for x in p.header.writtenStars do writtenDeref p.header x
   dropHeader p.header
   if p.header.dropDef then
     match p.body with

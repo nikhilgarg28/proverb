@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub fn ok(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (xs.lend(), ys.lend()) as (a, b) {\n        let pair = (a, b);\n        pair.0.len() + pair.1.len()\n    }\n}\n"
+    "app/src/lib.prvb": "pub fn ok(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (*xs.lend(), *ys.lend()) as (a, b) {\n        let pair = (a, b);\n        pair.0.len() + pair.1.len()\n    }\n}\n"
   }
 }

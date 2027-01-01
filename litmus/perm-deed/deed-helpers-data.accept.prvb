@@ -60,7 +60,7 @@ fn known<R: ?Discard + Charter>(record: &Wrapped<R>, value: u32) -> (r: u32)
     gives(@(r === 42))
 {
     let held = &record.owned;
-    let valid = Share::validate(&held);
+    let valid = Share::validate(held);
     value
 }
 

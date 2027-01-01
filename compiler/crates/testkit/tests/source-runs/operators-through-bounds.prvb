@@ -29,7 +29,7 @@ fn shift<T: Shl<u32, Output = T>>(x: T) -> T needs(h: @(<T as Shl<u32>>::shl_ok(
 fn bump<T: AddAssign<T> + Copy>(x: &mut T, y: T)
     needs(h: @(<T as AddAssign<T>>::add_assign_ok(x, y)))
 {
-    x += y;
+    *x += y;
 }
 
 // the member call, with the bound passed by name (`ops.trait.forms`)

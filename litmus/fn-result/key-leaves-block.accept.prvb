@@ -9,11 +9,11 @@ fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
 }
 
 fn direct(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) {
-    using<k> n.lend() as r { (k, r) }
+    using<k> *n.lend() as r { (k, r) }
 }
 
 fn renamed(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) {
-    using n.lend() as r { rename(r) }
+    using *n.lend() as r { rename(r) }
 }
 
 fn main() {}

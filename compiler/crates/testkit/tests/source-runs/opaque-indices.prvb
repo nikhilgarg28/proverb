@@ -27,13 +27,13 @@ impl<a: AllocId> Owned<a> {
 // `of` fixes the index the bound asks for
 fn ask<a: AllocId, T: Tagged<a>>(t: &T, _of: &Owned<a>) -> u32 { t.tag() }
 
-fn both<a: AllocId>(x: &Owned<a>) -> u32 { ask(&x, &x) }
+fn both<a: AllocId>(x: &Owned<a>) -> u32 { ask(x, x) }
 
 fn get<a: AllocId>(x: &Owned<a>) -> u32 { x.value() }
 
 // the member's index `b` differs from the trait's `a`
 fn across<a: AllocId, b: AllocId, T: Tagged<a>>(t: &T, _x: &Owned<a>, y: &Owned<b>) -> u32 {
-    t.with(&y)
+    t.with(y)
 }
 
 logic fn small(n: u32) -> Prop { n < 5 }

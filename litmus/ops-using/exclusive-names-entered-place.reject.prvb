@@ -5,7 +5,7 @@
 use std::lifetime::ScopeMut;
 
 fn f<S: ScopeMut>(s: &mut S) {
-    using s as x {
+    using *s as x {
         prove!(S::entered(s, x)); //~ error[P0307]: held by &mut
     }
 }

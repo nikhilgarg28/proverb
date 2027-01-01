@@ -46,10 +46,10 @@ fn choose<R: ?Discard + Charter, key: Asset<R>, e: R>(
     held: &Share<R, key, e>
 ) -> (chosen: bool) needs(@(e === R::empty())) gives(@(flag === chosen)) {
     if 0 { //~ error[P0200]: expected `bool`, found `{integer}`
-        let valid = Share::validate(&held);
+        let valid = Share::validate(held);
         true
     } else {
-        let valid = Share::validate(&held);
+        let valid = Share::validate(held);
         false
     }
 }
@@ -57,7 +57,7 @@ fn choose<R: ?Discard + Charter, key: Asset<R>, e: R>(
 fn confirm<R: ?Discard + Charter, key: Asset<R>, e: R>(
     expected: bool, chosen: bool, held: &Share<R, key, e>
 ) needs(@(e === R::empty()), @(expected === chosen)) {
-    let valid = Share::validate(&held);
+    let valid = Share::validate(held);
 }
 
 fn main() -> u32 {
