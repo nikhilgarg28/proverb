@@ -1,0 +1,14 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    if c {
+        n = N { x: 3, y: 1 };
+    } else {
+        n = N { x: 3, y: 1 };
+    }
+    prove!(n.x === 3);
+}

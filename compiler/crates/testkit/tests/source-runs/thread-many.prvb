@@ -65,30 +65,27 @@ fn finish<T>(started: Result<Thread<(T, Arc<Atomic<u64>>)>, Adds<T>>, none: T) -
 
 fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
     let mut _m = Malloc {};
-    match Atomic::new(0u64) {
-        Err(_n) => 1,
-        Ok(n) => match Arc::new(n) {
-            Err(n) => {
-                let _ = n.into_inner();
-                2
+    let n = Atomic::new(0u64);
+    match Arc::new(n) {
+        Err(n) => {
+            let _ = n.into_inner();
+            2
+        }
+        Ok(count) => {
+            let a = go(&count, 1u8);
+            let b = go(&count, (2u32, 3u64));
+            let c = go(&count, 4u64);
+            let d = go(&count, ());
+            let (one, w) = finish(a, 0u8);
+            let ((two, three), x) = finish(b, (0u32, 0u64));
+            let (four, y) = finish(c, 0u64);
+            let ((), z) = finish(d, ());
+            let all = end(count).wrapping_add(w).wrapping_add(x).wrapping_add(y).wrapping_add(z);
+            if all == 400000 && one == 1 && two == 2 && three == 3 && four == 4 {
+                42
+            } else {
+                3
             }
-            Ok(count) => {
-                let a = go(&count, 1u8);
-                let b = go(&count, (2u32, 3u64));
-                let c = go(&count, 4u64);
-                let d = go(&count, ());
-                let (one, w) = finish(a, 0u8);
-                let ((two, three), x) = finish(b, (0u32, 0u64));
-                let (four, y) = finish(c, 0u64);
-                let ((), z) = finish(d, ());
-                let all =
-                    end(count).wrapping_add(w).wrapping_add(x).wrapping_add(y).wrapping_add(z);
-                if all == 400000 && one == 1 && two == 2 && three == 3 && four == 4 {
-                    42
-                } else {
-                    3
-                }
-            },
         },
     }
 }

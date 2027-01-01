@@ -1,0 +1,15 @@
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn b(xs: [u32; 3], c: bool) {
+    let mut xs = xs;
+    let mut i = 7usize;
+    loop {
+        i = 1;
+        if c {
+            break;
+        }
+    }
+    set(&mut xs[i], 1);
+}

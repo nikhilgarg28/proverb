@@ -979,18 +979,35 @@ impl Cx<'_> {
 
     /// Whether the instance borrows a tuple of places that its caller may hold
     /// apart: a `Merged`, or what an implementation says that a member borrows
-    /// (`gen.trait.perm.modes`). A shared body takes the address of one tuple,
-    /// and copying the places into one would make two places of each.
+    /// (`gen.trait.perm.modes`), or a tuple with a cell in it, which is never
+    /// at two places (`cell.holds`). A shared body takes the address of one
+    /// tuple, and copying the places into one would make two places of each.
     fn lends_apart(&self, sig: &c::FnSig, types: &[c::Ty], evidence: &[c::Ev]) -> bool {
-        let Ok(s) = ty::bind(&sig.type_params, types) else {
+        self.lends_apart_in(vec![], sig, types, evidence)
+    }
+
+    /// [`Self::lends_apart`] of a trait's member, whose trait's own parameters
+    /// are bound in `outer`.
+    pub(crate) fn lends_apart_in(
+        &self,
+        outer: ty::Subst,
+        sig: &c::FnSig,
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        let Ok(own) = ty::bind(&sig.type_params, types) else {
             return false;
         };
+        let mut s = outer;
+        s.extend(own);
         let evs = c::kernel::evidence_for(&sig.type_params, evidence);
         sig.params.iter().any(|(_, (mode, t))| {
-            let parts = matches!(t, c::Ty::Assoc { .. })
-                && *mode != c::Mode::Val
+            let parts = *mode != c::Mode::Val
+                && (matches!(t, c::Ty::Assoc { .. })
+                    || ty::any_component(t, &|t| matches!(t, c::Ty::Param { .. })))
                 && match self.close_ev(t, &s, &evs, &sig.type_params, &[]) {
-                    c::Ty::Tuple { elems, .. } => {
+                    whole @ c::Ty::Tuple { .. } if self.holds_cell(&whole) => true,
+                    c::Ty::Tuple { elems, .. } if matches!(t, c::Ty::Assoc { .. }) => {
                         (elems.iter()).any(|t| self.rty(t).is_ok_and(|t| t.is_runtime()))
                     }
                     _ => false,

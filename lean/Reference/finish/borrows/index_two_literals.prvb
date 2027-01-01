@@ -1,0 +1,5 @@
+fn pair(x: &mut u32, y: &mut u32) {}
+
+fn f(xs: &mut [u32; 3]) {
+    pair(&mut xs[0], &mut xs[2]);
+}

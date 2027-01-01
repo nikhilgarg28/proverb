@@ -236,5 +236,5 @@ rust/check.sh && c/check.sh
 python3 rust/corpus.py rust/target/release/to-rust
 ```
 
-`stage/brute.c` includes the C of the resolver:
-`proverb build --emit c -o scopes.c stage/scopes.prvb`.
+`stage/brute.c` includes the same C resolver shim. After running
+`c/check.sh`, build it with `cc -O2 -Ic/build stage/brute.c -o c/build/brute`.
