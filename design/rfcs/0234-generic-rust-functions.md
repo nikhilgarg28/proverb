@@ -64,6 +64,9 @@ compiler knows each type that a generic function is called with. `proverb check`
 - A type of the program was the element of a Rust `HashSet`, which kept three values, compared them, and dropped them. This also ran with the three backends.
 - Proverb code of the shape that the bridge would print runs: `Type` with `Needs`, a borrowed type as an argument, `get<Q>(&self, q: &Q) where K: Borrow<Q>` with
   `Q` as `str`, and a value that crosses by the trait's own conversion. Without `&Alive<k>` in the caller, the call is an error.
+- These kinds of bounds were written in Proverb by hand, and each works: a trait with parameters, as `SampleRange<T>`; an associated type that is given, as `Item = X` or `Item = (X, Y)`, or bounded, as `I::Item: Into<Id>`;
+  a generic method, a method without `self`, and a trait that builds on another. With `Item = (X, Y)` the call has to write `X` and `Y`, since Proverb doesn't infer them.
+  Two things can't be written: a trait with a constant that each type gives, and `&X` as a type argument, since a borrow is no type in Proverb.
 - Nothing of the second step is built.
 - A changed bridge tried the functions that are left out for a type parameter, now with types of the crates, `Vec` and `char`, in 15 popular crates.
   110 of 236 have at least one type that works. Another 47 have two open parameters, which the trial didn't try. `random_range` of `rand` is one of them. Its argument is a `Range<u32>`, so it needs
@@ -82,10 +85,11 @@ value determines an argument, as in `HashMap::new()`, the program writes its typ
 
 `rust.generic.bounds`: Each Rust trait in such a bound is a trait in Proverb. It is implemented for a type exactly if rustc says that Rust implements it, whatever the lifetimes are.
 For a type of the program, the program writes the implementation. `'static` as a bound allows only types without
-a key. A function is left out if Proverb can't state one of its bounds.
+a key. A bound by a trait with a member that has no form in Proverb is stated all the same, without that member. A program
+can't implement such a trait. An argument is never `&X` or `&mut X`.
 
 `rust.generic.traits`: A Rust trait is a trait in Proverb without contracts and laws, and is never the same as one of Proverb's `std`. A program can implement it for a type of its own if it isn't
-`unsafe`, and if each of its members has a form in Proverb. A trait has none if an associated type of it has parameters of its own. An implementation that Rust gives to every type with some other trait, as
+`unsafe`, and if each of its members has a form in Proverb. An associated type with parameters of its own has none, nor has a constant. An implementation that Rust gives to every type with some other trait, as
 `ToString` to every `Display`, can't be written again.
 
 `rust.generic.needs`: `Type` has an associated type `Needs: Fungible + ?Discard`, which is what using and dropping a value of the type needs besides `&Rust`. A
@@ -126,4 +130,3 @@ A type of the program isn't. Otherwise the call needs `&Rust`. The author of a f
    The trial shows that the mechanism would allow it. Open is who lends `&Rust` to a method that runs after the call has ended. *Recommended:* allow what a handle owns, as a map does, since each later call
    needs `&Rust`, and decide threads separately.
 2. Should `rust::Rust` move to `rust::prelude::Rust`? *Recommended:* yes, so that `prelude` is the only reserved name.
-3. Which bounds can Proverb state? Some name an associated type, as `IntoIterator<Item = impl Into<Id>>`, and need a closer look before the RFC is proposed.
