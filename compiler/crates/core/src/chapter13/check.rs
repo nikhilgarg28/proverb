@@ -2815,6 +2815,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if listed.iter().any(|fields| fields.is_empty()) || c == d {
             return true;
         }
+        let below = |f: &String| {
+            listed
+                .iter()
+                .filter_map(|fields| fields.split_first())
+                .filter(|(g, _)| *g == f)
+                .map(|(_, rest)| rest)
+                .collect::<Vec<_>>()
+        };
+        if let (Content::Opened(fs, ob), Content::Opened(gs, other)) = (c, d) {
+            // A listed leaf may change value, never availability. Keep the
+            // obligation and the field order, including moved-out siblings.
+            return !listed.is_empty()
+                && ob == other
+                && fs.len() == gs.len()
+                && fs.iter().zip(gs).all(|((f, t, a), (g, u, b))| {
+                    let paths = below(f);
+                    f == g
+                        && t == u
+                        && (!paths.iter().any(|p| p.is_empty())
+                            || matches!((a, b), (Content::Whole(_), Content::Whole(_))))
+                        && self.agree_but(l, &paths, t, a, b)
+                });
+        }
         let (Content::Whole(t), Content::Whole(u)) = (c, d) else {
             return false;
         };
@@ -2825,12 +2848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return false;
         };
         fields.iter().all(|(f, ty)| {
-            let below: Vec<&[String]> = listed
-                .iter()
-                .filter_map(|fields| fields.split_first())
-                .filter(|(g, _)| *g == f)
-                .map(|(_, rest)| rest)
-                .collect();
+            let below = below(f);
             let step = RProj::Field(f.clone());
             let c = Content::Whole(self.k.part(self.st, t, &step));
             let d = Content::Whole(self.k.part(self.st, u, &step));
