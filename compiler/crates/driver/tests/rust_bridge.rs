@@ -983,12 +983,153 @@ struct P { a: u32 }";
         "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
     );
     f.fails(&["check"], "`P` does not satisfy `rust_");
-    // and only Rust can
-    f.main(
-        &format!("{uses}\nimpl rust::rust_Hash for P {{}}\nimpl rust::rust_Eq for P {{}}"),
-        "    let mut a: HashMap<P, u32> = HashMap::new();\n    let _ = a.insert(P { a: 1 }, 1u32);",
+}
+
+/// The program says how its types are compared and hashed, and Rust's maps do
+/// it that way (`rust.generic.implement`).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn types_of_the_program_are_keys_of_rust() {
+    let uses = "use rust::helpers::{fresh, least, two};
+use rust::rust_std::clone::Clone;
+use rust::rust_std::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
+use rust::rust_std::collections::{BTreeMap, HashMap};
+use rust::rust_std::default::Default;
+use rust::rust_std::hash::{Hash, Hasher};
+struct Key { a: u32, b: u64 }
+// `b` doesn't count
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool needs(&rust::Rust) { self.a == other.a } }
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: Hasher + ?Discard + ?Send>(&self, state: &mut H) needs(&rust::Rust) { self.a.hash(&mut state) }
+}
+// the greatest first
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering needs(&rust::Rust) {
+        if self.a > other.a { Ordering::Less } else if self.a < other.a { Ordering::Greater } else { Ordering::Equal }
+    }
+}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> needs(&rust::Rust) { Some(self.cmp(&other)) }
+}
+impl Default for Key { fn default() -> Self needs(&rust::Rust) { Key { a: 77, b: 0 } } }
+impl Clone for Key { fn clone(&self) -> Self needs(&rust::Rust) { Key { a: self.a.wrapping_add(1), b: self.b } } }";
+    let f = Fixture::new(
+        "pub fn least<T: Ord>(a: T, b: T) -> T { if a < b { a } else { b } }
+         pub fn fresh<T: Default>() -> T { T::default() }
+         pub fn two<T: Clone>(x: &T) -> (T, T) { (x.clone(), x.clone()) }",
+        uses,
+        "    let mut m: HashMap<Key, u32> = HashMap::new();
+    let mut i = 0u32;
+    while i < 100 { let _ = m.insert(Key { a: i, b: 1 }, i); i = i + 1; }
+    check(m.len() == 100);
+    let k = Key { a: 41, b: 2 };
+    match m.remove(&k) { Some(n) => check(n == 41), None => abort() }
+    check(!m.contains_key(&k) && m.len() == 99);
+    let mut t: BTreeMap<Key, u32> = BTreeMap::new();
+    let _ = t.insert(Key { a: 1, b: 0 }, 10u32);
+    let _ = t.insert(Key { a: 2, b: 0 }, 20u32);
+    match t.pop_first() { Some((k, v)) => check(k.a == 2 && v == 20), None => abort() }
+    check(least(Key { a: 3, b: 0 }, Key { a: 5, b: 0 }).a == 5 && least(3u32, 5u32) == 3);
+    let d: Key = fresh();
+    check(d.a == 77);
+    let (x, y) = two(&d);
+    check(x.a == 78 && y.a == 78);",
     );
-    f.fails(&["build"], "Hash");
+    f.succeeds(&["run"]);
+}
+
+const SHAPES: &str = "pub trait Sink { fn put(&mut self, text: &str) -> usize; fn full(&self) -> bool { false } }
+    pub trait Shape {
+        fn area(&self) -> u64;
+        fn grow(&mut self, by: u32);
+        fn name(&self) -> Option<char>;
+        fn split(self) -> (Self, Self) where Self: Sized;
+        fn parse(text: &str) -> Result<Self, u8> where Self: Sized;
+        fn show<W: Sink>(&self, to: &mut W) -> usize where Self: Sized;
+        fn twice(&self) -> u64 { self.area() * 2 }
+    }
+    struct Text<'a>(&'a mut String);
+    impl Sink for Text<'_> { fn put(&mut self, text: &str) -> usize { self.0.push_str(text); text.len() } }
+    struct Count(usize);
+    impl Sink for Count { fn put(&mut self, text: &str) -> usize { self.0 += text.len(); self.0 } }
+    struct Nothing;
+    impl Sink for Nothing { fn put(&mut self, _: &str) -> usize { 0 } }
+    pub fn test<S: Shape>(mut s: S) -> (u64, S, S) { s.grow(2); let n = s.twice(); let (a, b) = s.split(); (n, a, b) }
+    pub fn named<S: Shape>(s: &S) -> u32 { s.name().map_or(0, |c| c as u32) }
+    pub fn read<S: Shape>(text: &str) -> Option<S> { S::parse(text).ok() }
+    pub fn right<S: Shape>(s: &S) -> bool {
+        let mut out = String::new();
+        s.show(&mut Text(&mut out));
+        let mut c = Count(0);
+        s.show(&mut c);
+        out == \"square\" && c.0 == 6 && s.show(&mut Nothing) == 0
+    }
+    pub fn around<S: Shape + Send + Sync + 'static>(s: S) -> bool {
+        let s = std::sync::Arc::new(s);
+        let all: Vec<_> = (0..4).map(|_| { let s = s.clone(); std::thread::spawn(move || (0..200).all(|_| right(&*s))) }).collect();
+        all.into_iter().all(|t| t.join().unwrap())
+    }
+    pub fn feed<W: Sink>(to: &mut W, text: &str) -> usize { to.put(text) }
+    pub fn hold<W: Sink>(to: &mut W, other: Option<W>) -> usize { other.map_or(0, |_| 1) + to.put(\"\") }
+    pub fn size<W: Sink>() -> usize { size_of::<W>() }
+    pub trait Watch { fn seen(&self, n: u32) -> u32; }
+    pub fn watch(w: &dyn Watch) -> u32 { w.seen(20) }
+    pub fn watch_it<W: Watch>(w: &W) -> u32 { w.seen(21) }";
+
+/// The same for the traits of a crate, also for a method whose type Rust
+/// chooses (`rust.generic.picked`).
+#[test]
+#[ignore = "needs rustc-dev"]
+fn types_of_the_program_implement_traits_of_a_crate() {
+    let square = |with: &str, show: &str| {
+        format!(
+            "use rust::helpers::{{around, {with}, named, read, right, test, watch, watch_it, Shape, Sink, Watch}};
+struct Sq {{ side: u32 }}
+impl Shape for Sq {{
+    fn area(&self) -> u64 needs(&rust::Rust) {{ (self.side as u64).wrapping_mul(self.side as u64) }}
+    fn grow(&mut self, by: u32) needs(&rust::Rust) {{ self.side = self.side.wrapping_add(by); }}
+    fn name(&self) -> Option<char> needs(&rust::Rust) {{ Some('q') }}
+    fn split(self) -> (Self, Self) needs(&rust::Rust) {{ (Sq {{ side: 1 }}, Sq {{ side: self.side }}) }}
+    fn parse(text: &str) -> Result<Self, u8> needs(&rust::Rust) {{ if text.len() == 3 {{ Ok(Sq {{ side: 3 }}) }} else {{ Err(4u8) }} }}
+    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) {{ {show} }}
+}}
+struct Two<T> {{ x: T, y: T }}
+impl<T: Watch> Watch for Two<T> {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.x.seen(n).wrapping_add(self.y.seen(1)) }} }}
+struct Plus {{ a: u32 }}
+impl Watch for Plus {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.a.wrapping_add(n) }} }}"
+        )
+    };
+    let main = "    let (n, a, b) = test(Sq { side: 3 });
+    check(n == 50 && a.side == 1 && b.side == 5);
+    check(named(&a) == 113);
+    let r: Option<Sq> = read(\"abc\");
+    match r { Some(s) => check(s.side == 3), None => abort() }
+    let r: Option<Sq> = read(\"ab\");
+    match r { Some(_) => abort(), None => {} }
+    check(right(&b));
+    check(around(b));
+    let p = Plus { a: 100 };
+    check(watch(&p) == 120);
+    let t = Two { x: Plus { a: 1 }, y: Plus { a: 10 } };
+    check(watch_it(&t) == 33 && watch(&t) == 32);";
+    // through the trait, and through a Rust function that borrows it
+    let show = "let _ = to.put(\"squ\"); feed(&mut to, \"are\")";
+    let f = Fixture::new(SHAPES, &square("feed", show), main);
+    f.succeeds(&["run"]);
+    // its size isn't known here
+    f.main(&square("size", "size<W>()"), main);
+    f.fails(&["build"], "`size` is used with a type that Rust chose");
+    f.main(&square("hold", "hold(&mut to, None)"), main);
+    f.fails(&["build"], "`hold` is used with a type that Rust chose");
+    // an implementation may do what any Rust function may, and no more
+    f.main(
+        "use rust::helpers::{watch_it, Watch};
+struct P { a: u32 }
+impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend) { n } }",
+        "",
+    );
+    f.fails(&["check"], "seen");
 }
 
 /// Rust reads a key when it likes, and a borrow in it may have ended.
@@ -1013,7 +1154,7 @@ use std::lifetime::Lifetime;
 fn later<k: Lifetime>(x: &Keep<Part<k>>) -> bool needs(&rust::Rust) { x.same() }",
         "",
     );
-    f.fails(&["check"], "`Closed`");
+    f.fails(&["check"], "does not satisfy `rust_PartialEq`");
 }
 
 #[test]

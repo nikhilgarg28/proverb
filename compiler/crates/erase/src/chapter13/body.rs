@@ -3517,6 +3517,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         InstanceKey::CResult { .. } => return result::lower(cx, inst),
         InstanceKey::Rust { .. } => return rust::lower_import(cx, inst),
         InstanceKey::RustDrop(_) => return rust::lower_drop(cx, inst),
+        InstanceKey::RustUses { .. } => return rust::lower_use(cx, inst),
         InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..)

@@ -632,6 +632,7 @@ impl Instance {
             | InstanceKey::ForeignCall(_)
             | InstanceKey::Rust { .. }
             | InstanceKey::RustDrop(_)
+            | InstanceKey::RustUses { .. }
             | InstanceKey::SharedTupleGlue(_)
             | InstanceKey::SharedArrayGlue(_) => {}
         }
@@ -698,6 +699,14 @@ pub enum InstanceKey {
     },
     /// What Rust calls to drop a value of this type.
     RustDrop(ClosedType),
+    /// What Rust calls to use an implementation that the program has of one of
+    /// Rust's traits: the function of the bridge that does it, by addresses.
+    RustUses {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -750,6 +759,9 @@ impl InstanceKey {
             }
             | Self::Rust {
                 arguments, chosen, ..
+            }
+            | Self::RustUses {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
@@ -789,6 +801,10 @@ pub(crate) const RUST: &str = "<rust>";
 /// The name of every function by which Rust drops a value
 /// ([`InstanceKey::RustDrop`]).
 pub(crate) const RUST_DROP: &str = "$drop.rust";
+
+/// What the name of a function by which Rust uses an implementation has behind
+/// that of the function of the bridge ([`InstanceKey::RustUses`]).
+pub(crate) const RUST_USES: &str = "<rust uses>";
 
 impl Table {
     /// The names of the declarations that the one for `receiver` is made

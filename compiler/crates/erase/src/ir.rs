@@ -500,6 +500,10 @@ pub struct Rust {
     /// The structs for the bytes of a value of a generic Rust type. What they
     /// declare says nothing about their size.
     pub rooms: std::collections::BTreeSet<String>,
+    /// Rust's traits that a program can implement, and the functions by which
+    /// Rust calls such an implementation, with the number of their parameters
+    /// that are values (`rust.generic.implement`).
+    pub traits: std::collections::BTreeMap<String, Vec<(String, usize)>>,
     /// The size and alignment that rustc gives such a struct at its type
     /// arguments, by the name of that instance. An unknown one is taken to
     /// be empty, and a build asks rustc for it (`rust.generic.sizes`).
@@ -518,6 +522,10 @@ pub struct RustCall {
     pub arguments: Vec<RustArgument>,
     /// The types of the program in the arguments, each once.
     pub own: Vec<RustType>,
+    /// What these implement of Rust's traits, as far as the bounds ask for it:
+    /// the position in `own`, and the trait. After the addresses for `own`, the
+    /// function takes those of pointers to each function of these traits.
+    pub implemented: Vec<(usize, String)>,
     /// How many addresses the C function takes.
     pub parameters: usize,
 }

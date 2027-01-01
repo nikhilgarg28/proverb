@@ -1,5 +1,5 @@
 //! The two sides of the bridge: `shim.rs` in Rust, and a Proverb package.
-use crate::facts::{Arg, Callback, Facts, Function, Handle, Method, Param, TypeParam};
+use crate::facts::{Arg, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam};
 use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -22,6 +22,11 @@ struct Out {
     generic_imports: String,
     /// The structs for results of several parts, by their number.
     many: BTreeSet<usize>,
+    /// The members of each trait that a program can implement, as an
+    /// implementation for the type `Self0` that Rust has already.
+    bodies: BTreeMap<String, String>,
+    /// The traits with a type parameter that Rust chooses a type for.
+    picked: BTreeSet<String>,
 }
 
 /// `shim.rs`, and the files of the Proverb package by path.
@@ -31,6 +36,9 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         structs: HEADER.into(),
         ..Out::default()
     };
+    for (name, of) in &facts.members {
+        out.implementable(name, of);
+    }
     // before the functions, whose structs hold them
     out.slices(facts);
     for f in &facts.functions {
@@ -92,6 +100,9 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         }
     }
     for name in &facts.bounds {
+        if facts.members.contains_key(name) {
+            continue;
+        }
         let _ = writeln!(
             out.api,
             "\n/// A trait of Rust, which rustc says who has.\npub trait {name}: ?Send {{}}"
@@ -101,7 +112,23 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         let keys = keys.iter().map(|k| format!("{k}: Lifetime"));
         let all: Vec<_> = keys.chain(types.iter().map(TypeParam::proverb)).collect();
         let types = applied("", &all);
-        let _ = writeln!(out.api, "impl{types} {name} for {of} {{}}");
+        let bodies = (out.bodies.get(name)).map(|b| in_place(b, "Self0", of));
+        let _ = match bodies.filter(|b| !b.is_empty()) {
+            Some(bodies) => writeln!(out.api, "impl{types} {name} for {of} {{\n{bodies}}}"),
+            None => writeln!(out.api, "impl{types} {name} for {of} {{}}"),
+        };
+    }
+    for name in out.picked.clone() {
+        let me = format!("Pick_{name}");
+        let bodies = in_place(&out.bodies[&name], "Self0", &me);
+        let _ = writeln!(out.table, "type\t{PACKAGE}::{me}\tpicked\t");
+        let _ = writeln!(
+            out.api,
+            "\n// Stands for the type that Rust chose, whichever it is (`rust.generic.picked`).
+// It is only ever lent, and the byte is there so that its address is passed.
+pub struct {me} {{ byte: u8, stays: std::marker::OneThread }}
+impl {name} for {me} {{\n{bodies}}}"
+        );
     }
     for (name, of) in &facts.aliases {
         let _ = writeln!(out.api, "\npub type {name} = {of};");
@@ -187,6 +214,22 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         }
     }
     (out.rust, files)
+}
+
+/// The code with one word replaced.
+fn in_place(text: &str, word: &str, by: &str) -> String {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut left = text;
+    while let Some(at) = left.find(word) {
+        let (before, rest) = left.split_at(at);
+        let after = &rest[word.len()..];
+        out += before;
+        let whole = !before.ends_with(part) && !after.starts_with(part);
+        out += if whole { by } else { word };
+        left = after;
+    }
+    out + left
 }
 
 /// The words of Proverb code, without those in strings and comments.
@@ -482,6 +525,9 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
         let bounds = facts.bounds.iter().map(String::as_str);
         let all =
             (handles.chain(mirrors).chain(lent).chain(bounds)).chain(["Rust", "Str", "Bytes"]);
+        let made = (words.iter().copied())
+            .filter(|w| w.starts_with("make_") || w.starts_with("Pick_") || *w == "raw");
+        let all = all.chain(made);
         let root: BTreeSet<_> = all.filter(|w| words.contains(w)).collect();
         let declared: BTreeSet<_> = text
             .split("pub struct ")
@@ -609,11 +655,52 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             [one] => one.clone(),
             _ => format!("Many{} {{ {} }}", names.len(), names.join(", ")),
         };
-        let _ = writeln!(self.table, "function\t{PACKAGE}::generic::{shim}\t{count}");
+        // where a type that Rust chose is only lent, so that its record can be
+        // passed. Nothing for a type that occurs elsewhere
+        let mut lent: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut elsewhere = f.ret.proverb();
+        let mut at = 0;
+        for a in &f.args {
+            let Arg::Plain(p) = a else { continue };
+            match &p.form {
+                Form::WholeRef {
+                    proverb, key: None, ..
+                } => lent.entry(proverb).or_default().push(at.to_string()),
+                form => elsewhere += &format!(" {}", form.proverb()),
+            }
+            at += p.form.wires().len();
+        }
+        let elsewhere = words(&elsewhere);
+        let lent: Vec<_> = (types.iter())
+            .map(|t| match elsewhere.contains(t.name.as_str()) {
+                true => String::new(),
+                false => lent
+                    .get(t.name.as_str())
+                    .map_or(String::new(), |at| at.join("+")),
+            })
+            .collect();
+        let _ = writeln!(
+            self.table,
+            "function\t{PACKAGE}::generic::{shim}\t{count}\t{}",
+            lent.join(",")
+        );
         let addresses: String = (0..count).map(|i| format!(", p{i}: *mut u8")).collect();
-        let bounds: Vec<_> = types.iter().map(|t| t.rust()).collect();
         let call = format!("{}({})", f.rust, given.join(", "));
         let mut m = 0;
+        // a type that Rust chose for a call may hold a borrow
+        let lives = [&call, &read, &rust_ret]
+            .iter()
+            .any(|x| x.contains("'static"));
+        let bounds: Vec<_> = (types.iter())
+            .map(|t| match lives || t.closed {
+                true => t.rust(),
+                false => {
+                    let all = t.rust();
+                    let all = all.replacen(": 'static + ", ": ", 1);
+                    all.trim_end_matches(": 'static").to_string()
+                }
+            })
+            .collect();
         let _ = writeln!(
             self.rust,
             "{}\npub unsafe fn generic_{shim}<{}>(out: *mut u8{addresses}) {{ unsafe {{
@@ -661,6 +748,190 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             f.name,
             declared(&of_call, &f.types.iter().collect::<Vec<_>>()),
             params.join(", ")
+        )
+    }
+
+    /// A trait that a program can implement (`rust.generic.implement`): its
+    /// declaration, how Proverb uses what Rust implements, and how Rust uses
+    /// what the program implements.
+    fn implementable(&mut self, name: &str, of: &Trait) {
+        let (mut declared, mut bodies) = (String::new(), String::new());
+        let (mut uses, mut template, mut all) = (vec![], String::new(), BTreeSet::new());
+        for m in &of.members {
+            let f = &m.function;
+            let text = self
+                .generic_function(f, &[], &f.on)
+                .replacen("pub fn ", "fn ", 1);
+            let head = text.split(" {\n").next().unwrap();
+            let _ = writeln!(declared, "{};", in_place(head, "Self0", "Self"));
+            bodies += &text;
+            let by = format!("use{}_{}", self.count, f.name);
+            uses.push(format!(
+                "{PACKAGE}::generic::{by}:{}",
+                self.used(name, f, &by, &m.picked)
+            ));
+            let _ = write!(
+                template,
+                "{}\u{2}{}\u{3} ",
+                m.header,
+                in_place(&self.used_by_rust(f, &by, &m.picked), "Self0", "Self")
+            );
+            all.extend(m.picked.iter().map(|(_, of)| of.clone()));
+        }
+        let _ = writeln!(
+            self.api,
+            "\n/// The trait `{}` of Rust.\npub trait {name}: ?Send {{\n{declared}}}",
+            of.rust
+        );
+        self.bodies.insert(name.into(), bodies);
+        let picked: Vec<_> = all.iter().cloned().collect();
+        let _ = writeln!(
+            self.table,
+            "trait\t{PACKAGE}::{name}\t{}\t{}\t{}\t{template}",
+            of.rust,
+            uses.join(","),
+            picked.join(",")
+        );
+        self.picked.extend(all);
+    }
+
+    /// The function of Proverb that Rust calls for a member of an
+    /// implementation, and how many values it takes. Only plain values and
+    /// types that both sides know cross.
+    fn used(&mut self, of: &str, f: &Function, by: &str, picked: &[(String, String)]) -> usize {
+        let (mut params, mut given) = (vec![], vec![]);
+        for (i, a) in f.args.iter().enumerate() {
+            let Arg::Plain(p) = a else {
+                unreachable!("its members take no closure")
+            };
+            match &p.form {
+                Form::WholeRef {
+                    proverb, exclusive, ..
+                } => {
+                    let by = if *exclusive { "&mut " } else { "&" };
+                    params.push(format!("p{i}: {by}{proverb}"));
+                    given.push(format!("{by}p{i}"));
+                }
+                Form::Whole { proverb, .. } => {
+                    params.push(format!("p{i}: {proverb}"));
+                    given.push(format!("p{i}"));
+                }
+                form => {
+                    let wires = form.wires();
+                    let names: Vec<_> = (0..wires.len()).map(|j| format!("p{i}_{j}")).collect();
+                    for (w, x) in wires.iter().zip(&names) {
+                        params.push(format!("{x}: {}", w.proverb()));
+                    }
+                    let by = match form {
+                        Form::Text { .. } => "&",
+                        _ => "",
+                    };
+                    given.push(format!("{by}{}", form.lift(Lang::Proverb, &names)));
+                }
+            }
+        }
+        let call = match f.method {
+            true => format!("p0.{}({})", f.name, given[1..].join(", ")),
+            false => format!("Self0::{}({})", f.name, given.join(", ")),
+        };
+        let (names, ret, give) = self.parts(&f.ret, Lang::Proverb);
+        let mut n = 0;
+        let ret = match names.is_empty() {
+            true => String::new(),
+            false => format!(" -> {ret}"),
+        };
+        let body = match names.is_empty() {
+            true => format!("{call};"),
+            false => format!(
+                "{}{give}",
+                bind(&f.ret, Lang::Proverb, &call, &names, &mut n)
+            ),
+        };
+        let mut text = format!(
+            "// Rust calls it for an implementation of `{of}`.
+fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
+",
+            f.on[0].proverb(),
+            params.join(", ")
+        );
+        for (p, one) in picked {
+            text = in_place(&text, p, &format!("Pick_{one}"));
+        }
+        self.generic += &text.replace("generic::", "");
+        params.len()
+    }
+
+    /// The names for the parts of a result, their type together, and the value.
+    fn parts(&mut self, ret: &Form, lang: Lang) -> (Vec<String>, String, String) {
+        let wires = ret.wires();
+        let names: Vec<_> = (0..wires.len()).map(|j| format!("a{j}")).collect();
+        let types: Vec<_> = (wires.iter())
+            .map(|w| match lang {
+                Lang::Rust => w.rust(),
+                Lang::Proverb => w.proverb(),
+            })
+            .collect();
+        match &names[..] {
+            [] => (names, "()".into(), "()".into()),
+            [one] => (names.clone(), types[0].clone(), one.clone()),
+            _ => {
+                self.many.insert(wires.len());
+                let many = format!("Many{}", wires.len());
+                let give = format!("{many} {{ {} }}", names.join(", "));
+                (names, applied(&many, &types), give)
+            }
+        }
+    }
+
+    /// What the member does in Rust: it calls that function. `@` stands for the
+    /// number of the type.
+    fn used_by_rust(&mut self, f: &Function, by: &str, picked: &[(String, String)]) -> String {
+        let (mut before, mut given) = (String::new(), vec![]);
+        let mut n = 0;
+        for (i, a) in f.args.iter().enumerate() {
+            let Arg::Plain(p) = a else {
+                unreachable!("its members take no closure")
+            };
+            let value = match i == 0 && f.method {
+                true => "self".to_string(),
+                false => format!("a{i}"),
+            };
+            if let Form::WholeRef {
+                exclusive, proverb, ..
+            } = &p.form
+            {
+                let by = if *exclusive { "*mut" } else { "*const" };
+                let at = format!("({value} as {by} _) as *mut u8");
+                given.push(match picked.iter().find(|(p, _)| p == proverb) {
+                    // the record lives until the member returns
+                    Some((_, of)) => {
+                        let _ = write!(
+                            before,
+                            "let mut in_{i} = Chosen {{ at: {at}, all: Table_{of}::<{proverb}>::ALL.as_ptr() }}; "
+                        );
+                        format!("(&raw mut in_{i}).cast::<u8>()")
+                    }
+                    None => at,
+                });
+                continue;
+            }
+            let wires = p.form.wires();
+            let names: Vec<_> = (0..wires.len()).map(|j| format!("w{i}_{j}")).collect();
+            before += &bind(&p.form, Lang::Rust, &value, &names, &mut n);
+            given.extend(
+                (names.iter()).map(|x| format!("(&raw const {x}).cast_mut().cast::<u8>()")),
+            );
+        }
+        let (names, ret, _) = self.parts(&f.ret, Lang::Rust);
+        let got: Vec<_> = match names.len() {
+            1 => vec!["r".to_string()],
+            _ => names.iter().map(|x| format!("r.{x}")).collect(),
+        };
+        let of = vec!["*mut u8"; given.len() + 1].join(", ");
+        let given: String = given.iter().map(|x| format!(", {x}")).collect();
+        format!(
+            "{before}let f = USES@_{by}.load(Relaxed); assert!(!f.is_null()); let mut out = MaybeUninit::<{ret}>::uninit(); unsafe {{ let f: unsafe extern \"C\" fn({of}) = std::mem::transmute(f); f(out.as_mut_ptr().cast(){given}); let r = out.assume_init(); {} }}",
+            f.ret.lift(Lang::Rust, &got)
         )
     }
 
@@ -1118,10 +1389,12 @@ impl<k: Lifetime> {0}<k> {{
                 more(&r_args)
             );
         }
-        self.traits.insert(
-            call.of.clone(),
-            format!("pub trait {} {{\n{methods}}}\n\n", call.of),
-        );
+        if !self.bodies.contains_key(&call.of) {
+            self.traits.insert(
+                call.of.clone(),
+                format!("pub trait {} {{\n{methods}}}\n\n", call.of),
+            );
+        }
         let Some((path, by)) = &call.rust_trait else {
             given.push(closure);
             return;
