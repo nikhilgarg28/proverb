@@ -838,6 +838,7 @@ machine/size-of-snapshot-generic.reject.prvb:9 P0312: reported
 machine/size-of-snapshot-part.reject.prvb:11 P0312: reported
 machine/size-of-snapshot.reject.prvb:9 P0312: reported
 machine/size-of-union.reject.prvb:11 P0312: reported
+machine/size-option-of-cell.reject.prvb:8 P0312: reported
 machine/size-option-of-parameter.reject.prvb:8 P0312: reported
 machine/size-over-limit.reject.prvb:9 P0312: reported
 machine/stake-in-a-cell.reject.prvb:14 P0336: wrong: reported on line 10
