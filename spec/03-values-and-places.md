@@ -249,7 +249,11 @@ a payload field or binds a payload field of a `!Discard` enum whose
 payload fields are all plain, every arm that names a variant takes the
 enum apart and consumes it. An arm with only `_` or a name for the
 whole value keeps the enum whole. If no arm moves or binds such a
-field, the enum stays in place. An arm that takes an enum variant
+field, the enum stays in place with one exception. A by-value match
+of a payload-free `!Discard` enum consumes it if every variant is named
+by an unguarded arm. An irrefutable `let` naming the sole variant also
+consumes it. A wildcard names no variant. A borrowed match leaves
+the obligation with the owner. An arm that takes an enum variant
 apart drops the unbound payload when the arm ends.
 
 r[values.match.assign]
