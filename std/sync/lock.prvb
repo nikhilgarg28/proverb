@@ -6,7 +6,7 @@ use foundation::logical::Snap;
 use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, step_load, there};
 use std::marker::Phantom;
 use std::lifetime::{Alive, Lifetime, Ref};
-use std::sync::ring::{Condition, Ring, add, again, choose, remove, waiting};
+use std::sync::ring::{Condition, Ring, add, again, choose, meets, met, remove, waiting};
 use std::sync::{Acquire, Relaxed, Release};
 use std::task::{sleep_at, wake_first};
 
@@ -135,6 +135,23 @@ pub fn leave<w: CellId, p: CellId, v: CellId, T: ?Discard>(
     }
 }
 
+// Whether `c` holds of the value.
+fn ask<v: CellId, T: ?Discard, C: Condition<T>>(
+    value: &PrimitiveCell<T>,
+    right: &Right<v, T>,
+    c: &C,
+) -> (yes: bool)
+    needs(is_v: @(snap!(value).id() === v))
+    gives(@(yes === true ==> meets<T, C>(c, right.value)))
+{
+    let now = &value.get(&right) # (is_v);
+    let at: @(snap!(now) === right.value) = _;
+    let yes # said = c.holds(&now);
+    let fits: @(yes === true ==> meets<T, C>(c, right.value)) =
+        |h: @(yes === true)| met<T, C>(c, right.value, snap!(now), at, _);
+    yes # (fits)
+}
+
 // Waits until the lock is free and `c` holds of the value, and takes the lock.
 pub fn take_when<w: CellId, p: CellId, v: CellId, T: ?Discard, C: Condition<T>>(
     word: &PrimitiveCell<u32>,
@@ -142,7 +159,7 @@ pub fn take_when<w: CellId, p: CellId, v: CellId, T: ?Discard, C: Condition<T>>(
     value: &PrimitiveCell<T>,
     claim: &AtomicRight<w, Guards<p, v, T>>,
     c: &C,
-) -> Inside<p, v, T>
+) -> (r: Inside<p, v, T>)
     needs(
         is_w: @(snap!(word).id() === w),
         is_p: @(snap!(ring).id() === p),
@@ -150,14 +167,18 @@ pub fn take_when<w: CellId, p: CellId, v: CellId, T: ?Discard, C: Condition<T>>(
         &mut Suspend,
         &Deadlock,
     )
+    gives(@(meets<T, C>(c, r.value.value)))
 {
     let inside = take(&word, &claim) # (is_w, _, _);
-    if c.holds(&value.get(&inside.value) # (is_v)) {
-        inside
-    } else {
-        using c.lend() as c {
-            wait_in_ring(&word, &ring, &value, &claim, c, inside) # (is_w, is_p, is_v, _, _, _)
-        }
+    let yes # says = ask<v, T, C>(&value, &inside.value, &c) # (is_v);
+    if yes {
+        return inside # (says(_));
+    }
+    using c.lend() as lent {
+        let r # fact = wait_in_ring(&word, &ring, &value, &claim, lent, inside)
+            # (is_w, is_p, is_v, _, _, _);
+        let same: @(meets<T, C>(c, r.value.value)) = _;
+        return r # (same);
     }
 }
 
@@ -170,7 +191,7 @@ fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Co
     claim: &AtomicRight<w, Guards<p, v, T>>,
     c: Ref<k, C>,
     inside: Inside<p, v, T>,
-) -> Inside<p, v, T>
+) -> (r: Inside<p, v, T>)
     needs(
         is_w: @(snap!(word).id() === w),
         is_p: @(snap!(ring).id() === p),
@@ -179,6 +200,7 @@ fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Co
         &Deadlock,
         &Alive<k>,
     )
+    gives(@(meets<T, C>(c, r.value.value)))
 {
     let (_i, woken, right) = PrimitiveCell::new(0u32);
     let own = right.into_atomic();
@@ -192,11 +214,14 @@ fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Co
             sleep_at(woken.address(), 0, &own);
         }
         inside = take(&word, &claim) # (is_w, _, _);
-        if c.deref().holds(&value.get(&inside.value) # (is_v)) {
-            break;
+        let yes # says = ask<v, T, C>(&value, &inside.value, &c.deref()) # (is_v);
+        if yes {
+            let holds = says(_);
+            let fact: @(meets<T, C>(c, inside.value.value)) = _;
+            let Inside { ring: mut to, value: held } = inside;
+            remove(&mut ring.get_mut(&mut to) # (is_p), me);
+            return Inside { ring: to, value: held } # (fact);
         }
         again(me);
     }
-    remove(&mut ring.get_mut(&mut inside.ring) # (is_p), me);
-    inside
 }

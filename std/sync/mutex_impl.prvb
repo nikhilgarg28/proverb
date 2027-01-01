@@ -272,7 +272,7 @@ fn begin<k: Lifetime, T: ?Discard, C: Condition<T>>(way: &Trying<T>, c: &C) -> (
     inside: Inside<p, v, T>,
 )
     needs(&Alive<k>, &mut Suspend)
-    gives(@(v === way.v), @(p === way.p))
+    gives(@(v === way.v), @(p === way.p), @(C::answer(c, x)))
 {
     let _order = in_order();
     let mut inside = take_when<
@@ -311,23 +311,30 @@ struct Taken<k: Lifetime, T: ?Discard> {
 }
 
 impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
+        C::answer(s.c, x)
+    }
+
     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
         needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
-        gives(Locked<T>, @(true), @(true))
+        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let r = self.m;
         let m # same = &r.deref();
-        let (v, p, x, inside) # (hv, hp) = begin<k, T, C>(&m.inner.way, &self.c);
+        let (v, p, x, inside) # (hv, hp, met) = begin<k, T, C>(&m.inner.way, &self.c);
         let av: @(v === its_value<T>(m)) = hv;
         let ap: @(p === its_ring<T>(m)) = hp;
         let bv: @(v === its_value<T>(r)) = _;
         let bp: @(p === its_ring<T>(r)) = _;
-        (x, Taken { m: r, v, p, is_v: bv, is_p: bp, inside }) # (held, _, _)
+        let entered: @(unfold!(Self::entered<{ k }>(self, x))) = met;
+        let back = Taken { m: r, v, p, is_v: bv, is_p: bp, inside };
+        let kept: @(unfold!(Self::kept(self, back))) = _;
+        (x, back) # (held, entered, kept)
     }
 
     fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
-        needs(held: Locked<T>, @Dead(k), @(true), &Alive<o>, &mut (), &mut Suspend)
+        needs(held: Locked<T>, @Dead(k), @(Self::kept(self, kept)), &Alive<o>, &mut (), &mut Suspend)
     {
         let Locked { _stays: _ } = held;
         let Taken { m, v, p, is_v: _hv, is_p: _hp, inside } = kept;

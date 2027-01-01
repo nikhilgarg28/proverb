@@ -186,9 +186,7 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
 
     type Kept = Taken<o, T>;
 
-    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
-        true
-    }
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop;
 
     logic fn kept(_s: ModelOf<Self>, _v: ModelOf<Taken<o, T>>) -> Prop {
         true
@@ -196,8 +194,8 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
 
     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
         needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
-        gives(Locked<T>, @(true), @(true));
+        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)));
 
     fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
-        needs(held: Locked<T>, @Dead(k), @(true), &Alive<o>, &mut (), &mut Suspend);
+        needs(held: Locked<T>, @Dead(k), @(Self::kept(self, kept)), &Alive<o>, &mut (), &mut Suspend);
 }

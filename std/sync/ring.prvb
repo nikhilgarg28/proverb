@@ -6,7 +6,7 @@
 use foundation::mem::Ptr;
 use std::cell::{lay, lift, step_store, word_of};
 use std::lifetime::{Lifetime, Ref, asked, awaited};
-use std::logical::ModelOf;
+use std::logical::{Model, ModelOf, subst};
 use std::sync::{Relaxed, Release};
 
 // What a thread waits for: a question about a value, whose answer follows from
@@ -15,6 +15,22 @@ pub trait Condition<T: ?Discard> {
     open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
 
     fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+
+// That `c` holds of the value that a cell's right tells.
+pub open logic fn meets<T: ?Discard, C: Condition<T>>(c: ModelOf<C>, v: Snap<T>) -> Prop {
+    C::answer(c, <T as Model>::model(v))
+}
+
+// What the answer about a value `w` says of any that is the same.
+pub logic fn met<T: ?Discard, C: Condition<T>>(
+    c: ModelOf<C>,
+    v: Snap<T>,
+    w: Snap<T>,
+    same: @(w === v),
+    said: @(meets<T, C>(c, w)),
+) -> @(meets<T, C>(c, v)) {
+    subst(same, |u: Snap<T>| meets<T, C>(c, u), said)
 }
 
 // The first entry of the ring, if there is one.
