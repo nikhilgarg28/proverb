@@ -508,7 +508,8 @@ lock where that is an `Err`.
 fn next<o: Lifetime>(queue: Ref<o, Mutex<Queue>>) -> Result<Task, Cancelled>
     needs(&Alive<o>, &mut Suspend)
 {
-    using queue.lock_when(|q| !q.is_empty()) as q {
+    let w = queue.lock_when(|q| !q.is_empty());
+    using w as q {
         let mut q = q?;
         Ok(q.take_first())
     }

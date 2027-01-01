@@ -28,3 +28,6 @@ proofs know of the value, and a closure can be one.
 - 2026-12-31: `lock_when` was tried in std. The scope owns the condition and holds a `Ref` to the `Mutex`, and the `?`
   for a cancelled wait stands in the block: a `?` in the line of `using` keeps its one meaning, a failure before the
   block is entered. The text and the examples now have this form, and the RFC gives the times.
+- 2027-01-01: a second review found that the design holds. The RFC now says why an entry keeps its place while a fiber
+  sleeps (it is lent until it is taken out), and the examples bind the scope before `using`, so they don't need
+  RFC 0233. Proposed.

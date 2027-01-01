@@ -1,6 +1,6 @@
 # RFC 0231: `lock_when`, with conditions checked by whoever unlocks
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/waiting-for-a-condition.md
 - **Supersedes:** none
 
@@ -27,7 +27,8 @@ A queue between threads, with room for a fixed number of tasks:
 fn take<o: Lifetime>(q: Ref<o, Mutex<Queue>>) -> Result<Task, Cancelled>
     needs(&Alive<o>, &mut Suspend)
 {
-    using q.lock_when(|q| !q.is_empty()) as q {
+    let w = q.lock_when(|q| !q.is_empty());
+    using w as q {
         let mut q = q?;         // cancelled while it waited: leaves here, without the lock
         Ok(q.take_first())
     }
@@ -36,7 +37,8 @@ fn take<o: Lifetime>(q: Ref<o, Mutex<Queue>>) -> Result<Task, Cancelled>
 fn put<o: Lifetime>(q: Ref<o, Mutex<Queue>>, t: Task, limit: usize) -> Result<(), Cancelled>
     needs(&Alive<o>, &mut Suspend)
 {
-    using q.lock_when([limit] |q| q.len < limit) as q {
+    let w = q.lock_when([limit] |q| q.len < limit);
+    using w as q {
         let mut q = q?;
         q.add(t);
         Ok(())
@@ -61,11 +63,10 @@ takes the lock when it is entered. A value can hold a `Ref` but not a `&`, so th
 `&Mutex<T>` one gets it with `using m.lend() as m`.
 
 The block gets a `Result`, because the wait may be cancelled. `?` is used inside the block, where the result
-exists. A `?` in the line of `using` keeps its one meaning, a failure before anything is entered.
+exists.
 
-Today the head of a `using` block has to name a place. Until an RFC allows any value there, which 0233 is to
-propose, a program binds it first: `let w = q.lock_when(c); using w as q { .. }`. Nothing else in this RFC
-depends on that.
+The head of a `using` block has to name a place, so a program binds the value first, as above. If RFC 0233 allows
+any value there, the two lines become `using q.lock_when(c) as q { .. }`. Nothing in this RFC depends on that.
 
 ### Who checks
 
@@ -78,8 +79,8 @@ knows the last. Each entry lies on the stack of the thread that waits, and has a
   go on. If not, unmark it and sleep again.
 - **Freeing.** Go through the list from the oldest, passing over chosen entries, up to the first whose condition
   holds. Mark it as chosen, free the lock, and wake its thread.
-- **Cancelling.** Take the lock and take the entry out. If it was chosen, ask the others as when freeing. Free the
-  lock.
+- **Cancelling.** Take the lock and take the entry out. This wait for the lock can't itself be cancelled, or the
+  entry would stay in the list. If the entry was chosen, ask the others as when freeing. Free the lock.
 
 Whoever may have changed the value does this when it frees the lock, however it was taken: by `lock`,
 `lock_when`, `lock_in`, `try_lock`, `acquire`, `try_acquire`, or several locks at once. One that only checked its
@@ -127,7 +128,7 @@ still alive.
 The block knows that the condition held of the value at its entry, by `entered` of the scope (chapter 145):
 after `lock_when(|n| n > 0)`, a proof in the block may use `model!(n) > 0`. A read through an exclusive reference
 says nothing of what the reference was made with today, for a lock as for `lend_mut`. So `n.* - 1` still needs a check
-of its own, until such a read says what it gives. The draft RFC 0227 proposes that.
+of its own, until such a read says what it gives. RFC 0227 is to change that.
 
 ### Closures
 
@@ -181,7 +182,11 @@ The reason that they are right:
   try to take the same lock fails, as its word says that it is taken;
 - the thread of an entry takes it out, under the lock, before it leaves `lock_when`. So every entry in the list is
   alive, and so is what its condition borrows;
-- the pointer to a condition and the pointer to its code are written together, for one type;
+- the entry and its word keep their place until then. The function lends both for a block that ends after the entry is
+  taken out, and what is lent keeps its bytes, also in the frame of a fiber that sleeps (`fiber.frame.lent`). The
+  pointer in the list isn't enough for that, since a `Ptr` names no loan;
+- the pointer to a condition and the pointer to its code are written together, for one type. An entry is read as one
+  for any condition. That is the same layout, since a reference to a condition always takes one word;
 - the value is only lent to a condition with `&`, by whoever holds the lock;
 - the wake comes after the lock is free, when the entry may be gone. It uses the address only as a number. A thread
   that sleeps at the same address for another reason may return without a cause, which every wait allows
@@ -193,7 +198,7 @@ on tests, and on the contract of `Condition`.
 ### Cost
 
 - `Mutex<T>` grows by one pointer: `Mutex<u32>` from 8 to 16 bytes, `Mutex<u64>` from 16 to 24 on a 64-bit
-  machine. The owner chose this over the alternatives below.
+  machine. This was chosen over the alternatives below.
 - Freeing the lock is a loop over those that wait, in the worst case all of them, with the lock held.
 - A `Mutex` that nobody waits at with a condition pays one load and one branch when it is freed.
 

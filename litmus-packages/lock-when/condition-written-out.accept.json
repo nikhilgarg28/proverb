@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::logical::ModelOf;\nuse std::sync::{Condition, Mutex};\nuse std::task::Cancelled;\n\npub struct Job { ready: bool, n: u32 }\n\npub struct Ready {}\n\nimpl Condition<Job> for Ready {\n    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<Job>) -> Prop { v.ready === true }\n\n    fn holds(&self, v: &Job) -> (r: bool)\n        gives(@(r === true <==> Self::answer(self, v)))\n    {\n        v.ready\n    }\n}\n\nfn wait<k: Lifetime>(job: Ref<k, Mutex<Job>>) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {\n    using job.lock_when(Ready {}) as j {\n        let j = j?;\n        Ok(j.n)\n    }\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::logical::ModelOf;\nuse std::sync::{Condition, Mutex};\nuse std::task::Cancelled;\n\npub struct Job { ready: bool, n: u32 }\n\npub struct Ready {}\n\nimpl Condition<Job> for Ready {\n    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<Job>) -> Prop { v.ready === true }\n\n    fn holds(&self, v: &Job) -> (r: bool)\n        gives(@(r === true <==> Self::answer(self, v)))\n    {\n        v.ready\n    }\n}\n\nfn wait<k: Lifetime>(job: Ref<k, Mutex<Job>>) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {\n    let w = job.lock_when(Ready {});\n    using w as j {\n        let j = j?;\n        Ok(j.n)\n    }\n}\n"
   }
 }
