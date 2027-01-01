@@ -1,0 +1,16 @@
+{
+  "question": "Does a proof about a reference count as a use of it?",
+  "spec": [
+    "refs.use"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> u32 {\n    let mut n = 41u32;\n    let kept = Some(&n);\n    n = 42;\n    let same: @(kept === kept) = _;\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the borrow is used"
+  }
+}

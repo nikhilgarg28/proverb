@@ -1,0 +1,15 @@
+{
+  "question": "Does a function that returns a part say what becomes of the whole?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn first(p: &mut Pair, c: bool) -> (r: Option<&mut u32>)\n    gives(@(match r {\n        Some(q) => q === p.a && final!(p) === Pair { a: final!(q), b: p.b },\n        None => final!(p) === p,\n    }))\n{\n    if c { Some(&mut p.a) } else { None }\n}\n\nfn f() -> (n: u32) gives(@(n === 42)) {\n    let mut p = Pair { a: 1, b: 2 };\n    match first(&mut p, true) { Some(q) => { *q = 40; } None => { p.a = 40; } }\n    p.a.wrapping_add(p.b)\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

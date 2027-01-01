@@ -1,0 +1,13 @@
+{
+  "question": "May a callback of C return a reference into what it was given?",
+  "spec": [
+    "refs.fn-pointer.extern"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/c.h": "#include <stdint.h>\nuint32_t key_of(const void *item, const void *(*key)(const void *));\n",
+    "app/main.prvb": "import c \"c.h\" {\n    trusted \"calls key with item, and returns the number that the result points to\"\n    fn key_of<T>(item: &T, key: extern fn(&T) -> &u32) -> u32;\n}\n\npub struct Row { id: u32, size: u32 }\nextern fn size_of_row(r: &Row) -> &u32 { &r.size }\n\npub fn f(r: &Row) -> u32 { key_of(r, size_of_row) }\n"
+  }
+}
