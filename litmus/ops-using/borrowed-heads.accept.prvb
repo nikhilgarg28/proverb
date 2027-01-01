@@ -5,11 +5,11 @@
 use std::lifetime::{Lend, LendMut};
 
 fn copy(to: &mut u32, from: &u32) {
-    let v = &mut to.lend_mut();
-    let w = &from.lend();
-    using &mut v as mut a {
-        using &w as b {
-            a.deref_mut() = b.get();
+    let v = &mut *to.lend_mut();
+    let w = &*from.lend();
+    using &mut *v as mut a {
+        using &*w as b {
+            *a.deref_mut() = b.get();
         }
     }
 }

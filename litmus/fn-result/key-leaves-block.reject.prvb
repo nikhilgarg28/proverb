@@ -5,7 +5,7 @@
 use std::lifetime::{Alive, Lifetime, Ref};
 
 fn direct(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) gives(Alive<j>) {
-    using<k> n.lend() as r { (k, r) } //~ error[P0224]: only the exit of the block takes `Alive<k>`
+    using<k> *n.lend() as r { (k, r) } //~ error[P0224]: only the exit of the block takes `Alive<k>`
 }
 
 fn main() {}

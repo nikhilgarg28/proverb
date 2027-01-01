@@ -7,7 +7,7 @@ pub trait PEq {
         gives(@(r <==> self === other));
     fn ne(&self, other: &Self) -> (r: bool)
         gives(@(r <==> !(self === other)))
-    { !self.eq(&other) }
+    { !self.eq(other) }
 }
 
 fn main() -> u32 { 0 }

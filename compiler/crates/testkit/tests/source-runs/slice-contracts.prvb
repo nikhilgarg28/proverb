@@ -113,19 +113,19 @@ fn bracket_forward<T: IndexMut<I>, I>(v: &mut T, i: I) -> (r: &mut <T as Index<I
         ),
     )
 {
-    v[i]
+    &mut v[i]
 }
 
 fn direct<A: Assurance>(s: &[u32], i: usize) -> &u32
     needs(&(), &A::Token, b: @(A::bound(<[u32] as Index<usize>>::in_bounds(s, i))))
 {
-    <[u32] as Index<usize>>::index<A>(&s, i)
+    <[u32] as Index<usize>>::index<A>(s, i)
 }
 
 fn direct_mut<A: Assurance>(s: &mut [u32], i: usize) -> &mut u32
     needs(&(), &A::Token, b: @(A::bound(<[u32] as Index<usize>>::in_bounds(s, i))))
 {
-    <[u32] as IndexMut<usize>>::index_mut<A>(&mut s, i)
+    <[u32] as IndexMut<usize>>::index_mut<A>(s, i)
 }
 
 // Every index aliases one cell. This container cannot promise independence.
@@ -156,7 +156,7 @@ impl Index<usize> for Cell {
     {
         let ok: @(Self::in_bounds(self, i)) = prove!(unfold!(Self::in_bounds(self, i)));
         let v = prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
-        self.value # (ok, sym(v))
+        &self.value # (ok, sym(v))
     }
 }
 
@@ -210,7 +210,7 @@ fn copied<T: Copy>(s: &mut [T], src: &[T])
         @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
     )
 {
-    s.copy_from_slice(&src);
+    s.copy_from_slice(src);
 }
 
 logic fn flip_bound(n: Nat, i: Nat, m: Nat, e: @(n === m), b: @(i < m)) -> @(i < n) {
@@ -226,7 +226,7 @@ fn swapped<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
         @(forall |i: Nat| i < a.len() ==> final!(b)[i] === a[i]),
     )
 {
-    a.swap_with_slice(&mut b);
+    a.swap_with_slice(b);
 }
 
 fn copied_overlapping<T: Copy + Model>(s: &mut [T])
@@ -377,7 +377,7 @@ fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
         @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
     )
 {
-    s.clone_from_slice(&src)
+    s.clone_from_slice(src)
 }
 
 fn generated_length<T, F: Produce<Output = T, NeedsMut = ()>>(s: &mut [T], f: F)
@@ -411,7 +411,7 @@ fn hit(s: &[u32], key: &u32) {
     if !s.check_sorted() {
         return;
     }
-    match s.binary_search(&key) {
+    match s.binary_search(key) {
         Ok(i) => {
             let safe: @(i < s.len()) = _;
             let equal: @(i < s.len() ==> s[i] == key) = _;
@@ -429,7 +429,7 @@ fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
     if !s.check_sorted() {
         return;
     }
-    match s.binary_search(&x) {
+    match s.binary_search(x) {
         Ok(i) => {
             let _upto: @(
                 forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], x)
@@ -447,15 +447,15 @@ fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
             ) = _;
         },
     }
-    let _again = s.binary_search(&y);
+    let _again = s.binary_search(y);
 }
 
 // Both natural operations supply the certificate directly to a search.
 fn search_after_sort<T: ?Discard + Model + Ord>(s: &mut [T], x: &T) {
     s.sort();
-    let _hit = s.binary_search(&x);
+    let _hit = s.binary_search(x);
     s.sort_unstable();
-    let _also = s.binary_search(&x);
+    let _also = s.binary_search(x);
 }
 
 fn main() -> u32 {
@@ -467,11 +467,11 @@ fn main() -> u32 {
     if s.is_empty() {
         return 2;
     }
-    if s.first() != 42 || s.last() != 42 {
+    if *s.first() != 42 || *s.last() != 42 {
         return 3;
     }
     if 0usize < s.len() {
-        read(&s, 0)
+        read(s, 0)
     } else {
         4
     }

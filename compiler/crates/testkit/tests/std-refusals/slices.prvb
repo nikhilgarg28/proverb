@@ -6,7 +6,7 @@ use std::ops::{Index, IndexMut};
 use std::slice::{permutation, stable_reordering};
 
 fn clone_from_a_longer_slice<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
-    s.clone_from_slice(&src); //~ error[P0312]
+    s.clone_from_slice(src); //~ error[P0312]
 }
 
 fn fill_with_changes_nothing<F: Produce<Output = u32, NeedsMut = ()>>(s: &mut [u32], f: F)
@@ -32,7 +32,7 @@ fn selection_and_a_write_change_nothing(s: &mut [u32], i: usize)
     gives(@(final!(s) === s))
 { //~ error[P0312]
     let (_a, x, _b) = &mut s.select_nth_unstable(i);
-    x = 42;
+    *x = 42;
 }
 
 struct Parcel {
@@ -51,7 +51,7 @@ fn swap_changes_nothing<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
 }
 
 fn swap_unequal_lengths(a: &mut [u32], b: &mut [u32]) {
-    a.swap_with_slice(&mut b); //~ error[P0312]
+    a.swap_with_slice(b); //~ error[P0312]
 }
 
 fn rotate_left_too_far(s: &mut [u32], k: usize) {
@@ -80,7 +80,7 @@ fn reverse_changes_nothing(s: &mut [u32]) gives(@(final!(s) === s)) { //~ error[
 }
 
 fn index_mut_without_a_bound(s: &mut [u32], i: usize) -> &mut u32 needs(&()) {
-    <[u32] as IndexMut<usize>>::index_mut(&mut s, i) //~ error[P0312]
+    <[u32] as IndexMut<usize>>::index_mut(s, i) //~ error[P0312]
 }
 
 // Only the elements at other indices stay, not the one that is lent.
@@ -131,7 +131,7 @@ logic fn value_with_the_bound_of_another<T: Index<I>, I>(
 }
 
 fn copy_unequal_lengths(s: &mut [u32], src: &[u32]) {
-    s.copy_from_slice(&src); //~ error[P0312]
+    s.copy_from_slice(src); //~ error[P0312]
 }
 
 fn fill_with_another_value(s: &mut [u32]) needs(@(0 < s.len())) {
@@ -140,19 +140,19 @@ fn fill_with_another_value(s: &mut [u32]) needs(@(0 < s.len())) {
 }
 
 fn search_without_order(s: &[u32], key: &u32) {
-    let _r = s.binary_search(&key); //~ error[P0312]
+    let _r = s.binary_search(key); //~ error[P0312]
 }
 
 fn search_a_falling_slice(key: &u32) {
     let xs = [2u32, 1u32];
-    let _r = xs[..].binary_search(&key); //~ error[P0312]
+    let _r = xs[..].binary_search(key); //~ error[P0312]
 }
 
 fn insertion_point_as_an_index(s: &[u32], key: &u32) -> u32 {
     if !s.check_sorted() {
         return 0;
     }
-    match s.binary_search(&key) {
+    match s.binary_search(key) {
         Ok(i) => s[i],
         Err(i) => s[i], //~ error[P0312]
     }
@@ -162,7 +162,7 @@ fn search_finds_the_first_match(s: &[u32], key: &u32) {
     if !s.check_sorted() {
         return;
     }
-    match s.binary_search(&key) {
+    match s.binary_search(key) {
         Ok(i) => {
             let _first: @(0 < i ==> !(s[0] == key)) = _; //~ error[P0312]
         },
@@ -209,12 +209,12 @@ fn sort_changes_nothing(s: &mut [u32]) gives(@(final!(s) === s)) { //~ error[P03
 }
 
 fn strip_an_unknown_prefix(s: &[u32], p: &[u32]) -> usize {
-    let v = &s.strip_prefix(&p); //~ error[P0312]
+    let v = &*s.strip_prefix(p); //~ error[P0312]
     v.len()
 }
 
 fn strip_an_unknown_suffix(s: &[u32], p: &[u32]) -> usize {
-    let v = &s.strip_suffix(&p); //~ error[P0312]
+    let v = &*s.strip_suffix(p); //~ error[P0312]
     v.len()
 }
 
@@ -224,17 +224,17 @@ fn swap_with_the_other_bound(s: &mut [u32], i: usize) needs(@(0 < s.len())) {
 
 fn split_first_mut_of_any(s: &mut [u32]) {
     let (e, _r) = &mut s.split_first_mut(); //~ error[P0312]
-    e = 0;
+    *e = 0;
 }
 
 fn first_mut_of_any(s: &mut [u32]) {
-    let e = &mut s.first_mut(); //~ error[P0312]
-    e = 2;
+    let e = &mut *s.first_mut(); //~ error[P0312]
+    *e = 2;
 }
 
 fn last_mut_of_any(s: &mut [u32]) {
-    let e = &mut s.last_mut(); //~ error[P0312]
-    e = 2;
+    let e = &mut *s.last_mut(); //~ error[P0312]
+    *e = 2;
 }
 
 fn split_mut_anywhere(s: &mut [u32], mid: usize) -> usize {
@@ -248,16 +248,16 @@ fn split_anywhere(s: &[u32], mid: usize) -> usize {
 }
 
 fn last_of_any(s: &[u32]) -> u32 { //~ error[P0312]
-    s.last()
+    *s.last()
 }
 
 fn first_of_any(s: &[u32]) -> u32 { //~ error[P0312]
-    s.first()
+    *s.first()
 }
 
 fn split_first_of_any(s: &[u32]) -> u32 {
     let (x, _r) = &s.split_first(); //~ error[P0312]
-    x
+    *x
 }
 
 fn emptiness_is_upside_down(s: &[u32]) -> (r: bool) gives(@(r <==> 0 < s.len())) {

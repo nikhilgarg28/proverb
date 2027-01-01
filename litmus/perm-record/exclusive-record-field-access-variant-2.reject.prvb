@@ -49,7 +49,7 @@ struct Right<R: ?Discard + Charter, asset: Asset<R>> {
 #[attr(Erase)] fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
     loan: &mut Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(h: @(e === R::empty())) {
-    let found = Share::validate(&loan);
+    let found = Share::validate(loan);
     prove!(_) by |g: Goal| g.search(names!())
 }
 
@@ -58,7 +58,7 @@ struct Right<R: ?Discard + Charter, asset: Asset<R>> {
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>, shared: &Right<R, key>)
-    -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
+    -> @(R::valid(R::empty())) { certify<R, key>(right) }
 
 fn main() -> u32 {
     let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());

@@ -3,8 +3,8 @@
 //~ rfc: 0067
 
 fn set(o: &mut Option<u32>) {
-    match &mut o {
-        Some(x) => { x = 5; }
+    match &mut *o {
+        Some(x) => { *x = 5; }
         None => {}
     }
 }

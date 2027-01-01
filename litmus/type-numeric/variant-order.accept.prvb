@@ -2,8 +2,8 @@
 //~ spec: gen.std.ordering
 //~ rfc: 0005
 
-fn option(a: &Option<u32>, b: &Option<u32>) -> bool { a < b }
-fn result(a: &Result<u32, u32>, b: &Result<u32, u32>) -> bool { a < b }
+fn option(a: &Option<u32>, b: &Option<u32>) -> bool { *a < *b }
+fn result(a: &Result<u32, u32>, b: &Result<u32, u32>) -> bool { *a < *b }
 fn none_first() -> (r: bool) gives(@r) {
     let a: Option<u32> = None;
     let b: Option<u32> = Some(0u32);

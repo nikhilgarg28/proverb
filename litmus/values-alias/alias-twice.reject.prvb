@@ -6,6 +6,6 @@ struct Pair { x: u32, y: u32 }
 fn f(p: &mut Pair) {
     let a = &mut p.x;
     let b = &mut p.x; //~ error[P0307]: overlaps a
-    a = 1;
-    b = 2;
+    *a = 1;
+    *b = 2;
 }

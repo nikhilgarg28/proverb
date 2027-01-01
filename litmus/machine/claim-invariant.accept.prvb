@@ -25,7 +25,7 @@ fn make<a: Loc>(s: Snap<Seven>, h: Holding<HeapStake, Heap, {Seven::stake(s, a)}
 }
 
 fn known<a: Loc>(c: &Claim<Heap, Loc, Seven, a>) -> @(Seven::holds(c.state, a)) {
-    valid<HeapStake, Heap, Loc, Seven, a>(&c)
+    valid<HeapStake, Heap, Loc, Seven, a>(c)
 }
 
 fn main() -> u32 { 0 }

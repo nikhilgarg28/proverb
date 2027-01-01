@@ -6,7 +6,7 @@
   "rfc": "0092",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn read(x: u32) -> u32 { using x.lend() as r { let n = r.get(); n } }\n",
+    "app/main.prvb": "fn read(x: u32) -> u32 { using *x.lend() as r { let n = r.get(); n } }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }

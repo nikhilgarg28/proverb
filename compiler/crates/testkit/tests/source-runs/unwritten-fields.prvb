@@ -22,7 +22,7 @@ fn next(t: Tag) -> Tag {
 }
 
 fn set(x: &mut u32) {
-    x = 5;
+    *x = 5;
 }
 
 /// A round writes one field, by assignment and by `&mut`.

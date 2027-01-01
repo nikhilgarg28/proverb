@@ -9,7 +9,7 @@ trait Step { fn step<U>(&self, x: U) -> u32; }
 struct Runner {}
 
 impl Step for Runner {
-    fn step<U>(&self, x: U) -> u32 { again(x, &self) }
+    fn step<U>(&self, x: U) -> u32 { again(x, self) }
 }
 
 fn again<T, S: Step>(x: T, s: &S) -> u32 {

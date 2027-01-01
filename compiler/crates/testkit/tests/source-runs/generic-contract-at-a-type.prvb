@@ -50,28 +50,28 @@ fn large<R>(s: &Slot<R>)
 fn numbers(c: bool, o: &Option<u32>, p: &Option<u32>, i: u32)
     needs(@(o === Option::Some(i)), @(p === Option::None))
 {
-    some(&o);
-    both(&o, &p);
-    either(c, &o);
+    some(o);
+    both(o, p);
+    either(c, o);
 }
 
 fn conditional(c: bool, o: &Option<bool>, b: bool)
     needs(@(c ==> o === Option::Some(b)))
 {
-    when(c, &o);
+    when(c, o);
 }
 
 fn own_model(c: bool, o: &Option<Counter>, p: &Option<Counter>, i: Snap<u32>)
     needs(@(o === Option::Some(i)), @(p === Option::None))
 {
-    both(&o, &p);
-    when(c, &o);
+    both(o, p);
+    when(c, o);
 }
 
 fn payload(s: &Slot<bool>, b: bool, n: u32)
     needs(@(s === Slot::Held(b, n)), @(n > 7))
 {
-    large(&s);
+    large(s);
 }
 
 fn after_a_loop(s: &Slot<bool>, b: bool, n: u32)
@@ -81,7 +81,7 @@ fn after_a_loop(s: &Slot<bool>, b: bool, n: u32)
     while i < n {
         i = i + 1;
     }
-    large(&s);
+    large(s);
 }
 
 fn main() -> u32 {

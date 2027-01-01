@@ -57,7 +57,7 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 }
 
 #[attr(Erase)] fn relay(view: &PackedRight) -> @(view.count === 42) {
-    inspect(&view)
+    inspect(view)
 }
 
 fn main() -> u32 {

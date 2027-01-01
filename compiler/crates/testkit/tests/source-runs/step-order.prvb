@@ -6,23 +6,23 @@ use std::boxed::Box;
 use std::perm::{Abort, Heap};
 
 fn mark(n: &mut u32, by: u32) {
-    n = n.wrapping_mul(10).wrapping_add(by);
+    *n = n.wrapping_mul(10).wrapping_add(by);
 }
 
 fn value(n: &mut u32) -> u32 {
-    mark(&mut n, 1);
+    mark(n, 1);
     1
 }
 
 fn index(n: &mut u32, by: u32) -> (r: usize) gives(@(r < 2)) {
-    mark(&mut n, by);
+    mark(n, by);
     1
 }
 
 fn boxed(b: &mut Box<[u32; 2], Malloc>) -> u32 {
     let mut n = 0u32;
     b[index(&mut n, 2)] = value(&mut n);
-    b.*[index(&mut n, 2)] ^= value(&mut n);
+    (**b)[index(&mut n, 2)] ^= value(&mut n);
     n
 }
 
@@ -37,7 +37,7 @@ fn local() -> u32 {
 fn nested(b: &mut Box<[[u32; 2]; 2], Malloc>) -> u32 {
     let mut n = 0u32;
     b[index(&mut n, 2)][index(&mut n, 3)] = value(&mut n);
-    b.*[index(&mut n, 2)][index(&mut n, 3)] ^= value(&mut n);
+    (**b)[index(&mut n, 2)][index(&mut n, 3)] ^= value(&mut n);
     n
 }
 
