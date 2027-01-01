@@ -1038,6 +1038,19 @@ fn fitting(st: &mut Store, w: u32, e: Tm, pf: Tm) -> Tm {
     apps(st, f, [e, pf])
 }
 
+/// `Ptr.virtual`, from the library's address function `address`, a
+/// `Ptr -> Nat` (`mem.ptr_addr`): the address modulo `2^64`.
+pub fn virtual_definition(st: &mut Store, address: Tm) -> Definition {
+    let ptr = c(st, "Ptr", &[]);
+    let word = int_ty(st, 64, false);
+    let q = mk::bound(st, 0);
+    let at = app(st, address, q);
+    let value = low_bits(st, 64, at);
+    let r#type = mk::pi(st, ptr, word);
+    let value = mk::lam(st, ptr, value);
+    super::snaps::definition(st, 0, "Ptr.virtual".to_owned(), r#type, value)
+}
+
 /// `s mod 2^w`, as an unsigned integer of `w` bits (`Kernel.lowBits`).
 fn low_bits(st: &mut Store, w: u32, s: Tm) -> Tm {
     let (one, lim) = (nat(st, 1), nat(st, 1 << w));
@@ -10406,8 +10419,7 @@ impl<'p> Kernel<'p> {
 
     // -- Addresses (`core.place.ptr`) ---------------------------------------
 
-    /// `q.addr()`, the virtual address of the pointer `q`, a `u64`
-    /// (`Logic.virtual`).
+    /// `q.addr()` as registers hold it, a `u64` (`Logic.virtual`).
     pub fn virtual_address(&self, st: &mut Store, q: Tm) -> Tm {
         let f = c(st, "Ptr.virtual", &[]);
         app(st, f, q)

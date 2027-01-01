@@ -779,6 +779,14 @@ impl<'a, 'k> Scope<'a, 'k> {
                     atoms.note(&self.read.linear.named.of(st, x).atoms);
                 }
             }
+            Some(("PSigma.fst", args)) if args.len() == 3 => {
+                if let Some(value) = self.register_value(st, args[2]) {
+                    let refl = refl_nat(st, a);
+                    eq_facts(st, a, value, refl, &mut facts);
+                }
+                self.nat_facts(st, a, &mut facts);
+                quotient_facts(st, a, &mut facts);
+            }
             _ => {
                 self.nat_facts(st, a, &mut facts);
                 quotient_facts(st, a, &mut facts);
@@ -793,6 +801,20 @@ impl<'a, 'k> Scope<'a, 'k> {
         let len = self.l.len();
         self.read.linear.own.insert(len, a, Rc::clone(&own));
         own
+    }
+
+    /// The number that a register holding `q.addr()` has, where `t` is
+    /// `Ptr.virtual q`: its definition, from the library's address function
+    /// (`mem.addr`), is the address modulo `2^64`.
+    fn register_value(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+        if !matches!(spine(st, t), Some(("Ptr.virtual", _))) {
+            return None;
+        }
+        let made = self.k.unfold_head(st, self.l, &t, "Ptr.virtual")?;
+        match spine(st, made) {
+            Some(("PSigma.mk", args)) if args.len() == 4 => Some(args[2]),
+            _ => None,
+        }
     }
 
     /// The facts reached from `start`'s atoms over the comparisons in scope,

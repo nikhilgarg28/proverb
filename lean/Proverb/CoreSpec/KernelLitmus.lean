@@ -7211,7 +7211,8 @@ def asmCases : List TraitCase :=
   let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
     { name, enums := [regDecl, memDecl], structs := registerDecls ++ addressDecls, sig := { ret := .owned word }, body, expect
-      fns := [("pair_get", pairGetSig)] ++ asmFns, inductives := [formInductive] }
+      fns := [("pair_get", pairGetSig)] ++ asmFns, inductives := [formInductive],
+      definitions := [Pointers.virtualDefinition] }
   -- a variable `n`, which may have a value, around a block; `main` gives its
   -- value back, and says that an operand in memory with it is `Full(1)`
   let n (value : Bool) (rest : S) : S :=

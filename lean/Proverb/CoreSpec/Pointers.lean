@@ -54,6 +54,18 @@ def baseDefinition : ProofKernel.Definition :=
   let nat : KTerm := .constant "Nat" []
   { name := "Ptr.base", type := .pi nat nat, value := .lam nat (.bound 0), opaqueBody := true }
 
+/-- `Ptr.virtual : Ptr → u64`, opaque. It is no part of the pointer family: a
+program with the library defines it from the library's address function
+(`mem.addr`), and a program of the core alone declares this one. -/
+def virtualDefinition : ProofKernel.Definition :=
+  let parts : List KTerm := [.constant "Nat" [], .constant (fitsName 64 false) []]
+  let u64 := kapps (.constant "PSigma" [1, 0]) parts
+  { name := "Ptr.virtual"
+    type := .pi (.constant "Ptr" []) u64
+    value := .lam (.constant "Ptr" [])
+      (kapps (.constant "PSigma.mk" [1, 0]) (parts ++ [.nat "0", numeralLe 0 (2 ^ 64 - 1)]))
+    opaqueBody := true }
+
 /-- What a way of a struct's field is built from (`core.place.offset`):
 `Offset.field max shape layout` adds a field to a shape, and `Offset.of shape k`
 is the offset of field `k`. Opaque: nothing evaluates an offset. -/

@@ -1875,10 +1875,8 @@ impl Env {
                     let path = path.to_string();
                     if f.body.is_none()
                         && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
-                        // a layout's takes the target's largest size first,
-                        // and an address is read as its number
+                        // a layout's takes the target's largest size first
                         && !name.starts_with("Layout.")
-                        && name != "Ptr.virtual"
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }
@@ -6796,9 +6794,18 @@ fn fill_definitions(
                 marked
             }
         };
+        // Registers hold the number that the library's `p.addr()` gives.
         if let Some(marked) = marked {
             bodies.insert(job.name.clone(), marked);
         }
+    }
+    // Registers hold the number that the library's `p.addr()` gives.
+    if let Some(name) = &env.ptr_addr {
+        let f = c::tree::id(st, &c::tree::c(name, &[]));
+        let d = c::kernel::virtual_definition(st, f);
+        k.admit_definition_located(st, d.clone())
+            .map_err(|error| sources.not_admitted(&d.name, error, None))?;
+        p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
     let sigs = functions(st, p)?;

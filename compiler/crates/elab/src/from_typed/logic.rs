@@ -11953,12 +11953,6 @@ impl Types<'_> {
                         layouts,
                     )
                 }
-                // the number of the address; the logic has one type of
-                // pointers, for every `T`
-                Some(name @ "Ptr.virtual") => t_::lam(
-                    t_::c("Ptr", &[]),
-                    t_::int_model_of(64, false, t_::app(t_::c(name, &[]), t_::bound(0))),
-                ),
                 Some(name) => t_::apps(
                     prelude_constant(name),
                     binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
@@ -12899,7 +12893,6 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.signed_bytes" => "Int.signed_bytes",
         "int.bytes_signed" => "Int.bytes_signed",
         // the virtual address of a pointer (`mem.addr`)
-        "ptr.addr" => "Ptr.virtual",
         // of a type's layout (`mach.value`)
         "mem.base" => "Ptr.base",
         "layout.size" => "Layout.size",

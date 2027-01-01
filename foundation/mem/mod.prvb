@@ -187,24 +187,6 @@ impl<T: ?Discard + ?Send> Ptr<T> {
         self.loc().block_addr()
     }
 
-    // The virtual address. Equal pointers have equal ones, and the converse
-    // has no proof: an address may be used again (RFC 0149 `mem.addr`).
-    #[attr(Lang { item: "ptr.addr" })]
-    pub logic fn addr(self) -> u64 {
-        ..
-    }
-}
-
-// The address of the pointer, and 0 where there is none: no `Ptr` has the
-// address 0 (RFC 0149 `mem.addr`).
-impl<T: ?Discard> Option<Ptr<T>> {
-    pub logic fn addr(self) -> u64 {
-        match self {
-            Option::None => 0,
-            Option::Some(p) => p.addr(),
-        }
-    }
-
     #[attr(Lang { item: "mem.ptr_addr" })]
     pub logic fn addr(self) -> Nat {
         (base(self.block_addr().blk) + self.block_addr().off) % (USIZE_MAX + 1)
@@ -212,6 +194,12 @@ impl<T: ?Discard> Option<Ptr<T>> {
 
     #[attr(Lang { item: "mem.ptr_address" })]
     pub fn address(self) -> (n: usize) gives(@(n === self.addr()));
+
+    // An address is below `2^64`, so a register holds it whole.
+    pub logic fn addr_fits(self) -> @(self.addr() % (USIZE_MAX + 1) === self.addr()) {
+        prove!(self.addr() === unfold!(self.addr()));
+        _
+    }
 }
 
 impl<T: ?Discard + ?Send> Option<Ptr<T>> {
@@ -246,11 +234,12 @@ pub logic fn aligned<T: ?Discard + ?Send>(p: Ptr<T>, n: Nat) -> Prop {
     p.addr() % n === 0
 }
 
-// The address of a slice, as the machine has it (`core.rval.addr`). Only the
+// The address of a slice, as a register holds it (`core.rval.addr`). Only the
 // test below reads it: other code gets an address as the input of an `asm`
 // block.
 #[attr(Lang { item: "mem.address" })]
-fn address<T: ?Discard + ?Send>(xs: &[T]) -> (a: u64) gives(@(a === xs.ptr().addr()));
+fn address<T: ?Discard + ?Send>(xs: &[T]) -> (a: u64)
+    gives(@(a === xs.ptr().addr() % (USIZE_MAX + 1)));
 
 // `xs.is_aligned(n)` of `std::slice`.
 pub fn slice_is_aligned<T: ?Discard + ?Send>(xs: &[T], n: usize) -> (r: bool)
@@ -258,6 +247,7 @@ pub fn slice_is_aligned<T: ?Discard + ?Send>(xs: &[T], n: usize) -> (r: bool)
     gives(@(r ==> aligned(xs.ptr(), n)), @(aligned(xs.ptr(), n) ==> r))
 {
     let a = address(&xs);
+    prove!(xs.ptr().addr() % (USIZE_MAX + 1) === xs.ptr().addr()) by xs.ptr().addr_fits();
     prove!(a % n === xs.ptr().addr() % n);
     let r = a % (n as u64) == 0;
     prove!(r ==> aligned(xs.ptr(), n)) by |g: Goal| g.open(names!(aligned)).search(names!());
