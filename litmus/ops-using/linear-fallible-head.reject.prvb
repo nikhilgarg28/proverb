@@ -23,6 +23,6 @@ impl Scope for Gate {
 
 fn gate() -> Option<Gate> { Some(Gate { n: 1u32 }) }
 fn read() -> Option<u32> {
-    using gate()? as x { Some(x) } //~ error[P0311]: bind
+    using gate()? as x { Some(x) } //~ error[P0311]: a linear value cannot be an owned head
 }
 //~ if-run: leaves the unnamed Gate live after scope exit

@@ -12,7 +12,8 @@ impl std::perm::Fungible for Wait {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
-fn turn<R>(scope: R) -> Option<R> needs(w: Wait) gives(Wait) { Some(scope) # (w) }
+fn ready<R>(scope: R) -> Option<R> { Some(scope) }
+fn turn<R>(scope: R) -> Option<R> needs(w: Wait) gives(Wait) { ready(scope) # (w) }
 
 fn read<L: Scope<Inside = u32, Needs = Wait, NeedsMut = (), Holds = ()>,
         R: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>
