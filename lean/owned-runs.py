@@ -1,4 +1,4 @@
-"""Compare destructor observations with dev and release C executions."""
+"""Compare return values, loaned storage and destructor observations with dev and release C executions."""
 
 import argparse
 from collections import Counter
@@ -24,7 +24,9 @@ def instrument(source, runs, compiler=False):
         events = [(name, int(n)) for name, [n] in run["out"]["drops"]]
         if len(events) != len(set(events)):
             raise ValueError("indistinguishable guards in one trace")
-        expected.append(bytes(numbers.setdefault(key, 65 + len(numbers)) for key in events))
+        trace = bytes(numbers.setdefault(key, 65 + len(numbers)) for key in events)
+        values = b"".join(f"{v:08x}".encode() for v in run["out"]["leaves"])
+        expected.append((trace, values))
         # End the observation before the caller cleans up an exported result.
         name = f"answer{i}"
         cleanup = ""
@@ -42,11 +44,17 @@ def instrument(source, runs, compiler=False):
             continue
         calls.append(f"""{{ let _ = putchar(60i32);
             {run.get("setup", "")}let {name} = {run['call']};
-            let _ = putchar(62i32); {cleanup} }}""")
+            let _ = putchar(62i32); {run["out"]["print"].replace("ANSWER", name)}
+            let _ = putchar(59i32); {cleanup} }}""")
 
     if compiler:
         return source + "\npub fn exercise() {\n" + "\n".join(calls) + "\n}"
 
+    caller = source + "\npub fn exercise() {\n" + "\n".join(calls) + "\n}"
+    return log_drops(caller, numbers), expected
+
+
+def log_drops(source, numbers):
     def log(match):
         checks = "".join(
             f"if self.n == {n} {{ let _ = putchar({byte}i32); }} else "
@@ -59,26 +67,34 @@ def instrument(source, runs, compiler=False):
     )
     if edits != len(re.findall(r"impl\s+Drop\s+for\b", source)):
         raise ValueError("unrecognized destructor")
-    return source + "\npub fn exercise() {\n" + "\n".join(calls) + "\n}", expected
+    return source
 
 
-def batch(rows, profile, driver):
+def batch(rows, profile, driver, work, whole=False):
     code = ['import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }']
+    code.append("fn emit_u32(x: u32) {" + "".join(
+        f"let _ = putchar(65i32 + (((x >> {k}u32) & 15u32) as i32));" for k in range(28, -1, -4)
+    ) + "}")
     main = []
     expected = []
     for i, (name, src, trace) in enumerate(rows):
-        code.append(f"mod m{i} {{ use crate::putchar;\n{src}\n}}")
-        main.append(f"m{i}::exercise();")
+        code.append(f"mod m{i} {{ use crate::putchar; use crate::emit_u32;\n{src}\n}}")
+        call = f"m{i}::exercise();"
+        if whole:
+            call = "let _ = putchar(60i32);" + call + "let _ = putchar(62i32); let _ = putchar(59i32);"
+        main.append(call)
         expected.extend((name, t) for t in trace)
     code.append("fn main() -> u32 {\n" + "\n".join(main) + "\n0 }")
-    path = WORK / "observe.prvb"
+    path = work / ("whole.prvb" if whole else "observe.prvb")
     path.write_text("\n".join(code))
     p = subprocess.run(driver + ["run", "--backend", "c", "--profile", profile, str(path)],
                        cwd=ROOT / "compiler", capture_output=True, timeout=900)
     if p.returncode:
-        (WORK / "compile.log").write_bytes(p.stderr)
+        (work / "compile.log").write_bytes(p.stderr)
         raise RuntimeError(p.stderr.decode(errors="replace")[-1600:])
-    actual = re.findall(b"<([^<>]*)>", p.stdout)
+    digits = bytes.maketrans(b"ABCDEFGHIJKLMNOP", b"0123456789abcdef")
+    actual = [(drops, values.translate(digits))
+              for drops, values in re.findall(b"<([^<>]*)>([^;]*);", p.stdout)]
     if len(actual) != len(expected):
         raise RuntimeError(f"expected {len(expected)} traces, got {len(actual)}")
     errors = 0
@@ -89,7 +105,8 @@ def batch(rows, profile, driver):
     return errors
 
 
-CI_CASES = (6, 8, 10, 12, 14, 17, 18, 28)
+CI_CASES = (6, 8, 10, 11, 12, 14, 17, 18, 28)
+CI_EXTRA = ("n03", "n05", "b04", "b12", "b13", "b15")
 CI_FIXTURES = ("enum_drop", "field_reinitialize", "let_record_keeps_drop", "partial_same")
 
 
@@ -103,6 +120,9 @@ def prepare(cargo, lake, work, ci):
         if not ci or i in CI_CASES:
             (directory / f"case_{i:05d}.prvb").write_text(src)
     if ci:
+        for name in CI_EXTRA:
+            path = HERE / "owned-extra" / f"{name}.prvb"
+            (directory / path.name).write_text(path.read_text())
         for name in CI_FIXTURES:
             path = HERE / "Reference" / "finish" / "owned" / f"{name}.prvb"
             (directory / path.name).write_text(path.read_text())
@@ -135,7 +155,7 @@ def compiler_runs(args, work, driver, rows):
         code = []
         for j, (name, caller) in enumerate(rows[i:i + args.batch]):
             code.append(f"mod m{j} {{\n{caller}\n}}")
-            names[f"batch{i}::m{j}::exercise"] = name
+            names[f"batch{i}::m{j}::exercise"] = name, caller
         src.write_text("\n".join(code))
         path = src.with_suffix(".json")
         with path.open("wb") as out:
@@ -153,10 +173,19 @@ def compiler_runs(args, work, driver, rows):
     results = json.loads(output.read_text())
     if len(results) != len(rows) or {n for n, _ in results} != names.keys():
         raise RuntimeError("compiler caller list does not match input")
-    print("compiler Core", Counter(status for _, status in results))
-    faults = [(names[n], status) for n, status in results if status.startswith("FAULT")]
-    if faults:
-        raise RuntimeError(faults[:10])
+    print("compiler Core", Counter(status for _, (status, _) in results), flush=True)
+    completed = []
+    for key, (status, events) in results:
+        name, caller = names[key]
+        if status != "complete":
+            if args.ci or status.startswith("FAULT"):
+                raise RuntimeError((name, status))
+            continue
+        numbers = {}
+        trace = bytes(numbers.setdefault((ty.split("::")[-1], value), 65 + len(numbers))
+                      for ty, value in events)
+        completed.append((name, log_drops(caller, numbers), [(trace, b"")]))
+    compare_batches(args, completed, driver, work, whole=True)
 
 
 def main():
@@ -167,7 +196,7 @@ def main():
     parser.add_argument("--cargo", default="cargo")
     parser.add_argument("--lake", default="lake")
     parser.add_argument("--reuse", action="store_true", help="reuse previous corpus outputs")
-    parser.add_argument("--compiler-core", action="store_true", help="execute compiler Core instead of C")
+    parser.add_argument("--compiler-core", action="store_true", help="compare compiler Core drops against C")
     parser.add_argument("--ci", action="store_true", help="require the fixed sample and directed cases")
     args = parser.parse_args()
     if args.ci:
@@ -185,6 +214,7 @@ def compare(args, work):
         prepare(args.cargo, args.lake, work, args.ci)
     driver = [args.cargo, "run", "--quiet", "-p", "proverb-driver", "--"]
     rows = []
+    callers = []
     for corpus in ["fixtures", "generated", "directed"]:
         if args.ci and corpus == "fixtures":
             continue
@@ -198,22 +228,25 @@ def compare(args, work):
             if "runs" in row:
                 root = ROOT if corpus == "fixtures" else HERE / "owned" if corpus == "directed" else work / "cases"
                 source = (root / row["name"]).read_text()
-                if args.compiler_core:
-                    rows.append((row["name"], instrument(source, row["runs"], True)))
-                else:
+                if args.compiler_core or args.ci:
+                    callers.append((row["name"], instrument(source, row["runs"], True)))
+                if not args.compiler_core:
                     rows.append((row["name"], *instrument(source, row["runs"])))
-    if args.ci and len(rows) != len(CI_CASES) + len(CI_FIXTURES) + 3:
+    if args.ci and len(rows) != len(CI_CASES) + len(CI_FIXTURES) + len(CI_EXTRA) + 3:
         raise RuntimeError("a required owned execution was rejected or hit a coverage gap")
-    rows = rows[args.start:]
-    if args.limit:
-        rows = rows[:args.limit]
-    if args.compiler_core:
-        return compiler_runs(args, work, driver, rows)
+    if args.compiler_core or args.ci:
+        callers.append(("counter", (HERE / "owned-compiler" / "counter.prvb").read_text()))
+        compiler_runs(args, work, driver, callers[args.start:][:args.limit])
+    if not args.compiler_core:
+        compare_batches(args, rows[args.start:][:args.limit], driver, work)
+
+
+def compare_batches(args, rows, driver, work, whole=False):
     errors = 0
     for i in range(0, len(rows), args.batch):
         chunk = rows[i:i + args.batch]
         for profile in ("dev", "release"):
-            errors += batch(chunk, profile, driver)
+            errors += batch(chunk, profile, driver, work, whole)
             print(profile, args.start+i, len(chunk), sum(len(t) for _,_,t in chunk), flush=True)
 
     if errors:

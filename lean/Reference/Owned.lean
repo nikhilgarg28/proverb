@@ -305,6 +305,13 @@ def value (P : Program) : RVal KTm KTy → Action Stored
 
 def emit (e : Event) : Action Unit := modify fun m => {m with trace := e::m.trace}
 
+def swapU32 : Body :=
+  let t : Ty := .int 32 false false
+  .var "tmp" t
+      (.assign (.loc "tmp") (.use (.copy (.loc "a")))
+      (.assign (.loc "a") (.use (.copy (.loc "b")))
+      (.assign (.loc "b") (.use (.copy (.loc "tmp"))) (.ret (.const .unit) []))))
+
 def invoke (P : Program) (name : String) (args : List Stored) (dest : Option Slot)
     (next : Control) (loans : List (String × Slot × Bool) := []) : Action Control := do
   let some sig := P.fns.lookup name | gap ("signature " ++ name)

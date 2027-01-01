@@ -103,12 +103,7 @@ def project (base : Program) (inputs : List Shared.Input) : Result Program := do
   let mut imports := []
   if let some h := (w.functions.drop inputs.length).lookup "swap" then
     imports := [("swap",signature h)]
-    let t := (Shared.Ty.int 32 false).core
-    let swap : Owned.Body := .var "tmp" t
-      (.assign (.loc "tmp") (.use (.copy (.loc "a")))
-      (.assign (.loc "a") (.use (.copy (.loc "b")))
-      (.assign (.loc "b") (.use (.copy (.loc "tmp"))) (.ret (.const .unit) []))))
-    bodies := ("swap",swap)::bodies
+    bodies := ("swap",swapU32)::bodies
   let structs := w.records.map fun (n,d) =>
     { name := n, fields := d.fields.map fun (f,t) => (f,t.core)
       linear := w.linearNames.contains n, copy := d.copy

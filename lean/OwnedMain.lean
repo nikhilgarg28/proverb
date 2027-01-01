@@ -139,6 +139,54 @@ def cells (P : Program) : Nat → Owned.Stored → Except String (List String)
     return ("tag" ++ toString i)::fields ++ List.replicate (size-1-fields.length) "_"
   | _, _ => throw "missing result"
 
+-- Emit only observable u32 and bool leaves. A mismatched enum arm writes
+-- an invalid byte, even when the expected arm has no payload.
+abbrev Output := String × List Nat
+
+def combine (xs : List Output) : Output :=
+  (String.join (xs.map Prod.fst), xs.flatMap Prod.snd)
+
+def leaves (p : Program) : Nat → Ty → Owned.Stored → String → Except String Output
+  | 0, _, _, _ => throw "observation depth"
+  | n+1, t, v, path => do
+    match t,v with
+    | .int 32 false false, .scalar (.int i) => return ("emit_u32(" ++ path ++ ");", [i.toNat])
+    | .bool, .scalar (.bool b) =>
+      return ("emit_u32(if " ++ path ++ " { 1u32 } else { 0u32 });", [if b then 1 else 0])
+    | .int .., .scalar _ => return ("",[])
+    | .array u _, .node _ _ _ fs =>
+      return combine (← fs.mapM fun (i,z) => leaves p n u z (path ++ "[" ++ i ++ "]"))
+    | .tuple ts _, .node _ _ _ fs =>
+      return combine (← (ts.zip fs).mapM fun (u,i,z) => leaves p n u z (path ++ "." ++ i))
+    | .named name .., .node _ _ none fs =>
+      let some d := p.structs.find? (·.name == name) | throw "unknown record"
+      return combine (← (d.fields.zip fs).mapM fun ((f,u),_,z) => leaves p n u z (path ++ "." ++ f))
+    | .named name .., .node _ _ (some tag) fs =>
+      let some d := p.enums.find? (·.name == name) | throw "unknown enum"
+      let mut arms := ""
+      let mut values := []
+      for (label,ts) in d.variants do
+        let names := ts.zipIdx.map fun (_,i) => s!"leaf{n}_{i}"
+        let args := if names.isEmpty then "" else "(" ++ String.intercalate ", " names ++ ")"
+        arms := arms ++ name ++ "::" ++ label ++ args ++ " => {"
+        if tag == label then
+          let (src,vs) := combine (← ((ts.zip fs).zip names).mapM fun ((u,_,z),x) => leaves p n u z x)
+          values := vs
+          arms := arms ++ src
+        else arms := arms ++ "let _ = putchar(33i32);"
+        arms := arms ++ "},"
+      return ("match &" ++ path ++ " {" ++ arms ++ "}",values)
+    | _,_ => throw ("unexpected output at " ++ path)
+
+def outputs (p : Program) (h : Shared.Header) (v : Owned.Stored) : Except String Output := do
+  let loans := h.params.zipIdx.filterMap fun ((_,m,t),i) =>
+    if m == .val then none else some ((t.core : Ty),s!"input{i}")
+  if loans.isEmpty then return ← leaves p 64 h.result.core v "ANSWER"
+  let .node _ _ _ fs := v | throw "output tuple"
+  let paths := (h.result.core,"ANSWER")::loans
+  unless paths.length == fs.length do throw "output arity"
+  return combine (← (paths.zip fs).mapM fun ((t,x),_,z) => leaves p 64 t z x)
+
 def observe (P : Program) (h : Shared.Header) (b : Owned.Body) : Except String Lean.Json := do
   let p := {P with fns := ("$entry",{ret := .owned (outputTy h)})::P.fns,
                    bodies := ("$entry",b)::P.bodies}
@@ -152,7 +200,9 @@ def observe (P : Program) (h : Shared.Header) (b : Owned.Body) : Except String L
     let trace ← events.filterMapM fun
       | .drop _ name value => do return some (name, ← cells p 64 value)
       | _ => pure none
-    return Lean.Json.mkObj [("result",Lean.toJson got), ("drops",Lean.toJson trace)]
+    let (src,values) ← outputs p h v
+    return Lean.Json.mkObj [("result",Lean.toJson got), ("drops",Lean.toJson trace),
+      ("print",.str src), ("leaves",Lean.toJson values)]
   | .stuck f,_ => throw s!"FAULT {repr f}"
   | _,.stuck msg => throw ("Run: " ++ msg)
   | _,.outOfFuel => throw "Run fuel"
