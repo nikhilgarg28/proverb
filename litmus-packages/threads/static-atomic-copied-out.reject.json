@@ -12,6 +12,6 @@
   },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstatic NEXT: Atomic<u64> = 0;\n\nfn mine() -> u64 needs(&Globals) {\n    let a = NEXT;                       // `NEXT` can only be lent with `&`\n    a.into_inner()\n}\n"
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstatic NEXT: Atomic<u64> = Atomic::new(0);\n\nfn mine() -> u64 needs(&Globals) {\n    let a = NEXT;                       // `NEXT` can only be lent with `&`\n    a.into_inner()\n}\n"
   }
 }

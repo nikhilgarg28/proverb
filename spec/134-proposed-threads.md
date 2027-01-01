@@ -322,30 +322,20 @@ rights that a root helps to obtain are separate values, and none of them can be 
 
 r[static.shared]
 A static that is not `static mut` may have a type that holds a cell (`cell.bytes`), such as an
-`Atomic` or a `Mutex`. It is then a *shared static*. No constant expression makes an `Atomic`, since
-`Atomic::new` is a function. So four types of std have a *starting value*, which is written in place
-of a value of theirs:
-
-| Type | What is written |
-|---|---|
-| `Atomic<T>`, `Mutex<T>` | a `T` |
-| `Once<T>` | `Unset` |
-| `Lazy<T>` | a `fn() -> T` |
+`Atomic` or a `Mutex`. It is then a *shared static*. Its initializer is a constant expression
+(`const.expr`), which may call a `const fn`. The `new` of `Atomic`, `Mutex`, `Once` and `Lazy` is
+one, and so may a function be that makes a type of a program's own.
 
 ```proverb
-static NEXT: Atomic<u64> = 0;
-static LOG: Mutex<Log> = Log { lines: 0 };
-static CONFIG: Once<Config> = Unset;
-static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Atomic<u64>`
-static SLOTS: [Mutex<Log>; 2] = [Log { lines: 0 }, Log { lines: 0 }];
+static NEXT: Atomic<u64> = Atomic::new(0);
+static LOG: Mutex<Log> = Mutex::new(Log { lines: 0 });
+static CONFIG: Once<Config> = Once::new();
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };
+static DOOR: Gate = Gate::new(true);            // a type of one's own, with private fields
 ```
 
-In the initializer of a static, where a value of one of these types is expected, a constant
-expression of the type in the table is written, for which this rule holds again. The expected type is
-known before the expression is looked at, as in `types.static.form`. The value is the one that the
-type's `new` returns for the same argument. Nothing runs for it when the program is compiled. `[e; N]`
-makes `N` values from `e`. A starting value is an error everywhere else. A `ThreadLocal<T>` is no
-shared static (`static.thread`), but what is written for it may hold starting values too.
+The value has the type of the static. So `static NEXT: Atomic<u64> = 0;` is an error, as
+`let a: Atomic<u64> = 0;` is.
 
 The static is that value. It lies in writable memory for the whole run, at one address, aligned as
 its type, and nothing is allocated. Each machine of a simulation has its own (`sim.world`). Each cell
@@ -383,7 +373,7 @@ wait, so `get` needs `&mut Suspend`. The function has no `Globals` and no `Suspe
 no other static that is still being made, this one included, and waits for nobody, and no two
 threads can wait for each other's.
 
-`Once<T>` is for a value whose making needs more. It starts as `Unset`. `set(v) -> Result<(), T>`
+`Once<T>` is for a value whose making needs more. `Once::new()` has none yet. `set(v) -> Result<(), T>`
 sets it at most once, does not wait, and gives `v` back if it is or is being set. `get()` is a
 scope that gives an `Option<Ref<k, T>>`.
 
@@ -647,9 +637,9 @@ parts of a location have no declaration, so asm code cannot use them.
 | `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
-| `const.expr`, `static.item`, `core.syntax.decls` | the initializer of a static may hold starting values (`static.shared`) |
+| `static.item`, `core.syntax.decls` | a static may have a type that holds a cell (`static.shared`) |
 | `static.read` | a shared static is named with `&Globals`, and what lies in its cells changes |
-| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the starting values stand for, and the permissions inside a lock |
+| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the initializer gives, the permissions inside a lock included |
 | `types.class.literal` | the type of a shared static need not be `Literal`, as that of a `static mut` |
 | `static.class` | "holds no permission" becomes "holds no root permission"; `static.shared.class` says what else changes |
 | `static.mut.handle`, `static.mut.init` (RFC 0128) | "The program is sequential" goes, and `static.mut.shared` says why `acquire` is one step; the class is that of `static.shared.class` |

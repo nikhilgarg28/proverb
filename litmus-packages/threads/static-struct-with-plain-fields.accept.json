@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Atomic, Mutex, Relaxed};\n\nstruct Stats { hits: Atomic<u64>, limit: u64 }\n\nstatic STATS: Stats = Stats { hits: 0, limit: 10 };\nstatic SLOTS: [Atomic<u64>; 64] = [0; 64];\nstatic PAIR: (Atomic<u32>, Mutex<Option<u8>>) = (1, None);\n\nfn full() -> bool needs(&Globals) { STATS.hits.load(Relaxed) >= STATS.limit }\n\nfn bump(slots: &[Atomic<u64>; 64]) { slots[3].fetch_add(1, Relaxed); }\n\nfn both() -> u32 needs(&Globals) {\n    bump(&SLOTS);\n    PAIR.0.load(Relaxed)\n}\n"
+    "app/main.prvb": "use std::sync::{Atomic, Mutex, Relaxed};\n\nstruct Stats { hits: Atomic<u64>, limit: u64 }\n\nstatic STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };\nstatic SLOTS: [Atomic<u64>; 2] = [Atomic::new(0), Atomic::new(7)];\nstatic PAIR: (Atomic<u32>, Mutex<Option<u8>>) = (Atomic::new(1), Mutex::new(None));\n\nfn full() -> bool needs(&Globals) { STATS.hits.load(Relaxed) >= STATS.limit }\n\nfn bump(slots: &[Atomic<u64>; 2]) { slots[1].fetch_add(1, Relaxed); }\n\nfn both() -> u32 needs(&Globals) {\n    bump(&SLOTS);\n    PAIR.0.load(Relaxed)\n}\n"
   }
 }

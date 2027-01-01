@@ -37,8 +37,7 @@ r[static.mut.init]
 Every `static mut NAME: T = e;` has an initial value, and `e` is a constant
 expression ([const.expr](03-values-and-places.md)), as for a `const` and a
 `static`. It calls no function. A type of which no constant expression is a
-value cannot be the type of a `static mut`. A starting value (`static.shared`)
-counts as one here, so a struct that holds an atomic can be one. The type need not be `Literal`,
+value cannot be the type of a `static mut`. The type need not be `Literal`,
 since no proof knows the value, but it is `Discard` (`static.class`): what is
 in the storage when the program ends is never consumed. So a linear value
 cannot be kept in a `static mut`, nor can an `Option` of one.
