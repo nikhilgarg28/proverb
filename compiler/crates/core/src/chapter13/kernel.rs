@@ -9855,17 +9855,20 @@ impl<'p> Kernel<'p> {
     /// The value of `d` at the closed type `t`, or why it is none
     /// (`core.check.static`, `Kernel.datumValue`). Data has no logical part,
     /// and builds a sealed struct only where it is written in that struct's
-    /// module, `module`.
+    /// module. In a `shared` static a cell holds data too. No term says what,
+    /// and none needs to, since no proof knows a shared static's value.
     pub(super) fn datum(
         &self,
         st: &mut Store,
         t: &Ty,
         d: &super::Datum,
+        shared: bool,
     ) -> Result<Tm, &'static str> {
-        self.datum_in(st, t, d, None, &mut Default::default())
+        self.datum_in(st, t, d, (None, shared), &mut Default::default())
     }
 
-    /// [`datum`](Self::datum) for a part in `module`. `held` has the values
+    /// [`datum`](Self::datum) for a part in the module `place.0`, of a shared
+    /// static if `place.1`. `held` has the values
     /// found so far of statics whose addresses the data holds, so that two
     /// addresses of one static cost no more than one.
     fn datum_in<'a>(
@@ -9873,7 +9876,7 @@ impl<'p> Kernel<'p> {
         st: &mut Store,
         t: &Ty,
         d: &'a super::Datum,
-        module: Option<&'a str>,
+        place: (Option<&'a str>, bool),
         held: &mut std::collections::HashMap<&'a str, Tm>,
     ) -> Result<Tm, &'static str> {
         use super::Datum;
@@ -9888,7 +9891,7 @@ impl<'p> Kernel<'p> {
             }
             us.iter()
                 .zip(xs)
-                .map(|(u, x)| self.datum_in(st, u, x, module, held))
+                .map(|(u, x)| self.datum_in(st, u, x, place, held))
                 .collect()
         };
         match d {
@@ -9900,8 +9903,18 @@ impl<'p> Kernel<'p> {
                 Ok(self.const_(st, c))
             }
             Datum::Fields { xs } => {
+                if let Some(u) = self.cell_of(&t) {
+                    if !place.1 {
+                        return Err("the initializer holds a cell");
+                    }
+                    if !self.destructible(&t, place.0) {
+                        return Err("the initializer builds a sealed struct");
+                    }
+                    let _: Vec<Tm> = each(st, &[u], xs)?;
+                    return Ok(mk::unrepresented(st, "the content of a cell"));
+                }
                 let fs = self.fields_of(st, &t).ok_or(OTHER)?;
-                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
+                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, place.0) {
                     return Err("the initializer builds a sealed struct");
                 }
                 let (names, us): (Vec<_>, Vec<_>) = fs.into_iter().unzip();
@@ -9943,7 +9956,7 @@ impl<'p> Kernel<'p> {
                 }
                 let ts = xs
                     .iter()
-                    .map(|x| self.datum_in(st, elem, x, module, held))
+                    .map(|x| self.datum_in(st, elem, x, place, held))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(self.array(st, elem, &ts))
             }
@@ -9955,10 +9968,10 @@ impl<'p> Kernel<'p> {
                 else {
                     return Err(OTHER);
                 };
-                let x = self.datum_in(st, elem, x, module, held)?;
+                let x = self.datum_in(st, elem, x, place, held)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
-            Datum::Within { m, x } => self.datum_in(st, &t, x, Some(m), held),
+            Datum::Within { m, x } => self.datum_in(st, &t, x, (Some(m), place.1), held),
             Datum::Address { x } => {
                 let Ty::Static { target } = &t else {
                     return Err(OTHER);
@@ -9966,13 +9979,13 @@ impl<'p> Kernel<'p> {
                 let d = (self.program)
                     .static_position(x)
                     .map(|i| &self.program.statics[i])
-                    .filter(|d| !d.mutable)
+                    .filter(|d| !d.mutable && !d.shared)
                     .ok_or("the initializer is not the address of an immutable static")?;
                 let of = self.norm_ty(st, &d.ty);
                 let mut value = |st: &mut Store| match held.get(&**x) {
                     Some(v) => Ok(*v),
                     None => {
-                        let v = self.datum_in(st, &of, &d.init, None, held)?;
+                        let v = self.datum_in(st, &of, &d.init, (None, false), held)?;
                         held.insert(x, v);
                         Ok(v)
                     }
@@ -10002,7 +10015,7 @@ impl<'p> Kernel<'p> {
     pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
         if !d.mutable {
             return self
-                .datum(st, &d.ty, &d.init)
+                .datum(st, &d.ty, &d.init, false)
                 .unwrap_or_else(|why| mk::unrepresented(st, why));
         }
         match self.static_mut_shapes(st, &d.ty) {
