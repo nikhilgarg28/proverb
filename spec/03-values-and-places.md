@@ -207,9 +207,9 @@ Every such drop must be permitted there, with its permissions available
 and no conflicting borrow. A remaining linear field cannot be discarded.
 Every `break` and implicit exit to the same loop exit merges this way,
 as do normal completion and early exits from a `try` block. Entry, a
-back edge and `continue` must still satisfy the loop head. Other nonplain places and borrowed places, including
-fields behind `&mut`, still require agreement. There are no run-time
-drop flags.
+back edge and `continue` must still satisfy the loop head. Other nonplain
+places and borrowed places, including fields behind `&mut`, still
+require agreement. There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
