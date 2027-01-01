@@ -8,7 +8,7 @@ impl Area for Square { fn area(&self) -> u32 { 1 } }
 impl Copy for Vec<u32, Malloc> {}
 
 // a standard trait for a type of another module
-impl Drop for Square { fn drop(&mut self) {} }
+impl Drop for Square { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
 
 // a type with its own methods, written beside it elsewhere: not an
 // implementation of a trait, so not held to this rule here

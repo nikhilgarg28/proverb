@@ -1,0 +1,18 @@
+{
+  "question": "Can a thread hand its own copy of a global to another thread?",
+  "spec": [
+    "static.thread",
+    "types.class.send"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Sender;\nuse std::thread::{LocalCell, ThreadId};\n\nfn give<t: ThreadId>(cell: LocalCell<t, u32>, out: &Sender<LocalCell<t, u32>>) needs(&mut Suspend, &Abort) {\n    out.send(cell).or_abort()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "LocalCell"
+  }
+}

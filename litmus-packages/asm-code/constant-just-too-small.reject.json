@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may `mov_mem` store -2147483649, which 32 bits have no room for?",
+  "spec": [
+    "asm.operand.form.contract",
+    "asm.operand.form"
+  ],
+  "rfc": "0169",
+  "issue": "issues/asm-operand-forms-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov_mem;\nfn f() -> u64 {\n    let mut y: u64 = 0;\n    asm x86_64 { mov_mem(&mut y, -2147483649); }\n    y\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mov_mem` needs `imm32(operand!(s))`, and 18446744071562067967 does not fit"
+  }
+}

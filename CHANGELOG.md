@@ -3,7 +3,321 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### More Rust functions cross (RFC 0232, accepted)
+
+- 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).
+- A struct with an array or a 128-bit integer is a handle, as before.
+
+### Partial moves at branches and exits (RFC 0237, accepted)
+
+- At a branch, loop exit or `try` exit, a path that still owns a field
+  consumed on another path drops it before the merge. Remaining siblings
+  stay available. Linear fields still require explicit use (`values.open.join`).
+- Core checks the common shape at each exit. Entry and back edges retain
+  the loop head rule (`core.check.join`, `core.check.loop`).
+
+## 2026-12-31
+
+### Implementations' heads are compared as types are
+
+- `impl Named for Tag<Snap<usize>>` and `impl Named for Tag<Snap<u64>>` are for one type where an address has 64 bits, since both snapshots are 64-bit
+  numbers. The compiler compared the heads as they are written and accepted both, and with them a program that proved `1 === 2`. They overlap now (P0235),
+  and so do `Snap<T>` and `Nat` (`gen.impl.coherence`).
+
+### A type whose model isn't known no longer passes for `Nat`
+
+- The core took `Nat` for a model type it didn't have: of an associated type of an associated type, of a tuple that holds a
+  function, of a type nested more than 64 deep, and in the bounds of an opened trait value's types, which it read without the
+  function's type parameters in scope. A core program written by hand could so use a law about one type for all numbers and
+  prove `0 === 1`. No such program is known in Proverb source.
+- `core.any.open` says where those bounds are read, and that a body's opened types have different names. `core.check.trait`
+  says that nothing stands in for a model type that the core doesn't have.
+
+### No associated type in an implementation's head, wherever it stands
+
+- The type checker already refused `impl Named for Any<|S: Flag| -> (Ptr<S>, <u8 as Tr>::Out)>`. The core missed an associated type inside a trait value type
+  or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
+  program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
+
+### Equal integers have equal snapshots (RFC 0225, accepted)
+
+- `_` proves `snap!(a) === snap!(b)` where two integers, or two `char`s, are known to be equal as numbers (`types.logical.snapshot.int`,
+  `logic.hole.fact`). For a type that declares its own model it still doesn't.
+
+### Rust crates in a Proverb program (RFC 0228, accepted)
+
+- A package lists Rust crates in a table `rust` of its dependencies, and names their items with `use rust::regex::Regex;` (`rust.package`,
+  `rust.names`). Cargo chooses the versions once for the program, and `Proverb.lock` keeps them (`rust.resolve`).
+- The compiler makes the bridge, and rustc checks the lifetimes that Proverb is told (`rust.references.checked`). Each release of Proverb uses one
+  version of Rust (`rust.toolchain`).
+- Each call into Rust needs `&Rust`, all roots but `Suspend`, unless the Rust function states what it needs (`rust.rights`, `rust.rights.stated`).
+- A call into Rust may stop its thread without `&mut Suspend`, as an exception to `suspend.foreign` (`rust.waits`). Async functions need it (`rust.async`).
+- Building a program may run build scripts and macros of its Rust crates.
+- A Rust function is left out if its types imply something about lifetimes that no argument shows (`rust.references.checked`), or if Rust could keep a
+  borrow of a value that is copied at the call (`rust.references.copied`). A value that isn't `Send` in Rust stays on its thread (`rust.threads.stay`).
+
+### Laws may name a value's model and a const parameter (RFC 0220, accepted)
+
+- The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
+  (`core.check.trait`). So `Structural` can be declared, and a trait with `const N` can have laws, which hold for every `N`.
+- An implementation whose model needs its own type's law is refused.
+
+### Enums use the bounds in proof fields (RFC 0219, accepted)
+
+- `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
+  rules out, from comparisons of an integer field with a constant (`layout.spare.read`). It doesn't search for proofs.
+- The attribute `#[spare(..)]` of RFC 0212 goes, with `layout.spare.declare` and `layout.spare.param`.
+- The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
+- A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
+- The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
+### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
+
+- `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
+  static. The core has a form of array value for a repeated variant without fields (`core.check.array.variant`).
+- Proof search knows that each element of `[v; N]` is `v`, at an index and a length that are not known
+  (`logic.index.list.repeated`).
+
+## 2026-12-30
+
+### A name in logic is its model (RFC 0218, accepted)
+
+- In logical code a name is the model of its value in every position, and only `snap!` asks for the snapshot (`logic.capture.written`). The type that a
+  parameter or a receiver expects no longer switches it (`logic.fn.signature`).
+- A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
+- Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
+
+### Partial values (RFC 0216, accepted)
+
+- A `Slot<T>` is empty or holds a `T`, at the size of `T` (`partial.slot`). Making empty ones writes no byte.
+- `#[derive(Partible)]` declares the partial form of a struct (`partial.derive`), and `finish` turns a full one into the
+  struct without running code (`partial.finish`). Arrays, loans and boxes work the same way.
+- A vector lends its unused capacity as slots (`partial.spare`).
+- The trust model has a row for it, `trusted.slot-image`. The core has no new conversion rule.
+### The kernel reads an element of a known list directly (RFC 0214, accepted)
+
+- For an array or a slice that is written out, the kernel finds the element at a known index without walking the list
+  (`logic.index.list.known`). It accepted the same proofs before, but took half a minute for one on each element of 1,024.
+- The trust model has a row for it, `trusted.kernel.list`.
+
+### A constant of a type parameter as a length (RFC 0213, accepted)
+
+- A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`
+  (`core.syntax.const.arg`). It becomes a value when its arguments are known (`core.check.const.value`).
+- The core follows what a program names, and refuses a constant or a size that needs itself (`core.check.const.order`).
+- That order now also follows the types that a trait value hides (`const.eval.order`).
+
+### Spare values, small tags and the order of fields (RFC 0212, accepted)
+
+- An enum without a `repr` stores no tag where its largest variant has values to spare (`layout.enum.spare`), so `Option<bool>` takes
+  1 byte and `Option<NonZero<u32>>` takes 4. RFC 0112 allowed that for a single pointer only, and RFC 0111 said that an `Option` keeps its tag.
+- A tag has 1 byte, and more only for more than 256 variants or where it costs nothing (`layout.enum`). It had 4.
+- A struct can declare spare values with `#[spare(..)]`, and the compiler proves them (`layout.spare.declare`).
+- Fields without a fixed layout stand in the order that takes least space, as in Rust (`layout.order`).
+
+### Const parameters of any plain type in the core (RFC 0211, accepted)
+
+- A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
+  (`core.syntax.const.arg`). Two are the same when they are equal part by part (`core.check.const.arg`).
+- The type of a const parameter may not lead back to the declaration that has the parameter (`types.param.const`).
+
+### Constants need no declaration in the core (RFC 0210, accepted)
+
+- A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
+  (`core.syntax.const.item`, `core.check.const.item`). RFC 0138 had a declaration for them.
+- In generic code, an initializer may no longer name a constant by a path with an associated type of a type
+  parameter in it, such as `C::Unsigned::BITS` (`const.impl.projected`). A constant could be defined by itself that way.
+- An implementation may not need itself to meet a supertrait that has a run-time constant, as it may not for a supertrait with
+  a law (`core.check.trait.acyclic`). A small Lean model proves that every constant then has a value.
+
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of another. No static may lead back to itself.
+
+### Drop outer locals on try exits (RFC 0206, accepted)
+
+- A reaching `try` exit drops a retained outer local when another exit
+  consumed it and the ordinary join permits the drop (`ops.try.join`).
+
+### Ignored fields in by-value let stay in the place (RFC 0207, accepted)
+
+- In a by-value `let` from an owned place, `_` and `..` leave the covered
+  fields in that place (`ops.pat.let-place`).
+
+### Equal terms are the same to a hole (RFC 0201, accepted)
+
+- Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`
+  it proves `v[j] < 7` (`logic.hole.equal`). Definitions stay closed, and `forall` facts are left alone.
+
+## 2026-12-29
+
+### The permissions of threads and fibers need no import (RFC 0192, accepted)
+
+- `Spawn`, `Suspend`, `Deadlock` and `Schedule` are used without an import, like `Abort`, `Heap` and `Globals`
+  (`mod.prelude`).
+
+### One boundary for every other language (RFC 0115, accepted, being built)
+
+- Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).
+- Borrows, slices, `Box`, foreign objects (`Foreign<T>`), `&CStr`, `Option`, `Result` and callbacks cross in both
+  directions, besides plain values. Exported functions may borrow or take the roots they need
+  ([chapter 115](spec/115-proposed-foreign-boundary.md)).
+- What a foreign caller and a foreign function promise is written out (`foreign.caller`, `foreign.frame`), and the trust
+  report lists it. A foreign object stays on its thread unless its declaration claims otherwise.
+- Ordinary code may call an `extern fn` pointer (`trust.abi.call`).
+
+## 2026-12-27
+
+### Four more steps for claims (RFC 0174, accepted)
+
+- A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
+  lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
+- On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
+## 2026-12-26
+
+### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)
+
+- The number that the compiler gives each value of a struct or enum, so that a recursive logic fn can say
+  why it ends, is `T::measure(x)` and `T::measure_by(x, ..)`, not `size` and `size_by`
+  (`types.logical.size`, `types.snapshot.size`).
+- A type's own member of that name wins. It was the error P0219.
+- `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
+  counts as the list of its elements.
+
+### Types that contain each other (RFC 0127, accepted, not on main yet)
+
+- Structs, enums and unions may contain each other, and facts about their values work as for a type that
+  contains itself (`types.group.snapshot`). Logical types may too (`types.group.logical`), which was the error P0239.
+- Logic fns may call each other when each has `#[decreases(e)]` and each call has a smaller measure
+  (`logic.fn.total.group`). It was the error P0326.
+- `litmus/types-logical/recursive-mutual`, where `Even` and `Odd` hold each other, is accepted now.
+
+### Which logic bodies proofs see (RFC 0063, accepted, being built)
+
+- `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
+  it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
+- `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
+  keeps the others in bounds (`ops.index.bound`).
+
+### Asm code for RISC-V (RFC 0172, accepted)
+
+- Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
+  There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
+  `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
+### How a waiting fiber keeps its memory (RFC 0175, accepted)
+
+A function that may wait is cut into pieces, one after each call that may wait, and keeps what it still needs in the fiber's own block. A
+waiting fiber then holds only that, and `std::fiber` can exist on every target. Nothing changes in the source language. Not built.
+
+### Only a test proves a CPU feature (RFC 0171, accepted)
+
+- `has_popcnt()` is the one way to learn that the CPU has `popcnt`. It is the constant `true` where the program is built
+  only for CPUs that have it. Before, proofs knew the feature in such a build without a call (`asm.arch.has`).
+
+### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type with a value among its arguments that holds typed records, such as `Holding<HeapStake, Heap, x>`, can't be given
+  to a type parameter of a function (`mach.type.arg`, P0336).
+- The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
+
+### `Copy` for generic types (RFC 0162, accepted)
+
+- A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
+  can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
+
+### Generic code works at `Heap` (RFC 0159, accepted)
+
+- A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
+  (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 5](spec/05-logic.md) and [chapter 13](spec/13-core.md)).
+
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
+
+### Pointers in memory in asm code (RFC 0158, accepted, not built)
+
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
+
+### Threads and shared memory (RFC 0134, accepted, not built)
+
+- `spawn` starts a thread with what its closure lists, and every thread is joined (`thread.start`, `thread.join`).
+- `&x` means for all threads that `x` doesn't change (`types.borrow.still`). `Send` is on by default, and `Current<t>`
+  is the right to what belongs to one thread.
+- Atomics have all orders, and one that is too weak for its proof is an error (`mach.atomic.step`).
+- `using m.lock() as mut x { .. }` can't deadlock with another lock block (`std.lock.block`, `std.lock.order`).
+- Statics may be shared, and there are `ThreadLocal<T>` and `Lazy<T>`. A type can't own itself through a handle that is
+  shared and open to change (`types.owner.circle`).
+- A closure may name type parameters, as in `[n]<t> |x| ..` ([chapter 134](spec/134-proposed-threads.md)).
+
+### Waiting, fibers and cancelling (RFC 0150, accepted, not built)
+
+- A function that may wait lists `&mut Suspend`, the same one for threads and fibers (`perm.suspend`).
+- Fibers, groups, pools, cancelling and a fair `select` are a library ([chapter 150](spec/150-proposed-waiting-and-fibers.md)).
+- What enters or leaves a `using` block may need permissions (`ops.using.needs`).
+
+### Runtimes, I/O and simulation (RFC 0151, accepted, not built)
+
+- A runtime is a `Policy` and a `Driver`, and std has the rest (`rt.parts`).
+- std gets files, sockets, time, processes and channels, with one `Read` and one `Write`. Printing lists `&mut Suspend`,
+  and `debug!` never waits (`std.io.print`, `text.debug.late`).
+- `sim::check` runs a test with made-up time, network and disk, and replays it from its seed
+  ([chapter 151](spec/151-proposed-runtimes-and-io.md)).
+
+### What is known after a loop (RFC 0155, accepted, built)
+
+- After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
+- So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
+  loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
+### `x & y` is at most each operand (RFC 0156, accepted, built)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
+
+### `linear` counts only facts that can help (RFC 0165, accepted, not on main yet)
+
+- A fact that holds for some value of an unknown, whatever the others say, no longer counts towards the
+  limit of 64 facts (`logic.hole.linear.facts`). A function can mask one variable many times.
+
+### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
+
+- The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
+  ([chapter 153](spec/153-proposed-asm-parts.md)). The text of an instruction names a part as `{d:32}`.
+
+### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
+
+- `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
+  that had the name becomes `p.block_addr()`, of type `BlockAddr`.
+- An instruction reads and writes memory behind a borrow, as in `rdi.at(8).mem(&n)`, with a proof that
+  the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
+
+### `drop` with a contract (RFC 0049, accepted, not built)
+
+- `Drop` states what `drop` borrows and gives, as `Needs`, `NeedsMut` and `Gives`. So `Vec` and `Box` get a `drop` that
+  takes their allocator, and a `drop` may wait (`values.drop.contract`, `mem.containers.drop`).
+- `Iterator`, the closure traits and `Allocator` state what they borrow in the same two types (`gen.trait.perm.modes`).
+- `Merged<A, B>` serves two parts that need the same permission with one of it (`perm.merged`).
+- A `&mut` tuple of permissions is found part by part (`perm.tuple.parts`, which replaces `perm.tuple.mut`).
+
 ## 2026-12-25
+
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
 
 ### Following a type to its value (RFC 0148, accepted, not on main yet)
 
@@ -11,6 +325,18 @@ only the current rules; the history lives here.
   implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
 - `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
   (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Arenas over any allocator (RFC 0152, accepted, on main)
+
+- `Arena<k, B>` takes its pages from any allocator `B`. Before, it needed a first page and took later ones
+  from the global heap. It can start in a page of its caller's, has a fixed
+  size over `NoPages`, and `reset` empties it for the next use (`mem.alloc.arena`).
+- A receipt's `Issuer` says who takes memory back: a C allocator, or the ledger of one written in Proverb.
+  It replaces an `AllocId` with a mark `direct` (`heap.bytes`, `mem.alloc.id`).
+- The trusted rule for two borrowed shares is One-or-two: their stakes are equal or have a valid join.
+  Validate-two, trusted before and in need of a proof that the stakes differ, follows from it (`perm.rules.validate-two.borrowed`).
+- A logical member of an implementation may name an index that the implementation's type fixes
+  (`core.check.trait`). Such a member was refused before.
 
 ### Constants (RFC 0138, accepted, partly on main)
 
@@ -36,6 +362,11 @@ only the current rules; the history lives here.
 
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
   goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
 
 ### What `needs` and `gives` are
 
@@ -64,6 +395,20 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
+### `static mut` for every type (RFC 0128, accepted, being built)
+
+- `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
+  reads and writes the storage in place, and `COUNT.release(cell)` takes it back
+  ([chapter 128](spec/128-proposed-static-mut.md)). Before, `acquire` put a
+  permission in scope that no program could name.
+- The name of a static is a `StaticMut<T>`, so a function can take any by `&`.
+- A page is a `static mut` of type `MemBlock` that starts as `MemBlock::UNINIT`,
+  and `into_raw` and `from_raw` exchange its cell for a `Fresh` and back.
+- An initializer is a constant expression and calls no function (P0330).
+- A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
+- A program with a static aligned to more than 4096, or one that hands out the
+  bytes of an empty `MemBlock`, is not built.
+
 ### Asm code in the core (RFC 0140, accepted, not built)
 
 - A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
@@ -85,7 +430,7 @@ only the current rules; the history lives here.
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### A Corp says who owns each stored value (RFC 0118)
 
 - `trait Corp` gets `owns` and three laws, and a store of a value that may not be
   lost asks that no other claim owns a part of the place (`corp.owns`). A program
@@ -119,7 +464,23 @@ only the current rules; the history lives here.
   No rule changes: `trust.abi.foreign` leaves their convention to the
   implementation, and `extern fn` keeps the C convention.
 
+### Any trait on the model of a struct or enum (RFC 0072, accepted, being built)
+
+- `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed for every trait, with
+  any type arguments, and such a model may also be a trait argument of the
+  implementation (`core.check.impl.founded`, `gen.impl.coherence`,
+  `mod.coherence.orphan`). Before, the compiler allowed it for five traits it
+  knew by name.
+
 ## 2026-12-24
+
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 
@@ -158,7 +519,7 @@ only the current rules; the history lives here.
 - A program can still lose a linear value through a Corp it writes itself:
   [issue](issues/a-corp-can-lose-a-linear-value.md).
 
-### `rewrite` goes (RFC 0120, accepted, being built)
+### `rewrite` goes (RFC 0120, accepted, built)
 
 - `rewrite t => u;` is no longer a statement. Equals are replaced where a proof asks for
   it, by a step of a strategy: `open`, `learn`, `substitute`, `simplify` or `search`
@@ -565,6 +926,20 @@ on main through the landing steps.
   `False`. The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))
 

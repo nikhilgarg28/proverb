@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no `s` is in scope"
+    "contains": "nothing named `s` is in scope"
   }
 }

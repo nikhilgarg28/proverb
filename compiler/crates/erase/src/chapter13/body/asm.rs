@@ -308,14 +308,12 @@ impl<'p> Fx<'_, 'p> {
         let (_, t) = self.register_place(x)?;
         let found = match &t {
             Ty::Named { name, args, .. }
-                if self.cx.enums.get(&**name).is_some_and(|d| d.in_register) =>
+                if declared(&self.cx.p.enums, name).is_some_and(|d| d.in_register) =>
             {
                 match args.first() {
-                    Some(Ty::Named { name, .. }) => self
-                        .cx
-                        .structs
-                        .get(&**name)
-                        .and_then(|d| d.register.as_ref()),
+                    Some(Ty::Named { name, .. }) => {
+                        declared(&self.cx.p.structs, name).and_then(|d| d.register.as_ref())
+                    }
                     _ => None,
                 }
             }
@@ -430,7 +428,7 @@ impl<'p> Fx<'_, 'p> {
             t => (path, t),
         };
         let t = self.rty(&t)?;
-        let l = self.temp(RTy::Ptr(Box::new(t)));
+        let l = self.temp(RTy::ptr(t));
         self.emit(Stmt::Assign(Place::local(l), Value::Address(path)));
         self.pointers.insert(q.to_owned(), l);
         Ok(())
@@ -440,11 +438,11 @@ impl<'p> Fx<'_, 'p> {
     /// and the body `s` uses at run time (`core.place.ptr.param`).
     pub(super) fn name_signature_pointers(
         &mut self,
-        sig: &c::FnSig,
+        needs: &[c::NeedsParam],
         s: &c::Stmt,
     ) -> Result<Vec<StmtId>> {
         let start = self.stmts.len();
-        for need in sig.needs.iter() {
+        for need in needs {
             let Some((x, way)) = &need.place else {
                 continue;
             };

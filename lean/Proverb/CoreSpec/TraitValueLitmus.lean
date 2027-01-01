@@ -76,7 +76,7 @@ def withTraitValues (P : Program) : Program :=
 def B (i : Nat) : Ty := .param (anyBinder 0 i)
 
 /-- `Any<|S: <bounds>| <body>>` with one type binder. -/
-def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, []), false)] [] body
+def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, [], []), false)] [] body
 
 /-- `Any<|S: Named| u32>` -/
 def named : Ty := any1 ["Named"] u32
@@ -148,7 +148,7 @@ def outerBody : S :=
 constant of its skeleton at `u32`'s snapshot type. -/
 def namedK : KTm :=
   match anySkeleton named with
-  | some (skeleton, _) => .app (c (anyConst skeleton)) (intTy 32 false)
+  | some (skeleton, _) => .app (c (anyConst skeleton) [1]) (intTy 32 false)
   | none => unitTy
 
 /-- `fn same(v: Any<|S: Named| u32>) -> (Any<..>; pf: @(result = <rhs>))`

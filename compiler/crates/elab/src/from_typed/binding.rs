@@ -3,14 +3,23 @@
 //! A caller that owns a proof can close it in place. In particular a
 //! sequence of bindings must not copy its growing body at every step.
 
+use proverb_core::chapter13::tree::Part;
 use proverb_core::chapter13::{ShapeTree as Shape, TmTree as Tm};
 
 /// Replace each matched subterm by its index at the root plus the number
 /// of intervening binders. Existing indices are already in their scopes.
 /// A match is opaque. A remaining capture cannot be abstracted.
-pub(super) fn bind(mut t: Tm, index: &dyn Fn(&Tm) -> Option<u32>) -> Option<Tm> {
-    rewrite(&mut t, 0, index)?;
-    Some(t)
+pub(super) fn bind(t: Tm, index: &dyn Fn(&Tm) -> Option<u32>) -> Option<Tm> {
+    let mut captured = false;
+    let bound = t.map(0, &mut |t, depth| match (index(t), t) {
+        (Some(i), _) => Part::Is(Some(Tm::Bound { i: depth + i })),
+        (None, Tm::Now { .. }) => {
+            captured = true;
+            Part::Is(None)
+        }
+        (None, _) => Part::Within,
+    });
+    (!captured).then_some(bound)
 }
 
 pub(super) fn var(t: Tm, name: &str) -> Option<Tm> {
@@ -18,62 +27,6 @@ pub(super) fn var(t: Tm, name: &str) -> Option<Tm> {
         Tm::Var { x } if x == name => Some(0),
         _ => None,
     })
-}
-
-fn rewrite(t: &mut Tm, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option<()> {
-    if let Some(i) = index(t) {
-        *t = Tm::Bound { i: depth + i };
-        return Some(());
-    }
-    let go = |u: &mut Tm| rewrite(u, depth, index);
-    match t {
-        Tm::App { f, a } | Tm::Model { t: f, r: a } | Tm::SetField { t: f, v: a, .. } => {
-            go(f)?;
-            go(a)
-        }
-        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            go(domain)?;
-            rewrite(body, depth + 1, index)
-        }
-        Tm::LetE { ty, value, body } => {
-            go(ty)?;
-            go(value)?;
-            rewrite(body, depth + 1, index)
-        }
-        Tm::Field { t, .. } | Tm::IsBool { t, .. } => go(t),
-        Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-            shape(s, depth, index)?;
-            values.iter_mut().try_for_each(go)
-        }
-        Tm::Cases { s, t, r, arms, .. } => {
-            shape(s, depth, index)?;
-            go(t)?;
-            go(r)?;
-            arms.iter_mut().try_for_each(go)
-        }
-        Tm::ShapeTy { s } => shape(s, depth, index),
-        Tm::Now { .. } => None,
-        Tm::Var { .. }
-        | Tm::Bound { .. }
-        | Tm::Const { .. }
-        | Tm::Sort { .. }
-        | Tm::Nat { .. }
-        | Tm::Hole { .. }
-        | Tm::Unrepresented { .. } => Some(()),
-    }
-}
-
-/// A record's field is under a binder for each field before it.
-fn shape(s: &mut Shape, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option<()> {
-    match s {
-        Shape::Scalar { r#type } => rewrite(r#type, depth, index),
-        Shape::Proof { prop } => rewrite(prop, depth, index),
-        Shape::Record { fields, .. } => fields
-            .iter_mut()
-            .enumerate()
-            .try_for_each(|(j, (_, s))| shape(s, depth + j as u32, index)),
-        Shape::Named { args, .. } => args.iter_mut().try_for_each(|t| rewrite(t, depth, index)),
-    }
 }
 
 /// Close a telescope in one pass per component. A type or value sees
@@ -151,8 +104,22 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::from_typed::trees::{abstract_term, occurs};
+    use crate::from_typed::trees::abstract_term;
     use proverb_core::chapter13::tree::{app, bound, lam, nat, var};
+    use std::sync::Arc;
+
+    /// `t` occurs in `u`, which has no capture elsewhere.
+    fn occurs(t: &Tm, u: &Tm) -> bool {
+        let mut found = false;
+        let read = visit(u, 0, &mut |node, depth| {
+            if node != t {
+                return false;
+            }
+            found |= *node != Tm::Bound { i: depth };
+            true
+        });
+        read.is_some() && found
+    }
 
     #[test]
     fn dependent_tuple_proofs_participate_in_occurrence_and_binding() {
@@ -160,7 +127,7 @@ mod tests {
             lam(
                 nat(0),
                 Tm::ShapeTy {
-                    s: Shape::Proof { prop: Box::new(p) },
+                    s: Arc::new(Shape::Proof { prop: Arc::new(p) }),
                 },
             )
         };
@@ -177,13 +144,13 @@ mod tests {
     #[test]
     fn cases_include_their_shape_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
-            u: 1,
-            s: Shape::Named {
+            u: 1.into(),
+            s: Arc::new(Shape::Named {
                 name: "E".into(),
                 args: vec![ty],
-            },
-            t: Box::new(argument),
-            r: Box::new(result),
+            }),
+            t: Arc::new(argument),
+            r: Arc::new(result),
             arms: vec![arm],
         };
         let body = term(var("a"), var("x"), var("b"), lam(var("b"), var("a")));

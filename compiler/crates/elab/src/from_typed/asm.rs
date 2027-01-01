@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use super::{
-    Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, bug,
-    close, listed_core, payload_place, pointers, root, unsupported,
+    Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported,
+    addresses, bug, close, payload_place, root, unsupported,
 };
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
@@ -490,11 +490,11 @@ impl Body<'_> {
         }
         let mut written = vec![];
         for s in &asm.body.stmts {
-            writes(asm, self.locals, s, &mut written);
+            writes(asm, &self.locals, s, &mut written);
         }
         let unset = written.into_iter();
         let unset = unset.filter(|x| !self.seg.flow.whole.contains(&self.local(*x)));
-        let unset = unset_at_labels(asm, self.locals, unset.collect(), |jump| {
+        let unset = unset_at_labels(asm, &self.locals, unset.collect(), |jump| {
             self.tys.d.ty(jump.call.ty) == &t::Ty::Never
         });
         for (label, unset) in self.asm_labels.iter_mut().zip(unset.into_values()) {
@@ -561,7 +561,7 @@ impl Body<'_> {
             let mut kept = vec![];
             for i in &label.paths {
                 let s = &stmts[*i as usize];
-                writes(asm, self.locals, s, &mut registers);
+                writes(asm, &self.locals, s, &mut registers);
                 kept.extend(assigns(s).filter(|h| self.kept.contains_key(h)));
             }
             registers.sort_unstable();
@@ -577,7 +577,7 @@ impl Body<'_> {
         let flow = self.seg.flow.clone();
         let closed = |fx: &mut Self, code: &mut dyn FnMut(&mut Self) -> R<()>| -> R<Closed> {
             let ((), path) = fx.on_path(flow.clone(), |fx| code(fx))?;
-            fx.seg.written.extend(path.written.iter().cloned());
+            fx.seg.flow.written.extend(&path.flow.written);
             fx.at = node;
             let tail = path.tail.expect("control goes to a label or ends");
             Ok(close(path.frames, tail))
@@ -639,7 +639,7 @@ impl Body<'_> {
                 gone.push(x.clone());
                 self.seg.flow.whole.remove(&x);
             }
-            self.wrote(x);
+            self.wrote(&c::Place::Loc { x });
         }
         let (values, proofs): (Vec<_>, Vec<_>) =
             kept.into_iter().partition(|h| self.holds_value(*h));
@@ -674,7 +674,7 @@ impl Body<'_> {
             name,
             order: order + 1,
             gone,
-            listed: listed_core(listed),
+            listed: listed.into_iter().map(c::Listed::from).collect(),
             params,
         };
         Ok((head, proved))
@@ -847,7 +847,7 @@ impl Body<'_> {
     /// Name the pointer of the place `p` (`core.place.ptr`). What is known
     /// of its address is known from here on.
     pub(super) fn pointer(&mut self, node: t::NodeId, p: c::Place) -> String {
-        let named = pointers::name(&p);
+        let named = addresses::name(&p);
         let q = named.unwrap_or_else(|| self.fresh("ptr"));
         self.name_pointer(node, q.clone(), p);
         q
@@ -873,7 +873,7 @@ impl Body<'_> {
             true => self.fresh("ptr"),
             false => q,
         };
-        let h = self.fresh(pointers::ADDRESS);
+        let h = self.fresh(addresses::ADDRESS);
         let at = std::mem::replace(&mut self.at, node);
         self.push(Frame::Address { q, h, p });
         self.at = at;
@@ -974,7 +974,9 @@ impl Body<'_> {
                     _ => None,
                 };
                 let number = match named {
-                    Some(c::Ty::Named { name, .. }) => self.tys.env.registers.get(name).copied(),
+                    Some(c::Ty::Named { name, .. }) => {
+                        self.tys.env.registers.get(name.as_str()).copied()
+                    }
                     _ => None,
                 };
                 match number {
@@ -990,7 +992,7 @@ impl Body<'_> {
                     self.pointer(node, whole);
                 }
                 let q = self.pointer(node, p.clone());
-                Ok(("Memory", pointers::address_number(&q)))
+                Ok(("Memory", addresses::address_number(&q)))
             }
             c::Arg::MemAt { at, .. } => {
                 let held = |o: &c::Operand| {
@@ -1042,7 +1044,7 @@ impl Body<'_> {
         let ty = self.body_ty(e.node, e.ty)?;
         let p = self.place(register)?;
         let q = self.logic_id(pointer)?;
-        self.pointers
+        self.pointer_proofs
             .insert(self.next_id, (register.node, pointer.node));
         let h = self.hole();
         Ok(c::RVal::Ptr { ty, p, q, h })
@@ -1103,7 +1105,8 @@ impl Body<'_> {
         if m == c::Mode::Mut
             && let Some(x) = root(&p)
         {
-            self.wrote(x.to_string());
+            let x = x.to_string();
+            self.wrote(&c::Place::Loc { x });
         }
         self.addresses.insert(self.next_id, memory.operand.node);
         let proof = self.hole();

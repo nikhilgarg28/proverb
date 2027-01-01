@@ -1,3 +1,4 @@
+use std::perm::Abort;
 use std::cmp::Ord;
 use std::lifetime::{Alive, Lifetime, Ref};
 use std::logical::ModelOf;
@@ -17,6 +18,8 @@ impl Iterator for Countdown {
     type Item = u32;
 
     type Needs = ();
+
+    type NeedsMut = ();
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         if decide!(0 < b.remaining) {
@@ -46,7 +49,7 @@ impl Iterator for Countdown {
     }
 
     // The first value is the largest, even for a very long countdown.
-    fn max(self) -> Option<u32> needs(&()) {
+    fn max(self) -> Option<u32> needs(&(), &mut ()) {
         if self.remaining == 0u32 {
             None
         } else {
@@ -55,7 +58,7 @@ impl Iterator for Countdown {
     }
 
     fn next(&mut self) -> (item: Option<u32>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: 0 < self.remaining {
@@ -68,7 +71,10 @@ impl Iterator for Countdown {
     }
 }
 
-fn largest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: std::cmp::Ord needs(&I::Needs) {
+fn largest<I: Iterator>(it: I) -> Option<I::Item>
+where I::Item: std::cmp::Ord
+    needs(&I::Needs, &mut I::NeedsMut)
+{
     it.max()
 }
 
@@ -100,7 +106,7 @@ fn custom_source_resumes_and_exhausts() needs(Abort) {
     assert(x.max().is_none());
 }
 
-fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &Abort) {
+fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut, &Abort) {
     it.map(|v| v.wrapping_add(v)).take(3).sum()
 }
 
@@ -284,7 +290,7 @@ fn borrowed_consumer_on_custom_cursor() needs(Abort) {
     assert(
         cursor
             .any(
-                [& limit, & mut visited] |x| {
+                [&limit, &mut visited] |x| {
                     visited = visited.wrapping_add(1usize);
                     x == limit
                 },
@@ -292,7 +298,7 @@ fn borrowed_consumer_on_custom_cursor() needs(Abort) {
     );
     assert(visited == 3usize);
     assert(cursor.next() == Some(3u32));
-    assert(cursor.all([& limit] |x| x < limit));
+    assert(cursor.all([&limit] |x| x < limit));
 }
 
 #[test]
@@ -301,18 +307,24 @@ fn borrowed_through_iterator_defaults() needs(Abort) {
     let cursor = Countdown { remaining: 4 };
     cursor
         .for_each(
-            [& mut visited] |x| {
+            [&mut visited] |x| {
                 visited = visited.wrapping_add(x);
             },
         );
     assert(visited == 10u32);
     let cursor = Countdown { remaining: 3 };
-    let sum = cursor.fold(0u32, [& visited] |acc, n| acc.wrapping_add(n).wrapping_add(visited));
+    let sum = cursor.fold(0u32, [&visited] |acc, n| acc.wrapping_add(n).wrapping_add(visited));
     assert(sum == 36u32);
 }
 
 fn shifted_sum<k: Lifetime>(xs: Countdown, r: Ref<k, u32>) -> u32 needs(&Alive<k>, &Abort) {
-    xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
+    xs.iter()
+        .map(
+            [r] |x| needs(&Alive<k>) {
+                x.wrapping_add(r.get())
+            },
+        )
+        .sum()
 }
 
 #[test]
@@ -327,12 +339,21 @@ fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
 fn custom_source_composes_two_scoped_adapters() needs(Abort) {
     let limit = 3u32;
     let offset = 10u32;
-    using limit.lend() as r {
-        using offset.lend() as s {
+    using <k> limit.lend() as r {
+        using <j> offset.lend() as s {
             let items = Countdown { remaining: 5u32 };
             let selected =
-                items.filter([r] |x| x <= r.get())
-                    .filter_map([s] |x| Some(x.wrapping_add(s.get())));
+                items
+                    .filter(
+                        [r] |x| needs(&Alive<k>) {
+                            x <= r.get()
+                        },
+                    )
+                    .filter_map(
+                        [s] |x| needs(&Alive<j>) {
+                            Some(x.wrapping_add(s.get()))
+                        },
+                    );
             assert(selected.sum() == 36u32);
         }
     }

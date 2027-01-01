@@ -46,13 +46,6 @@ error[P0299]: 4096 does not fit in an address
 24 |         sd(a0.at(4096).mem(&mut xs[0]), a1);
    |               ^^ the instruction has no room for this
 
-error[P0334]: nothing says which type `D` is in this call of `mv`
-  --> app/main.prvb:32:9
-   |
-32 |         mv(&mut x10, a0);
-   |         ^^^^^^^^^^^^^^^^ a type argument is not known
-help: write the type in the call, as in `mv<..>`
-
 error[P0200]: `xs[0]` has 8 bytes, and `lwu` reads 4
   --> app/main.prvb:38:30
    |

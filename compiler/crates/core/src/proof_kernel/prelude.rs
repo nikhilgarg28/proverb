@@ -1,10 +1,11 @@
 //! Types of the fixed kernel vocabulary. These are the constructors and
 //! elimination principles of the admitted logical data, plus natural-number
-//! operations, and the logic's two assumptions: `Prop.classical` with its
-//! law (`assumed.classical`), and function extensionality
-//! (`logic.funext`). User text cannot add a bodyless declaration to this
-//! table.
-use super::{Result, Term};
+//! operations, the logic's two assumptions, `Prop.classical` with its law
+//! (`assumed.classical`) and function extensionality (`logic.funext`), and
+//! the certificates of linear arithmetic (`logic.hole.linear.certificate`),
+//! which `super::linear` computes. User text cannot add a bodyless
+//! declaration to this table.
+use super::{Level, Result, Store, Term};
 
 pub(super) fn arity(name: &str) -> Option<usize> {
     Some(match name {
@@ -17,8 +18,9 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
-        "funext" | "semanticFunext" => 0,
+        "funext" => 2,
         "Prop.classical" | "Prop.classical.law" => 0,
+        "Lin.ok" | "Lin.Holds" | "Lin.holds" => 0,
         _ => return None,
     })
 }
@@ -59,7 +61,7 @@ fn pi(n: &'static str, a: T, b: T) -> T {
 fn arrow(a: T, b: T) -> T {
     pi("_", a, b)
 }
-fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
+fn close_in(st: &Store, t: &T, ctx: &mut Vec<&'static str>) -> Term {
     match t {
         T::V(n) => Term::Bound {
             index: ctx
@@ -70,20 +72,22 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
         },
         T::C(n, levels) => Term::Constant {
             name: (*n).into(),
-            levels: levels.clone(),
+            levels: levels.iter().map(|&u| Level::read(st, u)).collect(),
         },
-        T::Sort(level) => Term::Sort { level: *level },
+        T::Sort(level) => Term::Sort {
+            level: Level::read(st, *level),
+        },
         T::Nat(n) => Term::Nat {
             value: n.to_string(),
         },
         T::App(f, a) => Term::App {
-            r#fn: Box::new(close(f, ctx)),
-            arg: Box::new(close(a, ctx)),
+            r#fn: Box::new(close_in(st, f, ctx)),
+            arg: Box::new(close_in(st, a, ctx)),
         },
         T::Pi(n, a, b) | T::Lam(n, a, b) => {
-            let domain = close(a, ctx);
+            let domain = close_in(st, a, ctx);
             ctx.push(n);
-            let body = close(b, ctx);
+            let body = close_in(st, b, ctx);
             ctx.pop();
             let domain = Box::new(domain);
             let body = Box::new(body);
@@ -97,6 +101,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
 }
 
 pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
+    signature_in(&mut Store::new(), name, levels)
+}
+pub(super) fn signature_in(st: &mut Store, name: &str, levels: &[u32]) -> Result<Term> {
     if arity(name) != Some(levels.len()) {
         return Err(format!("invalid primitive {name}"));
     }
@@ -147,6 +154,27 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         // The `bool` that is `true` exactly when the proposition holds
         // (`logic.classical`). It has no body, so it has no value.
         "Prop.classical" => arrow(prop.clone(), bool_.clone()),
+        "Lin.ok" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
+        "Lin.Holds" => arrow(nat.clone(), prop.clone()),
+        "Lin.holds" => pi(
+            "s",
+            nat.clone(),
+            pi(
+                "c",
+                nat.clone(),
+                arrow(
+                    apps(
+                        cu("Eq", 1),
+                        [
+                            bool_.clone(),
+                            apps(c("Lin.ok"), [v("s"), v("c")]),
+                            c("Bool.true"),
+                        ],
+                    ),
+                    app(c("Lin.Holds"), v("s")),
+                ),
+            ),
+        ),
         "Prop.classical.law" => {
             let value = app(c("Prop.classical"), v("p"));
             let holds = apps(cu("Eq", 1), [bool_.clone(), value, c("Bool.true")]);
@@ -214,7 +242,10 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
             let w = levels[1];
             let pair = || apps(T::C("PSigma", levels.to_vec()), [v("A"), v("B")]);
             let body = match name {
-                "PSigma" => T::Sort(1.max(u).max(w)),
+                "PSigma" => T::Sort({
+                    let a = st.level_max(1, u)?;
+                    st.level_max(a, w)?
+                }),
                 "PSigma.mk" => pi("x", v("A"), arrow(app(v("B"), v("x")), pair())),
                 "PSigma.fst" => arrow(pair(), v("A")),
                 _ => pi(
@@ -306,15 +337,16 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                 ),
             ),
         ),
-        // The Lean checker derives both instances from Lean's funext.
-        // Map keys are small. A map into a semantic record is itself large.
-        "funext" | "semanticFunext" => {
-            let u = if name == "funext" { 1 } else { 2 };
+        // Lean checks this definition using its own funext.
+        "funext" => {
+            let (w, u) = (levels[0], levels[1]);
             let eq = |t: T, a: T, b: T| apps(cu("Eq", u), [t, a, b]);
+            let max = if u == 0 { 0 } else { st.level_max(w, u)? };
+            let whole = |a: T, b: T| apps(cu("Eq", max), [arrow(v("A"), v("B")), a, b]);
             let fun = || arrow(v("A"), v("B"));
             pi(
                 "A",
-                T::Sort(1),
+                T::Sort(w),
                 pi(
                     "B",
                     T::Sort(u),
@@ -330,7 +362,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                                     v("A"),
                                     eq(v("B"), app(v("f"), v("x")), app(v("g"), v("x"))),
                                 ),
-                                eq(fun(), v("f"), v("g")),
+                                whole(v("f"), v("g")),
                             ),
                         ),
                     ),
@@ -339,7 +371,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         }
         _ => return Err(format!("unknown primitive {name}")),
     };
-    Ok(close(&t, &mut vec![]))
+    Ok(close_in(st, &t, &mut vec![]))
 }
 
 /// The prelude's division and remainder on `Nat` (`Kernel.Integers` in the
@@ -350,6 +382,40 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
 /// numerals only when an admitted definition is exactly one of these
 /// (`Admitted::native`), and its tests compare that with the unfolding.
 pub fn quotient_definitions() -> Vec<super::Definition> {
+    QUOTIENTS.clone()
+}
+
+/// Whether `d` is one of [`quotient_definitions`].
+pub fn defines_quotient(d: &super::Definition) -> bool {
+    let same = |q: &super::Definition| q.r#type == d.r#type && q.value == d.value;
+    QUOTIENTS.iter().any(|q| q.name == d.name && same(q))
+}
+
+/// The operations on lists that the kernel looks through to read an element
+/// (`Kernel::native_element`).
+pub const LIST_OPERATIONS: [&str; 5] = [
+    "List.get",
+    "List.modify",
+    "List.replicate",
+    "List.take",
+    "List.drop",
+];
+
+/// Whether `d` is the exported prelude's definition of one of
+/// [`LIST_OPERATIONS`].
+pub fn defines_list_operation(d: &super::Definition) -> bool {
+    LIST_OPERATIONS.contains(&d.name.as_str())
+        && (crate::chapter13::prelude().definitions.iter())
+            .find(|p| p.name == d.name)
+            .is_some_and(|p| {
+                p.level_params == d.level_params && p.r#type == d.r#type && p.value == d.value
+            })
+}
+
+static QUOTIENTS: std::sync::LazyLock<Vec<super::Definition>> =
+    std::sync::LazyLock::new(define_quotients);
+
+fn define_quotients() -> Vec<super::Definition> {
     let nat = || c("Nat");
     let fn2 = || arrow(nat(), arrow(nat(), nat()));
     let bnat = |f: T, t: T, x: T| apps(cu("Bool.rec", 1), [lam("_", c("Bool"), nat()), f, t, x]);
@@ -479,9 +545,10 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
         )
     };
     let def = |name: &str, ty: T, value: T| super::Definition {
+        level_params: 0,
         name: name.into(),
-        r#type: close(&ty, &mut vec![]).into(),
-        value: close(&value, &mut vec![]).into(),
+        r#type: close_in(&Store::new(), &ty, &mut vec![]).into(),
+        value: close_in(&Store::new(), &value, &mut vec![]).into(),
         opaque_body: false,
     };
     vec![

@@ -76,18 +76,18 @@ pub struct ArenaKey {
 // it a first page of its own. What comes back is used again only once the
 // arena is reset or ends.
 #[derive(!Discard)]
-pub struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
+pub struct Arena<k: ArenaKey, B: ?Discard + ?Send + Allocator> {
     ..,
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     // How many loans are out.
     pub logic fn live(self: Snap<Self>) -> Nat;
 
     // An arena that takes every page from `pages`, the first one for the
     // first loan.
     pub fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
-        gives(@(key.room === 0), @(arena.live() === 0));
+        gives(@(key.room === 0), @(snap!(arena).live() === 0));
 
     // An arena that starts in the page `first`, of `size` bytes, whose start
     // is aligned to `align`, and takes later ones from `pages`.
@@ -97,38 +97,57 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
         align: usize,
         pages: B,
     ) -> (key: ArenaKey, arena: Arena<key, B>)
-        needs(some: @(room > 0 && size === room), least: @(align <= first.bytes.align()))
+        needs(some: @(room > 0 && size === room), least: @(align <= snap!(first.bytes).align()))
         gives(
             @(key.page === page && key.room === room),
-            @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
-            @(arena.live() === 0),
+            @(
+                key.source === snap!(first.ticket).issuer()
+                    && key.align === snap!(first.bytes).block_align()
+            ),
+            @(snap!(arena).live() === 0),
         );
 
     // Is nothing lent?
-    pub fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> self.live() === 0));
+    pub fn is_unused(&self) -> (unused: bool)
+        gives(@(unused === true ==> snap!(self).live() === 0));
 
     // Empties the arena once nothing is lent. It lends the page it is in from
     // the start again. The other pages it took go back to its allocator.
     pub fn reset(&mut self)
-        needs(none: @(self.live() === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(snap!(self).live() === 0))
         gives(@(Self::live(snap!(final!(self))) === 0));
 
     // Ends an arena that was given no page, once nothing is lent. Its pages
     // go back to its allocator, and that to the caller.
-    pub fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0));
+    pub fn finish(self) -> (pages: B)
+        needs(&B::Needs, &mut B::NeedsMut, own: @(k.room === 0), none: @(snap!(self).live() === 0));
 
     // Ends an arena that was given the page of `room` bytes at `page`, and
     // gives that back as well.
     pub fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
-        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
-        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align));
+        needs(
+            &B::Needs,
+            &mut B::NeedsMut,
+            here: @(k.page === page && k.room === room && room > 0),
+            none: @(snap!(self).live() === 0),
+        )
+        gives(
+            @(
+                snap!(first.ticket).issuer() === k.source
+                    && snap!(first.bytes).block_align() === k.align
+            ),
+        );
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Fungible for Arena<k, B> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
+    type Needs = B::Needs;
+
+    type NeedsMut = B::NeedsMut;
+
     logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
@@ -136,11 +155,18 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        );
 }

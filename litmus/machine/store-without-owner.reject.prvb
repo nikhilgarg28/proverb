@@ -2,14 +2,14 @@
 //~ spec: corp.owns
 //~ rfc: 0118
 
-use foundation::corp::{Corp, stores, stores_of, view};
+use foundation::corp::{Access, Corp, may, stores, stores_of, view};
 use foundation::logical::Snap;
 use foundation::marker::typeid;
-use foundation::mem::Loc;
+use foundation::mem::{Loc, layout_size};
 use foundation::perm::Charter;
 use foundation::typed::{Mem, copyable, store, stored};
 
-// The books hold after the store, with `y` for the claim `x` that was given.
+// `x` allows writing the place, and the books hold after the store, with `y` for the claim `x` that was given.
 // That is not enough: `y` may be the claim to nothing, and then the program
 // has no way left to the value.
 logic fn from_books<K: Corp, T: ?Discard>(
@@ -17,6 +17,7 @@ logic fn from_books<K: Corp, T: ?Discard>(
     a: Loc,
     v: Snap<T>,
     y: <K as Corp>::Stake,
+    room: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     held: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -31,7 +32,7 @@ logic fn from_books<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(stores<K, T>(x, a, v, copyable<T>(), y)) {
-    stores_of<K, T>(x, a, v, copyable<T>(), y, _, held) //~ error[P0312]: cannot prove
+    stores_of<K, T>(x, a, v, copyable<T>(), y, room, _, held) //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 {

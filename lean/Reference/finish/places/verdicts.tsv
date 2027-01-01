@@ -1,0 +1,28 @@
+call_field.accept.prvb	accept
+call_payload.accept.prvb	accept
+call_twice.reject.prvb	reject	values.moved
+enum_temporary.accept.prvb	accept
+extra_payload.reject.prvb	reject	ops.pat.forms
+field_replace.accept.prvb	accept
+let_temporary.accept.prvb	accept
+linear_let.reject.prvb	reject	ops.pat.linear
+linear_match.reject.prvb	reject	ops.pat.linear
+match_call.accept.prvb	accept
+match_temporary.accept.prvb	accept
+nested_again.reject.prvb	reject	values.open.use
+review_a1.accept.prvb	accept
+review_a2.accept.prvb	accept
+review_b1.accept.prvb	accept
+review_immutable.reject.prvb	reject	values.local
+review_l1.accept.prvb	accept
+review_l2.accept.prvb	accept
+review_local.accept.prvb	accept
+review_r1.accept.prvb	accept
+review_r2.accept.prvb	accept
+review_shared.reject.prvb	reject	values.local
+review_t1.accept.prvb	accept
+review_t2.accept.prvb	accept
+review_t3.accept.prvb	accept
+review_t4.accept.prvb	accept
+review_t6.accept.prvb	accept
+tuple_count.reject.prvb	reject	ops.pat.forms

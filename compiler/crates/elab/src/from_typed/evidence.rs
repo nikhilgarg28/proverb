@@ -6,6 +6,7 @@
 
 use super::{MODEL, R, TraitBound, Types, unsupported};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -85,10 +86,10 @@ impl Types<'_> {
                 }
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
-                    name,
-                    types,
-                    indices,
-                    reqs,
+                    name: name.into(),
+                    types: types.into(),
+                    indices: indices.into(),
+                    reqs: reqs.into(),
                 })
             }
             t::ImplRef::Bound(by, ty) => {
@@ -99,19 +100,54 @@ impl Types<'_> {
                     return Ok(c::typeid::structure(&recv));
                 }
                 let Some((k, via)) = self.bound_path(st, node, *ty, by)? else {
+                    if matches!(self.d.ty(*ty), t::Ty::Bound { .. })
+                        && by.args.is_empty()
+                        && by.indices.is_empty()
+                        && by.bindings.is_empty()
+                    {
+                        let path = self.d.path_of(by.r#trait);
+                        let name = path.rsplit("::").next().unwrap_or(path);
+                        return Err(super::Unsupported {
+                            node,
+                            file: None,
+                            construct: "a missing bound on a hidden type".into(),
+                            internal: false,
+                            diagnostic: Some(super::SourceError {
+                                file: self.d.file,
+                                code: proverb_types::codes::GENERIC_REQUIREMENT.0,
+                                message: super::SourceMessage::Text(
+                                    format!(
+                                        "the payload requires the hidden type to implement `{name}`"
+                                    )
+                                    .into(),
+                                ),
+                                help: format!("Add `{name}` to the hidden type's bounds in `Any`."),
+                            }),
+                        });
+                    }
                     return unsupported(node, "a requirement met by a bound not in scope here");
                 };
-                Ok(c::Ev::Bound { recv, k, via })
+                Ok(c::Ev::Bound {
+                    recv,
+                    k,
+                    via: via.into(),
+                })
+            }
+            // one for a tuple has at least two components, so this is the
+            // `Drop` of a type that is `Discard` (`values.drop.discard`)
+            t::ImplRef::Builtin { elems, .. } if let [ty] = elems[..] => {
+                Ok(c::kernel::discard_ev(self.ty(st, node, ty)?))
             }
             t::ImplRef::Builtin { elems, impls, .. } => {
                 let types = self.tys(st, node, elems)?;
                 Ok(c::Ev::Impl {
-                    name: c::kernel::tuple_scope_impl_name(elems.len()),
+                    name: c::kernel::tuple_scope_impl_name(elems.len()).into(),
                     reqs: (impls.iter().zip(&types))
                         .map(|(r, ty)| self.evidence(st, node, r, std::slice::from_ref(ty), &[]))
-                        .collect::<R<Vec<_>>>()?,
-                    types,
-                    indices: vec![],
+                        .collect::<R<Vec<_>>>()?
+                        .into(),
+                    types: types.into(),
+                    indices: List::new(),
                 })
             }
         }
@@ -162,7 +198,8 @@ impl Types<'_> {
         };
         let path = self.d.path_of(*path);
         Ok(c::Evidence(
-            self.evidence_for_bounds(st, node, path, impls, args)?,
+            self.evidence_for_bounds(st, node, path, impls, args)?
+                .into(),
         ))
     }
 
@@ -194,14 +231,14 @@ impl Types<'_> {
                 let Some(r) = met.next() else {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
-                // the receiver's `Self: I` first; the trait's other
-                // parameters have no bounds Core sees; then the member's own
+                // Receiver evidence first, then the trait arguments'
+                // dictionaries, then the member's own.
                 if tr == MODEL {
                     continue;
                 }
                 if i == 0 {
                     out.push(self.evidence(st, node, r, &types[..arity], given)?);
-                } else if i >= arity {
+                } else {
                     out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
@@ -270,13 +307,27 @@ impl Types<'_> {
         // the types a trait's declaration names, where `me` meets it
         let sigma = |tr: &str, me: &c::Ty, args: &[c::Ty]| {
             let params = traits.get(tr).map_or(&[][..], |b| &b.params);
-            let mut sigma = vec![("Self".to_string(), me.clone())];
-            sigma.extend(params.iter().cloned().zip(args.iter().cloned()));
+            let mut sigma = vec![(c::Name::new("Self"), me.clone())];
+            sigma.extend(params.iter().map(c::Name::from).zip(args.iter().cloned()));
             sigma
         };
         let recv = self.ty(st, node, ty)?;
         // the bounds the receiver has, as Core lists them
         let declared: Vec<TraitBound> = match (self.d.ty(ty), &recv) {
+            (t::Ty::Bound { .. } | t::Ty::Param(_), c::Ty::Param { name: a })
+                if !self.scope_params().iter().any(|q| q.name == *a) =>
+            {
+                let Some(q) = self.runtime_scope.iter().find(|q| q.name == *a) else {
+                    return Ok(None);
+                };
+                q.bounds
+                    .iter()
+                    .map(|b| TraitBound {
+                        r#trait: b.r#trait.to_string(),
+                        args: b.args.to_vec(),
+                    })
+                    .collect()
+            }
             (t::Ty::Param(a), _) => {
                 let Some(q) = self.scope_params().iter().find(|q| q.name == *a) else {
                     return Ok(None);

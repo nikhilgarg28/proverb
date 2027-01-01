@@ -14,13 +14,13 @@ impl Flag {
     }
 }
 
-fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
+fn check(a: Flag, b: Flag) -> bool needs(@(snap!(a).same_as(snap!(b)))) { a.on == b.on }
 
 fn main() -> u32 {
     let a = Flag { on: true };
     let b = Flag { on: true };
     let known = Flag::same_as_on(snap!(a), snap!(b));
-    let same: @(a.same_as(b)) = prove!(_) by |g: Goal| g.substitute().check();
+    let same: @(snap!(a).same_as(snap!(b))) = prove!(_) by |g: Goal| g.substitute().check();
     if check(a, b) { 1 } else { 0 }
 }
 

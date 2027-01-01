@@ -2,7 +2,7 @@
 The chapter 13 checker over the proof kernel (`CoreSpec.Kernel`), on the
 programs of `CoreSpec.KernelLitmus`, each against the rule it expects.
 
-  lake env lean --run CoreSpecKernelTests.lean
+  lake exe test-core-spec-kernel [part of a program's name]
 -/
 import Proverb.CoreSpec.Syntax
 import Proverb.CoreSpec.Context
@@ -21,17 +21,31 @@ import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.StaticMutLitmus
+import Proverb.CoreSpec.AtomicLitmus
+import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
 import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
+
+-- spec: core.check.trait
+private def overlapHead (binder : String) (receiver argument : Ty) : Impl :=
+  {trait := "Relation", witness := .var "w", typeParams := [{name := binder}], ty := receiver, args := [argument]}
+
+-- Both declarations admit Relation<char, bool>, regardless of their order.
+run_cmd do
+  let P : Program := { env := ← Lean.getEnv }
+  let (i, j) := (overlapHead "T'" (.param "T'") .bool, overlapHead "T" .char (.param "T"))
+  unless i.overlaps P j && j.overlaps P i do throwError "one type has two implementations of Relation"
 
 private def u32Snaps : TypeDecls :=
   { snaps := [{ name := "Row", isStruct := true, variants := [("mk", .ofList [("value", .scalar (intTy 32 false))])] },
@@ -42,7 +56,7 @@ private def u32Snaps : TypeDecls :=
 -- read. An unapplied bound, unrelated function or missing field cannot.
 private def indexedRow (name : String) (args : List KTm) : KTm :=
   let row := Shape.named "Row" .nil
-  apps (c name) ([.shapeTy row, .var "xs", .nat 0] ++ args)
+  apps (c name [1]) ([.shapeTy row, .var "xs", .nat 0] ++ args)
 
 private def fieldKnown (row : KTm) (field : String) : Bool :=
   match shapeOf u32Snaps [] [] (.field row field) with
@@ -53,6 +67,16 @@ private def fieldKnown (row : KTm) (field : String) : Bool :=
 #guard !fieldKnown (indexedRow "List.get" []) "value"
 #guard !fieldKnown (indexedRow "List.get" [.var "h"]) "missing"
 #guard !fieldKnown (indexedRow "List.modify" [.var "h"]) "value"
+
+-- The source projection used by the shared model cannot stand in for
+-- Core's proof-bearing read of an element of a u32[4].
+run_cmd do
+  let K := logic (Integers.withIntegers {env := ← Lean.getEnv})
+  let source := K.part (.var "xs") (.elem (.nat 0))
+  let core := K.elem (.array (.int 32 false false) (.lit 4)) (.var "xs") (.nat 0) (.var "h")
+  unless source == .unrepresented "an element of a sequence, read by elem" &&
+      source != core && core.anyVar (· == "h") do
+    throwError "expected an unrepresented source projection and a proof-bearing Core read"
 
 -- Float bit conversion has no proof parameter and never changes width.
 private def bitsOK (a b : Ty) : Bool :=
@@ -94,8 +118,8 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
   let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
   let ok := fun d term => (Proverb.ProofKernel.check env {
     inductives := [d], term, type := record }).isOk
-  let ext := fun name => (Proverb.ProofKernel.check env {
-    term := .constant name [], type := Proverb.ProofKernel.semanticFunextType }).isOk
+  let ext := fun us => (Proverb.ProofKernel.check env {
+    term := .constant "funext" us, type := Proverb.ProofKernel.mapExtType 2 }).isOk
   -- A large carrier is an index only. The claim stays small and changing
   -- the issuer still changes its type (Rust proof_kernel::inductive).
   let claim : Proverb.ProofKernel.Inductive := {
@@ -110,7 +134,7 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
       checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Nat") &&
       !checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Bool") &&
       !checks (.sort 1) (.sort 1) do return false
-  return ext "semanticFunext" && !ext "funext" && ok decl value && !ok decl (pack record value) &&
+  return ext [1, 2] && !ext [1, 1] && !ext [] && ok decl value && !ok decl (pack record value) &&
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 
@@ -240,7 +264,7 @@ private def emptyChecks (word : Nat) : Bool :=
 -- snapshot, then exposes that same snapshot as its associated output.
 private def wrapperChecks (env : Lean.Environment) : Bool :=
   let field := "$assoc_snapshot:Item"
-  let snap (t : KTm) : Ty := .logical (.ty t)
+  let snap (t : KTm) : Ty := .logical (.ty t) .plain
   let bound (t : KTm) : Kernel.Bound :=
     { trait := "Source", bindings := [(field, snap t)] }
   let source (t : KTm) : Impl := {
@@ -258,6 +282,21 @@ private def wrapperChecks (env : Lean.Environment) : Bool :=
       (.impl "wrapper" [u32, .bool] [] [.impl "source" [] [] []]) (wrap u32 .bool) (bound outer)
   let s := intTy 32 false
   test s s && !test (c "Nat") s && !test s (c "Nat")
+
+-- The same type name must not select two entries in D, including
+-- an enum through one lookup and a union through another.
+private def dataNamesOk (base : Program) : Bool :=
+  let kinds : List (String → Program → Program) := [
+    fun n p => { p with structs := {name := n, fields := [], plain := true} :: p.structs },
+    fun n p => { p with enums := {name := n, variants := [("Some", [.bool])]} :: p.enums },
+    fun n p => { p with enums := {name := n, variants := [("Other", [.char])], union := true} :: p.enums }]
+  kinds.all fun first => kinds.all fun second =>
+    let p := first "Item" base
+    ((second "OtherModule::Item" p).check matches .ok _) &&
+    match (second "Item" p).check with
+    | .error e => e.rule == "core.syntax.decls" && e.decl == "Item" &&
+        e.detail == "duplicate type declaration"
+    | .ok _ => false
 
 /-- Whether `P` is refused, however it is compiled, since it has a run-time
 type that is declared with a number that is no alignment. -/
@@ -286,14 +325,92 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
-def main : IO UInt32 := do
-  Lean.initSearchPath (← Lean.findSysroot)
-  let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
+/-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
+private def sharedSupertraits (env : Lean.Environment) : Bool :=
+  let decl (name : String) (parents : List String) : TraitDecl :=
+    {name, interface := .lam (.sort 1) boolTy, supers := parents.map fun p => {trait := p}}
+  let P : Program := {env, traits := [decl "Root" ["Left", "Middle", "Right"],
+    decl "Left" ["Shared"], decl "Middle" ["Shared"], decl "Right" ["Shared"],
+    decl "Shared" ["Parent"], decl "Parent" ["Base"], decl "Base" []]}
+  let root : Kernel.Bound := {trait := "Root"}
+  let path := fun name => P.pathTo (.param "T") [root] (·.trait == name)
+  P.check.isOk &&
+    (P.closureAt (.param "T") root).map (·.trait) == ["Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"] &&
+    path "Base" == some (0, [0, 0, 0, 0]) && (path "Missing").isNone
+
+/-- With an argument, only the programs whose name contains it, each with
+what the checker says about it. -/
+def main (args : List String) : IO UInt32 := do
+  let env ← Proverb.ProofKernel.initial
+  let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
+  if let some text := args.head? then
+    for (name, P) in KernelLitmus.programs base do
+      if (name.splitOn text).length > 1 then
+        IO.println (match P.check with
+          | .ok _ => s!"{name}: ok"
+          | .error e => s!"{name}: {e}")
+    return 0
   let P := withDecls base
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- Each call spends one unit of fuel. Even with no cells, a Z takes
+  -- three calls (main, drop<T>, Z's destructor), also inside a wrapper.
+  let z : Ty := .named "Z" [] [] []
+  let wrapper : Ty := .named "Wrapper" [] [] []
+  let endZ : Sig := { params := [("self", .mut, z)], ret := .owned (.tuple []), dropDef := true }
+  for nested in [false, true] do
+    let body : S := if nested then
+        .var "x" wrapper (.assign (loc "x") (.struct wrapper [("z", .move (loc "z"))] [])
+          (ignoreBody wrapper))
+      else ignoreBody z
+    let init : S := .var (if nested then "z" else "x") z
+      (.assign (loc (if nested then "z" else "x")) (.struct z [] []) body)
+    let sample : Program := Exact.withExactTypes {
+      env := env
+      structs := [{ name := "Z", fields := [], drop := some "endZ" },
+                  { name := "Wrapper", fields := [("z", z)] }]
+      fns := [("main", { ret := .owned (.tuple []) }), ("drop", dropPrimSig), ("endZ", endZ)]
+      bodies := [("main", init), ("endZ", .ret (.const .unit) [])] }
+    unless sample.check.isOk && (Run.run sample "main" 2 matches .outOfFuel) &&
+        (Run.run sample "main" 3 matches .returned []) do
+      IO.println s!"FAIL zero-size destructor (nested = {nested})"
+      bad := bad + 1
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
+    bad := bad + 1
+  -- Three instantiations of B precede the edge that decides each case.
+  let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }
+  let bs : List Bound := ([.bool, .ptr .bool, .ptr (.ptr .bool)] : List Ty).map fun t =>
+    { trait := "B", args := [t] }
+  let x (last : Bound) : TraitDecl := { strictTrait (bs ++ [last]) with name := "X" }
+  let cycle : Program := { env, traits := [b, x "Y", { strictTrait (bs.concat "X") with name := "Y" }] }
+  unless (cycle.check matches .error { rule := "core.check.trait", .. }) do
+    IO.println "FAIL missed supertrait cycle X → Y → X"
+    bad := bad + 1
+  let valid : Program := { env, traits := [b, x "Z", { strictTrait [] with name := "Z" }] }
+  let recv : Ty := .param "T"
+  unless valid.closureAt recv "X" == ({ trait := "X" } :: bs.concat "Z") &&
+      valid.pathTo recv ["X"] (·.trait == "Z") == some (0, [3]) do
+    IO.println "FAIL missed supertrait Z after three bounds on B"
+    bad := bad + 1
+  -- The arguments of G grow in three ways, so its applications are exponentially many.
+  let g : TraitDecl := { b with name := "G", supers := ([.ptr (.param "T"), .ptr (.ptr (.param "T")), .slice (.param "T")] : List Ty).map fun t => { trait := "G", args := [t] } }
+  let fillers := (List.range 10).map fun i => { strictTrait [] with name := s!"L{i}" }
+  let bounded : StructDecl := { name := "S", typeParams := [{ name := "A", bounds := [{ trait := "G", args := [.bool] }] }], fields := [("x", .bool)] }
+  let growing : Program := { env, traits := fillers ++ [g], structs := [bounded] }
+  unless (growing.check matches .error { rule := "core.check.trait", .. }) do
+    IO.println "FAIL a cycle whose arguments grow in several ways"
+    bad := bad + 1
+  unless sharedSupertraits env do
+    IO.println "FAIL inherited bounds through shared supertraits"
+    bad := bad + 1
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"
@@ -319,6 +436,9 @@ def main : IO UInt32 := do
   unless (growing.check matches .ok _) &&
       (match Erase.link growing with | .ok _ => false | .error e => e.message == stopped) do
     IO.println "FAIL erasure of a struct that holds itself at larger arguments"
+    bad := bad + 1
+  unless dataNamesOk { env } do
+    IO.println "FAIL data type declaration names"
     bad := bad + 1
   unless wrapperChecks env do
     IO.println "FAIL generic implementation snapshot bindings"
@@ -377,7 +497,7 @@ def main : IO UInt32 := do
     IO.println "FAIL nested shared tuple execution"
     bad := bad + 1
   -- A proof between two places takes no place of its own: `t.2` is `b`.
-  let proved : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 0) (.bound 0))), .bool] [1]
+  let proved : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 0) (.bound 0))) .plain, .bool] [1]
   let provedArg := Arg.group [loc "a", loc "b"] [0,0,2] [[apps (c "Eq.refl" [1]) [boolTy, c "Bool.false"]]]
   let third : S := .var "r" .bool <|
     .assign (loc "r") (.call { callee := .fn "last" } [.shr (loc "g")] [] [] []) <| .ret (.copy (loc "r")) []
@@ -418,7 +538,7 @@ def main : IO UInt32 := do
         | .ok _ => target == width
         | .error e => target != width && e.rule == "core.check.assign"
       unless ok do bad := bad + 1
-      IO.println s!"{if ok then "ok  " else "FAIL"} {test.name} on a {target}-bit target"
+      IO.println s!"{if ok then "ok " else "FAIL"} {test.name} on a {target}-bit target"
   let split : Sig := { params := [("a", .mut, .array u32 (.lit 4))]
                        ret := .places [(true, .slice u32), (true, .slice u32)] }
   for (mid, start) in [(0, 0), (2, 2), (4, 4), (3, 2)] do
@@ -428,7 +548,7 @@ def main : IO UInt32 := do
         | .ok _ => mid == start
         | .error e => mid > start && e.rule == "core.check.accessor-def"
       unless ok do bad := bad + 1
-      IO.println s!"{if ok then "ok  " else "FAIL"} split [0,{mid}) [{start},4)"
+      IO.println s!"{if ok then "ok " else "FAIL"} split [0,{mid}) [{start},4)"
   for (i, lo, hi, expected) in [(0, 1, 4, true), (3, 0, 3, true), (0, 0, 4, false), (2, 0, 3, false)] do
     let e : Place KTm KTy := .elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 4))
     let mixed := { split with ret := .places [(true, u32), (true, .slice u32)] }
@@ -436,14 +556,14 @@ def main : IO UInt32 := do
       | .ok _ => expected
       | .error err => !expected && err.rule == "core.check.accessor-def"
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} element {i} and [{lo},{hi})"
+    IO.println s!"{if ok then "ok " else "FAIL"} element {i} and [{lo},{hi})"
   for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn snapped t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} {t.name}: {got}"
   -- Type keys (`logic.typeid`): a type without logical indices has one,
   -- distinct types have distinct ones (`Kernel.typeIdOf_inj` proves it).
   let key (t : Kernel.Ty) := Kernel.typeIdOf (fun _ => .var "d") t
@@ -465,7 +585,7 @@ def main : IO UInt32 := do
         key (.named "A" [.bool] [] []) != key (.named "A" [.char] [] [])),
       ("a type with a logical index has no key", (key (.named "A" [] [.nat 0] [])).isNone)] do
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} type keys, {name}"
+    IO.println s!"{if ok then "ok " else "FAIL"} type keys, {name}"
   -- A Phantom type has no runtime representation (`erase.phantom`); a
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
@@ -479,7 +599,7 @@ def main : IO UInt32 := do
       ("a Phantom struct in a tuple erases", match Erase.rty (tokP true) (.tuple [tok, .bool]) with
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} erasure, {name}"
+    IO.println s!"{if ok then "ok " else "FAIL"} erasure, {name}"
   -- Mutate all uses of the tuple type together so ordinary type equality
   -- cannot detect an omitted, misclassified, duplicate or out-of-range position.
   for ps in [[], [0, 2], [1, 2], [2, 2], [2, 3]] do
@@ -488,7 +608,7 @@ def main : IO UInt32 := do
       | .error e => e.rule == "types.tuple.dependent"
       | .ok _ => false
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} tuple proof positions {ps}"
+    IO.println s!"{if ok then "ok " else "FAIL"} tuple proof positions {ps}"
   -- The body never inspects p. Its signature alone must be checked.
   for ps in [[], [0], [1]] do
     let t : TraitCase := { name := "tuple parameter", expect := if ps.isEmpty then "ok" else "types.tuple.dependent"
@@ -499,7 +619,7 @@ def main : IO UInt32 := do
       | .ok _ => "ok"
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} tuple parameter proof positions {ps}: {rule}"
+    IO.println s!"{if ok then "ok " else "FAIL"} tuple parameter proof positions {ps}: {rule}"
   for ps in [[2], [], [0], [0, 2]] do
     let some t := (depTupleCasesAt ps)[5]? | throw (IO.userError "missing tuple parameter case")
     let t := { t with body := .ret (.const .unit) [] }
@@ -508,35 +628,49 @@ def main : IO UInt32 := do
       | .ok _ => "ok"
     let ok := rule == (if ps == [2] then "ok" else "types.tuple.dependent")
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} unused dependent tuple {ps}: {rule}"
+    IO.println s!"{if ok then "ok " else "FAIL"} unused dependent tuple {ps}: {rule}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} trait members, {t.name}: {got}"
   for t in layoutCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} layout, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} layout, {t.name}: {got}"
+  for t in logicFormCases P ++ unknownCases P do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok " else "FAIL"} unknown types, {t.name}: {got}"
+  for t in exactCases P do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok " else "FAIL"} exact types, {t.name}: {got}"
   for t in sizeCases ++ openAlignCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} size, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} size, {t.name}: {got}"
   for t in lengthCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} size, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} size, {t.name}: {got}"
   for t in machineCases ++ alignCases do
     let Q := machineProgram P t
     let (got, rule) := match Q.check with
@@ -554,30 +688,33 @@ def main : IO UInt32 := do
     let runs := runs && (t.expect != "ok" || t.built || misaligned Q)
     let ok := rule == t.expect && runs
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} layout of a target, {t.name}: {got}{if runs then "" else ", and another number at run time"}"
+    IO.println s!"{if ok then "ok " else "FAIL"} layout of a target, {t.name}: {got}{if runs then "" else ", and another number at run time"}"
   for t in extCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} memory prelude, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} memory prelude, {t.name}: {got}"
   for t in orderCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} admission order, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ exclusiveScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases ++ asmCases do
+    IO.println s!"{if ok then "ok " else "FAIL"} admission order, {t.name}: {got}"
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ asmCases ++ foreignObjectCases ++ foreignEnumCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ exclusiveScopeCases ++ keyedScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ classCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ dropContractCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} statics and primitives, {t.name}: {got}"
   for (group, P, t, returned) in ConstParamLitmus.cases.map ("const parameters", P, ·) ++
       MemBlockLitmus.cases.map ("mem blocks", P, ·) ++
+      StaticMutLitmus.cases.map ("static muts", P, ·) ++
+      AtomicLitmus.cases.map ("atomics", P, ·) ++
+      StaticLitmus.cases.map ("statics", P, ·) ++
       ConstParamLitmus.narrowCases.map ("const parameters", ConstParamLitmus.narrow P, ·) do
     let Q := traitProgram P t
     let (got, rule) := match Q.check with
@@ -595,19 +732,24 @@ def main : IO UInt32 := do
             | .error _ => false
     let ok := rule == t.expect && ran
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} {group}, {t.name}: {got}{if ran then "" else ", and its run differs"}"
+    IO.println s!"{if ok then "ok " else "FAIL"} {group}, {t.name}: {got}{if ran then "" else ", and its run differs"}"
   for t in ConstParamLitmus.oddCases do
     let Q := traitProgram (withDecls base) t
     let ok := Q.check.isOk && misaligned Q
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} not built, {t.name}"
+    IO.println s!"{if ok then "ok " else "FAIL"} not built, {t.name}"
+  for t in AtomicLitmus.notBuilt do
+    let Q := traitProgram P t
+    let ok := Q.check.isOk && !(Erase.link Q).isOk
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok " else "FAIL"} not built, {t.name}"
   for t in filledCases do
     let (got, rule) := match checkFn snapped t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} holes filled, {t.name}: {got}"
+    IO.println s!"{if ok then "ok " else "FAIL"} holes filled, {t.name}: {got}"
   for t in fillCases do
     let got := fillFn snapped t.sig t.body
     let ok := match got, t.expect with
@@ -618,7 +760,7 @@ def main : IO UInt32 := do
     let shown := match got with
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
-    IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+    IO.println s!"{if ok then "ok " else "FAIL"} holes, {t.name}: {shown}"
   -- A substituted method bound can still contain a projection. Only
   -- the implementation at the projected argument supplies evidence.
   let srcTy : Ty := .named "Origin" [] [] []
@@ -628,7 +770,8 @@ def main : IO UInt32 := do
   let proj : Ty := .assoc "Source" "Value" [srcTy] [] [srcEv]
   for width in [8, 16, 32, 64] do
     let value : Ty := .int width false false
-    let program := { P with impls := [
+    let named (n : String) : StructDecl := { name := n, fields := [], plain := true }
+    let program := { P with structs := P.structs ++ [named "Origin", named "Worker"], impls := [
         { name := "src", ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
         { name := "work", ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
     -- A caller cannot supply an unrelated type for a projection, even
@@ -646,7 +789,7 @@ def main : IO UInt32 := do
     let call (actual : Ty) (evidence : List Ev) : Target KTm KTy :=
       { callee := .member "Source" [srcTy] "get" [], types := [actual], evidence }
     for actual in [value, worker] do
-      unless (oracle (refined [])).memberBounds (call actual [srcEv]) == (actual == value) do
+      unless (oracle (refined [])).memberBounds [] (call actual [srcEv]) == (actual == value) do
         IO.println s!"FAIL receiver equality at width {width}"
         bad := bad + 1
     let marked := refined [{ trait := "Marked" }]
@@ -654,7 +797,7 @@ def main : IO UInt32 := do
       [{ name := "mark", ty := srcTy, trait := "Marked", witness := .var "m" }] }
     for (evidence, want) in [([srcEv, .impl "mark" [] [] []], true), ([srcEv], false),
         ([srcEv, workEv], false), ([], false)] do
-      unless (oracle marked).memberBounds (call value evidence) == want do
+      unless (oracle marked).memberBounds [] (call value evidence) == want do
         IO.println s!"FAIL evidence for a default's own requirement at width {width}"
         bad := bad + 1
     let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
@@ -665,18 +808,25 @@ def main : IO UInt32 := do
       IO.println s!"FAIL member substitution at width {width}"
       bad := bad + 1
     for arg in [proj, .int width true false] do
-      let accepted := (oracle program).proves workEv worker { trait := "Operation", args := [arg] }
+      let accepted := (oracle program).proves [] workEv worker { trait := "Operation", args := [arg] }
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
-  -- termination by form (RFC 0044) and finite types (RFC 0045), each
-  -- check on its own: not exported, since the compiler's chapter 13
-  -- checker does not run them yet
+  -- Test termination by form (RFC 0044) and finite types (RFC 0045)
+  -- separately so subsequent program checks cannot mask their verdicts.
   let wrap (T : Ty) : Ty := .named "Wrap" [T] [] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  -- Mirrored in chapter13/founded.rs. Count occurrences when comparing
+  -- the whole goal after a receiver tie.
+  let boundCase (receiver headArg boundArg : Ty) : Program :=
+    { P with impls := [{ impl0 with ty := receiver, args := [headArg], typeParams := [{ name := "T", bounds := [{ trait := "Tr", args := [boundArg] }] }] }] }
   let formCases : List (String × Program × String) := [
+    ("receiver tie and smaller goal", boundCase tp (wrap tp) tp, "ok"),
+    ("smaller goal repeats a parameter", boundCase tp (wrap (.param "U")) tp, "core.check.impl.founded"),
+    ("equal goals", boundCase tp tp tp, "core.check.impl.founded"),
+    ("smaller receiver with larger arguments", boundCase (wrap tp) tp (wrap (wrap tp)), "ok"),
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
     ("bound on a parameter a binding fixes", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Src", bindings := [("Item", .param "U")] }] }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
@@ -692,7 +842,7 @@ def main : IO UInt32 := do
     let rule := match Q.foundedOk with | .ok _ => "ok" | .error e => e.rule
     let ok := rule == want
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} termination by form, {name}: {rule}"
+    IO.println s!"{if ok then "ok " else "FAIL"} termination by form, {name}: {rule}"
   let chain (held : Ty) : StructDecl := { name := "Chain", fields := [("next", held)] }
   let pairDecl : StructDecl := { name := "Pair", typeParams := [{ name := "A" }, { name := "B" }], fields := [("a", .param "A"), ("b", .param "B")] }
   let boxed : StructDecl := { name := "Boxed", typeParams := [{ name := "T" }], fields := [("at", .ptr (.param "T"))] }
@@ -708,12 +858,35 @@ def main : IO UInt32 := do
     let rule := match Q.finiteOk with | .ok _ => "ok" | .error e => e.rule
     let ok := rule == want
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} finite types, {name}: {rule}"
+    IO.println s!"{if ok then "ok " else "FAIL"} finite types, {name}: {rule}"
   -- `cases` on an enum value reduces to its variant's arm on the payload,
   -- and on a variable it is a term of the result type.
   let nat := KTm.const "Nat" []
-  let natTy : Ty := .logical (.ty nat)
+  let natTy : Ty := .logical (.ty nat) .plain
   let natEq (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) nat) a) b
+  -- The types in evidence are read under the context of the use
+  -- (`core.level.check`), also where they are arguments of an implementation.
+  let ofParam : Impl := { name := "all", ty := .param "T", trait := "Marked", witness := .var "m", typeParams := [{ name := "T" }] }
+  let naming : Ev := .impl "all" [.logical (.ty (natEq (.var "k") (.var "k"))) .plain] [] []
+  let used := { P with impls := [ofParam] }
+  unless evidenceLevelsOk used [("k", .ty nat)] naming && !evidenceLevelsOk used [] naming do
+    IO.println "FAIL evidence that names a logical parameter of its use"
+    bad := bad + 1
+  -- What holds a function pointer has no snapshot type either, and its other
+  -- parts keep their levels.
+  let callback : Ty := .fnPtr [.val] [.bool] .bool
+  let large : Ty := .logical (.ty (.sort 1)) .plain
+  for (name, T, want) in [("a function pointer", callback, true),
+      ("a tuple with one", .tuple [callback, .bool], true),
+      ("an array of them", .array callback (.lit 2), true),
+      ("a handle to one", .static callback, true),
+      ("a tuple with one in a part", .tuple [.tuple [], .tuple [callback, natTy]], true),
+      ("one beside a large type", .tuple [callback, large], false),
+      ("a handle to a large type", .static large, false),
+      ("a tuple with a large type", .tuple [.bool, large], false)] do
+    unless levelsOk P [] [{ name := "T" }] [T] == want do
+      IO.println s!"FAIL the level of {name}"
+      bad := bad + 1
   let pairTy : Ty := .named "Pair" [] [] []
   let P := { P with
     enums := [{ name := "Opt", variants := [("None", []), ("Some", [natTy])] }]
@@ -721,9 +894,9 @@ def main : IO UInt32 := do
       { name := "Pair", fields := [("a", natTy), ("b", .named "Opt" [] [] [])] },
       { name := "Grid", fields := [("rows", .array pairTy (.lit 1))] },
       { name := "Checked", proofs := ["check"]
-        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.nat 42))))] },
+        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.nat 42))) .plain)] },
       { name := "Near", indices := [("n", .ty nat)], proofs := ["check"]
-        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.var "n"))))] }] }.withSnapshots
+        fields := [("count", natTy), ("check", .logical (.ty (natEq (.var "count") (.var "n"))) .plain)] }] }.withSnapshots
   let opt := Shape.named "Opt" .nil
   let casesOf (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) nat) 1
     (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
@@ -749,7 +922,7 @@ def main : IO UInt32 := do
     { name := "Pair.model", params := 0, type := .sort 1,
       ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] },
     { name := "Grid.model", params := 0, type := .sort 1,
-      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (kc "List") (kc "Pair.model")) (kc "Grid.model") }] }] }
+      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (.constant "List" [1]) (kc "Pair.model")) (kc "Grid.model") }] }] }
   let pair := Shape.named "Pair" .nil
   let optNat := KTm.app (.const "Opt.model" []) nat
   let pairM := KTm.const "Pair.model" []
@@ -764,14 +937,14 @@ def main : IO UInt32 := do
   let grid := Shape.named "Grid" .nil
   let gridM := KTm.const "Grid.model" []
   let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
-    apps (c "List.Cons") [pairS, pairV, .app (c "List.Nil") pairS], reflAt nat (.nat 1)]
+    apps (c "List.Cons" [1]) [pairS, pairV, .app (c "List.Nil" [1]) pairS], reflAt nat (.nat 1)]
   let gridV := KTm.record grid (.cons rowsV .nil)
   let gridWant := KTm.app (.const "Grid.model.mk" [])
-    (apps (c "List.Cons") [pairM, pairWant, .app (c "List.Nil") pairM])
+    (apps (c "List.Cons" [1]) [pairM, pairWant, .app (c "List.Nil" [1]) pairM])
   let casesChecks := casesChecks ++ [
     ("model of an array field", (check Pm [] (reflAt gridM gridWant) (eqAt gridM (.model gridV gridM) gridWant)).toBool),
     ("model of an array field of a variable", (check Pm [("g", .snap grid)] (.model (.var "g") gridM) (.ty gridM)).toBool),
-    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM)))).toBool),
+    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil" [1]) pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil" [1]) pairM)))).toBool),
     ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
     ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
@@ -829,15 +1002,15 @@ def main : IO UInt32 := do
       !(check P [("o", .snap opt)] (byCases noneArm someArm 1 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool)]
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + asmCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + 21
+    IO.println s!"{if ok then "ok " else "FAIL"} {name}"
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + asmCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
     | .error e => s!"reject ({e})"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
+  let shared := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
   let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order
@@ -856,4 +1029,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + asmCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + asmCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

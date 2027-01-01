@@ -30,7 +30,7 @@ impl<T: Model> Stack<T> {
 
     fn push(&mut self, x: T) gives(@(final!(self) === self.push_front(x))) {
         let old = self.head; // self opens
-        self.head = Some(Box::new(Node { elem: x, next: old })); // and closes
+        self.head = Some(Box::new(Node { elem: x, next: old }).or_abort()); // and closes
     }
 
     fn pop(&mut self) -> (r: Option<T>)
@@ -56,7 +56,7 @@ impl<T: Model> Stack<T> {
 
     fn top(&self) -> (e: &T) needs(@(self.len() > 0)) gives(@(e === self.first())) {
         match &self.head {
-            Some(b) => (*b).elem,
+            Some(b) => b.*.elem,
             None => unreachable(_),
         }
     }
@@ -64,7 +64,13 @@ impl<T: Model> Stack<T> {
 
 // Without this, the derived destructor recurses once per node.
 impl<T> Drop for Stack<T> {
-    fn drop(&mut self) {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let mut cur = self.head;
         loop {
             match cur {

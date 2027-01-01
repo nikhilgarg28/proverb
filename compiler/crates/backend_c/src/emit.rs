@@ -182,7 +182,9 @@ impl Emit<'_> {
             out = match proj {
                 Proj::Deref => format!("(*({out}))"),
                 Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
-                Proj::Field(_) | Proj::Payload { .. } => within(self.p, out, ty, &[proj]),
+                Proj::Field(_) | Proj::Payload { .. } | Proj::Tag => {
+                    within(self.p, out, ty, &[proj])
+                }
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }
@@ -197,6 +199,10 @@ impl Emit<'_> {
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
+            Operand::ForeignFn(id) => {
+                format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
+            }
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
@@ -289,7 +295,7 @@ impl Emit<'_> {
             Value::Range(place, lo, hi) => {
                 let root = self.p.place_ty(self.f, place);
                 let t = match self.p.types[root.0] {
-                    Type::Array(t, _) | Type::Slice(t) => t,
+                    Type::Array(t, _) | Type::Slice(t) | Type::Pointer(t) => t,
                     _ => unreachable!(),
                 };
                 let lo = self.index(*lo);
@@ -297,7 +303,10 @@ impl Emit<'_> {
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "PV_NO_BYTES".into()
                 } else {
-                    let data = format!("({}).data", self.place(place));
+                    let data = match self.p.types[root.0] {
+                        Type::Pointer(_) => format!("({})", self.place(place)),
+                        _ => format!("({}).data", self.place(place)),
+                    };
                     // Checked Core only lends immutable statics by shared reference.
                     let data = if place.path.is_empty() && matches!(place.root, Root::Static(_)) {
                         format!("(({} *){data})", c_type(t))
@@ -461,7 +470,12 @@ impl Emit<'_> {
             }
             Value::EmptyPtr => "PV_NO_BYTES".into(),
             Value::NullPtr => "NULL".into(),
-            Value::SlotMark => "pv_slot_top".into(),
+            Value::SlotMark => "pv_slot_mark()".into(),
+            Value::StartThread(run, arg) => {
+                let id = self.operand_ty(run).0;
+                format!("pv_start{id}({}, {})", self.operand(run), self.operand(arg))
+            }
+            Value::JoinThread(thread) => format!("pv_thread_join({})", self.operand(thread)),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
             Value::Offset(base, bytes) => {
@@ -483,6 +497,7 @@ impl Emit<'_> {
             .map(|(i, (a, _))| match a {
                 a if self.copied(a).is_some() => format!("pv_arg{i}"),
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
             })
             .collect::<Vec<_>>()
@@ -497,8 +512,9 @@ impl Emit<'_> {
     /// through that pointer is taken to change nothing. They read a copy
     /// `t = *in; *out = f(t)` correctly, and it costs no instructions.
     fn copied<'a>(&self, a: &'a Arg) -> Option<(TypeId, &'a Place)> {
-        let Arg::Value(Operand::Read(p)) = a else {
-            return None;
+        let p = match a {
+            Arg::Value(Operand::Read(p)) | Arg::Moved(p) => p,
+            _ => return None,
         };
         let ty = self.p.place_ty(self.f, p);
         let structure = matches!(
@@ -522,12 +538,92 @@ impl Emit<'_> {
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
+                    Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
                     Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
             }
+        }
+    }
+    /// The address of an atomic step and the type of its value, which for a
+    /// `bool` is its byte.
+    fn atomic_place(&self, at: &Place) -> (String, String) {
+        let ty = self.p.place_ty(self.f, at);
+        let at = self.place(at);
+        if self.p.types[ty.0] == Type::Bool {
+            (format!("(unsigned char *)&({at})"), "unsigned char".into())
+        } else {
+            (format!("&({at})"), c_type(ty))
+        }
+    }
+    /// An atomic step other than an exchange with a condition. The order of
+    /// one that reads and is no acquire is completed by `PV_READ_FIRST`
+    /// (`mach.thread`).
+    fn atomic(
+        &mut self,
+        op: AtomicOp,
+        order: Order,
+        old: Option<&Place>,
+        at: &Place,
+        value: Option<&Operand>,
+    ) {
+        let (at, ty) = self.atomic_place(at);
+        let value = value.map(|v| format!("({ty})({})", self.operand(v)));
+        let value = value.unwrap_or_default();
+        let Some(old) = old else {
+            self.line(format!(
+                "__atomic_store_n({at}, {value}, {});",
+                c_write_order(order)
+            ));
+            return;
+        };
+        let order = c_order(order);
+        let builtin = match op {
+            AtomicOp::Load => {
+                let old = self.place(old);
+                self.line(format!("{old} = __atomic_load_n({at}, {order});"));
+                self.read_first(order, &old);
+                return;
+            }
+            AtomicOp::Min | AtomicOp::Max => {
+                let keeps = if op == AtomicOp::Min { "<" } else { ">" };
+                let old = self.place(old);
+                self.line("{");
+                self.depth += 1;
+                self.line(format!("{ty} pv_with = {value};"));
+                self.line(format!(
+                    "{ty} pv_found = __atomic_load_n({at}, __ATOMIC_RELAXED);"
+                ));
+                self.line(format!(
+                    "while (!__atomic_compare_exchange_n({at}, &pv_found, pv_found {keeps} pv_with ? pv_found : pv_with, 1, {order}, __ATOMIC_RELAXED)) {{}}"
+                ));
+                self.line(format!("{old} = pv_found;"));
+                self.read_first(order, "pv_found");
+                self.depth -= 1;
+                self.line("}");
+                return;
+            }
+            AtomicOp::Swap => "exchange_n",
+            AtomicOp::Add => "fetch_add",
+            AtomicOp::Sub => "fetch_sub",
+            AtomicOp::And => "fetch_and",
+            AtomicOp::Or => "fetch_or",
+            AtomicOp::Xor => "fetch_xor",
+            AtomicOp::Store | AtomicOp::CompareExchange | AtomicOp::Fence => {
+                unreachable!("a step that gives no old value")
+            }
+        };
+        let old = self.place(old);
+        self.line(format!(
+            "{old} = __atomic_{builtin}({at}, {value}, {order});"
+        ));
+        self.read_first(order, &old);
+    }
+    fn read_first(&mut self, order: &str, value: &str) {
+        if matches!(order, "PV_RELAXED" | "PV_RELEASE") {
+            self.line(format!("PV_READ_FIRST({value});"));
         }
     }
     fn stmt(&mut self, id: StmtId) {
@@ -685,7 +781,7 @@ impl Emit<'_> {
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
             Stmt::Asm(asm) => self.asm(asm),
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
                 self.operand(o)
@@ -697,6 +793,16 @@ impl Emit<'_> {
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
+            Stmt::Wait(at, old) => self.line(format!(
+                "pv_wait({}, {});",
+                self.operand(at),
+                self.operand(old)
+            )),
+            Stmt::Wake { at, all } => self.line(format!(
+                "pv_wake({}, {});",
+                self.operand(at),
+                u8::from(*all)
+            )),
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",
@@ -710,6 +816,49 @@ impl Emit<'_> {
                 self.operand(src),
                 self.operand(n)
             )),
+            Stmt::Fence(order) => {
+                self.line(format!("__atomic_thread_fence({});", c_write_order(*order)));
+            }
+            Stmt::Atomic {
+                op,
+                order,
+                old,
+                at,
+                value,
+            } => self.atomic(*op, *order, old.as_ref(), at, value.as_ref()),
+            Stmt::CompareExchange {
+                order,
+                failed,
+                done,
+                old,
+                at,
+                expected,
+                new,
+            } => {
+                let (at, ty) = self.atomic_place(at);
+                // the builtin wants no weaker order for the exchange itself
+                let order = with_failure(*order, *failed);
+                self.line("{");
+                self.depth += 1;
+                self.line(format!(
+                    "{ty} pv_found = ({ty})({});",
+                    self.operand(expected)
+                ));
+                self.line(format!(
+                    "{} = __atomic_compare_exchange_n({at}, &pv_found, ({ty})({}), 0, {}, {});",
+                    self.place(done),
+                    self.operand(new),
+                    c_order(order),
+                    c_order(*failed),
+                ));
+                self.line(format!("{} = pv_found;", self.place(old)));
+                let weak = |o| matches!(o, Order::Relaxed | Order::Release);
+                if weak(order) || weak(*failed) {
+                    self.line("PV_READ_FIRST(pv_found);");
+                }
+                self.depth -= 1;
+                self.line("}");
+            }
             Stmt::SetBytes(dst, b, n) => self.line(format!(
                 "if (({2}) != 0) memset({0}, (int)({1}), (size_t)({2}));",
                 self.operand(dst),
@@ -761,6 +910,37 @@ pub(super) fn function(p: &Program, id: usize) -> String {
     e.depth = 0;
     e.line("}");
     e.out
+}
+
+/// An order for the builtins of the C compiler (`backend_c::ATOMICS`).
+fn c_order(order: Order) -> &'static str {
+    match order {
+        Order::Relaxed => "PV_RELAXED",
+        Order::Acquire => "__ATOMIC_ACQUIRE",
+        Order::Release => "PV_RELEASE",
+        Order::AcqRel => "__ATOMIC_ACQ_REL",
+        Order::SeqCst => "__ATOMIC_SEQ_CST",
+    }
+}
+
+/// The order of a store or a fence, which read nothing.
+fn c_write_order(order: Order) -> &'static str {
+    match order {
+        Order::Relaxed => "__ATOMIC_RELAXED",
+        Order::Release => "__ATOMIC_RELEASE",
+        _ => c_order(order),
+    }
+}
+
+/// The order of an exchange that covers its order for the case where it only
+/// loads: some C compilers refuse an exchange whose failure is the stronger.
+fn with_failure(order: Order, failed: Order) -> Order {
+    match (order, failed) {
+        (_, Order::SeqCst) => Order::SeqCst,
+        (Order::Relaxed, Order::Acquire) => Order::Acquire,
+        (Order::Release, Order::Acquire) => Order::AcqRel,
+        _ => order,
+    }
 }
 
 fn mode_suffix(mode: Overflow) -> &'static str {

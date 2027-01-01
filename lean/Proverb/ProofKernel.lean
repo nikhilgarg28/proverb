@@ -1,4 +1,5 @@
 import Lean
+import Proverb.LinearCertificate
 
 /-!
 The comparison boundary for the independent Rust proof kernel. These are
@@ -14,10 +15,44 @@ that scaffold proof-producing.
 namespace Proverb.ProofKernel
 open Lean
 
+/-- Sort numbers are unchanged on the wire. A parameter denotes the sort
+of Type u, hence the successor of Lean's universe variable u. -/
+inductive Univ where
+  | num (n : Nat)
+  | param (index : Nat)
+  | succ (u : Univ)
+  | max (a b : Univ)
+  deriving Repr, BEq, DecidableEq, Inhabited, ToJson, FromJson
+
+instance : Coe Nat Univ := ⟨.num⟩
+instance (n : Nat) : OfNat Univ n := ⟨.num n⟩
+instance (priority := high) : ToJson Univ where
+  toJson
+    | .num n => toJson n
+    | u => instToJsonUniv.toJson u
+instance (priority := high) : FromJson Univ where
+  fromJson? j := match j.getNat? with
+    | .ok n => pure (.num n)
+    | _ => instFromJsonUniv.fromJson? j
+/-- As the compiler writes a level. -/
+def Univ.text : Univ → String
+  | .num n => toString n
+  | .param i => s!"u{i}"
+  | .succ u => s!"succ({u.text})"
+  | .max a b => s!"max({a.text}, {b.text})"
+instance : ToString Univ := ⟨Univ.text⟩
+
+/-- Whether the level is `Prop`'s, a level parameter standing for a level
+above it (`core.kernel.level`). -/
+def Univ.isProp : Univ → Bool
+  | .num n => n == 0
+  | .param _ | .succ _ => false
+  | .max a b => a.isProp && b.isProp
+
 inductive Term where
-  | sort (level : Nat)
+  | sort (level : Univ)
   | bound (index : Nat)
-  | constant (name : String) (levels : List Nat)
+  | constant (name : String) (levels : List Univ)
   | app (fn arg : Term)
   | lam (domain body : Term)
   | pi (domain body : Term)
@@ -26,6 +61,7 @@ inductive Term where
   deriving Repr, BEq, Inhabited, ToJson, FromJson
 
 structure Definition where
+  levelParams? : Option Nat := none
   name : String
   type : Term
   value : Term
@@ -42,16 +78,17 @@ structure Ctor where
 
 /-- An inductive declaration: a logical type or a declared proposition.
 
-A logical type is in `Type`, or in `Type 1` for a record over types, with no
+A logical type is in `Type u`, with no
 indices: its type is a Pi type over its `params` parameters ending in that
-universe (RFC 0031). Its recursor `T.rec` has one universe parameter, the
+universe (RFC 0031). Its recursor `T.rec` has one extra universe parameter, the
 motive's.
 
 A declared proposition is in `Prop`: its type is a Pi type over its `params`
 parameters, then its indices, ending in `Prop` (RFC 0070). Its recursor
-proves only propositions and has no universe parameter. It is not nested in
+proves only propositions and has no extra universe parameter. It is not nested in
 another declaration's arguments. -/
 structure Inductive where
+  levelParams? : Option Nat := none
   name : String
   params : Nat
   type : Term
@@ -59,9 +96,33 @@ structure Inductive where
   /-- The definition it is admitted right after, so that its constructors
   may use that definition; `none`: before every definition. -/
   after : Option String := none
+  /-- The names of the types it is declared together with, itself among them,
+  in the order in which the declarations list them (RFC 0127); empty for a
+  type declared alone. Those types are listed next to each other, and each has
+  the same parameters, the same `after` and this same list. -/
+  group : List String := []
   deriving Repr, Inhabited, ToJson, FromJson
 
+/-- `declared` cut into what is admitted at once: a type alone, or a group.
+`same` says whether two of a group agree on their parameters and place. -/
+partial def groups {α : Type} (name : α → String) (group : α → List String)
+    (same : α → α → Bool) : List α → Except String (List (List α))
+  | [] => return []
+  | first :: rest => do
+    let more := rest.take ((group first).length - 1)
+    let types := first :: more
+    unless (group first).isEmpty || group first == types.map name do
+      throw s!"the types declared with {name first} are not listed together"
+    unless more.all fun i => group i == group first && same first i do
+      throw s!"the types declared with {name first} are not listed together"
+    return types :: (← groups name group same (rest.drop more.length))
+
+def Inductive.groups : List Inductive → Except String (List (List Inductive)) :=
+  ProofKernel.groups (·.name) (·.group) fun a b =>
+    a.levelParams? == b.levelParams? && a.params == b.params && a.after == b.after
+
 structure Request where
+  levelParams? : Option Nat := none
   /-- Admitted in order, each before the definitions or after the one it
   names. -/
   inductives : List Inductive := []
@@ -85,27 +146,46 @@ def primitives : List String := [
   "Or", "Or.inl", "Or.inr", "Or.elim", "Eq", "Eq.refl", "Eq.rec",
   "Nat.le", "Nat.le.refl", "Nat.le.step", "Nat.le.rec",
   "PSigma", "PSigma.mk", "PSigma.fst", "PSigma.snd",
-  "Prop.classical", "Prop.classical.law"]
+  "Prop.classical", "Prop.classical.law",
+  "Lin.ok", "Lin.Holds", "Lin.holds"]
+
+/-- Lean's library with the certificates of linear arithmetic
+(`Proverb.LinearCertificate`), whose compiled module is where lake puts it: a
+program that calls this runs in `lean/`, as the tests and `cargo xtask` do. -/
+def initial : IO Environment := do
+  initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+  importModules #[{ module := `Init }, { module := `Proverb.LinearCertificate }] {}
 
 /-- A checked name in Lean: each dot of `n` is a component, so the recursor
 `T.rec` Lean generates for `T` is the name written `T.rec`. -/
 def declName (n : String) : Name := (n.splitOn ".").foldl Name.str `ProverbChecked
 def level (n : Nat) : Level := (List.range n).foldl (fun l _ => .succ l) .zero
 
-/-- `T.rec`, or `T.rec_k` of a nested occurrence's auxiliary type: the
-names that take the motive's universe. -/
-private def recursorName (n : String) : Bool :=
-  match (n.splitOn ".").getLast? with
-  | some "rec" => true
-  | some last => match last.dropPrefix? "rec_" with
-    | some k => !k.isEmpty && k.toString.all Char.isDigit
-    | none => false
-  | none => false
+private def paramName (i : Nat) : Name := .num `u i
+private def parameters (n : Nat) := (List.range n).map paramName
+
+/-- The level where every parameter is that of an ordinary type. -/
+def Univ.atOrdinary : Univ → Nat
+  | .num n => n
+  | .param _ => 1
+  | .succ u => u.atOrdinary + 1
+  | .max a b => Nat.max a.atOrdinary b.atOrdinary
+
+def Univ.toLevel (arity : Nat) : Univ → Except String Level
+  | .num n => pure (level n)
+  | .param i => do
+    unless i < arity do throw "undeclared level parameter"
+    return .succ (.param (paramName i))
+  | .succ u => return .succ (← u.toLevel arity)
+  | .max a b => return mkLevelMax (← a.toLevel arity) (← b.toLevel arity)
 
 /-- What a request may name so far. -/
 structure Names where
   /-- The names that may be used. -/
   known : List String := []
+  arities : Std.HashMap String Nat := {}
+  recursors : List String := []
+  scope : Nat := 0
   /-- The recursors of declared propositions among them, with the number of
   universe parameters Lean's has. Lean lets a few propositions eliminate
   into any type; here none does, so each parameter is always 0. -/
@@ -114,16 +194,22 @@ structure Names where
   taken : List String := primitives
 
 /-- The constant `n` at universes `us`, if `names` lets it be named. -/
-def Names.constant (names : Names) (n : String) (us : List Nat) : Except String Expr := do
-  let name ← if primitives.contains n then pure (String.toName n)
-    else if names.known.contains n then pure (declName n)
-    else throw s!"unknown logical constant {n}"
-  if let some universes := names.propRecs.lookup n then
-    unless us.isEmpty do throw s!"wrong universe arity for {n}"
-    return .const name (List.replicate universes .zero)
-  if names.known.contains n && !us.isEmpty && !recursorName n then
-    throw s!"ordinary definition {n} has no universe parameters"
-  return .const name (us.map level)
+def Names.constant (names : Names) (n : String) (us : List Univ) : Except String Expr := do
+  let levels ← us.mapM (Univ.toLevel names.scope)
+  if primitives.contains n then return .const (String.toName n) levels
+  unless names.known.contains n do throw s!"unknown logical constant {n}"
+  if n == "funext" then return .const (declName n) levels
+  let arity := (names.arities.get? n).getD 0
+  let recursor := names.recursors.contains n
+  unless levels.length == arity + (if recursor then 1 else 0) do
+    throw s!"wrong universe arity for {n}"
+  -- Lean puts the motive first. Only it may be Prop. All other arguments
+  -- instantiate Type u, so pass their predecessors to Lean.
+  let args ← (levels.take arity).mapM fun u => do
+    let some v := u.normalize.dec | throw s!"Prop as a level argument of {n}"
+    pure v
+  let extra := (names.propRecs.lookup n).getD 0
+  return .const (declName n) (List.replicate extra .zero ++ levels.drop arity ++ args)
 
 /-- The numeral written `n`. -/
 def natural (n : String) : Except String Expr := do
@@ -132,7 +218,7 @@ def natural (n : String) : Except String Expr := do
   return .lit (.natVal value)
 
 private partial def expression (names : Names) : Term → Except String Expr
-  | .sort u => return .sort (level u)
+  | .sort u => return .sort (← u.toLevel names.scope)
   | .bound i => return .bvar i
   | .constant n us => names.constant n us
   | .app f a => return .app (← expression names f) (← expression names a)
@@ -181,7 +267,7 @@ private def withClassical (initial : Environment) : Except String Environment :=
       (mkApp2 (const ``decide_eq_true) p decidable)) .default }) none)
 
 /-- Whether an inductive's type is a declared proposition's: past its
-parameters, any indices, then `Prop`. A logical type's is `Type` or `Type 1`
+parameters, any indices, then `Prop`. A logical type's is `Type u`
 right after its parameters; anything else is not admitted. -/
 private def isProposition (name : String) (params : Nat) (type : Expr) : Except String Bool := do
   let rec past : Nat → Expr → Except String Expr
@@ -192,7 +278,8 @@ private def isProposition (name : String) (params : Nat) (type : Expr) : Except 
     | .forallE _ _ b _ => result b
     | t => t
   let rest ← past params type
-  if rest == .sort (level 1) || rest == .sort (level 2) then return false
+  if let .sort u := rest then
+    if u.normalize.dec.isSome then return false
   if result rest == .sort (level 0) then return true
   throw s!"{name} is neither a type without indices nor a proposition"
 
@@ -201,34 +288,41 @@ structure Admitted where
   env : Environment
   names : Names := {}
 
-/-- What `name`'s own constructors may name. -/
-def Admitted.inside (A : Admitted) (name : String) : Names :=
-  { A.names with known := A.names.known ++ [name] }
+/-- What the constructors of the types `names`, declared together over `arity`
+level parameters, may name. -/
+def Admitted.inside (A : Admitted) (names : List String) (arity : Nat := 0) : Names :=
+  { A.names with known := A.names.known ++ names, scope := arity
+                 arities := names.foldl (fun m n => m.insert n arity) A.names.arities }
 
 /-! ### Function extensionality (`logic.funext`)
 
 Use Lean's theorem for ordinary maps and for maps from a small index to
 semantic records. Neither instance adds a new axiom. -/
 
-private def mapExtType (u : Nat) : Term :=
+def mapExtType (u : Nat) : Term :=
   let eq := fun ty a b => Term.app (.app (.app (.constant "Eq" [u]) ty) a) b
   .pi (.sort 1) (.pi (.sort u) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
     (.pi (.pi (.bound 3) (eq (.bound 3) (.app (.bound 2) (.bound 0)) (.app (.bound 1) (.bound 0))))
       (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1))))))
 
-def funextType : Term := mapExtType 1
-def semanticFunextType : Term := mapExtType 2
-
-private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except String Admitted := do
-  let ty ← expression A.names (mapExtType u)
-  let body := mkAppN (.const ``funext [level 1, level u])
+private def Admitted.addMapExt (A : Admitted) : Except String Admitted := do
+  let name := "funext"
+  let w := Level.param `w
+  let v := Level.param `v
+  let pi := fun a b => Expr.forallE .anonymous a b .default
+  let eq := fun u a x y => mkApp3 (.const ``Eq [u]) a x y
+  let fn := fun k => pi (.bvar k) (.bvar k)
+  let point := eq v (.bvar 3) (.app (.bvar 2) (.bvar 0)) (.app (.bvar 1) (.bvar 0))
+  let whole := eq (.imax w v) (fn 4) (.bvar 2) (.bvar 1)
+  let ty := pi (.sort w) (pi (.sort v) (pi (fn 1) (pi (fn 2) (pi (pi (.bvar 3) point) whole))))
+  let body := mkAppN (.const ``funext [w, v])
     #[.bvar 4, .lam `x (.bvar 4) (.bvar 4) .default, .bvar 2, .bvar 1, .bvar 0]
   -- the binders' types, read off the admitted type
   let rec lams : Expr → Nat → Expr → Expr
     | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
     | _, _, v => v
   let value := lams ty 5 body
-  let decl := Declaration.thmDecl { name := declName name, levelParams := [], type := ty, value }
+  let decl := Declaration.thmDecl { name := declName name, levelParams := [`w, `v], type := ty, value }
   match A.env.addDeclCore 0 0 decl none with
   | .ok env => return { env, names := { A.names with
       known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
@@ -237,86 +331,131 @@ private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except
 /-- Nothing admitted yet but the fixed prelude. -/
 def Admitted.start (initial : Environment) : Except String Admitted := do
   let A : Admitted := { env := ← withClassical initial }
-  (← A.addMapExt "funext" 1).addMapExt "semanticFunext" 2
+  A.addMapExt
 
-/-- Adds an inductive declaration, checked by Lean's kernel: its name, its
-constructors and `T.rec`, but of a reserved type only its name may be used. -/
-def Admitted.induct (A : Admitted) (reserved : List String) (name : String) (params : Nat)
-    (type : Expr) (ctors : List (String × Expr)) : Except String Admitted := do
-  let prop ← isProposition name params type
-  let names := name :: ctors.map (·.1)
-  for n in names ++ [name ++ ".rec"] do
+/-- A type to declare: its name, its type and its constructors. -/
+structure Declared where
+  name : String
+  type : Expr
+  ctors : List (String × Expr)
+
+/-- How many auxiliary types a block may have. -/
+def maxAuxiliary : Nat := 4096
+
+/-- The names of the recursors of a block's auxiliary types, which Lean's
+kernel names `T.rec_1`, `T.rec_2`, .. after the first declared type `T`. -/
+private def auxiliaryRecursors (env : Environment) (first : String) : List String :=
+  let rec go : Nat → Nat → List String
+    | 0, _ => []
+    | fuel + 1, k =>
+      let n := s!"{first}.rec_{k}"
+      if (env.constants.find?' (declName n)).isSome then n :: go fuel (k + 1) else []
+  go (maxAuxiliary + 1) 1
+
+/-- Adds an inductive declaration, checked by Lean's kernel: a type, or
+several declared together over the same `arity` level parameters, each with its
+name, its constructors and `T.rec`, but of a reserved type only its name may be
+used. -/
+def Admitted.induct (A : Admitted) (reserved : List String) (params : Nat)
+    (types : List Declared) (arity : Nat := 0) : Except String Admitted := do
+  let some first := types.head? | return A
+  let props ← types.mapM fun t => isProposition t.name params t.type
+  let prop := props.contains true
+  if prop && types.length > 1 then throw "propositions may not be declared together"
+  let named (t : Declared) := t.name :: t.ctors.map (·.1)
+  let recursor (t : Declared) := t.name ++ ".rec"
+  for n in types.flatMap (fun t => named t ++ [recursor t]) do
     if A.names.taken.contains n then throw s!"duplicate logical definition {n}"
-  for (c, _) in ctors do
-    unless c.startsWith (name ++ ".") do
-      throw s!"the constructor {c} is not named in {name}"
-  let ctors := ctors.map fun (c, type) => { name := declName c, type : Constructor }
-  let decl := Declaration.inductDecl [] params [{ name := declName name, type, ctors }] false
-  let env ← kernelError (A.env.addDeclCore 0 0 decl none)
-  -- a nested occurrence is an auxiliary type of the block, whose
-  -- recursor Lean's kernel names `T.rec_k`
-  let auxRecs := (List.range 64).filterMap fun k =>
-    let n := s!"{name}.rec_{k + 1}"
-    if (env.constants.find?' (declName n)).isSome then some n else none
+  for t in types do
+    for (c, _) in t.ctors do
+      unless c.startsWith (t.name ++ ".") do
+        throw s!"the constructor {c} is not named in {t.name}"
+  let declared := types.map fun t => { name := declName t.name, type := t.type
+                                       ctors := t.ctors.map fun (c, type) =>
+                                         { name := declName c, type : Constructor } : InductiveType }
+  let env ← kernelError (A.env.addDeclCore 0 0 (.inductDecl (parameters arity) params declared false) none)
+  let auxRecs := auxiliaryRecursors env first.name
+  if auxRecs.length > maxAuxiliary then
+    throw s!"{first.name} nests more than {maxAuxiliary} types in itself"
   for n in auxRecs do
     if A.names.taken.contains n then throw s!"duplicate logical definition {n}"
   -- Lean admits a few nested propositions, those nested at arguments that
   -- mention only the parameters; here none is
   if prop && !auxRecs.isEmpty then throw rejected
-  let recursor := name ++ ".rec"
-  let all := names ++ [recursor] ++ auxRecs
-  let universes := (env.constants.find?' (declName recursor)).elim 0 (·.levelParams.length)
+  let all (t : Declared) := named t ++ [recursor t]
+  let universes (n : String) := (env.constants.find?' (declName n)).elim 0 (·.levelParams.length)
+  let recs := types.map recursor
+  let auxFirst := if reserved.contains first.name then [] else auxRecs
   return { env, names := {
-    known := A.names.known ++ (if reserved.contains name then [name] else all)
-    propRecs := A.names.propRecs ++ (if prop then [(recursor, universes)] else [])
-    taken := A.names.taken ++ all } }
+    known := A.names.known ++ types.flatMap (fun t =>
+      if reserved.contains t.name then [t.name] else all t) ++ auxFirst
+    propRecs := A.names.propRecs ++ (if prop then recs.map fun n => (n, universes n - arity) else [])
+    arities := (types.flatMap all ++ auxRecs).foldl (fun m n => m.insert n arity) A.names.arities
+    recursors := if prop then A.names.recursors else recs ++ auxRecs ++ A.names.recursors
+    taken := A.names.taken ++ types.flatMap all ++ auxRecs } }
 
 /-- Adds a definition, checked by Lean's kernel. `hints` says what Lean
 unfolds first and never changes an answer; `heartbeats` limits the check, 0
 for no limit (`outOfTime`). -/
 def Admitted.define (A : Admitted) (name : String) (type value : Expr) (opaqueBody : Bool)
-    (hints : ReducibilityHints := .regular 0) (heartbeats : USize := 0) :
+    (hints : ReducibilityHints := .regular 0) (heartbeats : USize := 0) (arity : Nat := 0) :
     Except String Admitted := do
   if A.names.taken.contains name then throw s!"duplicate logical definition {name}"
   let decl := if opaqueBody then Declaration.opaqueDecl {
-      name := declName name, levelParams := [], type, value, isUnsafe := false }
+      name := declName name, levelParams := parameters arity, type, value, isUnsafe := false }
     else Declaration.defnDecl {
-      name := declName name, levelParams := [], type, value, hints, safety := .safe }
+      name := declName name, levelParams := parameters arity, type, value, hints, safety := .safe }
   let env ← kernelError (A.env.addDeclCore heartbeats 0 decl none)
   return { env, names := { A.names with
+    arities := A.names.arities.insert name arity
     known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
 
-private def Admitted.addInductive (A : Admitted) (reserved : List String) (i : Inductive) :
-    Except String Admitted := do
-  let type ← expression A.names i.type
-  let ctors ← i.ctors.mapM fun c => return (c.name, ← expression (A.inside i.name) c.type)
-  A.induct reserved i.name i.params type ctors
+private def Admitted.addInductive (A : Admitted) (reserved : List String)
+    (types : List Inductive) : Except String Admitted := do
+  let some first := types.head? | return A
+  let arity := first.levelParams?.getD 0
+  let inside := A.inside (types.map (·.name)) arity
+  let declared ← types.mapM fun i => return {
+    name := i.name, type := ← expression { A.names with scope := arity } i.type
+    ctors := ← i.ctors.mapM fun c => return (c.name, ← expression inside c.type) : Declared }
+  A.induct reserved first.params declared arity
 
 private def Admitted.addDefinition (A : Admitted) (d : Definition) : Except String Admitted := do
-  A.define d.name (← expression A.names d.type) (← expression A.names d.value) d.opaqueBody
+  let names := { A.names with scope := d.levelParams?.getD 0 }
+  A.define d.name (← expression names d.type) (← expression names d.value) d.opaqueBody
+    (arity := names.scope)
 
 /-- Every declaration in order: the inductives that name no definition, then
 each definition followed by the inductives admitted after it. An error names
 the declaration it is at, `""` for an inductive. -/
-private def admitted (initial : Environment) (inductives : List Inductive)
-    (definitions : List Definition) (reserved : List String) :
+def Admitted.extend (before : Admitted) (inductives : List Inductive)
+    (definitions : List Definition) (reserved : List String) (preceding : List String := []) :
     Except (String × String) Admitted := do
+  let refused {α : Type} (e : Except String α) : Except (String × String) α :=
+    e.mapError fun e => ("", s!"the logical types are not admitted: {e}")
+  let blocks ← refused (Inductive.groups inductives)
   let add (A : Admitted) (after : Option String) : Except (String × String) Admitted := do
     let mut A := A
-    for i in inductives do
-      if i.after == after then
-        A ← (A.addInductive reserved i).mapError
-          fun e => ("", s!"the logical types are not admitted: {e}")
+    for types in blocks do
+      if types.head?.any (·.after == after) then
+        A ← refused (A.addInductive reserved types)
     return A
   for i in inductives do
     if let some d := i.after then
-      unless definitions.any (·.name == d) do
+      unless preceding.contains d || definitions.any (·.name == d) do
         throw ("", s!"the logical types are not admitted: {i.name} follows no definition {d}")
-  let mut A ← add (← (Admitted.start initial).mapError fun e => ("", e)) none
+  let mut A ← add before none
+  for d in preceding do
+    A ← add A (some d)
   for d in definitions do
     A ← (A.addDefinition d).mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
     A ← add A (some d.name)
   return A
+
+private def admitted (initial : Environment) (inductives : List Inductive)
+    (definitions : List Definition) (reserved : List String) : Except (String × String) Admitted := do
+  let before ← (Admitted.start initial).mapError fun e => ("", e)
+  before.extend inductives definitions reserved
 
 /-- The program's inductive declarations and definitions are admitted, in
 order; an error comes with the declaration it is at, as the core reports it
@@ -332,19 +471,31 @@ def admits (initial : Environment) (inductives : List Inductive) (definitions : 
     (reserved : List String := []) : Except String Unit :=
   (admitsAt initial inductives definitions reserved).mapError (·.2)
 
-private def numeral (u : Level) : Except String Nat := do
-  let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"
-  return n
+private partial def fromLevel : Level → Except String Univ
+  | .zero => pure 0
+  | .succ (.param (.num `u i)) => pure (.param i)
+  | .succ (.max a b) => return .max (← fromLevel (.succ a)) (← fromLevel (.succ b))
+  | .succ u => do
+    match ← fromLevel u with
+    | .num n => return .num (n + 1)
+    | v => return .succ v
+  | .max a b => return .max (← fromLevel a) (← fromLevel b)
+  | u => do
+    if u != u.normalize then fromLevel u.normalize
+    else throw "unrepresented inferred level"
 
 private partial def represented (names : Names) : Expr → Except String Term
-  | .sort u => return .sort (← numeral u)
+  | .sort u => return .sort (← fromLevel u)
   | .bvar i => return .bound i
   | .const name levels => do
     let name ← if let some n := names.known.find? (fun n => declName n == name) then pure n
       else if let some n := primitives.find? (fun n => String.toName n == name) then pure n
       else throw "inferred type names an unrepresented declaration"
-    if (names.propRecs.lookup name).isSome then return .constant name []
-    return .constant name (← levels.mapM numeral)
+    if primitives.contains name || name == "funext" then return .constant name (← levels.mapM fromLevel)
+    let k := (names.arities.get? name).getD 0
+    let args ← (levels.drop (levels.length - k)).mapM fun u => fromLevel (.succ u)
+    let motive := if names.recursors.contains name then levels.take 1 else []
+    return .constant name (args ++ (← motive.mapM fromLevel))
   | .app f a => return .app (← represented names f) (← represented names a)
   | .lam _ a b _ => return .lam (← represented names a) (← represented names b)
   | .forallE _ a b _ => return .pi (← represented names a) (← represented names b)
@@ -353,27 +504,34 @@ private partial def represented (names : Names) : Expr → Except String Term
   | .mdata _ e => represented names e
   | _ => throw "inferred type has an unrepresented expression form"
 
+def Admitted.infer (A : Admitted) (term : Term) (scope : Nat := 0) : Except String Term := do
+  let value ← expression { A.names with scope } term
+  represented A.names (← kernelError (Kernel.check A.env {} value))
+
 /-- Native-kernel type inference for a checked closed term. This constructs a
 candidate type, never an unchecked declaration or a new proof assumption. -/
 def infer (initial : Environment) (definitions : List Definition) (term : Term)
-    (inductives : List Inductive := []) (reserved : List String := []) : Except String Term := do
+    (inductives : List Inductive := []) (reserved : List String := []) (scope : Nat := 0) : Except String Term := do
   let A ← (admitted initial inductives definitions reserved).mapError (·.2)
-  let expression ← expression A.names term
-  represented A.names (← kernelError (Kernel.check A.env {} expression))
+  A.infer term scope
+
+/-- Check in an environment whose declarations have already been checked. -/
+def Admitted.check (A : Admitted) (t T : Term) (scope : Nat := 0) : Except String Unit := do
+  let term ← expression { A.names with scope } t
+  let ty ← expression { A.names with scope } T
+  let tyType ← kernelError (Kernel.check A.env {} ty)
+  let tyType ← kernelError (Kernel.whnf A.env {} tyType)
+  unless tyType.isSort do throw "the claimed type is not a type"
+  let inferred ← kernelError (Kernel.check A.env {} term)
+  unless (← kernelError (Kernel.isDefEq A.env {} inferred ty)) do
+    throw "the inferred and claimed types differ"
 
 /-- No axioms, unchecked declarations, metavariables, or elaborator tactics are
 introduced by the comparison adapter. The environment is the same declaration
 sequence supplied to the Rust checker, plus the fixed logical prelude, whose
 `Prop.classical` rests on Lean's own axioms ([`withClassical`]). -/
 def check (initial : Environment) (r : Request) : Except String Unit := do
-  let { env, names } ← (admitted initial r.inductives r.definitions r.reserved).mapError (·.2)
-  let term ← expression names r.term
-  let ty ← expression names r.type
-  let tyType ← kernelError (Kernel.check env {} ty)
-  let tyType ← kernelError (Kernel.whnf env {} tyType)
-  unless tyType.isSort do throw "the claimed type is not a type"
-  let inferred ← kernelError (Kernel.check env {} term)
-  unless (← kernelError (Kernel.isDefEq env {} inferred ty)) do
-    throw "the inferred and claimed types differ"
+  let A ← (admitted initial r.inductives r.definitions r.reserved).mapError (·.2)
+  A.check r.term r.type (r.levelParams?.getD 0)
 
 end Proverb.ProofKernel

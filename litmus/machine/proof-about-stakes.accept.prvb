@@ -1,0 +1,17 @@
+//~ question: May a value with a proof about two stakes be the success of a `?`?
+//~ spec: mach.type.records, mach.type.arg
+//~ rfc: 0166
+
+use std::heap::HeapStake;
+
+// the argument of the proof type is a proposition, which is ordinary
+fn pass<x: HeapStake, y: HeapStake>(same: Result<(m: u32, @(x === y)), u32>) -> Result<
+    (m: u32, @(x === y)),
+    u32,
+> {
+    Ok(same?)
+}
+
+fn main() -> u32 {
+    0
+}

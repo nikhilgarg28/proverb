@@ -1,0 +1,18 @@
+{
+  "question": "On aarch64, may `ldp` load two elements of a variable that do not stand next to each other?",
+  "spec": [
+    "core.asm.form.home",
+    "asm.operand.form"
+  ],
+  "rfc": "0169",
+  "issue": "issues/asm-operand-forms-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::aarch64::ldp;\nfn f(s: [u64; 3]) -> u64 {\n    asm aarch64 {\n        ldp(&mut x0, &mut x1, s[0], s[2]);\n        x1.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`ldp` needs `adjacent(operand!(a), operand!(b), 8)`"
+  }
+}

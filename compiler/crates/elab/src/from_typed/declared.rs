@@ -12,7 +12,7 @@
 //! the two with their bodies.
 
 use super::deciding::{self, Declarations, Undecided};
-use super::fuel::{self, Fuel};
+use super::fuel::{self, Fuel, Shape};
 use super::logic::project_interface;
 use super::trees::{bool_const, konst};
 use super::{Interface, binding, holes};
@@ -20,6 +20,7 @@ use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, lam, var};
 use proverb_core::proof_kernel::Definition as KernelDefinition;
 use proverb_core::proof_kernel::unfold::equation_name;
+use std::sync::Arc;
 
 /// The language item `std::logical::DecidableEq` (`gen.std.decidable-eq`).
 pub(super) const DECIDABLE_EQ: &str = "logic.decidable_eq";
@@ -102,7 +103,7 @@ impl Decider {
 
 /// `fun x: ty => body` or `Π x: ty. body`, where `body` names `x`.
 fn bind(x: &str, ty: Tm, body: Tm, lambda: bool) -> Option<Tm> {
-    let (domain, body) = (Box::new(ty), Box::new(binding::var(body, x)?));
+    let (domain, body) = (Arc::new(ty), Arc::new(binding::var(body, x)?));
     Some(if lambda {
         Tm::Lam { domain, body }
     } else {
@@ -124,7 +125,7 @@ impl Parameters {
         while let Tm::Pi { domain, body } = ty {
             let x = format!("$x{}", xs.len());
             ty = holes::instantiate(&body, &var(&x));
-            xs.push((x, *domain));
+            xs.push((x, Arc::unwrap_or_clone(domain)));
         }
         (Parameters(xs), ty)
     }
@@ -185,10 +186,10 @@ impl Opened<'_> {
         let motive = eq(result.clone(), xs.at(self.name), apps(bound(1), xs.vars()));
         let is_f = apps(c("Eq", &[level]), [ty.clone(), konst(self.name), bound(0)]);
         let motive = Tm::Lam {
-            domain: Box::new(ty.clone()),
-            body: Box::new(Tm::Lam {
-                domain: Box::new(is_f),
-                body: Box::new(motive),
+            domain: Arc::new(ty.clone()),
+            body: Arc::new(Tm::Lam {
+                domain: Arc::new(is_f),
+                body: Arc::new(motive),
             }),
         };
         let refl = apps(c("Eq.refl", &[1]), [result.clone(), xs.at(self.name)]);
@@ -216,7 +217,7 @@ pub(super) fn with_equation(
     // one over a type is in the universe above the types
     let (mut level, mut arity, mut ty): (_, _, &Term) = (1, 0, &d.r#type);
     while let Term::Pi { domain, body } = ty {
-        if **domain == (Term::Sort { level: 1 }) {
+        if **domain == (Term::Sort { level: 1.into() }) {
             level = 2;
         }
         (arity, ty) = (arity + 1, body);
@@ -362,28 +363,33 @@ fn measured(
     shape: &Fuel,
     p: super::decision::Decision<Tm>,
 ) -> Option<Decides> {
-    let n = shape.domains.len() as u32;
+    let own = shape.own();
+    let n = own.domains.len() as u32;
     let at = |name: &str| apps(konst(name), (0..n).rev().map(|i| Tm::Bound { i }));
-    let returns = |ret: Tm, level: u32| Fuel {
-        ret,
-        level,
-        ..shape.clone()
+    let returns = |path: String, ret: Tm, level: u32| {
+        Fuel::alone(Shape {
+            path,
+            ret,
+            level,
+            ..own.clone()
+        })
     };
-    let decider = returns(bool_ty(), 1);
-    let ok = returns(decides(at(&d), at(f)), 0);
+    let decider = returns(d.clone(), bool_ty(), 1);
+    let ok = returns(ok_name(&d), decides(at(&d), at(f)), 0);
     let vars: Vec<Tm> = xs.vars().collect();
     let names: Vec<String> = xs.0.iter().map(|(x, _)| x.clone()).collect();
     // `fun xs (self: ..) => body`, a functional of this shape
     let functional = |shape: &Fuel, body: Tm| {
-        let recursion = fuel::named(&fuel::rec_domain(shape), &names);
+        let [recursion] = &fuel::rec_domains(shape, &names[..own.generic])[..] else {
+            return None;
+        };
+        let recursion = fuel::named(recursion, &names);
         xs.fun(bind(SELF, recursion, body, true)?)
     };
     // a call of itself in each version of the body: `f`, `d`, and the proof
     // being given
-    let (calls_f, calls_d) = (
-        fuel::rec_value(shape, f, &vars),
-        fuel::rec_value(&decider, &d, &vars),
-    );
+    let calls = |shape: &Fuel| fuel::rec_values(shape, &vars).pop();
+    let (calls_f, calls_d) = (calls(shape)?, calls(&decider)?);
     let itself = |which: &str, by: Tm| (super::decision::version(SELF, which), by);
     let body = |name: &str, calls: &Tm| app(xs.at(&fuel::body_name(name)), calls.clone());
     let proof = apps(
@@ -487,7 +493,7 @@ pub(super) fn stated(
             lam(is_false, refute),
         ],
     );
-    let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0 }, prop.clone()]);
+    let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0.into() }, prop.clone()]);
     // the fns that `p` relates may call themselves, and this does not
     let opened = Opened {
         name: &deciding::decider_name(f),
@@ -526,8 +532,17 @@ pub(super) fn equality(
     Decider {
         name: equality_name(path),
         binders: vec![
-            (ty, Tm::Sort { u: 1 }),
-            (w, app(c(&interface.name, &[]), var(ty))),
+            (ty, Tm::Sort { u: 1.into() }),
+            (
+                w,
+                app(
+                    c(
+                        &interface.name,
+                        &vec![1; env.adt_slots(&interface.name).len()],
+                    ),
+                    var(ty),
+                ),
+            ),
             (a, var(ty)),
             (b, var(ty)),
         ],

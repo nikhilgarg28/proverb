@@ -665,7 +665,7 @@ impl Gen {
     }
 
     fn stmt(&mut self) -> String {
-        match self.pick(12) {
+        match self.pick(11) {
             0 => format!(
                 "let {}{}{} = {};",
                 self.pat(),
@@ -679,7 +679,13 @@ impl Gen {
             ),
             1 => format!("let {} # {{ p: q }} = {};", self.name(), self.expr()),
             2 => format!("using {} as {} {}", self.cond(), self.pat(), self.block()),
-            3 => format!("rewrite {} => {} by h;", self.expr(), self.expr()),
+            3 => format!(
+                "{}{} by {}{};",
+                self.one(&["let s = ", "x = ", "x += ", "return ", ""]),
+                self.expr(),
+                self.one(&["h", "_", "linear", "lem(a, b)", "h.0", "(h)", "-h"]),
+                self.one(&["", "", " > c", " by g"])
+            ),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
             6 => format!(
@@ -689,13 +695,6 @@ impl Gen {
                 self.block()
             ),
             7 => format!("while {} {}", self.condition(), self.block()),
-            11 => format!(
-                "{}{} by {}{};",
-                self.one(&["let s = ", "x = ", "x += ", "return ", ""]),
-                self.expr(),
-                self.one(&["h", "_", "linear", "lem(a, b)", "h.0", "(h)", "-h"]),
-                self.one(&["", "", " > c", " by g"])
-            ),
             10 => format!(
                 "let {} = {} else {};",
                 self.pat(),

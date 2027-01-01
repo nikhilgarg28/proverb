@@ -1,4 +1,5 @@
 use super::*;
+use proverb_erase::{AtomicOp, Order};
 use std::collections::{HashMap, HashSet};
 
 // The index owns its keys so keeping it cannot pin a previous linked image.
@@ -9,20 +10,18 @@ type Patch<'a> = (&'a chapter13::LinkedPatch, &'a Arc<TypeIndex>);
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_after(p, None, None, threads).map(|_| ())
+    verify_after(p, None, threads).map(|_| ())
 }
 
 pub(super) fn verify_after(
     p: &Program,
-    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
     threads: usize,
 ) -> Result<(usize, Arc<TypeIndex>)> {
-    verify_program(p, threads, false, previous, patch)
-        .map_err(|e| format!("invalid runtime IR: {e}"))
+    verify_program(p, threads, false, patch).map_err(|e| format!("invalid runtime IR: {e}"))
 }
 pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
-    verify_program(unit.program(), threads, true, None, None)
+    verify_program(unit.program(), threads, true, None)
         .map(|_| ())
         .map_err(|e| format!("invalid native unit: {e}"))
 }
@@ -44,79 +43,63 @@ pub(super) fn same_import(a: &Function, b: &Function) -> bool {
         && super::verify::same_signature(a, b)
 }
 
+/// Whether everything the program publishes is as it was before the patch.
 /// Compare only after verification has validated every parameter slot.
-/// A local link fixes aggregate fields and generated names. This projection
-/// covers both foreign publication and all imports of unchanged native units.
-pub(super) fn stable_imports(patch: &chapter13::LinkedPatch, ir: &Program) -> bool {
-    patch
-        .replaced()
-        .all(|(id, old)| same_import(old, &ir.functions[id]))
-}
-
-// Successful type lookups stay valid on extension because check_types
-// rejects duplicate keys. Body checking reads field types, never a
-// struct's publication linkage. Foreign validation runs independently.
-fn stable_types(old: &Program, p: &Program) -> bool {
-    old.target == p.target
-        && p.types.starts_with(&old.types)
-        && p.enums.starts_with(&old.enums)
-        && p.structs.len() >= old.structs.len()
-        && old
-            .structs
-            .iter()
-            .zip(&p.structs)
-            .all(|(a, b)| a.fields == b.fields)
-}
-
-// Both arenas have validated parameter slots. A body reads only the
-// signatures and static types at its own direct references. In particular
-// a function address reads the same signature as a direct call.
-fn changed_bodies(old: &Program, p: &Program) -> Vec<usize> {
-    let functions: Vec<_> = old
-        .functions
+pub(super) fn stable_interface(
+    patch: &chapter13::LinkedPatch,
+    ir: &Program,
+    exports: Option<&Exports>,
+) -> bool {
+    let exported = |i: &usize| exports.is_some_and(|e| e.functions.contains_key(i));
+    patch.replaced().all(|(i, old)| {
+        let new = &ir.functions[i];
+        old.is_some_and(|old| same_import(old, new))
+            || !exported(&i)
+                && new.linkage.is_internal()
+                && old.is_none_or(|old| old.linkage.is_internal())
+    }) && ir.structs[patch.before.structs..]
         .iter()
-        .enumerate()
-        .map(|(i, a)| p.functions.get(i).is_none_or(|b| !same_signature(a, b)))
-        .collect();
-    let statics: Vec<_> = old
-        .statics
-        .iter()
-        .enumerate()
-        .map(|(i, a)| p.statics.get(i).is_none_or(|b| a.ty != b.ty))
-        .collect();
-    dependent_bodies(p, &functions, &statics, |i, f| {
-        old.functions.get(i) != Some(f)
-    })
+        .all(|d| d.linkage.is_internal())
 }
 
-fn dependent_bodies(
-    p: &Program,
-    functions: &[bool],
-    statics: &[bool],
-    edited: impl Fn(usize, &Function) -> bool,
-) -> Vec<usize> {
-    let changed = functions.contains(&true) || statics.contains(&true);
-    let mut dirty = Vec::new();
+/// The linker promises that whatever refers to a function with another
+/// signature is in the patch. Ask every other function and table.
+fn covers(patch: &chapter13::LinkedPatch, p: &Program) -> bool {
+    let mut moved = vec![false; p.functions.len()];
+    for (i, old) in patch.replaced() {
+        moved[i] = !old.is_some_and(|old| same_signature(old, &p.functions[i]));
+    }
+    let mut stale = false;
     for (i, f) in p.functions.iter().enumerate() {
-        let mut check = edited(i, f);
-        if changed && !check {
+        if patch.functions.binary_search(&i).is_err() {
             references(f, |r| {
-                check |= match r {
-                    Reference::Function(id) => functions[id],
-                    Reference::Static(id) => statics[id],
-                };
+                stale |= matches!(
+                    r, Reference::Function(id) | Reference::ForeignFn(id) if moved[id]
+                );
             });
         }
-        if check {
-            dirty.push(i);
+    }
+    for (i, item) in p.statics.iter().enumerate() {
+        if patch.statics.binary_search(&i).is_err() {
+            stale |= item
+                .init
+                .iter()
+                .any(|o| matches!(o, Operand::Function(id) if moved[*id]));
         }
     }
-    dirty
+    !stale
 }
 
-fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<TypeIndex> {
-    let mut types = TypeIndex::with_capacity_and_hasher(p.types.len(), Default::default());
-    for (i, t) in p.types.iter().enumerate() {
+/// Check the types from `start` on. `types` has the ones before, which refer
+/// to none of these.
+fn check_types(
+    p: &Program,
+    start: chapter13::Extent,
+    types: &mut TypeIndex,
+    valid_ty: impl Fn(TypeId) -> Result<()>,
+) -> Result<()> {
+    types.reserve(p.types.len() - start.types);
+    for (i, t) in p.types.iter().enumerate().skip(start.types) {
         if types.insert(t.clone(), TypeId(i)).is_some() {
             return Err(format!("type {i}: duplicate interned type"));
         }
@@ -157,7 +140,7 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             return Err(format!("missing primitive type {t:?}"));
         }
     }
-    for (s, d) in p.structs.iter().enumerate() {
+    for (s, d) in p.structs.iter().enumerate().skip(start.structs) {
         if !types.contains_key(&Type::Struct(s)) {
             return Err(format!("{}: missing struct type", d.name));
         }
@@ -168,7 +151,7 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             valid_ty(f.ty)?;
         }
     }
-    for (e, d) in p.enums.iter().enumerate() {
+    for (e, d) in p.enums.iter().enumerate().skip(start.enums) {
         if !types.contains_key(&Type::Enum(e)) {
             return Err(format!("{}: missing enum type", d.name));
         }
@@ -189,8 +172,9 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
     // By-value dependencies must be acyclic; pointers break layout recursion.
     // Use an explicit stack so malformed input cannot overflow the verifier's stack.
     let mut state = vec![0; p.types.len()];
+    state[..start.types].fill(2);
     let mut work = Vec::new();
-    for root in 0..p.types.len() {
+    for root in start.types..p.types.len() {
         if state[root] == 2 {
             continue;
         }
@@ -215,25 +199,48 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    if let Some(tag) = d.tag {
+                        let integer = matches!(
+                            p.types.get(tag.0),
+                            Some(
+                                Type::U32
+                                    | Type::Integer {
+                                        bits: 8 | 16 | 32 | 64,
+                                        ..
+                                    }
+                            )
+                        );
+                        if d.untagged || !integer {
+                            return Err(format!("{}: invalid type of a tag", d.name));
+                        }
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }
     }
-    Ok(types)
+    Ok(())
+}
+
+fn differs(s: &Static) -> String {
+    format!(
+        "{}: static initializer length differs from its type",
+        s.name
+    )
 }
 
 fn verify_program(
     p: &Program,
     threads: usize,
     imports: bool,
-    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
 ) -> Result<(usize, Arc<TypeIndex>)> {
     if p.generated_symbols
@@ -241,6 +248,12 @@ fn verify_program(
         .is_some_and(|(&id, _)| id >= p.functions.len())
     {
         return Err("generated symbol without a function".into());
+    }
+    if p.imported_instances
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("imported instance without a function".into());
     }
     if p.generated_data
         .last_key_value()
@@ -255,17 +268,21 @@ fn verify_program(
             Ok(())
         }
     };
-    // Linker patches can update functions and scalar initializers only.
-    // A full link must check the complete table even if its length matches.
-    let (patch, types) = match patch {
-        Some((delta, prior)) => (Some(delta), prior.clone()),
-        None => (None, Arc::new(check_types(p, valid_ty)?)),
+    // A linker patch only adds types. A full link must check the complete
+    // table even if its length matches.
+    let start = patch.map_or_else(Default::default, |(change, _)| change.before);
+    let (patch, mut types) = match patch {
+        Some((change, prior)) => (Some(change), prior.clone()),
+        None => Default::default(),
     };
-    // Static method tables and calls both refer to parameter slots.
-    // A local patch retains all other declarations against the same
-    // type table. Check every new signature before looking up addresses.
+    if patch.is_none() || start != chapter13::Extent::of(p) {
+        check_types(p, start, Arc::make_mut(&mut types), valid_ty)?;
+    }
+    // Static method tables and calls both refer to parameter slots. Check
+    // every new signature before looking up addresses.
     let slots = patch.map(|change| change.functions.as_slice());
-    for job in 0..slots.map_or(p.functions.len(), <[usize]>::len) {
+    let functions = slots.map_or(p.functions.len(), <[usize]>::len);
+    proverb_work::try_for_each_index(functions, threads, |job| {
         let f = &p.functions[slots.map_or(job, |ids| ids[job])];
         valid_ty(f.result)?;
         for l in &f.locals {
@@ -287,6 +304,14 @@ fn verify_program(
                 }
             }
         }
+        if f.linkage == Linkage::Through
+            && (f.body.is_some()
+                || !parameters(f).next().is_some_and(|(mode, t)| {
+                    mode == Mode::Value && p.types[t.0] == Type::ForeignFn
+                }))
+        {
+            return Err(format!("{}: no address to call through", f.name));
+        }
         if f.body.is_none()
             && f.statements
                 .iter()
@@ -297,15 +322,11 @@ fn verify_program(
                 f.name
             ));
         }
-    }
-    // A table can take the address of any function. Only an exact
-    // linker patch with unchanged signatures preserves both the table
-    // checks and the body checks. Validate new parameter slots first.
-    let local = patch.filter(|change| {
-        change
-            .replaced()
-            .all(|(i, old)| same_signature(old, &p.functions[i]))
-    });
+        Ok(())
+    })?;
+    // Whatever refers to a function with another signature is in the patch,
+    // so the rest of the program needs no second look.
+    debug_assert!(patch.is_none_or(|change| covers(change, p)));
     // Static initializers are closed constants in the represented fragment.
     let empty = Function {
         name: String::new(),
@@ -321,8 +342,9 @@ fn verify_program(
         f: &empty,
         types: &types,
     };
-    let data = local.map(|change| change.statics.as_slice());
-    for job in 0..data.map_or(p.statics.len(), <[usize]>::len) {
+    let data = patch.map(|change| change.statics.as_slice());
+    let statics = data.map_or(p.statics.len(), <[usize]>::len);
+    proverb_work::try_for_each_index(statics, threads, |job| {
         let s = &p.statics[data.map_or(job, |ids| ids[job])];
         valid_ty(s.ty)?;
         // Only a unit bound to a verified recipe may import image data.
@@ -330,50 +352,27 @@ fn verify_program(
             if !s.init.is_empty() {
                 return Err(format!("{}: image import has an initializer", s.name));
             }
-            continue;
+            return Ok(());
         }
-        // A static holds closed constants: one scalar, the elements of an
-        // array, or the fields of a struct, each a constant or a function
-        // address (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant or
+        // the address of a function or static (a member table of a shared
+        // generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
                 s.name
             ));
         }
-        match p.types[s.ty.0] {
-            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize))?,
-            Type::Struct(i) => {
-                constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty))?
-            }
-            _ => constants.initializer(s, std::iter::once(s.ty))?,
+        let mut rest = (s.init.iter(), s.variants.iter());
+        constants.initializer(s, s.ty, &mut rest)?;
+        if rest.0.next().is_some() || rest.1.next().is_some() {
+            return Err(differs(s));
         }
-    }
-    // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = if let Some(change) = local {
-        Some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
-    } else if let Some(change) = patch {
-        // Same type and data slots. A changed signature still invalidates
-        // unchanged callers and every body taking its address.
-        let mut functions = vec![false; p.functions.len()];
-        for (id, old) in change.replaced() {
-            functions[id] = !same_signature(old, &p.functions[id]);
-        }
-        let statics = vec![false; p.statics.len()];
-        Some(std::borrow::Cow::Owned(dependent_bodies(
-            p,
-            &functions,
-            &statics,
-            |i, _| change.functions.binary_search(&i).is_ok(),
-        )))
-    } else {
-        previous
-            .filter(|old| stable_types(old, p))
-            .map(|old| std::borrow::Cow::Owned(changed_bodies(old, p)))
-    };
-    let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
-    proverb_work::try_for_each_index(jobs, threads, |job| {
-        let id = dirty.as_ref().map_or(job, |d| d[job]);
+        Ok(())
+    })?;
+    // Keep the original diagnostic order.
+    proverb_work::try_for_each_index(functions, threads, |job| {
+        let id = slots.map_or(job, |ids| ids[job]);
         let f = &p.functions[id];
         Verify {
             p,
@@ -383,7 +382,7 @@ fn verify_program(
         .body()
         .map_err(|e| format!("{}: {e}", f.name))
     })?;
-    Ok((p.functions.len() - jobs, types))
+    Ok((p.functions.len() - functions, types))
 }
 struct Verify<'a> {
     p: &'a Program,
@@ -460,6 +459,7 @@ impl Verify<'_> {
                 Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
                     format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
                 })?,
+                Proj::Tag => return Err("a place in a tag".into()),
             };
         }
         Ok(ty)
@@ -491,6 +491,15 @@ impl Verify<'_> {
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
             }
+            Operand::ForeignFn(id) => {
+                let f = self.p.functions.get(id);
+                let f = f.ok_or_else(|| format!("unknown function {id}"))?;
+                if f.body.is_some() && f.linkage.is_internal() || f.through().is_some() {
+                    return Err(format!("{}: foreign code cannot call it", f.name));
+                }
+                self.ty(Type::ForeignFn)
+            }
+            Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -537,14 +546,80 @@ impl Verify<'_> {
             ))
         }
     }
-    fn initializer(&self, s: &Static, parts: impl ExactSizeIterator<Item = TypeId>) -> Result<()> {
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
+    /// Check the part of the static `s` of type `t` against the scalars and
+    /// the variants that are left.
+    fn initializer(
+        &self,
+        s: &Static,
+        t: TypeId,
+        rest: &mut (std::slice::Iter<'_, Operand>, std::slice::Iter<'_, usize>),
+    ) -> Result<()> {
+        match self.p.types[t.0] {
+            Type::Array(t, n) => {
+                for _ in 0..n {
+                    self.initializer(s, t, rest)?;
+                }
+            }
+            Type::Struct(i) => {
+                for f in &self.p.structs[i].fields {
+                    self.initializer(s, f.ty, rest)?;
+                }
+            }
+            Type::Enum(i) => {
+                let v = *rest.1.next().ok_or_else(|| differs(s))?;
+                let v = (self.p.enums[i].variants.get(v))
+                    .ok_or_else(|| format!("{}: static initializer has no such variant", s.name))?;
+                for t in &v.fields {
+                    self.initializer(s, *t, rest)?;
+                }
+            }
+            Type::Slice(element) => {
+                let data = self.held_static(s, rest.0.next())?;
+                let len = rest.0.next().ok_or_else(|| differs(s))?;
+                let whole = match *len {
+                    Operand::U32(n) => u128::from(n),
+                    Operand::Integer { value, .. } => value.bits(),
+                    _ => return Err(differs(s)),
+                };
+                if !matches!(self.p.types[data.0], Type::Array(t, n)
+                    if t == element && u128::from(n) == whole)
+                {
+                    return Err(format!("{}: a slice is not of its whole static", s.name));
+                }
+                self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
+            }
+            _ => {
+                let o = rest.0.next().ok_or_else(|| differs(s))?;
+                if !matches!(o, Operand::Address(_)) {
+                    return self.expect(self.operand(o)?, t);
+                }
+                let Type::Pointer(target) = self.p.types[t.0] else {
+                    return Err(differs(s));
+                };
+                let held = self.held_static(s, Some(o))?;
+                // a member table holds the addresses of others as byte pointers
+                let byte = Type::Integer {
+                    bits: 8,
+                    signed: false,
+                };
+                if self.p.types[target.0] != byte {
+                    self.expect(held, target)?;
+                }
+            }
         }
-        self.operands(&s.init, parts)
+        Ok(())
+    }
+    /// The type of the static whose address `s` holds as `o`. Its bytes never
+    /// change.
+    fn held_static(&self, s: &Static, o: Option<&Operand>) -> Result<TypeId> {
+        let Some(&Operand::Address(id)) = o else {
+            return Err(differs(s));
+        };
+        let t = self.static_ty(id)?;
+        if self.p.shared_writes(t) {
+            return Err(format!("{}: holds the address of a static mut", s.name));
+        }
+        Ok(t)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
@@ -578,12 +653,9 @@ impl Verify<'_> {
                 Ok(expected)
             }
             Value::ArrayRepeat(o) => {
-                let Type::Array(t, n) = self.p.types[expected.0] else {
+                let Type::Array(t, _) = self.p.types[expected.0] else {
                     return Err("repetition assigned to a non-array".into());
                 };
-                if n == 0 {
-                    return Err("repetition requires a positive length".into());
-                }
                 self.expect(self.operand(o)?, t)?;
                 Ok(expected)
             }
@@ -599,8 +671,8 @@ impl Verify<'_> {
                         }
                         t
                     }
-                    Type::Slice(t) => t,
-                    _ => return Err("range requires an array or slice".into()),
+                    Type::Slice(t) | Type::Pointer(t) => t,
+                    _ => return Err("range requires an array, a slice or a pointer".into()),
                 };
                 if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
                     && a > b
@@ -801,6 +873,22 @@ impl Verify<'_> {
                 }
                 Ok(expected)
             }
+            Value::StartThread(run, arg) => {
+                if !matches!(run, Operand::Read(_)) {
+                    return Err("a thread runs a function pointer that a place holds".into());
+                }
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(run)?.0] else {
+                    return Err("a thread runs a function pointer".into());
+                };
+                let [(Mode::Value, param)] = params[..] else {
+                    return Err("a thread's function takes one value".into());
+                };
+                if !self.p.holds_one_pointer(param) || !self.p.holds_one_pointer(*result) {
+                    return Err("a thread's function takes and gives one pointer".into());
+                }
+                self.pointer(arg)
+            }
+            Value::JoinThread(thread) => self.pointer(thread),
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
@@ -840,6 +928,7 @@ impl Verify<'_> {
                 .ok_or("call argument count differs from signature")?;
             let (mode, ty) = match arg {
                 Arg::Value(o) => (Mode::Value, self.operand(o)?),
+                Arg::Moved(p) => (Mode::Value, self.place(p)?),
                 Arg::Shared(p) => (Mode::Shared, self.place(p)?),
                 Arg::Mutable(p) => {
                     self.writable(p)?;
@@ -856,11 +945,37 @@ impl Verify<'_> {
         }
         Ok(())
     }
+    /// The type at the place of an atomic step, on which the target has such
+    /// a step.
+    fn atomic_place(&self, at: &Place, op: AtomicOp) -> Result<TypeId> {
+        use AtomicOp as A;
+        self.writable(at)?;
+        let ty = self.place(at)?;
+        let fits = match self.p.types[ty.0] {
+            Type::U32 => op != A::Fence,
+            Type::Integer { bits, .. } => op != A::Fence && bits <= 64,
+            Type::Bool => matches!(
+                op,
+                A::Load | A::Store | A::Swap | A::CompareExchange | A::And | A::Or | A::Xor
+            ),
+            Type::Pointer(_) => {
+                matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
+            }
+            _ => false,
+        };
+        if !fits {
+            return Err("an atomic step on a value of this type".into());
+        }
+        Ok(ty)
+    }
     fn writable(&self, p: &Place) -> Result<()> {
-        if matches!(p.root, Root::Static(_)) && !p.path.contains(&Proj::Deref) {
-            Err("static storage is read-only".into())
-        } else {
-            Ok(())
+        match p.root {
+            Root::Static(i)
+                if !p.path.contains(&Proj::Deref) && !self.p.writes_static(&self.p.statics[i]) =>
+            {
+                Err("static storage is read-only".into())
+            }
+            _ => Ok(()),
         }
     }
     fn body(&self) -> Result<()> {
@@ -985,13 +1100,20 @@ impl Verify<'_> {
                     }
                     Stmt::Return(o) => self.expect(self.operand(o)?, self.f.result)?,
                     Stmt::Unreachable | Stmt::Abort => (),
-                    Stmt::End(l) => {
+                    Stmt::Start(l) | Stmt::End(l) => {
                         self.local(*l)?;
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
                     Stmt::Free(o) => {
                         self.pointer(o)?;
+                    }
+                    Stmt::Wait(at, old) => {
+                        self.pointer(at)?;
+                        self.expect(self.operand(old)?, self.ty(Type::U32)?)?;
+                    }
+                    Stmt::Wake { at, .. } => {
+                        self.pointer(at)?;
                     }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::Asm(asm) => {
@@ -1033,6 +1155,55 @@ impl Verify<'_> {
                         self.pointer(src)?;
                         self.expect(self.operand(n)?, self.word()?)?;
                     }
+                    Stmt::Atomic {
+                        op,
+                        order,
+                        old,
+                        at,
+                        value,
+                    } => {
+                        let ty = self.atomic_place(at, *op)?;
+                        if !step_order(*op, *order) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        if old.is_some() == (*op == AtomicOp::Store)
+                            || value.is_some() == (*op == AtomicOp::Load)
+                        {
+                            return Err("an atomic step with the wrong operands".into());
+                        }
+                        if let Some(old) = old {
+                            self.writable(old)?;
+                            self.expect(self.place(old)?, ty)?;
+                        }
+                        if let Some(value) = value {
+                            self.expect(self.operand(value)?, ty)?;
+                        }
+                    }
+                    Stmt::CompareExchange {
+                        failed,
+                        done,
+                        old,
+                        at,
+                        expected,
+                        new,
+                        ..
+                    } => {
+                        let ty = self.atomic_place(at, AtomicOp::CompareExchange)?;
+                        if !step_order(AtomicOp::Load, *failed) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        self.writable(done)?;
+                        self.expect(self.place(done)?, self.ty(Type::Bool)?)?;
+                        self.writable(old)?;
+                        self.expect(self.place(old)?, ty)?;
+                        self.expect(self.operand(expected)?, ty)?;
+                        self.expect(self.operand(new)?, ty)?;
+                    }
+                    Stmt::Fence(order) => {
+                        if *order == Order::Relaxed {
+                            return Err("a fence without an order".into());
+                        }
+                    }
                     Stmt::SetBytes(dst, b, n) => {
                         self.pointer(dst)?;
                         self.expect(
@@ -1054,7 +1225,371 @@ impl Verify<'_> {
                 return Err(format!("statement {i}: unreachable arena entry"));
             }
         }
+        self.lifetimes()
+    }
+
+    /// A local with a `Start` is used only between its `Start` and its
+    /// `End` on every path: a path that leaves without an `End` is fine,
+    /// and a `Start` in a loop starts the local again in each round. The
+    /// state of a local is the set of statuses it may have at a point:
+    /// not yet started, live, or ended. A use is sound only when the
+    /// local is live on every path reaching it. Locals with no `Start`
+    /// (parameters, case bindings, temporaries) are not checked here.
+    fn lifetimes(&self) -> Result<()> {
+        let Some(root) = self.f.body else {
+            return Ok(());
+        };
+        let mut tracked = HashSet::new();
+        for s in &self.f.statements {
+            if let Stmt::Start(l) = s {
+                tracked.insert(*l);
+            }
+        }
+        if tracked.is_empty() {
+            return Ok(());
+        }
+        let initial = tracked.iter().map(|&l| (l, NOT_STARTED)).collect();
+        self.walk_lifetime(root, initial, &tracked)?;
         Ok(())
+    }
+
+    fn walk_lifetime(
+        &self,
+        id: StmtId,
+        state: LifetimeState,
+        tracked: &HashSet<LocalId>,
+    ) -> Result<LifetimeOut> {
+        let s = &self.f.statements[id.0];
+        match s {
+            Stmt::Block(ss) => {
+                let mut out = LifetimeOut::default();
+                let mut state = state;
+                for &child in ss {
+                    let mut child_out = self.walk_lifetime(child, state.clone(), tracked)?;
+                    out.merge_exits({
+                        let mut exits = LifetimeOut::default();
+                        std::mem::swap(&mut exits.exits, &mut child_out.exits);
+                        exits
+                    });
+                    match child_out.fall {
+                        Some(next) => state = next,
+                        None => return Ok(out),
+                    }
+                }
+                out.fall = Some(state);
+                Ok(out)
+            }
+            Stmt::If(_, a, b) => {
+                self.check_lifetime_uses(id, s, &state, tracked)?;
+                let mut out = self.walk_lifetime(*a, state.clone(), tracked)?;
+                out.merge(self.walk_lifetime(*b, state, tracked)?);
+                Ok(out)
+            }
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
+                self.check_lifetime_uses(id, s, &state, tracked)?;
+                let mut out = LifetimeOut::default();
+                for arm in arms {
+                    out.merge(self.walk_lifetime(arm.body, state.clone(), tracked)?);
+                }
+                Ok(out)
+            }
+            Stmt::Loop(label, body) => {
+                // The body runs until a `break`; fall-through and
+                // `continue` go back to the head. Iterate the head state
+                // until the back edges add nothing new.
+                let mut entry = state;
+                let mut out = self.walk_lifetime(*body, entry.clone(), tracked)?;
+                loop {
+                    let mut back = out.fall.clone();
+                    for (l, cont, st) in &out.exits {
+                        if *l == *label && !cont {
+                            back = join_lifetime(back, Some(st.clone()));
+                        }
+                    }
+                    let Some(back) = back else { break };
+                    let joined = join_lifetime(Some(entry.clone()), Some(back));
+                    if joined == Some(entry) {
+                        break;
+                    }
+                    entry = joined.unwrap();
+                    out = self.walk_lifetime(*body, entry.clone(), tracked)?;
+                }
+                let mut exits = LifetimeOut::default();
+                let mut fall = None;
+                for (l, cont, st) in out.exits {
+                    if l == *label && !cont {
+                        // A `break` of this loop: the way out.
+                        fall = join_lifetime(fall, Some(st));
+                    } else {
+                        exits.exits.push((l, cont, st));
+                    }
+                }
+                exits.fall = fall;
+                Ok(exits)
+            }
+            Stmt::Start(l) => {
+                let mut state = state;
+                if tracked.contains(l) {
+                    state.insert(*l, LIVE);
+                }
+                Ok(LifetimeOut {
+                    fall: Some(state),
+                    exits: vec![],
+                })
+            }
+            Stmt::End(l) => {
+                let mut state = state;
+                if tracked.contains(l) {
+                    state.insert(*l, ENDED);
+                }
+                Ok(LifetimeOut {
+                    fall: Some(state),
+                    exits: vec![],
+                })
+            }
+            Stmt::Break(l) => Ok(LifetimeOut {
+                fall: None,
+                exits: vec![(*l, true, state)],
+            }),
+            Stmt::Continue(l) => Ok(LifetimeOut {
+                fall: None,
+                exits: vec![(*l, false, state)],
+            }),
+            Stmt::Return(_) | Stmt::Unreachable | Stmt::Abort => {
+                self.check_lifetime_uses(id, s, &state, tracked)?;
+                Ok(LifetimeOut {
+                    fall: None,
+                    exits: vec![],
+                })
+            }
+            _ => {
+                self.check_lifetime_uses(id, s, &state, tracked)?;
+                Ok(LifetimeOut {
+                    fall: Some(state),
+                    exits: vec![],
+                })
+            }
+        }
+    }
+
+    fn check_lifetime_uses(
+        &self,
+        id: StmtId,
+        s: &Stmt,
+        state: &LifetimeState,
+        tracked: &HashSet<LocalId>,
+    ) -> Result<()> {
+        for l in lifetime_uses(s) {
+            if tracked.contains(&l) && state.get(&l).copied().unwrap_or(NOT_STARTED) != LIVE {
+                return Err(format!(
+                    "statement {}: local {} is used before its Start or after its End",
+                    id.0, l.0
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The possible statuses of a marked local at a point.
+type LifetimeState = HashMap<LocalId, u8>;
+const NOT_STARTED: u8 = 1;
+const LIVE: u8 = 2;
+const ENDED: u8 = 4;
+
+/// What a statement does to control flow: the state on falling through,
+/// and the states of each `break` (first) and `continue` it may jump with.
+#[derive(Default)]
+struct LifetimeOut {
+    fall: Option<LifetimeState>,
+    exits: Vec<(usize, bool, LifetimeState)>,
+}
+
+impl LifetimeOut {
+    fn merge(&mut self, other: Self) {
+        let mut other = other;
+        self.fall = join_lifetime(self.fall.take(), std::mem::take(&mut other.fall));
+        self.merge_exits(other);
+    }
+    fn merge_exits(&mut self, other: Self) {
+        for (label, is_break, state) in other.exits {
+            match self
+                .exits
+                .iter_mut()
+                .find(|(l, b, _)| *l == label && *b == is_break)
+            {
+                Some((_, _, existing)) => {
+                    *existing = join_lifetime(Some(std::mem::take(existing)), Some(state)).unwrap();
+                }
+                None => self.exits.push((label, is_break, state)),
+            }
+        }
+    }
+}
+
+fn join_lifetime(a: Option<LifetimeState>, b: Option<LifetimeState>) -> Option<LifetimeState> {
+    match (a, b) {
+        (None, b) => b,
+        (a, None) => a,
+        (Some(mut a), Some(b)) => {
+            for (l, bits) in b {
+                *a.entry(l).or_insert(0) |= bits;
+            }
+            Some(a)
+        }
+    }
+}
+
+fn lifetime_uses(s: &Stmt) -> Vec<LocalId> {
+    let mut out = vec![];
+    match s {
+        Stmt::Assign(p, v) => {
+            place_uses(p, &mut out);
+            value_uses(v, &mut out);
+        }
+        Stmt::If(o, ..)
+        | Stmt::Case(o, _)
+        | Stmt::Return(o)
+        | Stmt::Assert(o)
+        | Stmt::Free(o)
+        | Stmt::SlotRelease(o)
+        | Stmt::Wake { at: o, .. } => operand_uses(o, &mut out),
+        Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+            place_uses(p, &mut out)
+        }
+        Stmt::Wait(at, old) => {
+            operand_uses(at, &mut out);
+            operand_uses(old, &mut out);
+        }
+        Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
+            for o in [a, b, n] {
+                operand_uses(o, &mut out);
+            }
+        }
+        Stmt::Atomic { old, at, value, .. } => {
+            if let Some(old) = old {
+                place_uses(old, &mut out);
+            }
+            place_uses(at, &mut out);
+            if let Some(value) = value {
+                operand_uses(value, &mut out);
+            }
+        }
+        Stmt::CompareExchange {
+            done,
+            old,
+            at,
+            expected,
+            new,
+            ..
+        } => {
+            for p in [done, old, at] {
+                place_uses(p, &mut out);
+            }
+            operand_uses(expected, &mut out);
+            operand_uses(new, &mut out);
+        }
+        Stmt::Store(l, o) => {
+            out.push(*l);
+            operand_uses(o, &mut out);
+        }
+        _ => {}
+    }
+    out
+}
+
+fn place_uses(p: &Place, out: &mut Vec<LocalId>) {
+    if let Root::Local(l) = p.root {
+        out.push(l);
+    }
+    for proj in &p.path {
+        if let Proj::Element(i) = proj {
+            index_uses(i, out);
+        }
+    }
+}
+
+fn index_uses(i: &Index, out: &mut Vec<LocalId>) {
+    match i {
+        Index::Local(l) | Index::Deref(l) => out.push(*l),
+        Index::Literal(_) => {}
+    }
+}
+
+fn operand_uses(o: &Operand, out: &mut Vec<LocalId>) {
+    if let Operand::Read(p) = o {
+        place_uses(p, out);
+    }
+}
+
+fn arg_uses(a: &Arg, out: &mut Vec<LocalId>) {
+    match a {
+        Arg::Value(o) => operand_uses(o, out),
+        Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => place_uses(p, out),
+    }
+}
+
+fn value_uses(v: &Value, out: &mut Vec<LocalId>) {
+    match v {
+        Value::Use(o)
+        | Value::Count(_, o)
+        | Value::Not(o)
+        | Value::Neg(_, o)
+        | Value::Convert(_, o, _)
+        | Value::CharConversion(o)
+        | Value::FloatBitConversion(o)
+        | Value::PointerCast(o, _)
+        | Value::IsNull(o)
+        | Value::JoinThread(o)
+        | Value::ArrayRepeat(o)
+        | Value::PointerAddress(o)
+        | Value::AddressPointer(o) => operand_uses(o, out),
+        Value::Prim(_, _, a, b)
+        | Value::Offset(a, b)
+        | Value::Slot(a, b)
+        | Value::TryAlloc(a, b)
+        | Value::StartThread(a, b) => {
+            operand_uses(a, out);
+            operand_uses(b, out);
+        }
+        Value::Call(_, args) => {
+            for a in args {
+                arg_uses(a, out);
+            }
+        }
+        Value::CallPtr(o, args) => {
+            operand_uses(o, out);
+            for a in args {
+                arg_uses(a, out);
+            }
+        }
+        Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
+            for o in os {
+                operand_uses(o, out);
+            }
+        }
+        Value::Address(p) => place_uses(p, out),
+        Value::Load(l) => out.push(*l),
+        Value::Range(p, a, b) => {
+            place_uses(p, out);
+            index_uses(a, out);
+            index_uses(b, out);
+        }
+        Value::Len(p, _) => place_uses(p, out),
+        Value::SlotMark | Value::EmptyPtr | Value::NullPtr => {}
+    }
+}
+
+/// Whether an atomic step has an order: a load leaves nothing, and a store
+/// takes nothing.
+fn step_order(op: AtomicOp, order: Order) -> bool {
+    match op {
+        AtomicOp::Load => !matches!(order, Order::Release | Order::AcqRel),
+        AtomicOp::Store => !matches!(order, Order::Acquire | Order::AcqRel),
+        _ => true,
     }
 }
 

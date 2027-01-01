@@ -93,6 +93,17 @@ and falls short of a rule or an example.
 12. **The table's tests.** What an emulator does wrong passes for what the CPU does: `ctzw` of RISC-V
    differs between versions 7.2 and 10.0 of QEMU. The run does not record which version it used.
 
+13. **A fact about a register, used after the register is written** (`asm.reg.facts`). Proofs that the
+   search found on the branch before it was joined with main need a step written out now. After
+   `mul`, say `prove!(r8.get() + r9.get() * 18446744073709551616 === x * y);` on the registers before
+   writing them to variables. The same shows without asm code on main: a proof by `linear` that needs
+   two equalities rewritten first isn't found. A likely cause is the table of facts of RFC 0201
+   replacing search steps, which is not confirmed.
+14. **Labels that ask for more than a proof** (`asm.label`). A `needs` entry of a label that is a
+   permission or another value is refused with P0300, so
+   `asm-code/label-passes-a-permission-on.accept` and `label-took-the-permission.reject` don't give the
+   result they state.
+
 ## Verification
 
 The examples named above give the result they state. An edit of one block in a file of 50 costs no more
@@ -199,3 +210,7 @@ block; registers in structs, variables, type arguments and associated types; a s
 another CPU; and facts about a place written through an address. What is left of the review is in 11
 and 12. `popcnt` and `cpop` now say which number they count, `count_finite` of `foundation::logical`,
 where the contract used to give only its bounds.
+
+### 2027-01-01, joined with main
+The build was joined with main as of 2027-01-01. Some proofs in the compiler's tests of asm code now
+state a step that the search found before (13).

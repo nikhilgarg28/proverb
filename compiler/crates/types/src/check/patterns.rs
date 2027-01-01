@@ -5,19 +5,12 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
-use crate::items::{AdtKind, Mode, Reader};
+use crate::constants::ConstValue;
+use crate::dropping::{Ending, ending};
+use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
-use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
+use proverb_resolve::{Def, ItemId, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
-
-/// The values of a constant a pattern names, when its initializer is a
-/// literal or names another such constant.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ConstValue {
-    Int(i128),
-    Char(char),
-    Bool(bool),
-}
 
 /// What a pattern became: its reading, and whether it names a constant
 /// whose value is not known here. Such a pattern covers nothing, and is
@@ -173,10 +166,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The value of a constant, when its initializer is a literal or names
-    /// another such constant.
+    /// The value of a constant, when it is known here.
     pub(crate) fn const_value(&self, id: ItemId) -> Option<ConstValue> {
-        const_value(&self.cx.reader, id)
+        crate::constants::const_value(&self.cx.reader, self.cx.sigs, id).ok()
     }
 
     /// A single value of type `ty` as a constructor.
@@ -201,24 +193,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn literal_value(&self, p: Node<'_>) -> Option<ConstValue> {
         let negative = p.child(K::Minus).is_some();
         let tok = p.children().find(|c| c.kind() != K::Minus)?;
-        let text = tok.text(self.text);
-        match tok.kind() {
-            K::Int => {
-                let (v, _) = super::int_value(text)?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char => proverb_syntax::lex::char_value(text).map(|c| {
-                if text.starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True => Some(ConstValue::Bool(true)),
-            K::False => Some(ConstValue::Bool(false)),
-            _ => None,
-        }
+        crate::constants::scalar(tok, self.text, negative)
     }
 
     /// The value of a range end or a single name matched against: `None`
@@ -992,47 +967,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether values of `ty` must be used exactly once
-    /// (`types.class.discard`): a type declared `!Discard`, or built of one.
-    pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
+    /// Only the positions that affect Discard carry an opaque obligation.
+    /// In particular a pointer to a linear witness is still discardable.
+    pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
         match self.kind(ty) {
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().any(|t| self.linear_ty(t))
+            Kind::Opaque(f, k, _) => {
+                self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
             }
-            Kind::Array(e, _) | Kind::Slice(e) => self.linear_ty(e),
-            Kind::Adt(id, l) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return false;
-                };
-                if adt.not_discard {
-                    return true;
+            Kind::Param(i) => {
+                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
+            }
+            Kind::Associated(id, member, l, _) => {
+                let mut receiver = self.tys.list(l).first().copied();
+                while let Some(t) = receiver {
+                    match self.kind(t) {
+                        Kind::Associated(_, _, args, _) => {
+                            receiver = self.tys.list(args).first().copied()
+                        }
+                        Kind::Opaque(..) | Kind::Param(_) => {
+                            if let Kind::Param(i) = self.kind(t)
+                                && self.local_witness(i).is_none()
+                            {
+                                return false;
+                            }
+                            return self.cx.sigs.traits.get(&id).is_some_and(|tr| {
+                                tr.associated
+                                    .iter()
+                                    .any(|a| a.token == member && !a.discard)
+                            });
+                        }
+                        _ => return false,
+                    }
                 }
-                let open: Vec<bool> = adt.generics.iter().map(|g| g.maybe_linear).collect();
-                let args = self.tys.list(l).to_vec();
-                args.into_iter()
-                    .zip(open)
-                    .any(|(t, open)| open && self.linear_ty(t))
+                false
             }
+            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
+            Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                a.generics
+                    .iter()
+                    .zip(self.tys.list(l))
+                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
+            }),
             _ => false,
         }
     }
 
+    /// Whether values of `ty` must be used exactly once: nothing lets one
+    /// go (`values.drop.discard`).
+    pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
+        let ty = self.final_type(ty);
+        self.opaque_linear(ty)
+            || ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
+    }
+
     /// Whether values of `ty` are copied rather than moved.
     fn copy_ty(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..) => true,
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().all(|t| self.copy_ty(t))
-            }
-            Kind::Array(e, _) => self.copy_ty(e),
-            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
-            Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
-            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
-            _ => false,
-        }
+        let ty = self.zonk(ty);
+        let scope = crate::Scope::of(&self.f);
+        crate::is_copy(self.tys.view(), self.cx.sigs, scope, ty)
     }
 
     /// Whether a pattern binds a part that is not `Copy` by value, which
@@ -1190,106 +1183,5 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         None
-    }
-}
-
-/// The value of a constant, when its initializer is a literal or names
-/// another such constant.
-pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
-    if reader.resolved().world.item(id).kind != ItemKind::Const {
-        return None;
-    }
-    literal_initializer(reader, id)
-}
-
-/// The first item can also be an immutable static. Subsequent hops
-/// must be constants. A static read always refers to storage.
-pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option<ConstValue> {
-    for depth in 0..64 {
-        let world = &reader.resolved().world;
-        let item = world.item(id);
-        if item.kind != ItemKind::Const
-            && !(depth == 0
-                && item.kind == ItemKind::Static
-                && reader.node(item.file, item.node).child(K::Mut).is_none())
-        {
-            return None;
-        }
-        match initializer(reader, item.file, reader.tree(item.file).node(item.node))? {
-            Initializer::Value(v) => return Some(v),
-            Initializer::Names(next) => id = next,
-        }
-    }
-    None
-}
-
-/// What a constant's declaration is initialized with: a literal's value,
-/// or another constant it names.
-pub(crate) enum Initializer {
-    Value(ConstValue),
-    Names(ItemId),
-}
-
-/// The initializer of the constant declared at `decl` in `file`, when it
-/// is a literal or names a constant.
-pub(crate) fn initializer(
-    reader: &Reader<'_>,
-    file: proverb_resolve::FileId,
-    decl: proverb_syntax::Node<'_>,
-) -> Option<Initializer> {
-    let text = reader.text(file);
-    let init = decl
-        .children()
-        .skip_while(|c| c.kind() != K::Eq)
-        .find(|c| !c.is_token())?;
-    let (negative, lit) = match init.kind() {
-        K::PrefixExpr if init.child(K::Minus).is_some() => {
-            (true, init.children().find(|c| c.kind() == K::Lit)?)
-        }
-        K::Lit => (false, init),
-        K::PathExpr => {
-            let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
-            let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-            return match reader.def(file, tok.index())? {
-                Def::Item(next) => Some(Initializer::Names(next)),
-                _ => None,
-            };
-        }
-        _ => return None,
-    };
-    let tok = lit.children().next()?;
-    let value = match tok.kind() {
-        K::Int => {
-            let (v, _) = crate::check::int_value(tok.text(text))?;
-            let v = i128::try_from(v).ok()?;
-            ConstValue::Int(if negative { -v } else { v })
-        }
-        K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
-            if tok.text(text).starts_with('b') {
-                ConstValue::Int(c as i128)
-            } else {
-                ConstValue::Char(c)
-            }
-        })?,
-        K::True if !negative => ConstValue::Bool(true),
-        K::False if !negative => ConstValue::Bool(false),
-        _ => return None,
-    };
-    Some(Initializer::Value(value))
-}
-
-/// The value of an implementation's associated constant, `usize::MAX`
-/// ([`crate::items::path_const`]), when it is a literal or names such a
-/// constant.
-pub(crate) fn associated_value(
-    reader: &Reader<'_>,
-    sigs: &crate::items::Sigs,
-    imp: crate::items::ImplId,
-    k: usize,
-) -> Option<ConstValue> {
-    let i = &sigs.impls[imp.0 as usize];
-    match initializer(reader, i.file, reader.tree(i.file).node(i.consts[k].1))? {
-        Initializer::Value(v) => Some(v),
-        Initializer::Names(next) => literal_initializer(reader, next),
     }
 }

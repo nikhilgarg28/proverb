@@ -1,5 +1,5 @@
 //! Differential tests through the manifest CLI. The default test run needs
-//! rustc. The model job also runs the ignored tests after building reference.
+//! rustc. The model-types job also runs the ignored tests after building reference.
 
 #[path = "organization_cases/exposure.rs"]
 mod exposure;
@@ -19,6 +19,18 @@ use std::{
     process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+/// Run every case, several at a time, and then fail with the labels of those
+/// that failed. Each failure has already printed its own message.
+fn every<T: Sync>(cases: &[T], label: impl Fn(&T) -> &str + Sync, run: impl Fn(usize, &T) + Sync) {
+    let failed = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i, &cases[i])))
+            .is_err()
+            .then(|| label(&cases[i]))
+    });
+    let failed: Vec<_> = failed.into_iter().flatten().collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+}
 
 struct Scratch(PathBuf);
 impl Scratch {

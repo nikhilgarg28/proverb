@@ -1,0 +1,19 @@
+{
+  "question": "Is the content of a cell known from the fact that nobody wrote through this borrow?",
+  "spec": [
+    "cell.holds",
+    "cell.id",
+    "types.borrow.still"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::Cell;\n\nfn same(c: &Cell<u32>) {\n    let a = c.get();\n    let b = c.get();\n    let _ : @(a === b) = _;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a === b"
+  }
+}

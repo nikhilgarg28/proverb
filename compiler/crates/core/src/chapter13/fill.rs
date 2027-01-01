@@ -7,11 +7,12 @@
 //! pass resolves later needs no change.
 
 use super::snaps::SnapDecl;
-use super::terms::{Terms, View};
+use super::terms::{Terms, View, fill_by};
 use super::{
     AddrSum, Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty,
 };
 use crate::layered::LayeredVec;
+use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -41,18 +42,45 @@ pub trait Map {
 }
 
 /// Writing the fills `fs` in, in a store.
-struct Fill<'a> {
-    st: &'a mut Store,
-    snaps: &'a LayeredVec<SnapDecl>,
-    fs: &'a [(u32, Tm)],
+pub(super) struct Fill<'a> {
+    pub st: &'a mut Store,
+    pub snaps: &'a LayeredVec<SnapDecl>,
+    /// The first of each, by its number.
+    of: FxMap<u32, Tm>,
+}
+
+impl<'a> Fill<'a> {
+    pub fn new(st: &'a mut Store, snaps: &'a LayeredVec<SnapDecl>, fs: &[(u32, Tm)]) -> Self {
+        let mut of = FxMap::default();
+        for (i, t) in fs {
+            of.entry(*i).or_insert(*t);
+        }
+        Fill { st, snaps, of }
+    }
+
+    fn term(&mut self, t: Tm) -> Tm {
+        if self.of.is_empty() {
+            return t;
+        }
+        fill_by(self.st, t, self.snaps, &|i| self.of.get(&i).copied())
+    }
+}
+
+impl super::ids::Ids for Fill<'_> {
+    fn tm(&mut self, t: Tm) -> Tm {
+        self.term(t)
+    }
+    fn shape(&mut self, s: super::Shape) -> super::Shape {
+        s
+    }
 }
 
 impl Map for Fill<'_> {
     fn tm(&mut self, t: Tm) -> Tm {
-        t.fill_values(self.st, self.snaps, self.fs)
+        self.term(t)
     }
     fn lty(&mut self, a: &LogicalTy) -> LogicalTy {
-        a.fill_values(self.st, self.snaps, self.fs)
+        a.fill_by(self.st, self.snaps, &|i| self.of.get(&i).copied())
     }
 }
 
@@ -108,7 +136,7 @@ impl Place {
 impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
-            Operand::Copy { p } | Operand::Move { p } => p.map(m),
+            Operand::Copy { p } | Operand::Move { p } | Operand::StaticAddr { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
                 g: _,
@@ -151,7 +179,7 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
                 ps.iter_mut().for_each(|p| p.map(m));
                 proofs.iter_mut().for_each(|ts| terms(ts, m));
             }
-            Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter_mut().for_each(|p| p.map(m)),
+            Arg::Shrs { ps } | Arg::Muts { ps, .. } => ps.iter_mut().for_each(|p| p.map(m)),
         }
     }
 }
@@ -251,7 +279,7 @@ fn largs(args: &mut [LArg], m: &mut dyn Map) {
 impl Stmt {
     /// The body with the fills `fs` written in.
     pub fn fill(&mut self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, Tm)]) {
-        self.map(&mut Fill { st, snaps, fs });
+        self.map(&mut Fill::new(st, snaps, fs));
     }
 
     /// The body with each of its terms, and each logical type of its
@@ -315,8 +343,11 @@ impl Stmt {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, rest, .. } => {
+                Stmt::Enter {
+                    f, args: a, rest, ..
+                } => {
                     f.map(m);
+                    args(a, m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {

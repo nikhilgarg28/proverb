@@ -8,6 +8,7 @@ pub use foundation::cmp::{PartialEq, Eq};
 use foundation::option::Option;
 use std::logical::{False, ModelOf, TotalOrder};
 
+#[derive(Literal)]
 pub enum Ordering {
     Less,
     Equal,
@@ -19,7 +20,7 @@ pub enum Ordering {
 // overridden; `PartialOrd` names no order on the model yet, so they state
 // nothing more than `partial_cmp` does.
 #[attr(Lang { item: "cmp.partial_ord" })]
-pub trait PartialOrd: PartialEq {
+pub trait PartialOrd: ?Send + PartialEq {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
 
     fn lt(&self, other: &Self) -> bool {
@@ -54,7 +55,7 @@ pub trait PartialOrd: PartialEq {
 }
 
 #[attr(Lang { item: "cmp.ord" })]
-pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
+pub trait Ord: ?Send + Eq where ModelOf<Self>: TotalOrder {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -133,7 +134,7 @@ impl Ord for char {
 
 // The orders for `Option`, declared in `foundation` (RFC 0085): `None` is
 // less than every `Some`.
-impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
+impl<T: ?Discard + ?Send + PartialOrd> PartialOrd for Option<T> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
             None => match &other {
@@ -148,7 +149,7 @@ impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
     }
 }
 
-impl<T: ?Discard + Ord> Ord for Option<T> {
+impl<T: ?Discard + ?Send + Ord> Ord for Option<T> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -180,7 +181,7 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
 }
 
 // None precedes every Some. Two present values use the payload order.
-impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>> {
+impl<T: ?Discard + ?Send + Ord> TotalOrder for ModelOf<Option<T>> {
     logic fn le(a: Self, b: Self) -> Prop {
         match a {
             None => true === true,

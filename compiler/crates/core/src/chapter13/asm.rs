@@ -122,27 +122,24 @@ pub fn asks_for_address(st: &Store, sig: &FnSig, x: &str) -> bool {
 /// arm for `Memory` leaves out the address.
 fn forms_not_read(st: &Store, recursor: &str, q: &str, t: Tm) -> usize {
     let go = |t| forms_not_read(st, recursor, q, t);
-    let applied = |t| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
+    let lam = |t| match st.tm_view(t) {
+        View::Lam { body, .. } => Some(body),
         _ => None,
     };
-    // `f` is `rec R register memory constant`
-    let taken = |f| {
-        let (f, _) = applied(f)?;
-        let (f, memory) = applied(f)?;
-        let (f, _) = applied(f)?;
-        let (f, _) = applied(f)?;
-        match (st.tm_view(f), st.tm_view(memory)) {
-            (View::Const { name, .. }, View::Lam { body, .. }) => {
-                Some(st.name(name) == recursor && !bound_below(st, body, 1, 0))
-            }
-            _ => None,
-        }
-    };
     match st.tm_view(t) {
-        View::App { f, a } => {
-            let of_q = matches!(st.tm_view(a), View::Var { x } if st.name(x) == q);
-            go(f) + go(a) + usize::from(of_q && taken(f) == Some(true))
+        View::App { f, args } => {
+            let items = st.args_items(args);
+            // `rec R register memory constant`, applied to `q`
+            let taken = || {
+                let View::Const { name, .. } = st.tm_view(f) else {
+                    return false;
+                };
+                st.name(name) == recursor
+                    && items.len() >= 5
+                    && matches!(st.tm_view(items[4]), View::Var { x } if st.name(x) == q)
+                    && lam(items[2]).is_some_and(|body| !bound_below(st, body, 1, 0))
+            };
+            go(f) + items.iter().map(|&a| go(a)).sum::<usize>() + usize::from(taken())
         }
         View::Lam { domain, body } | View::Pi { domain, body } => go(domain) + go(body),
         View::LetE { ty, value, body } => go(ty) + go(value) + go(body),

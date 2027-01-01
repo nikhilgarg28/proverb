@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no architecture is named `sparc64`; asm code can be written for x86_64 and aarch64"
+    "contains": "no architecture is named `sparc64`; asm code can be written for x86_64, aarch64 and riscv64"
   }
 }

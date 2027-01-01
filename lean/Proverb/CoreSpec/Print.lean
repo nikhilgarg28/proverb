@@ -139,6 +139,7 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .static t => "static " ++ ty t
   | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
@@ -146,18 +147,21 @@ partial def ty : CTy KTm KTy → String
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
   | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
-  | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
+  | .externFn ms ps r =>
+    "extern fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
-  | .logical A => kty A
+  | .logical A _ => kty A
   -- `Any<|S: I.., a: A..| T>`, binders printed by their position names
   -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
   -- one, counted from this trait value outward.
   | .any bs ls body =>
-      let tys := bs.mapIdx fun i (bounds, maybeLinear) =>
-        let bs' := (if maybeLinear then ["?Discard"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+      let tys := bs.mapIdx fun i (bounds, marks) =>
+        let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
+          ++ bounds.map fun (I, args, fixed) =>
+            let shown := args.map ty ++ fixed.map fun (n,t) => n ++ " = " ++ ty t
+            if shown.isEmpty then I else I ++ "<" ++ commas shown ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with
@@ -171,6 +175,15 @@ def const : CoreSpec.Const → String
   | .char c => "char(" ++ toString c ++ ")"
   | .unit => "()"
   | .str s => quote s
+
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
+  | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
 partial def place : Place KTm KTy → String
@@ -188,6 +201,7 @@ partial def operand : Operand KTm KTy → String
   | .const c => const c
   | .param n => n
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .staticAddr p => "&static " ++ place p
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -211,7 +225,10 @@ def arg : Arg KTm KTy → String
   | .mut p => "&mut " ++ place p
   | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
-  | .muts ps => "&mut " ++ places ps
+  | .muts ps [] => "&mut " ++ places ps
+  | .muts ps shape =>
+    "&mut " ++ (groupFold (fun j as => some <|
+      (if j = .merged then "merged" else "") ++ "(" ++ commas as ++ ")") shape (ps.map place)).getD "?"
   | .part U p h => "part " ++ ty U ++ " " ++ place p ++ (h.map (" # " ++ term ·)).getD ""
   | .addr a => "addr " ++ addrSum a
   | .memAt m p a =>
@@ -273,7 +290,7 @@ when nothing is listed. -/
 def listed : List (Listed KTm) → String
   | [] => ""
   | xs => "[" ++ commas (xs.map fun xv =>
-      xv.place ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
+      xv.shown ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
 
 def params (ps : List (String × KTy)) : String :=
   "(" ++ commas (ps.map fun (y, A) => y ++ ": " ++ kty A) ++ ")"
@@ -340,8 +357,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
-  | .enter v f x k facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
+  | .enter v f x args bs s =>
+      line ("enter " ++ v ++ " := " ++ target f ++ "(" ++ commas (("&" ++ x) :: args.map arg) ++ ") -> (" ++ commas bs ++ ");") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -354,7 +371,8 @@ def bound (b : Kernel.Bound) : String :=
 
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
+    ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -392,11 +410,17 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .staticGet => "static_get"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
+      | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
+  | .atomic op => "atomic " ++ match op with
+      | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"
+      | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"
+      | .min => "min" | .max => "max" | .fence => "fence"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
@@ -443,17 +467,20 @@ def structDecl (s : Kernel.StructDecl) : String :=
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params []
-    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
+  let supers := (if t.maybeLocal then ["?Send"] else []) ++ t.supers.map bound
+  let params := t.lead.tail.map tyParam
+  "trait " ++ t.name ++ generics params []
+    ++ (if supers.isEmpty then "" else ": " ++ " + ".intercalate supers) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n =>
       let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+        (if t.maybeLocalAssocs.contains n then ["?Send"] else []) ++
         (if t.copyAssocs.contains n then ["Copy"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")
@@ -470,7 +497,7 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

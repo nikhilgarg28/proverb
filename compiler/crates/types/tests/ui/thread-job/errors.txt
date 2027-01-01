@@ -1,0 +1,43 @@
+error[P0225]: `Holds` does not satisfy `Send` required by `Job`
+  --> app/main.prvb:14:1
+   |
+14 | impl Job for Holds {
+   | ^^^^^^^^^^^^^^^^^^^ a value of this type may have to stay on one thread
+  ::: std/thread.prvb:83:11
+   |
+83 | pub trait Job {
+   |           --- only types with `Send` implement it
+   |
+   = `Holds` has a `Local` in `local`, which has a `OneThread` in `stays`
+help: declare the trait as `trait Job: ?Send` to allow such types
+
+error[P0225]: `Local` has to stay on one thread, and `Output` is not declared `?Send`
+  --> app/main.prvb:25:19
+   |
+25 |     type Output = Local;
+   |                   ^^^^^ `Local` has to stay on one thread
+  ::: std/thread.prvb:84:5
+   |
+84 |     type Output: ?Discard;
+   |     ---------------------- declared here
+   |
+   = `Local` has a `OneThread` in `stays`
+
+error[P0225]: `Local` does not satisfy `Send` required by `Thread`
+  --> app/main.prvb:32:17
+   |
+32 | fn kept(thread: Thread<Local>) -> Thread<Local> {
+   |                 ^^^^^^^^^^^^^ `Thread<Local>` requires `Local: Send`
+   |
+   = `Local` has a `OneThread` in `stays`
+
+error[P0204]: the field `heap` of `Spawn` is visible only in its module and descendants
+  --> app/main.prvb:37:13
+   |
+37 |     Spawn { heap }
+   |             ^^^^ `heap` is not visible here
+  ::: std/thread.prvb:49:5
+   |
+49 |     heap: Heap,
+   |     ---- declared private to its module and descendants
+

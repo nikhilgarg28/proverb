@@ -12,11 +12,11 @@ use std::vec::Vec;
 
 // How many of `count` numbers a list could take before its allocator had
 // no more room for it.
-fn taken<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn taken<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut n: u32 = 0;
     while n < count {
-        if list.try_push(n).is_err() {
+        if list.push(n).is_err() {
             break;
         }
         n = n + 1;
@@ -87,7 +87,7 @@ fn fixed() -> bool needs(&Heap, &Abort) {
                 abort()
             }
             let (first, _none) = arena.finish_in<a, n>();
-            let whole: @(first.ticket.issuer() === Malloc::id()) = logical::trans(_, back);
+            let whole: @(snap!(first.ticket).issuer() === Malloc::id()) = logical::trans(_, back);
             system.free(first);
             n4 == 4 && more < 16
         },

@@ -43,13 +43,16 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Box", "boxed"),
     ("Malloc", "alloc"),
     ("Ptr", "mem"),
+    ("Static", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),
     ("Copy", "marker"),
     ("Discard", "marker"),
+    ("Send", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
     ("Phantom", "marker"),
+    ("Literal", "marker"),
     ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
@@ -84,7 +87,11 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Abort", "perm"),
     ("Heap", "perm"),
     ("Globals", "perm"),
+    ("Spawn", "thread"),
+    ("Suspend", "thread"),
+    ("Deadlock", "thread"),
     (ANY.0, ANY.1),
+    (SOME.0, SOME.1),
 ];
 
 /// `mod.std.builtin`: a name, its module of `std`, and what it is.
@@ -107,11 +114,17 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("char", "prim", Standing::Type),
     ("str", "prim", Standing::Type),
     ("Ptr", "mem", Standing::Type),
+    // a handle to a value in the compiled program (`types.static`)
+    ("Static", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
+    // the class of types whose values may be used on every thread (`types.class.send`)
+    ("Send", "marker", Standing::Trait),
     ("Logical", "marker", Standing::Trait),
     // the class of types with no runtime representation (`types.class.phantom`)
     ("Phantom", "marker", Standing::Trait),
+    // the class of types whose values can be written out (`types.class.literal`)
+    ("Literal", "marker", Standing::Trait),
     ("Nat", "logical", Standing::Type),
     ("Int", "logical", Standing::Type),
     ("Set", "logical", Standing::Type),
@@ -125,10 +138,15 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
     ("Ambient", "marker", Standing::Trait),
+    // Only the type. The constructor and pattern belong to Option.
+    (SOME.0, SOME.1, Standing::Type),
 ];
 
 /// The trait value type former and the module of `std` that declares it.
 pub const ANY: (&str, &str) = ("Any", "any");
+
+/// The static trait value type former (`gen.some.type`).
+pub const SOME: (&str, &str) = ("Some", "any");
 
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.
@@ -156,8 +174,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Cell", "mem", Standing::Family),
     ("range_at", "mem", Standing::Function),
     ("range_at_mut", "mem", Standing::Function),
-    ("range_slice", "mem", Standing::Function),
-    ("range_slice_mut", "mem", Standing::Function),
     ("move_range", "mem", Standing::Function),
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),
@@ -167,8 +183,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Lent", "lifetime", Standing::Type),
     ("Iterate", "iter", Standing::Trait),
     ("IterateMut", "iter", Standing::Trait),
-    ("Deref", "ops", Standing::Trait),
-    ("DerefMut", "ops", Standing::Trait),
     ("Hash", "hash", Standing::Trait),
     ("Debug", "fmt", Standing::Trait),
     ("ModelOf", "logical", Standing::Trait),

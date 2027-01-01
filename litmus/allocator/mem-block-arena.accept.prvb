@@ -11,10 +11,10 @@ use std::ops::{abort, assert};
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
-fn fill<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
+fn fill<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut v: Vec<u32, A> = Vec::new();
-    assert(v.try_push(40).is_ok());
-    assert(v.try_push(2).is_ok());
+    assert(v.push(40).is_ok());
+    assert(v.push(2).is_ok());
     let mut sum: u32 = 0;
     while let Some(x) = v.pop() { sum = sum.wrapping_add(x); }
     v.clear();
@@ -37,8 +37,8 @@ fn main() -> u32 needs(Heap, Abort) {
         let sum = fill<Arena<k, Malloc>>();
         if !arena.is_unused() { abort() }
         let (raw, _global) = arena.finish_in<a, 64>();
-        let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
-        let aligned: @(raw.bytes.block_align() === 16) = logical::trans(_, whole);
+        let issued: @(snap!(raw.ticket).issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+        let aligned: @(snap!(raw.bytes).block_align() === 16) = logical::trans(_, whole);
         let (_q, back) = raw.release<16, INLINE>();
         sum
     }

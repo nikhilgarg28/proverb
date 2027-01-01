@@ -44,12 +44,19 @@ impl P<'_> {
 
     pub(crate) fn at_item_start(&self) -> bool {
         self.at_any(ITEM_START)
-            || self.at_any(&[Type, Const, Extern, OldInterface, OldImport])
+            || self.at_any(&[Type, Const, Extern, OldInterface, Import])
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_open_logic()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
+    }
+
+    /// `open logic`: `open` is a word only before `logic`
+    /// (`syntax.lex.contextual`, `logic.fn.open`).
+    pub(crate) fn at_open_logic(&self) -> bool {
+        self.at_word(0, "open") && self.nth(1) == Logic
     }
 
     /// `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`).
@@ -87,7 +94,7 @@ impl P<'_> {
                 format!("expected {what}"),
             );
             if p.at_any(&[
-                Let, If, While, For, Loop, Match, Return, Using, Prove, Rewrite,
+                Let, If, While, For, Loop, Match, Return, Using, Prove, OldRewrite,
             ]) {
                 d.note("a statement belongs in the body of a function")
             } else {
@@ -136,8 +143,9 @@ impl P<'_> {
             Const,
             Pub,
             OldInterface,
-            OldImport,
+            Import,
         ]) || (self.at(Logic) && self.nth(1) == Fn)
+            || (self.at_open_logic() && self.nth(2) == Fn)
     }
 
     /// An explicit-module visibility modifier, shared by declarations and fields.
@@ -167,11 +175,11 @@ impl P<'_> {
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
-        let mut derives = 0;
+        // where the declaration's derive list is written
+        let mut derives: Option<Span> = None;
         while self.at(Hash) && self.nth(1) == LBracket {
             if self.at_word(2, "derive") && self.nth(3) == LParen {
-                derives += 1;
-                if derives == 2 {
+                if derives.is_some() {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -182,6 +190,8 @@ impl P<'_> {
                         .help("write its classes and traits in the first list")
                     });
                 }
+                let start = self.tok(0).span().start;
+                derives.get_or_insert(Span::new(start, self.tok(2).span().end));
                 self.derive();
             } else {
                 self.attr();
@@ -230,8 +240,16 @@ impl P<'_> {
             self.bump();
         }
         let kind = match self.nth(0) {
+            Use if self.nth(1) == Str => {
+                self.old_spelling(
+                    "declarations of C code are written in `import c`",
+                    "import c",
+                );
+                self.bump();
+                self.foreign_block()
+            }
             Use => {
-                if vis && (!(self.explicit_modules || self.reexports) || self.nth(1) == Str) {
+                if vis && !(self.explicit_modules || self.reexports) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -242,19 +260,49 @@ impl P<'_> {
                         .note("a name has one path, through the module that declares it")
                     });
                 }
-                self.import()
+                self.use_item()
             }
-            OldImport => {
-                if self.nth(1) == Str {
-                    self.old_spelling("a C import is written with `use`", "use");
-                } else {
-                    self.old_spelling("an import is written with `use`", "use");
+            Import if self.nth(1) == Str => {
+                self.report(|p| {
+                    let span = p.tok(0).span();
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        "an `import` names its language",
+                        span,
+                        "the language belongs after this word",
+                    )
+                    .fix("write `import c`", span, "import c")
+                });
+                self.bump();
+                self.foreign_block()
+            }
+            Import if self.nth(1) == Ident && matches!(self.nth(2), Str | LBrace) => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "an `import` takes no visibility",
+                            p.tok(0).span(),
+                            "applies to this block",
+                        )
+                        .help("write `pub` on the declarations inside it")
+                    });
                 }
-                self.import()
+                self.bump();
+                self.bump();
+                self.foreign_block()
+            }
+            Import => {
+                self.old_spelling("an import is written with `use`", "use");
+                self.use_item()
             }
             OldInterface => {
                 self.old_spelling("a trait is declared with `trait`", "trait");
                 self.interface()
+            }
+            Trusted if self.nth(1) == Struct || self.nth(2) == Struct => {
+                self.trusted_note();
+                self.structure()
             }
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
@@ -285,6 +333,7 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.at_open_logic() => self.function(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();
@@ -303,6 +352,19 @@ impl P<'_> {
                 Error
             }
         };
+        if let Some(list) = derives
+            && !matches!(kind, StructItem | EnumItem | UnionItem | Error)
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "only a struct, an enum or a union takes `#[derive(..)]`",
+                    list,
+                    "what follows is none of these",
+                )
+                .help("remove it, or move it to the type")
+            });
+        }
         self.close(m, kind);
     }
 
@@ -367,7 +429,7 @@ impl P<'_> {
             && (ITEM_START.contains(&self.nth(offset))
                 || matches!(
                     self.nth(offset),
-                    Type | Const | Extern | OldInterface | OldImport
+                    Type | Const | Extern | OldInterface | Import
                 ))
     }
 
@@ -504,18 +566,20 @@ impl P<'_> {
         self.close(m, DeriveArgs);
     }
 
-    fn import(&mut self) -> Kind {
-        self.bump();
-        if self.at(Str) {
-            // a C header: what it declares, as this program is to see it
-            self.bump();
-            if self.at(LBrace) {
-                self.item_list();
-            } else {
-                self.expected("`{` and the declarations taken from the header");
-            }
-            return ForeignBlock;
+    /// The source and the items of an `import` (`mod.import`), after its
+    /// language: what the source declares, as this program is to see it.
+    fn foreign_block(&mut self) -> Kind {
+        self.expect(Str, "a header in quotes");
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expected("`{` and the declarations taken from the header");
         }
+        ForeignBlock
+    }
+
+    fn use_item(&mut self) -> Kind {
+        self.bump();
         if self.explicit_modules {
             self.use_tree(0, false);
             self.expect_after(Semi, "after a `use`");
@@ -639,14 +703,24 @@ impl P<'_> {
         ItemList
     }
 
+    /// `trusted "reason"`, before a function or a struct of an `import`.
+    fn trusted_note(&mut self) {
+        let m = self.open();
+        self.bump();
+        self.expect(Str, "a string saying what is being trusted");
+        self.close(m, TrustedNote);
+    }
+
     fn function(&mut self) -> Kind {
         if self.at(Trusted) {
-            let m = self.open();
-            self.bump();
-            self.expect(Str, "a string saying what is being trusted");
-            self.close(m, TrustedNote);
+            self.trusted_note();
         }
         let trouble = self.trouble;
+        if self.at_open_logic() {
+            let m = self.open();
+            self.bump();
+            self.close(m, OpenMark);
+        }
         if !self.eat(Logic) {
             self.eat(Extern);
         }
@@ -692,9 +766,7 @@ impl P<'_> {
                     )
                 });
                 self.contract();
-            } else if self.nth(1) == LParen
-                && (self.at_word(0, "needs") || self.at_word(0, "gives"))
-            {
+            } else if self.at_contract("needs") || self.at_contract("gives") {
                 self.contract();
             } else {
                 break;
@@ -742,9 +814,14 @@ impl P<'_> {
                 },
             );
         } else {
-            self.ty();
+            self.result_ty();
         }
         self.close(m, Ret);
+    }
+
+    /// Whether `word(` stands here, `word` being `needs` or `gives`.
+    pub(crate) fn at_contract(&self, word: &str) -> bool {
+        self.nth(1) == LParen && self.at_word(0, word)
     }
 
     /// `needs(..)` or `gives(..)`, with the current token the word.
@@ -777,8 +854,20 @@ impl P<'_> {
                     p.bump();
                 }
                 p.ty();
-                if p.eat(If) {
-                    p.expr();
+                if p.at(If) {
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::OLD_SPELLING,
+                            "an entry has no condition",
+                            p.tok(0).span(),
+                            "not written so",
+                        )
+                        .help(
+                            "return an `Option` to hand something back only sometimes, and put a \
+                             proof's condition in its proposition: `@(c ==> P)`",
+                        )
+                    });
+                    p.skip_until(|p| p.at(Comma));
                 }
                 p.close(m, ContractItem);
             },

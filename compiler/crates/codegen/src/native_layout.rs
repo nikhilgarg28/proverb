@@ -1,5 +1,5 @@
 use crate::Result;
-use proverb_erase::{Program, Type, TypeId};
+use proverb_erase::{Operand, Program, Static, Type, TypeId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -16,6 +16,15 @@ pub struct Layout {
 /// there.
 pub fn no_bytes_address(p: &Program) -> u64 {
     1 << (p.pointer_bits() - 1)
+}
+/// The most elements that the memory of one slice can hold: no object has more
+/// than `isize::MAX` bytes. `None` for elements without bytes, whose number
+/// only `usize` limits.
+pub fn most_elements(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
+    let Type::Slice(element) = p.types[slice.0] else {
+        unreachable!("the length of a slice")
+    };
+    i64::MAX.checked_div(layouts[element.0].size.into())
 }
 pub fn align(size: u32, alignment: u32) -> Result<u32> {
     size.checked_add(alignment - 1)
@@ -192,7 +201,7 @@ fn scalars(
         Type::Enum(e) => {
             // An enum stored as a pointer has no tag (`Program::nullable`).
             if !p.enums[e].untagged && null.is_none() {
-                part(at, 4, false);
+                part(at, p.tag_bits(e) / 8, false);
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
                 // LLVM clears the fields together where the tag is set apart.
@@ -220,7 +229,7 @@ fn scalars(
             part(at, fields[1], true);
             part(at + fields[1], size - fields[1], false);
         }
-        Type::Pointer(_) | Type::FnPtr(..) => part(at, *size, true),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => part(at, *size, true),
         _ => part(at, *size, false),
     }
 }
@@ -242,6 +251,103 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
 pub(crate) trait LayoutCache {
     fn lookup(&self, ty: TypeId) -> Option<&Layout>;
     fn record(&mut self, ty: TypeId, layout: Layout);
+}
+
+/// A part of a static's first bytes.
+pub enum StaticPart<'s> {
+    Scalar(TypeId, &'s Operand),
+    /// The address of a static.
+    Address(usize),
+    /// The length of a slice, a `usize`.
+    Length(&'s Operand),
+    /// The variant of an enum that stores one.
+    Tag(u32),
+}
+
+/// Give `visit` each part of the first bytes of `s` and its offset, in
+/// order. The bytes between them, and those of a union's variant without a
+/// value, are unwritten: a backend may store zeros there.
+pub fn static_parts<'l, 's>(
+    p: &Program,
+    s: &'s Static,
+    layout: impl Fn(TypeId) -> Option<&'l Layout>,
+    visit: impl FnMut(u32, StaticPart<'s>) -> Result<()>,
+) -> Result<()> {
+    StaticWalk {
+        p,
+        layout,
+        visit,
+        scalars: s.init.iter(),
+        variants: s.variants.iter(),
+    }
+    .value(0, s.ty)
+}
+
+struct StaticWalk<'p, 's, L, V> {
+    p: &'p Program,
+    layout: L,
+    visit: V,
+    scalars: std::slice::Iter<'s, Operand>,
+    variants: std::slice::Iter<'s, usize>,
+}
+
+impl<'l, 's, L, V> StaticWalk<'_, 's, L, V>
+where
+    L: Fn(TypeId) -> Option<&'l Layout>,
+    V: FnMut(u32, StaticPart<'s>) -> Result<()>,
+{
+    fn value(&mut self, at: u32, t: TypeId) -> Result<()> {
+        const MISSING: &str = "missing native static layout";
+        const SHORT: &str = "a static initializer is shorter than its type";
+        let p = self.p;
+        match p.types[t.0] {
+            Type::Array(element, n) => {
+                let size = (self.layout)(element).ok_or(MISSING)?.size;
+                // The array's layout has shown that its size fits.
+                for i in 0..n as u32 {
+                    self.value(at + i * size, element)?;
+                }
+            }
+            Type::Struct(id) => {
+                let offsets = &(self.layout)(t).ok_or(MISSING)?.fields;
+                for (field, offset) in p.structs[id].fields.iter().zip(offsets) {
+                    self.value(at + offset, field.ty)?;
+                }
+            }
+            Type::Enum(id) => {
+                let v = *self.variants.next().ok_or(SHORT)?;
+                let layout = (self.layout)(t).ok_or(MISSING)?;
+                if !p.enums[id].untagged && layout.null.is_none() {
+                    (self.visit)(at, StaticPart::Tag(v as u32))?;
+                }
+                for (field, offset) in p.enums[id].variants[v]
+                    .fields
+                    .iter()
+                    .zip(&layout.variants[v])
+                {
+                    self.value(at + offset, *field)?;
+                }
+            }
+            Type::Slice(_) => {
+                let (Some(Operand::Address(data)), Some(len)) =
+                    (self.scalars.next(), self.scalars.next())
+                else {
+                    return Err(SHORT.into());
+                };
+                let word = (self.layout)(t).ok_or(MISSING)?.size / 2;
+                (self.visit)(at, StaticPart::Address(*data))?;
+                (self.visit)(at + word, StaticPart::Length(len))?;
+            }
+            _ => {
+                let part = match self.scalars.next().ok_or(SHORT)? {
+                    Operand::Address(data) => StaticPart::Address(*data),
+                    scalar => StaticPart::Scalar(t, scalar),
+                };
+                (self.visit)(at, part)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl LayoutCache for Vec<Option<Layout>> {
@@ -300,7 +406,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             size: 0,
             ..Layout::scalar(1)
         },
-        Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Layout::scalar(word),
         Type::Array(t, n) => {
             layout_for(t, p, out)?;
             let element = out.lookup(t).unwrap();
@@ -333,7 +439,9 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             l
         }
         Type::Enum(e) => {
-            let mut l = Layout::scalar(4);
+            let bits = p.tag_bits(e);
+            let tag = bits / 8;
+            let mut l = Layout::aligned(tag, p.scalar_align().int(bits));
             let mut union_size = 0;
             let mut union_align = 1;
             for v in &p.enums[e].variants {
@@ -353,7 +461,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 l.align = union_align;
                 l.size = align(union_size, union_align)?;
             } else if union_size != 0 {
-                let payload = align(4, union_align)?;
+                let payload = align(tag, union_align)?;
                 l.align = l.align.max(union_align);
                 l.size = align(
                     payload
@@ -388,7 +496,9 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
+                shared_writes: false,
                 fields: vec![
                     Field {
                         name: "flag".into(),
@@ -446,7 +556,9 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
+                shared_writes: false,
                 fields: [0, 2, 1, 3]
                     .into_iter()
                     .enumerate()
@@ -477,6 +589,8 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
+            shared_writes: false,
             fields: fields
                 .iter()
                 .map(|&t| Field {
@@ -489,6 +603,7 @@ mod tests {
             name: "E".into(),
             linkage: Linkage::Internal,
             untagged,
+            tag: None,
             variants: variants
                 .iter()
                 .map(|fields| proverb_erase::Variant {
@@ -627,6 +742,8 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
+            shared_writes: false,
             fields: fields
                 .iter()
                 .map(|&ty| Field {
@@ -657,6 +774,7 @@ mod tests {
                         })
                         .collect(),
                     untagged,
+                    tag: None,
                 }],
                 ..Program::default()
             };

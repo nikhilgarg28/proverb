@@ -19,6 +19,7 @@ use std::alloc::{Allocator, Raw};
 use std::heap::{Bytes, Grant, HeapStake, Slot, cell_of, init, take};
 use std::logical::Snap;
 use std::perm::{Abort, Heap};
+use std::proof::Goal;
 
 logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
     exchanges_by<Heap>(
@@ -31,7 +32,7 @@ logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
 }
 
 fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, FULL>)
-    gives(@(kept.slot() === full.slot()))
+    gives(@(snap!(kept).slot() === snap!(full).slot()))
 {
     let s: Snap<Slot<T>> = Grant::slot(snap!(full));
     let claim = full.into_holding(s);
@@ -43,21 +44,19 @@ fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, F
 logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
     matches!(s, Slot::Init(_))
 ) {
-    rewrite s => Slot::Init(v) by at;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
     needs(
         @(n > 0),
         @(n === layout_size<u32>()),
-        @(layout_align<u32>() <= block.bytes.align()),
-        @(block.ticket.issuer() === Malloc::id()),
+        @(layout_align<u32>() <= snap!(block.bytes).align()),
+        @(snap!(block.ticket).issuer() === Malloc::id()),
     )
 {
     let Raw { ptr: raw, at, bytes, ticket, paired } = block;
@@ -70,7 +69,7 @@ fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
     let before = snap!(full);
     let held: @(before.slot() === Slot::Init(snap!(value))) = _;
     let kept = renewed(full);
-    let same: @(kept.slot() === before.slot()) = _;
+    let same: @(snap!(kept).slot() === before.slot()) = _;
     let live = present<u32>(Grant::slot(snap!(kept)), snap!(value), trans(same, held));
     let (answer, empty) = take(p, kept) # (here, live);
     let bytes = Bytes::from_grant(empty, rest);

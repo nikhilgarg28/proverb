@@ -6,7 +6,7 @@ use std::heap::Grant;
 
 pub struct Wrapped<a: Loc> { pub g: Grant<u32, a, 1> }
 
-use "pool.h" {
+import c "pool.h" {
     trusted "hands out a slot from a C pool"
     fn pool_get() -> (a: Loc, p: Ptr<u32>, w: Wrapped<a>) gives(@(p.loc === a)); //~ error[P0290]: `Grant`
 }

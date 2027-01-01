@@ -21,7 +21,7 @@ pub enum Predicate {
     Not(Box<Predicate>),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub declared: BTreeSet<Atom>,
     pub enabled: BTreeSet<Atom>,
@@ -430,7 +430,7 @@ impl Selector<'_> {
                         .ok_or("expected a derive attribute")?;
                     let base = self.elems.len() as u32;
                     for e in
-                        &parsed.tree.elems[derive.index() as usize..derive.end_index() as usize]
+                        &parsed.tree.flat()[derive.index() as usize..derive.end_index() as usize]
                     {
                         self.elems.push(Elem {
                             kind: e.kind,
@@ -501,26 +501,41 @@ impl Selector<'_> {
                     "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
                     }
-                    "repr" if !align_argument(tokens.text, payload) => {
-                        self.diags.push(
-                            Diagnostic::new(
-                                REPR,
-                                "`repr` takes `align(n)` and nothing else",
-                                name_span,
-                                "no other layout can be asked for",
-                            )
-                            .help("write `#[repr(align(n))]`, with a power of two for `n`"),
-                        );
-                        return Ok(true);
-                    }
-                    "repr" if active && position != Kind::StructItem => {
-                        self.diags.push(Diagnostic::new(
-                            REPR,
-                            "`repr` is for a struct",
-                            name_span,
-                            "not on a struct",
-                        ));
-                        return Ok(true);
+                    "repr" => {
+                        let align = align_argument(tokens.text, payload);
+                        if !align && !tag_argument(tokens.text, payload) {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    REPR,
+                                    "`repr` takes `align(n)` on a struct, or the type of an \
+                                     enum's tag",
+                                    name_span,
+                                    "no other layout can be asked for",
+                                )
+                                .help(
+                                    "write `#[repr(align(n))]` before a struct, with a power of \
+                                     two for `n`, or `#[repr(u8)]` before an enum",
+                                ),
+                            );
+                            return Ok(true);
+                        }
+                        let (takes, message, label) = match align {
+                            true => (
+                                Kind::StructItem,
+                                "`repr(align(n))` is for a struct",
+                                "not on a struct",
+                            ),
+                            false => (
+                                Kind::EnumItem,
+                                "a `repr` with the type of a tag is for an enum",
+                                "not on an enum",
+                            ),
+                        };
+                        if active && position != takes {
+                            self.diags
+                                .push(Diagnostic::new(REPR, message, name_span, label));
+                            return Ok(true);
+                        }
                     }
                     _ => {}
                 }
@@ -734,12 +749,26 @@ impl Selector<'_> {
                         }
                         index = self.elems[index].next as usize;
                     }
-                    if self.elems[start..].windows(2).any(|w| {
-                        w[0].kind == Kind::Attr
-                            && w[1].kind == Kind::Ident
-                            && &self.text[w[1].start as usize..w[1].end as usize] == "test"
-                    }) {
+                    let named = |name: &str| {
+                        self.elems[start..].windows(2).any(|w| {
+                            w[0].kind == Kind::Attr
+                                && w[1].kind == Kind::Ident
+                                && &self.text[w[1].start as usize..w[1].end as usize] == name
+                        })
+                    };
+                    if named("test") {
                         test_marker = Some(attr_span);
+                    }
+                    if named("repr") && std::mem::replace(&mut saw_repr, true) {
+                        self.diags.push(
+                            Diagnostic::new(
+                                REPR,
+                                "a declaration has one `repr`",
+                                attr_span,
+                                "the second one",
+                            )
+                            .help("remove one of the two"),
+                        );
                     }
                     if attributed && self.elems.len() > start {
                         self.elems.truncate(start);
@@ -760,19 +789,6 @@ impl Selector<'_> {
                     // (`logic.fn.total`), `#[decidable(p)]` its name, and
                     // `#[repr(align(e))]` its alignment (`layout.repr.align`)
                     if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
-                        if child.child(Kind::ReprAlign).is_some()
-                            && std::mem::replace(&mut saw_repr, true)
-                        {
-                            self.diags.push(
-                                Diagnostic::new(
-                                    REPR,
-                                    "a struct has one `repr`",
-                                    attr_span,
-                                    "the second one",
-                                )
-                                .help("remove one of the two"),
-                            );
-                        }
                         self.elems.truncate(start);
                         self.node(child, selected, Some(node.kind()), parent);
                     }
@@ -1026,9 +1042,11 @@ impl Selector<'_> {
 /// local to their enclosing declaration. Scan a flat slice before
 /// descending through a file or one of its top-level items.
 fn needs_selection(node: Node<'_>) -> bool {
-    node.elements()
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
+    node.elements().iter().any(|e| selection_kind(e.kind))
+}
+
+pub(crate) fn selection_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr)
 }
 
 /// Produce a selected CST with source spans referring to the original text.
@@ -1036,7 +1054,7 @@ fn needs_selection(node: Node<'_>) -> bool {
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
     let ordinals = parsed
         .ordinals
-        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text).into());
     if !needs_selection(parsed.tree.root()) {
         let mut diags = parsed.diags;
         diags.sort_by_key(|d| d.primary.span.start);
@@ -1059,9 +1077,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
-        tree: Tree {
-            elems: selector.elems,
-        },
+        tree: Tree::new(selector.elems),
         diags: selector.diags,
         comments: parsed.comments,
         ordinals: Some(ordinals),
@@ -1089,6 +1105,26 @@ fn align_argument(text: &str, payload: &[Tok]) -> bool {
         && close.kind == Kind::RParen
         && end.kind == Kind::RParen
         && !closed_early
+}
+
+/// Whether `repr` has the argument `(u8)` or `(C, u8)`, with any integer type
+/// in the place of `u8` (`layout.repr.tag`). Which of them a tag can have, the
+/// type checker says.
+fn tag_argument(text: &str, payload: &[Tok]) -> bool {
+    let word = |t: &Tok| &text[t.start as usize..t.end as usize];
+    let ty = match payload {
+        [open, ty, close] if open.kind == Kind::LParen && close.kind == Kind::RParen => ty,
+        [open, c, comma, ty, close]
+            if open.kind == Kind::LParen
+                && word(c) == "C"
+                && comma.kind == Kind::Comma
+                && close.kind == Kind::RParen =>
+        {
+            ty
+        }
+        _ => return false,
+    };
+    ty.kind == Kind::Ident && crate::lex::INT_SUFFIXES.contains(&word(ty))
 }
 
 /// Whether the payload of `#[test..]` is empty, `(ignore)` or

@@ -1,0 +1,16 @@
+{
+  "question": "May a loop move a reference along a list?",
+  "spec": [
+    "refs.part",
+    "refs.early"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Node<'a> { value: u32, next: Option<&'a Node<'a>> }\n\nfn last(l: &Node<'_>) -> u32 {\n    let mut cur = l;\n    while let Some(b) = &cur.next { cur = &**b; }\n    cur.value\n}\n\nfn f() -> u32 {\n    let b = Node { value: 42, next: None };\n    last(&Node { value: 1, next: Some(&b) })\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

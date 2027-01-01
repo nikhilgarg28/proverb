@@ -1,0 +1,14 @@
+{
+  "question": "On x86-64, is a version for riscv64 left out by an `if` over `cfg!`?",
+  "spec": [
+    "asm.arch",
+    "cfg.helpers"
+  ],
+  "rfc": "0172",
+  "issue": "issues/asm-riscv.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(target_arch = \"x86_64\")]\nuse foundation::arch::x86_64::add;\n#[cfg(target_arch = \"riscv64\")]\nuse foundation::arch::riscv64::{addi, bgeu, mv};\nfn larger(x: u64, y: u64) -> u64 {\n    if cfg!(target_arch = \"riscv64\") {\n        asm riscv64 [a0 = x, a1 = y] {\n            bgeu(a0, a1, 'done);\n            mv(&mut a0, a1);\n            'done: needs(@(matches!(a0, Set(_))));\n            a0.get()\n        }\n    } else if x < y {\n        y\n    } else {\n        x\n    }\n}\nfn next(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === x + 1))\n{\n    if cfg!(target_arch = \"x86_64\") {\n        asm x86_64 [rax = x] {\n            add(&mut rax, 1);\n            rax.get()\n        }\n    } else if cfg!(target_arch = \"riscv64\") {\n        asm riscv64 [a0 = x] {\n            addi(&mut a0, a0, 1);\n            a0.get()\n        }\n    } else {\n        x + 1\n    }\n}\n"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Do equal locations have elements with equal addresses?",
+  "spec": [
+    "asm.mem.wrap",
+    "mem.addr"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::mem::Loc;\nfn f(l: Loc, m: Loc)\n    needs(@(l === m))\n{\n    prove!(l.elem<u64>(3).addr() === m.elem<u64>(3).addr());\n}\n"
+  }
+}

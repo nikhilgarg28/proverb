@@ -1,0 +1,18 @@
+//~ question: Does a while join reject when it would have to drop a linear local?
+//~ spec: values.open.join, values.drop.discard
+
+#[derive(!Discard)]
+struct Ticket {
+    id: u32,
+}
+
+fn redeem(t: Ticket) {
+    let Ticket { id: _ } = t;
+}
+
+fn f(c: bool, t: Ticket) {
+    while c {
+        redeem(t);
+        break; //~ error[P0311]: the linear local cannot be dropped
+    }
+}

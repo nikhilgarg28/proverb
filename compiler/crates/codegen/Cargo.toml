@@ -11,3 +11,6 @@ proverb-target = { path = "../target_config" }
 proverb-work = { path = "../work" }
 blake3 = "1"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"

@@ -2,7 +2,8 @@
   "question": "On x86-64, may `pxor` read 16 bytes in memory whose alignment nothing proves?",
   "spec": [
     "asm.operand.form",
-    "asm.instr"
+    "asm.instr",
+    "core.place.ptr.param"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

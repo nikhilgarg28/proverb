@@ -271,7 +271,7 @@ impl<'a> Contracts<'a> {
         {
             let params = f.child(Kind::Params).ok_or("a function has parameters")?;
             let params = params.children().filter(|p| p.kind() == Kind::Param);
-            let names = params.filter_map(|p| Some(p.child(Kind::Ident)?.text(text)));
+            let names = params.filter_map(|p| Some(p.child(Kind::Ident)?.text(&**text)));
             let scope = Scope {
                 before: names.zip(args).collect(),
                 ..Scope::default()

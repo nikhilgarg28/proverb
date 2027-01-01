@@ -41,7 +41,7 @@ fn main() -> u32 needs(Abort) {
     assert(saved == 9);
     before = 8;
     before |= reset(&mut before);
-    assert(before == 9);
+    assert(before == 1);
     assert(modulo_shift(63) == 2147483648);
     assert(ackermann(9) == 4093);
     assert(remainder(4294967295, 31) == 3);
@@ -171,6 +171,7 @@ fn main() -> u32 needs(Abort) {{
 
 #[test]
 fn checked_arithmetic_aborts_at_every_width() {
+    let mut programs = Vec::new();
     for ty in [
         "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
     ] {
@@ -194,27 +195,36 @@ fn checked_arithmetic_aborts_at_every_width() {
             ]);
         }
         for expression in expressions {
-            compare(
-                &format!(
+            programs.push((
+                format!("{ty}: {expression}"),
+                format!(
                     "fn f(x: {ty}, y: {ty}) -> {ty} needs(Abort) {{ {expression} }} fn main() -> {ty} needs(Abort) {{ f({max}, {min}) }}"
                 ),
-                "aborts",
-            );
+            ));
         }
     }
+    // Every program runs, several at a time, and each failure is reported.
+    let failed = proverb_resolve::in_parallel(programs.len(), 0, |i| {
+        let (name, source) = &programs[i];
+        std::panic::catch_unwind(|| compare(source, "aborts"))
+            .is_err()
+            .then_some(name)
+    });
+    let failed: Vec<_> = failed.into_iter().flatten().collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
 }
 
 #[test]
-fn arithmetic_reads_the_left_operand_before_rhs_effects() {
+fn an_operator_runs_left_to_right_and_an_assignment_its_right_side_first() {
     for ty in ["u32", "i64", "usize"] {
         compare(
             &format!(
                 r#"
-fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2)) {{ x = 100; 2 }}
+fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2), @(final!(x) === 100)) {{ x = 100; 2 }}
 fn main() -> u32 needs(Abort) {{
   let mut x: {ty} = 40;
   assert(x + reset(&mut x) == 42);
-  x = 40; x += reset(&mut x); assert(x == 42);
+  x = 40; x += reset(&mut x); assert(x == 102);
   x = 1; assert(x < reset(&mut x));
   42
 }}

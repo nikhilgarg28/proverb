@@ -18,8 +18,10 @@ use std::{
 pub struct TestArtifacts<'a> {
     cc: OsString,
     cache: Option<&'a TargetCache>,
-    context: Option<blake3::Hash>,
+    context: std::sync::OnceLock<Option<blake3::Hash>>,
     optimize: bool,
+    /// Linker arguments for the native libraries that the packages name.
+    libraries: &'a [String],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,14 +38,18 @@ struct Runner {
 }
 
 impl TestArtifacts<'_> {
-    pub fn new(cache: Option<&TargetCache>, optimize: bool) -> TestArtifacts<'_> {
+    pub fn new<'a>(
+        cache: Option<&'a TargetCache>,
+        optimize: bool,
+        libraries: &'a [String],
+    ) -> TestArtifacts<'a> {
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-        let context = cache.and_then(|_| compiler_context(&cc));
         TestArtifacts {
             cc,
             cache,
-            context,
+            context: Default::default(),
             optimize,
+            libraries,
         }
     }
 
@@ -90,6 +96,7 @@ impl TestArtifacts<'_> {
             for object in objects {
                 hash.update(hash_file(object)?.as_bytes());
             }
+            encode(hash, &self.libraries);
             Some(())
         });
         let path = self.path(key);
@@ -101,11 +108,20 @@ impl TestArtifacts<'_> {
             timings,
             |command, path, deps| {
                 if let Some(deps) = deps {
-                    let mut flag = OsString::from("--dependency-file=");
-                    flag.push(deps);
-                    command.arg("-Xlinker").arg(flag);
+                    if cfg!(target_os = "macos") {
+                        command.args(["-Xlinker", "-dependency_info"]);
+                        command.arg("-Xlinker").arg(deps);
+                    } else {
+                        let mut flag = OsString::from("--dependency-file=");
+                        flag.push(deps);
+                        command.arg("-Xlinker").arg(flag);
+                    }
                 }
-                command.args(objects).arg("-o").arg(path);
+                command
+                    .args(objects)
+                    .arg("-o")
+                    .arg(path)
+                    .args(self.libraries);
             },
         )?;
         if let (Some(cache), Some(revision), Some(key), Some(path)) =
@@ -124,6 +140,10 @@ impl TestArtifacts<'_> {
         Ok(executable)
     }
 
+    pub fn probed_toolchain(&self) -> bool {
+        self.context.get().is_some()
+    }
+
     pub fn reuse_runner(
         &self,
         source: Option<[u8; 32]>,
@@ -134,11 +154,11 @@ impl TestArtifacts<'_> {
         let Some(cache) = self.cache else {
             return Ok(None);
         };
-        let Some(revision) = self.runner_revision(source) else {
-            return Ok(None);
-        };
+        // Do not hash the host tools on a Jitter-only path. The receipt
+        // is a candidate only. Validate every input before restoring it.
         let runner: Option<Runner> = cache.read("test-runner.json");
         if let Some(runner) = runner
+            && let Some(revision) = self.runner_revision(source)
             && runner.revision == revision
             && tests
                 .iter()
@@ -158,6 +178,7 @@ impl TestArtifacts<'_> {
     fn runner_revision(&self, source: Option<[u8; 32]>) -> Option<[u8; 32]> {
         self.key("test-runner", |hash| {
             hash.update(&source?);
+            encode(hash, &self.libraries);
             Some(())
         })
         .map(|hash| *hash.as_bytes())
@@ -173,7 +194,9 @@ impl TestArtifacts<'_> {
         input: impl FnOnce(&mut blake3::Hasher) -> Option<()>,
     ) -> Option<blake3::Hash> {
         let mut hash = blake3::Hasher::new();
-        hash.update(self.context?.as_bytes());
+        self.cache?;
+        let context = self.context.get_or_init(|| compiler_context(&self.cc));
+        hash.update(context.as_ref()?.as_bytes());
         encode(&mut hash, &(stage, self.optimize));
         input(&mut hash)?;
         Some(hash.finalize())
@@ -246,8 +269,46 @@ fn hash_file(path: &Path) -> Option<blake3::Hash> {
     Some(hash.finalize())
 }
 
+/// What changes when the tool does. Apple's compiler has 128 MB, which take too
+/// long to read for each command, so there it is when the system last changed
+/// anything about the file, which no program can set.
+fn identity(tool: &Path) -> Option<blake3::Hash> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let file = fs::metadata(tool).ok()?;
+        let facts = [
+            file.dev(),
+            file.ino(),
+            file.size(),
+            file.ctime() as u64,
+            file.ctime_nsec() as u64,
+        ];
+        Some(blake3::hash(&facts.map(u64::to_le_bytes).concat()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    hash_file(tool)
+}
+
+/// The tool that this one starts. macOS has the same small program for every
+/// tool in `/usr/bin`. It starts the one in the selected developer folder,
+/// where an update changes the tool and not the small program.
+fn behind_the_shim(tool: PathBuf) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") || !tool.starts_with("/usr/bin") {
+        return Some(tool);
+    }
+    let selected = std::env::var_os("DEVELOPER_DIR")
+        .map(PathBuf::from)
+        .or_else(|| fs::read_link("/var/db/xcode_select_link").ok())
+        .unwrap_or_else(|| "/Library/Developer/CommandLineTools".into());
+    let name = tool.file_name()?;
+    ["usr/bin", "Toolchains/XcodeDefault.xctoolchain/usr/bin"]
+        .iter()
+        .find_map(|folder| fs::canonicalize(selected.join(folder).join(name)).ok())
+}
+
 fn compiler_context(cc: &OsStr) -> Option<blake3::Hash> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return None;
     }
     let paths = std::env::var_os("PATH")?;
@@ -261,6 +322,7 @@ fn compiler_context(cc: &OsStr) -> Option<blake3::Hash> {
                 .find(|path| path.is_file())
                 .and_then(|path| fs::canonicalize(path).ok())
         }
+        .and_then(behind_the_shim)
     };
     let mut hash = blake3::Hasher::new();
     encode(
@@ -270,7 +332,7 @@ fn compiler_context(cc: &OsStr) -> Option<blake3::Hash> {
     for tool in [cc, OsStr::new("as"), OsStr::new("ld")] {
         let path = find(tool)?;
         encode(&mut hash, &path.as_os_str().as_encoded_bytes());
-        hash.update(hash_file(&path)?.as_bytes());
+        hash.update(identity(&path)?.as_bytes());
     }
     for (key, value) in std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() {
         encode(
@@ -315,8 +377,13 @@ fn publish(path: &Path, output: &Path, depfile: &Path, scratch: &Path) -> Option
 }
 
 // Read the first Make rule. GCC and the ELF linker use continuation
-// lines and escape whitespace in dependency paths.
+// lines and escape whitespace in dependency paths. Apple's linker writes
+// records that each end with a zero byte: a kind, 0x10 for an input, then text.
 fn dependency_paths(text: &str) -> Option<BTreeSet<PathBuf>> {
+    if let Some(records) = text.strip_prefix('\0') {
+        let inputs = records.split('\0').filter_map(|r| r.strip_prefix('\x10'));
+        return Some(inputs.map(PathBuf::from).collect());
+    }
     let (_, input) = text.split_once(": ")?;
     let mut chars = input.chars().peekable();
     let mut paths = BTreeSet::new();

@@ -1,0 +1,22 @@
+//~ question: May a type lead to another value of itself through a handle?
+//~ spec: core.syntax.types, core.syntax.decls, types.static, types.snapshot.recursive.held
+//~ rfc: 0161
+
+#[derive(Copy, Literal)]
+struct Node { value: u32, next: Link }
+#[derive(Copy, Literal)]
+enum Link { End, Next(Static<Node>) }
+
+static LAST: Node = Node { value: 1, next: Link::End };
+static FIRST: Node = Node { value: 2, next: Link::Next(LAST) };
+
+fn main() -> u32 {
+    match FIRST.next {
+        Link::Next(n) => {
+            prove!(n.value === 1);
+            n.get().value
+        }
+        Link::End => 9,
+    }
+}
+//~ run: main() => 1

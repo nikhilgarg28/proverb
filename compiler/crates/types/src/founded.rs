@@ -6,7 +6,9 @@
 //! search for implementations needs to end; no other analysis runs.
 
 use crate::codes;
+use crate::dropping::{Ending, ending};
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
+use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -81,7 +83,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
         }
@@ -115,9 +117,48 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            names_associated(store, e)
+        }
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
         Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
+        _ => false,
+    }
+}
+
+fn is_union(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    matches!(store.kind(t), Kind::Adt(id, _)
+        if sigs.adts.get(&id).is_some_and(|a| a.kind == crate::items::AdtKind::Union))
+}
+
+/// Whether a type of a head names an associated type. The structural model
+/// of a struct or enum is a type of its own there, not a projection to work
+/// out (RFC 0072), and what is inside it is held to the same rule.
+fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    let inside = |t| head_names_associated(sigs, store, t);
+    let list = |l| (0..store.len(l)).any(|i| inside(store.at(l, i)));
+    match store.kind(t) {
+        Kind::Associated(..) => {
+            // a union's model is its snapshot, not a type of its own
+            // (`types.logical.model.structural`)
+            crate::projection::structural_source(sigs, store, t)
+                .is_none_or(|s| is_union(sigs, store, s) || inside(s))
+        }
+        Kind::Tuple(l)
+        | Kind::Adt(_, l)
+        | Kind::Std(_, l)
+        | Kind::Trait(_, l)
+        | Kind::Hidden(l, _) => list(l),
+        Kind::Array(e, _)
+        | Kind::Slice(e)
+        | Kind::Lent(e, _)
+        | Kind::Entry(e, _)
+        | Kind::HiddenValue(e) => inside(e),
+        // The binder names a member to constrain. Its left projection is
+        // synthesized while resolving that name. The right side is a written type.
+        Kind::Equal(_, value) => inside(value),
+        Kind::Arrow(a, b) => inside(a) || inside(b),
+        Kind::FnPtr(l, r, _) | Kind::Any(l, r) => list(l) || inside(r),
         _ => false,
     }
 }
@@ -258,13 +299,8 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
-    let bound = if args.is_empty() {
-        name.clone()
-    } else {
-        format!("{name}<{}>", args.join(", "))
-    };
+    let bound = crate::show_bound(reader, b.interface, &args);
     format!("{}: {bound}", show(b.receiver))
 }
 
@@ -288,7 +324,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls[i];
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -300,15 +337,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             .collect();
         let shown_head = show(reader, sigs, &imp.generics, imp.self_ty);
         let at = header(reader, imp.file, imp.node);
-        // The structural model of S<P..> is a nominal logical type
-        // indexed by P.. (RFC 0044 T6). Only its representation here
-        // uses a projection. A replacement model is a real projection.
-        let structural = reader.resolved().world.is_model_relation(*interface)
-            && crate::projection::structural_source(sigs, store, imp.self_ty)
-                .is_some_and(|carrier| !names_associated(store, carrier));
-        if (!structural && names_associated(store, imp.self_ty))
-            || arguments.iter().any(|t| names_associated(store, *t))
-        {
+        if head.iter().any(|t| head_names_associated(sigs, store, *t)) {
             out.push((
                 imp.file,
                 Diagnostic::new(
@@ -368,7 +397,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved().world.item(*interface).name
+                        reader.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -430,8 +459,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    // a cycle through a done file's trait is only of done files' traits
-    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
+    out.extend(cycles);
     Founded {
         diags: out,
         rejected,
@@ -556,7 +584,7 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             definition(reader, imp, store, e, head, shown_head)
         }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
@@ -570,10 +598,10 @@ fn definition(
 }
 
 /// `core.check.trait.acyclic`: the traits a trait requires, through its
-/// supertraits and `where` clause, never lead back to it.
+/// supertraits and `where` clause, never lead back to it. The traits on a
+/// cycle name each other, so all of them are still to go through if one is.
 fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
-    let mut ids: Vec<ItemId> = sigs.traits.keys().copied().collect();
-    ids.sort_by_key(|id| id.0);
+    let ids = sigs.pending_traits();
     let index: std::collections::HashMap<ItemId, usize> =
         ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let edges: Vec<Vec<usize>> = ids
@@ -599,7 +627,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
+        let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
@@ -662,21 +690,24 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 /// trait at `args`, its `Self` first. The receiver of an associated type's
 /// bound is the member with no arguments for its own parameters, since the
 /// bound holds at every one; here it is at `own` (`gen.assoc`).
-fn bound_at(
+pub(crate) fn bound_at(
     store: &mut crate::ty::Types<'_>,
     b: &TraitApplication,
     args: &[Ty],
     own: crate::ty::List,
 ) -> TraitApplication {
-    let receiver = match store.kind(b.receiver) {
+    // `own` stands in the scope that asks, so the trait's `args` are put in
+    // first: they must not replace a parameter that `own` names.
+    let receiver = store.subst(b.receiver, args);
+    let receiver = match store.kind(receiver) {
         Kind::Associated(owner, token, parts, _) if store.len(own) > 0 => {
             store.mk(Kind::Associated(owner, token, parts, own))
         }
-        _ => b.receiver,
+        _ => receiver,
     };
     TraitApplication {
         interface: b.interface,
-        receiver: store.subst(receiver, args),
+        receiver,
         arguments: b.arguments.iter().map(|&t| store.subst(t, args)).collect(),
     }
 }
@@ -687,10 +718,9 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
             continue;
         };
@@ -707,6 +737,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
+        // a bound of an associated type that fixes something is in
+        // `requirements` itself
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
@@ -734,7 +766,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let gave_up = solver.endless;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
@@ -759,7 +791,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
         let own = Some(crate::items::ImplId(i as u32));
-        for e in &tr.equalities {
+        for e in tr.equalities.iter().chain(&tr.associated_equalities) {
             let projection = store.subst(e.projection, &head);
             let value = store.subst(e.value, &head);
             let fixed = |store: &mut crate::ty::Types<'_>, t: Ty| {
@@ -773,7 +805,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
             let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
@@ -811,7 +843,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
 
 /// The parameters in scope in a trait's declaration: `Self`, then its own.
 fn tr_scope(tr: &crate::items::TraitSig) -> Vec<Generic> {
-    std::iter::once(crate::items::self_generic())
+    std::iter::once(crate::items::self_generic(tr.local))
         .chain(tr.generics.iter().cloned())
         .collect()
 }
@@ -824,6 +856,11 @@ struct Solver<'s> {
     /// the implementation being checked: it never gives its own trait's
     /// requirements
     own: Option<crate::items::ImplId>,
+    /// what the bounds of the scope fix (`I: Iterator<Item = u32>`)
+    fixed: &'s [crate::items::Equality],
+    /// the scope's generic parameters, where a value of an unmarked one is
+    /// to end: any code may let it go (`types.class.discard.param`)
+    generics: &'s [crate::items::Generic],
     assumed: Vec<TraitApplication>,
     /// whether the requirement being met lies at or under a projected bound,
     /// where the search counts what it follows
@@ -854,6 +891,8 @@ impl<'s> Solver<'s> {
         Self {
             sigs,
             own,
+            fixed: &[],
+            generics: &[],
             assumed: Vec::new(),
             counting: false,
             depth: 0,
@@ -898,6 +937,10 @@ impl<'s> Solver<'s> {
                 let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
                 match self.output(store, owner, token, &parts, depth) {
                     Some(value) => return self.resolve(store, value, depth + 1),
+                    // what a type needs that any code may let go
+                    None if self.drops_freely(store, owner, &parts) => {
+                        Kind::Tuple(store.mk_list(&[]))
+                    }
                     None => Kind::Associated(owner, token, l, own),
                 }
             }
@@ -913,7 +956,26 @@ impl<'s> Solver<'s> {
             }
             _ => return t,
         };
-        store.mk(kind)
+        let t = store.mk(kind);
+        let fixed = self.fixed.iter().find(|e| e.projection == t);
+        fixed.map_or(t, |e| e.value)
+    }
+
+    /// Whether `parts` applies `Drop` to a type that is `Discard`: with no
+    /// `drop` of its own, the compiler supplies one that asks nothing
+    /// (`values.drop.discard`).
+    fn drops_freely(
+        &self,
+        store: &mut crate::ty::Types<'_>,
+        interface: ItemId,
+        parts: &[Ty],
+    ) -> bool {
+        Some(interface) == self.sigs.drop_trait
+            && (parts.first()).is_some_and(|&t| match store.kind(t) {
+                Kind::Param(i) => (self.generics.get(i as usize)).is_some_and(|g| !g.maybe_linear),
+                Kind::Associated(..) => false,
+                _ => ending(store, self.sigs, &self.assumed, t) == Some(Ending::Free),
+            })
     }
 
     /// The value the implementation whose head matches gives an associated
@@ -934,7 +996,8 @@ impl<'s> Solver<'s> {
             .iter()
             .find(|a| a.token == token)?
             .name;
-        for &id in self.sigs.impls_of_trait.get(&owner)? {
+        let receiver = store.kind(*parts.first()?);
+        for id in self.sigs.impls_of_trait.get(&owner)?.matching(receiver) {
             let imp = &self.sigs.impls[id.0 as usize];
             if let Some(subst) = self.instance(store, imp, parts, depth) {
                 return imp
@@ -955,12 +1018,21 @@ impl<'s> Solver<'s> {
         depth: u32,
     ) -> Option<Vec<Ty>> {
         let app = imp.application()?;
-        if app.arguments.len() + 1 != actual.len() {
+        // Selection uses the ordinary arguments. Evidence for a fully
+        // applied bound must also agree at every logical position.
+        let args = if actual.len() > app.arguments.len() + 1 {
+            let tr = self.sigs.traits.get(&app.interface)?;
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            app.arguments
+        };
+        if args.len() + 1 != actual.len() {
             return None;
         }
         let mut subst: Vec<Option<Ty>> = vec![None; imp.generics.len()];
         if !std::iter::once(app.receiver)
-            .chain(app.arguments.iter().copied())
+            .chain(args)
             .zip(actual)
             .all(|(p, &a)| matches(store, p, a, &mut subst))
         {
@@ -1022,30 +1094,44 @@ impl<'s> Solver<'s> {
         goal: &TraitApplication,
         validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
-        if let Some(evidence) = self.evidence(store, goal) {
+        // A `Merged` is `Fungible` as a tuple is: its implementation asks
+        // nothing beyond that of its sides.
+        if !self.sigs.merged(store.kind(goal.receiver))
+            && let Some(evidence) = self.evidence(store, goal)
+        {
             return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
-        if !goal.arguments.is_empty()
-            || !reader.resolved().world.is_lang(goal.interface, "fungible")
-        {
+        if !goal.arguments.is_empty() || !reader.is_lang(goal.interface, "fungible") {
             return false;
         }
-        let goal = self.normal(store, goal);
-        match store.kind(goal.receiver) {
+        // The parts keep the spelling that the function's bounds use.
+        let written = store.kind(goal.receiver);
+        let goal = match written {
+            Kind::Tuple(_) => goal.clone(),
+            _ if self.sigs.merged(written) => goal.clone(),
+            _ => self.normal(store, goal),
+        };
+        let kind = store.kind(goal.receiver);
+        match kind {
             Kind::Proof => true,
-            Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
-                let receiver = store.at(parts, i);
-                self.requirement(
-                    reader,
-                    store,
-                    &TraitApplication {
-                        receiver,
-                        ..goal.clone()
-                    },
-                    validate,
-                )
-            }),
+            // a side of a `Merged` can be a tuple, as an entry can
+            Kind::Tuple(parts) | Kind::Adt(_, parts)
+                if matches!(kind, Kind::Tuple(_)) || self.sigs.merged(kind) =>
+            {
+                (0..store.len(parts)).all(|i| {
+                    let receiver = store.at(parts, i);
+                    self.requirement(
+                        reader,
+                        store,
+                        &TraitApplication {
+                            receiver,
+                            ..goal.clone()
+                        },
+                        validate,
+                    )
+                })
+            }
             _ => false,
         }
     }
@@ -1124,6 +1210,12 @@ impl<'s> Solver<'s> {
                 });
             return (met.then_some(crate::check::CallImpl::Bound(goal)), 0, 0);
         }
+        if self.drops_freely(store, goal.interface, &[goal.receiver])
+            && !matches!(store.kind(goal.receiver), Kind::Adt(id, _) if self.sigs.drop_impl(id).is_some())
+        {
+            let nested = vec![];
+            return (Some(crate::check::CallImpl::Builtin { goal, nested }), 0, 0);
+        }
         if !self.counting {
             return self.by_implementation(store, &goal);
         }
@@ -1168,11 +1260,12 @@ impl<'s> Solver<'s> {
             .chain(goal.arguments.iter().copied())
             .collect();
         let sigs = self.sigs;
-        for &id in sigs
+        let receiver = store.kind(goal.receiver);
+        for id in sigs
             .impls_of_trait
             .get(&goal.interface)
             .into_iter()
-            .flatten()
+            .flat_map(|all| all.matching(receiver))
         {
             let imp = &sigs.impls[id.0 as usize];
             let Some(args) = self.instance(store, imp, &actual, 0) else {
@@ -1249,9 +1342,21 @@ pub(crate) fn contract_requirement(
     goal: &TraitApplication,
 ) -> bool {
     let mut store = crate::ty::Types::new(&sigs.interner);
+    requirement_in(reader, sigs, &mut store, scope, goal)
+}
+
+/// `contract_requirement` for a goal whose types are in `store`.
+pub(crate) fn requirement_in(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
-    solver.assume(&mut store, &scope.bounds);
-    solver.requirement(reader, &mut store, goal, &|store, root| {
+    solver.fixed = &scope.equalities;
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
 }
@@ -1289,14 +1394,29 @@ pub(crate) fn trait_head(
     receiver: Ty,
     arguments: &[Ty],
 ) -> Vec<Ty> {
-    let mut arguments = arguments.iter().copied();
     std::iter::once(receiver)
-        .chain(t.generics.iter().map(|g| match g.kind {
-            GenericKind::Logical => store.mk(Kind::Unknown),
-            _ => arguments.next().unwrap_or_else(|| store.mk(Kind::Unknown)),
-        }))
+        .chain(
+            ordered_arguments(t, arguments, &[])
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
         .collect()
 }
+
+// The implementation stores types and indices separately. Substitution
+// and matching both use the declaration order, including interleaved indices.
+fn ordered_arguments<'a>(
+    t: &'a crate::items::TraitSig,
+    arguments: &'a [Ty],
+    indices: &'a [Ty],
+) -> impl Iterator<Item = Option<Ty>> + 'a {
+    let mut types = arguments.iter().copied();
+    let mut indices = indices.iter().copied();
+    t.generics.iter().map(move |g| match g.kind {
+        GenericKind::Logical => indices.next(),
+        _ => types.next(),
+    })
+}
+
 /// A bound names all of a trait's parameters; its application keeps
 /// the types.
 pub(crate) fn trait_types(t: &crate::items::TraitSig, arguments: Vec<Ty>) -> Vec<Ty> {
@@ -1348,6 +1468,54 @@ pub(crate) fn where_evidence(
             solver.evidence(store, &goal)
         })
         .collect()
+}
+
+/// Bounds on the trait arguments (excluding Self), in declaration order.
+/// The caller needs the dictionaries even for a closed implementation:
+/// substituting the argument type alone leaves its logical members free.
+pub(crate) fn argument_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<Vec<AssocMet>> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return vec![];
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return vec![];
+    };
+    let head: Vec<_> = std::iter::once(app.receiver)
+        .chain(
+            ordered_arguments(tr, &app.arguments, &imp.interface_indices)
+                .map(|arg| arg.unwrap_or_else(|| store.mk(Kind::Unknown))),
+        )
+        .collect();
+    let mut solver = Solver::new(sigs, Some(id));
+    solver.assume(store, &imp.bounds);
+    let mut out = vec![];
+    for (j, g) in tr.generics.iter().enumerate() {
+        if g.kind == GenericKind::Logical {
+            continue;
+        }
+        let mut met = vec![];
+        for r in &tr.bounds {
+            if !matches!(store.kind(r.receiver), Kind::Param(k) if k as usize == j+1) {
+                continue;
+            }
+            let goal = TraitApplication {
+                interface: r.interface,
+                receiver: head[j + 1],
+                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+            };
+            met.push((r.interface, solver.evidence(store, &goal)));
+        }
+        out.push(met);
+    }
+    if out.iter().all(Vec::is_empty) {
+        out.clear();
+    }
+    out
 }
 
 /// A bound's trait and what meets it, `None` where it is not met.
@@ -1435,7 +1603,14 @@ pub(crate) fn instance_evidence(
                 receiver: store.subst(b.receiver, args),
                 arguments: b.arguments.iter().map(|t| store.subst(*t, args)).collect(),
             };
-            out.push(solver.evidence(store, &goal));
+            // De Bruijn variables name a binder of the enclosing Any, outside
+            // this function's assumptions. Retain the required application.
+            // Elaboration must find its path in that specific binder's bounds.
+            let met = solver.evidence(store, &goal).or_else(|| {
+                matches!(store.kind(goal.receiver), Kind::BoundVar(..))
+                    .then_some(crate::check::CallImpl::Bound(goal))
+            });
+            out.push(met);
         }
     }
     out
@@ -1452,6 +1627,113 @@ pub(crate) fn closed_projection(
 ) -> Option<Ty> {
     let found = Solver::new(sigs, own).resolve(store, t, 0);
     (!names_associated(store, found)).then_some(found)
+}
+
+/// The type the projection `t` is by the implementations whose heads it
+/// matches, which may name associated types of a parameter.
+pub(crate) fn own_projection(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    t: Ty,
+) -> Ty {
+    Solver::new(sigs, own).resolve(store, t, 0)
+}
+
+/// The `drop` that ends a value: the type, what meets `Drop` for it, and
+/// what it gives `Needs`, `NeedsMut` and `Gives`.
+pub(crate) struct DropFound {
+    pub ty: Ty,
+    pub by: crate::check::CallImpl,
+    pub lists: [Ty; 3],
+}
+
+/// The `drop` of each of `types`, or of the parts of one that has none of its
+/// own, where it borrows or gives something (`values.drop.call`), under the
+/// bounds `assumed` and the associated types that `equalities` fix. After
+/// them, the types with a `drop` that does not hold of them
+/// (`values.drop.param`).
+pub(crate) fn drops_called(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    generics: &[crate::items::Generic],
+    assumed: &[TraitApplication],
+    equalities: &[crate::items::Equality],
+    mut types: Vec<Ty>,
+) -> (Vec<DropFound>, Vec<Ty>) {
+    let none = (Vec::new(), Vec::new());
+    let Some(interface) = sigs.drop_trait else {
+        return none;
+    };
+    let members = ["Needs", "NeedsMut", "Gives"].map(|name| {
+        let declared = &sigs.traits.get(&interface)?.associated;
+        declared.iter().find(|a| a.name == name).map(|a| a.token)
+    });
+    let [Some(needs), Some(needs_mut), Some(gives)] = members else {
+        return none;
+    };
+    // the implementation that declares a `drop` holds in its body too: a value
+    // of a type that contains itself may end there
+    let mut solver = Solver::new(sigs, None);
+    solver.fixed = equalities;
+    solver.generics = generics;
+    solver.assume(store, assumed);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    let mut undropped = vec![];
+    // a value whose `drop` is derived may be taken apart, and then what is
+    // left of it ends part by part
+    let apart: Vec<Ty> = (types.iter())
+        .filter(|&&t| {
+            matches!(store.kind(t), Kind::Adt(item, _) if sigs.drop_impl(item).is_some()
+                && sigs.adts.get(&item).is_some_and(|adt| adt.derives_drop))
+        })
+        .copied()
+        .collect();
+    for ty in apart {
+        types.extend(crate::dropping::parts(store, sigs, ty));
+    }
+    types.reverse();
+    while let Some(ty) = types.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        // a value of an unmarked parameter goes freely, whatever its bounds
+        if solver.drops_freely(store, interface, &[ty]) && matches!(store.kind(ty), Kind::Param(_))
+        {
+            continue;
+        }
+        let open = matches!(store.kind(ty), Kind::Param(_) | Kind::Associated(..));
+        let own = matches!(store.kind(ty), Kind::Adt(item, _) if sigs.drop_impl(item).is_some());
+        let called = open || ending(store, sigs, assumed, ty) == Some(Ending::Called);
+        if !open && !own {
+            if called {
+                types.extend(crate::dropping::parts(store, sigs, ty).into_iter().rev());
+            }
+            continue;
+        }
+        let goal = TraitApplication {
+            interface,
+            receiver: ty,
+            arguments: vec![],
+        };
+        let Some(by) = solver.evidence(store, &goal) else {
+            if own {
+                undropped.push(ty);
+            }
+            continue;
+        };
+        if !called {
+            continue;
+        }
+        let lists = [needs, needs_mut, gives].map(|member| {
+            let (of, none) = (store.mk_list(&[ty]), store.mk_list(&[]));
+            let t = store.mk(Kind::Associated(interface, member, of, none));
+            solver.resolve(store, t, 0)
+        });
+        out.push(DropFound { ty, by, lists });
+    }
+    (out, undropped)
 }
 
 /// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`
@@ -1671,7 +1953,9 @@ pub(crate) fn matches(
             matches(store, p, a, subst) && matches(store, n, m, subst)
         }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
-        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) | (Kind::Entry(p, x), Kind::Entry(a, y)) if x == y => {
+            matches(store, p, a, subst)
+        }
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
             lists(p, a, subst) && matches(store, r, s, subst)
         }

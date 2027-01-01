@@ -3,6 +3,9 @@
 Logical code describes and proves things about runtime code. It is checked
 and then erased.
 
+[Chapter 120](120-proposed-without-rewrite.md) removes this chapter's four
+`logic.rewrite` rules, further down, and stands in their place.
+
 ## Foundations
 
 r[logic.theory]
@@ -13,6 +16,65 @@ r[logic.classify]
 Types classify values as runtime or logical. There is no `ghost` keyword: a
 value is logical because its type is. Logical values have no run-time
 representation.
+
+## Levels of types
+
+r[logic.level]
+Every type of the logic has a *level*, a number. A type of level 0 is *ordinary*.
+
+| Type | Level |
+|---|---|
+| A primitive type, `Int`, `Nat`, `Prop`, an address | 0 |
+| `foundation::typed::Rec`, the record that typed memory keeps of a stored value (`mach.model`) | 1, because it can hold a value of any ordinary type |
+| A proof type, a declared proposition, a function type whose result is one of them | 0, whatever it is about |
+| A trait value's type in proofs (`gen.any.model`) | 0, whatever is in the trait value |
+| Any other function type | The largest of its argument and result types |
+| A struct, enum, union, tuple, array or slice | The largest of its parts |
+
+The parts of a struct, enum or union are the types of its fields. A type that
+contains itself has the least level that this allows, and types that contain each
+other have one level together. The level of a runtime type is the larger of its
+snapshot type's and its model type's, so a pointer or a function pointer has level 0,
+whatever types it names. A closure's type is a struct of what the closure captures. A
+program does not write levels, and none is chosen by search: each follows from the
+declarations of the types.
+
+r[logic.level.param]
+Which types a type parameter takes follows from where it is declared:
+
+| Declared by | It takes |
+|---|---|
+| A struct, enum, union or declared proposition | Types of any level |
+| A function, logic fn, trait or implementation, with bounds that give `Logical`, by themselves or through supertraits | Types of any level |
+| A function, logic fn, trait or implementation, otherwise | Ordinary types |
+| A member of a trait or of an implementation of one, for itself | Ordinary types |
+
+`Self` in a trait, and an associated type, count as declared with the bounds
+that the trait gives them: `Self` in `trait Charter: Logical` and `Stake` in
+`trait Corp { type Stake: Charter; .. }` take any level, and `type Item;`
+ordinary types. An associated type that a bound fixes (`I: Source<Item = S>`) is that
+type.
+
+A parameter that takes types of any level by this table takes ordinary types all the
+same if its declaration uses it where only an ordinary type is taken. All of the
+declaration counts but the bodies of functions: the types of fields, parameters and
+results with the propositions in them, contracts, bounds, `where` clauses, the type
+and the trait that an implementation is for, and the conditions of a proposition.
+Declarations that use each other are decided together, and a parameter takes types
+of any level unless this forces it not to. `Copy`, `Discard`, `Phantom` and `Logical`
+are classes, not traits, and force nothing. The snapshot type and the model type
+of a parameter that takes ordinary types are both ordinary.
+
+A definition is checked once, for all levels of its parameters together, and a use
+of it checks no body again.
+
+r[logic.level.arg]
+A type given for a parameter that takes ordinary types is ordinary, and so are the
+type that an implementation gives for such an associated type, the type that it is
+for where the trait's `Self` takes ordinary types, a type that a trait value hides,
+and the type of a static. Otherwise the program is rejected with P0336 at that type;
+at a closure the error names the captured variable. Inside a definition, a parameter
+that takes types of any level is not known to be ordinary.
 
 ## Logical code
 
@@ -222,6 +284,17 @@ logic fn choose_spec<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> @(p(choose(p,
 `choose` yields some value for which the proposition holds, and nothing
 else is known of it.
 
+Code outside a logic function gets the value together with its proof from a
+function of `foundation::logical`:
+
+```
+#[attr(Erase)]
+trusted fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)))
+```
+
+The value is logical (`types.logical`), so what runs can't depend on it. Two calls may give
+different values.
+
 r[logic.eq]
 `a === b` is sameness of logical values. It cannot be overloaded, and it is
 the only relation that permits substitution: `rewrite` takes `===` or
@@ -394,21 +467,34 @@ to the matched model can identify that arm, as for `replace`. Search
 does not enumerate the constructors of an unknown enum or struct value.
 The programmer supplies the match or a
 fact that states the common conclusion.
-An equation between two values of an enum or struct model, after evaluation,
-is read by their constructors: between different constructors it is a
-contradiction, which proves any goal; between one constructor it gives each
-field's equation, and the fields' equations prove it. Each case is searched
-like the hole itself. Reading a fact this way never opens a definition.
+An equation between two values of an enum or struct model, after
+evaluation, is read by their constructors. Between different
+constructors it establishes a contradiction. Between values of one
+constructor it gives the equation of each corresponding pair of
+fields, except a field whose type depends on another field.
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
 An equation `x === y` whose sides have type `Snap<T>` also gives the
 equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
-equation of models does not make one of snapshots known, for any `T`.
+equation of models does not make one of snapshots known. Only a goal that
+equates two bounded integers or two `char`s is proved from their values
+(`types.logical.snapshot.int`).
 An equation `x === y` between two values of one struct also gives
 `x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
 `x`, of `y`, or of a value that such equations link to them. A field that
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
+
+Facts that contradict each other prove the goal `False` and no other
+goal. A fact of type proposition `False` in scope has the same effect.
+This is decided by the facts in scope where the hole stands, before the
+hole takes a case or introduces a premise. If a proof strategy opens
+named functions, the facts are read with those functions opened.
+A contradiction that needs the assumption of a case or premise
+introduced by search closes that case. The rule
+applies to explicit and implicit holes. [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
@@ -477,8 +563,15 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 64 facts and
-64 atoms are considered; a problem past either limit is not proved.
+computed. A sum written with more than 1,024 numerals, atoms and operations
+is itself an atom. At most 64 facts and
+64 atoms are considered; a problem past either limit is not proved. A fact
+that can't help isn't counted, nor is an atom that only such facts name. A
+fact can't help where it bounds from below an atom that no other counted fact
+bounds from above, or where it holds once each atom it bounds from above is 0
+and no counted fact bounds any of these from below. `0 <= x` is no such bound.
+The goal's denial always counts, and an atom of a `!==` fact or of a
+subtraction is bounded on both sides.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact
@@ -506,14 +599,20 @@ test's shadows) is not found: `27 <= 11 * x + 13 * y <= 45` and
 `linear` does not show it.
 
 r[logic.hole.linear.certificate]
-The proof `linear` writes is a certificate that the kernel checks; the
-procedure itself is not trusted. Each fact is restated over `Nat` as
-`c0 * x0 + .. + a <= d0 * x0 + .. + b` with numeral coefficients by the
-prelude's normal-form lemmas; numeral multipliers combine the restated
-facts; a tightening gives the divided coefficients, which the kernel checks
-against the divided inequality; and the last inequality has every `ci` at
-least `di` and `a` greater than `b`, which the prelude lemma `Lin.farkas`
-refutes since every atom is at least `0`.
+The proof `linear` writes ends in a certificate that the kernel checks; the
+procedure itself is not trusted. A certificate is two numerals. The first
+writes a statement: for all naturals `x0 .. xk`, some comparisons `l <= r` of
+sums imply one more, or `False`. The second lists the steps that show it: add
+a multiple of a comparison, of the denied goal or of `0 <= xi` to a running
+sum; divide the sum by a number that divides each of its coefficients, its
+constant rounded toward the bound; keep the sum as one more comparison. The
+steps show the statement when they end in a sum that no naturals satisfy: no
+coefficient is negative, and the constant is above the bound. The kernel then
+takes the statement as true, and the proof applies it to the atoms and to the
+proofs of the facts. The kernel's prelude has the statement, the check and the
+theorem that a statement whose steps check is true (`Lin.Holds`, `Lin.ok`,
+`Lin.holds`). The theorem is proved in Lean of Lean's definitions of the other
+two, and the kernel must compute both as Lean does on every numeral.
 
 r[logic.hole.linear.never]
 `linear` never opens a definition, applies a library lemma, instantiates a
@@ -525,8 +624,8 @@ When `linear` does not prove a goal, the error names the goal, lists the
 facts it considered, says why it stopped, and suggests stating the step
 with `by` or a named fact. The reason is one of these, the first that
 applies:
-- a cap was reached, naming it (facts, atoms, splits or rows) and its
-  value;
+- a cap was reached, naming it (facts, atoms, splits, rows, the terms of one
+  sum, or the size of a coefficient) and its value;
 - the goal or a fact has a product, quotient or remainder of non-numeral
   terms, naming each such term `linear` read as an atom;
 - an elimination was inexact, so refuting the case would need the omega
@@ -597,17 +696,42 @@ permissions describes them and does not contain them
 r[logic.version]
 Every write to a place gives it a new version. A proposition is about the
 versions it read. A proof about one version is not a proof about another.
+A write to a field `p.x` gives a new version to `p.x` and to `p`, and none
+to another field `p.y`: what is known of `p.y` stays known, also after a
+branch or a loop that writes only `p.x`.
 
 r[logic.facts.flow]
 A condition gives its fact to the branch it guards. The right operand of
 `&&` is checked knowing the left is true; the right operand of `||`, knowing
 it is false.
 
+r[logic.facts.exits]
+After an `if`, a `match`, a loop or any other construct, a fact is known if
+every path that arrives there has it: each branch that ends, and each exit
+of a loop, by its condition, by the end of an iteration or by a `break`. A
+path that does not arrive, because it returns or aborts, does not count.
+
+A path has what its conditions and patterns came to and what it knew before
+the construct. It loses a fact about a place when it writes that place, in a
+loop's `else` block as anywhere else, unless it establishes the fact again
+for the new value. A loop's pass starts with no fact about a place that a
+path back to the top of the loop writes (`elab.loop.writes`), except by a
+kept proof (`logic.kept`).
+
+Paths have a fact in common if each has the same proposition; a different
+one from which it would follow does not count, and nothing is searched for.
+A fact that mentions a name that is out of scope
+after the construct, such as the variable of a `for`, is not known there.
+
+A fact that a statement inside a block establishes, such as a call's
+`gives`, ends with that block. To know it after the construct, state it in
+the loop's `gives` or keep it in a `let mut` proof (`logic.kept`).
+
 r[logic.facts.loop-exit]
-The negation of a `while` condition is known on the exit taken when the
-condition is false. It is not known on an exit by `break`. After a loop
-that has no `break`, the negation is therefore known. After a loop that has
-one, what is known is what the loop's kept bindings carry.
+The negation `!c` of a `while` condition `c` is known on the exit taken when
+the condition is false, so also in the loop's `else` block. It is one fact
+about the whole condition, `!(a || b)` for `while a || b`. After the loop it
+is known if every other exit has it too (`logic.facts.exits`).
 
 ## Proofs that are kept
 

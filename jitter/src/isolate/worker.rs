@@ -1,299 +1,175 @@
-//! The template runs alone on one thread. It never calls guest code.
-//! Only fork here, after exec and outside Tokio and LLVM callbacks.
-use super::wire::{self, Call, Event, Header, Init, Outcome};
-use crate::{
-    Bytes, Timings,
-    orc::{Resolver, Session},
-    timing::Trace,
-};
-use anyhow::{Context, Result, bail, ensure};
-use rustix::process::{self, Resource, Rlimit, Signal};
+//! The process that every test is forked from. It has the space's memory
+//! mapped, runs on one thread and never calls compiled code itself, so each
+//! test starts from the same state.
+#[cfg(target_arch = "aarch64")]
+use super::own;
+use super::wire::{Event, Socket};
+use super::{process, threads};
+use crate::arch;
+use crate::link::RUNTIME;
+use crate::memory::Code;
+#[cfg(target_arch = "x86_64")]
+use crate::space::map_slots;
+use crate::space::map_space;
+use anyhow::{Context, Result, ensure};
+use rustix::process::Pid;
 use std::{
-    cell::OnceCell,
-    io::{self, Read},
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::net::UnixStream,
-    },
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    io,
+    os::fd::{AsFd, OwnedFd},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
-struct Remote {
-    socket: Mutex<UnixStream>,
-    gates: std::sync::OnceLock<crate::orc::Gates>,
-    log: Option<Timings>,
-    notify: AtomicBool,
+// The compiler runtime supplies the same 128-bit division
+// helpers used by native objects linked ahead of time.
+unsafe extern "C" {
+    fn __udivti3(a: u128, b: u128) -> u128;
+    fn __divti3(a: i128, b: i128) -> i128;
+    fn __umodti3(a: u128, b: u128) -> u128;
+    fn __modti3(a: i128, b: i128) -> i128;
 }
-impl Resolver for Remote {
-    fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
-        let mut socket = self.socket.lock().unwrap();
-        wire::send(&mut *socket, &Event::Data(name.into()))?;
-        let (size, align, functions): (usize, usize, Vec<(u32, String)>) =
-            wire::recv(&mut *socket)?;
-        let mut allocation = crate::orc::Allocation::new(size, align)?;
-        socket.read_exact(allocation.contents())?;
-        if align > crate::revision::MAX_SECTION_ALIGN {
-            allocation.relocate(
-                &functions,
-                self.gates.get().context("image gates unavailable")?,
-            )?;
-        } else {
-            allocation.functions = functions;
-        }
-        Ok(Some(allocation))
-    }
-    fn observe_links(&self) -> bool {
-        self.notify.load(Ordering::Relaxed)
-    }
-    fn linked(&self) {
-        // Single-threaded guest, only one outstanding Need. No reply is
-        // required: the application can resume while the template links.
-        let mut io = self.socket.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = wire::send(&mut *io, &Event::Ready);
-    }
-    fn timings(&self) -> Option<&Timings> {
-        self.log.as_ref()
-    }
-    fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        // The host checks roots, entries, data relocations and object imports against
-        // the pinned revision before sending them. Need is checked again.
-        Ok(vec![true; names.len()])
-    }
-    fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
-        let mut socket = self.socket.lock().unwrap();
-        wire::send(&mut *socket, &Event::Need(name.into()))?;
-        let header: Header = wire::recv(&mut *socket)?;
-        if let (Some(t), Some(row)) = (trace, header.stage) {
-            t.import(row);
-        }
-        if let Some(error) = header.error {
-            bail!("{error}")
-        }
-        ensure!(header.size <= wire::MAX, "oversized object");
-        let mut bytes = vec![0; header.size];
-        socket.read_exact(&mut bytes)?;
-        Ok(bytes.into())
-    }
-}
-impl Remote {
-    fn done(&self, result: Result<Outcome>, loaded: Vec<String>) -> Result<()> {
-        let events = self.log.as_ref().map(Timings::take).unwrap_or_default();
-        wire::send(
-            &mut *self.socket.lock().unwrap(),
-            &Event::Done {
-                value: result.map_err(|e| format!("{e:#}")),
-                loaded,
-                events,
-            },
-        )?;
-        Ok(())
-    }
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn __ulock_wait(operation: u32, at: *mut libc::c_void, old: u64, timeout: u32) -> i32;
+    fn __ulock_wake(operation: u32, at: *mut libc::c_void, value: u64) -> i32;
 }
 
-// A failed lazy call must never return a fabricated value to guest code.
-// Keep the session accessible until _exit, including from the error stub.
-thread_local! {
-    static GUEST:OnceCell<(Session,Arc<Remote>)>=const{OnceCell::new()};
-}
-extern "C" fn fatal(_: u64) -> u64 {
-    GUEST.with(|slot| {
-        if let Some((session, remote)) = slot.get() {
-            let error = session
-                .check_error()
-                .err()
-                .unwrap_or_else(|| anyhow::anyhow!("lazy resolution failed"));
-            let _ = remote.done(Err(error), session.take_names());
-        }
-    });
-    unsafe { libc::_exit(1) }
-}
-
-// An explicit language-level abort carries the embedding compiler's
-// diagnostic payload. Report only from the disposable child, and never
-// turn a pending resolution error into an ordinary guest failure.
-extern "C" fn abort_guest(payload: u64) -> ! {
-    GUEST.with(|slot| {
-        if let Some((session, remote)) = slot.get() {
-            let result = session.check_error().map(|_| Outcome::Abort(payload));
-            let _ = remote.done(result, session.take_names());
-        }
-    });
-    std::process::abort()
-}
-
-fn identify(parent: process::Pid, socket: &UnixStream) -> Result<()> {
-    process::set_parent_process_death_signal(Some(Signal::KILL))?;
-    ensure!(process::getppid() == Some(parent), "template stopped");
-    let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
-    wire::pass(socket, &pid, wire::PID)?;
-    drop(pid);
-    Ok(())
-}
-
-fn guest(
-    parent: process::Pid,
-    socket: UnixStream,
-    session: Session,
-    remote: Arc<Remote>,
-) -> Result<()> {
-    identify(parent, &socket)?;
-    // Discard the inherited template control stream before admitting a call.
-    *remote.socket.lock().unwrap() = socket;
-    let call: Call = wire::recv(&mut *remote.socket.lock().unwrap())?;
-    remote.notify.store(call.promote, Ordering::Relaxed);
-    GUEST.with(|slot| {
-        let (session, remote) = slot.get_or_init(|| (session, remote));
-        match session.run(&call.entry, vec![call.arg]) {
-            Ok(execution) => remote.done(
-                Ok(Outcome::Return(execution.results[0])),
-                execution.materialized,
-            ),
-            Err(err) => remote.done(Err(err), session.take_names()),
-        }
+/// Where the runtime of compiled code is in this process, with this way to
+/// end it.
+pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
+    RUNTIME.map(|name| match name {
+        "jitter_abort" => abort as *const () as u64,
+        "jitter_scratch" => threads::scratch as *const () as u64,
+        "jitter_thread_start" => threads::start as *const () as u64,
+        "jitter_thread_join" => threads::join as *const () as u64,
+        "memcpy" => libc::memcpy as *const () as u64,
+        "memmove" => libc::memmove as *const () as u64,
+        "memset" => libc::memset as *const () as u64,
+        "malloc" => libc::malloc as *const () as u64,
+        "aligned_alloc" => libc::aligned_alloc as *const () as u64,
+        "free" => libc::free as *const () as u64,
+        #[cfg(target_os = "linux")]
+        "syscall" => libc::syscall as *const () as u64,
+        #[cfg(target_os = "macos")]
+        "__ulock_wait" => __ulock_wait as *const () as u64,
+        #[cfg(target_os = "macos")]
+        "__ulock_wake" => __ulock_wake as *const () as u64,
+        "__udivti3" => __udivti3 as *const () as u64,
+        "__divti3" => __divti3 as *const () as u64,
+        "__umodti3" => __umodti3 as *const () as u64,
+        "__modti3" => __modti3 as *const () as u64,
+        _ => unreachable!("{name} has no address"),
     })
 }
 
-fn limit(resource: Resource, requested: u64) -> Result<()> {
-    let n = process::getrlimit(resource)
-        .current
-        .unwrap_or(u64::MAX)
-        .min(requested);
-    process::setrlimit(
-        resource,
-        Rlimit {
-            current: Some(n),
-            maximum: Some(n),
-        },
-    )?;
+/// The connection of this run. A thread keeps it for as long as it waits for
+/// an answer, so that no other thread takes that one.
+static HOST: OnceLock<Mutex<Socket>> = OnceLock::new();
+
+/// Tell the compiler something. A run without a compiler has nothing left to
+/// do.
+fn with_host<T>(tell: impl FnOnce(&Socket) -> io::Result<T>) -> T {
+    let host = HOST.get().expect("the connection of a run").lock();
+    let host = host.unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: Ends this process at once.
+    tell(&host).unwrap_or_else(|_| unsafe { libc::_exit(1) })
+}
+
+/// Where a function is that had no address when it was called. The compiler
+/// ends this process when there is none.
+pub(crate) extern "C" fn find(function: u32) -> u64 {
+    with_host(|host| {
+        host.send(&Event::Need(function).words(), &[])?;
+        let ([address], []) = host.recv()?;
+        #[cfg(target_arch = "aarch64")]
+        own::take_over();
+        Ok(address)
+    })
+}
+
+/// An abort that the program asked for, with what its compiler wants to
+/// know about it.
+extern "C" fn abort_guest(payload: u64) -> ! {
+    with_host(|host| host.send(&Event::Abort(payload).words(), &[]));
+    // The host does not ask how this process ended, and the system may write a
+    // report about one that aborts.
+    // SAFETY: Ends this process at once.
+    unsafe { libc::_exit(1) }
+}
+
+/// Run one function in a process of its own.
+fn guest(keeper: Pid, host: Socket, [slots, errors]: &[OwnedFd; 2], call: [u64; 2]) -> Result<()> {
+    let running = process::begin(keeper)?;
+    // Whoever may have to end this process can do so from now on.
+    host.send(&[0], &[running.as_fd()])?;
+    rustix::stdio::dup2_stderr(errors)?;
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: The worker leaves these addresses free.
+    unsafe {
+        map_slots(slots)?
+    };
+    #[cfg(target_arch = "aarch64")]
+    own::start(slots)?;
+    ensure!(HOST.set(Mutex::new(host)).is_ok(), "one run in a process");
+    let [entry, argument] = call;
+    // SAFETY: The compiler linked a function of this type at that address.
+    let entry = unsafe { std::mem::transmute::<u64, extern "C" fn(u64) -> u64>(entry) };
+    let result = Event::Return(entry(argument));
+    with_host(|host| host.send(&result.words(), &[]));
     Ok(())
 }
 
-/// Address space mapped before the worker does any work. The host's allocator
-/// can reserve a large arena before `main` and commit little of it, so the
-/// limit bounds what the image maps on top.
-fn mapped() -> Result<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm")?;
-    let pages = statm.split(' ').next().context("reading mapped size")?;
-    Ok(pages.parse::<u64>()? * rustix::param::page_size() as u64)
-}
-
-/// Internal entry point for the matching Jitter executable.
+/// What an executable does that was started with `--image-worker`.
 ///
 /// # Safety
-/// Must run immediately after exec, single-threaded, with the trusted host
-/// connected to stdin. Never invoke from an async runtime.
+/// Must run immediately after exec, on the only thread, with the trusted
+/// host connected to stdin. Never invoke from an async runtime.
 pub unsafe fn worker_main() -> Result<()> {
-    let mut socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let null = std::fs::File::open("/dev/null")?;
-    if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    drop(null);
-    let init: Init = wire::recv(&mut socket)?;
-    limit(Resource::Core, 0)?;
-    limit(Resource::As, init.memory_bytes.saturating_add(mapped()?))?;
-    let remote = Arc::new(Remote {
-        socket: Mutex::new(socket),
-        gates: Default::default(),
-        log: init.timed.then(Timings::default),
-        notify: AtomicBool::new(false),
-    });
-    let session = Session::with_runtime(remote.clone(), fatal, Some(abort_guest))?;
-    // No zombies. The host monitors each child directly through its pidfd.
+    let host = Socket::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let null = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/null")?;
+    rustix::stdio::dup2_stdin(&null)?;
+    let keeper = process::keeper()?;
+    let ([memory_bytes], code) = host.recv()?;
+    // SAFETY: Nothing in this process has asked for these addresses.
+    unsafe { map_space(&Code::received(code)?)? };
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: As above.
+    unsafe {
+        own::map()?
+    };
+    process::limit(memory_bytes)?;
+    // No zombies. The host follows each process through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
     }
-    ensure!(
-        std::fs::read_dir("/proc/self/task")?.count() == 1,
-        "template must be single threaded"
-    );
-    if !init.factory {
-        return image(session, remote, init.roots);
-    }
+    ensure!(process::threads()? == 1, "a worker has one thread");
+    let missing = arch::missing as *const () as u64;
+    host.send(&[&[missing][..], &runtime(abort_guest)].concat(), &[])?;
+    // This process can outlive what the stream belongs to.
+    rustix::stdio::dup2_stderr(&null)?;
 
-    // A blank factory never loads guest objects. Descendants mutate only
-    // their own copy of ORC state. Exec, LLVM setup and limits are shared.
-    ensure!(init.roots.is_empty(), "factory cannot prelink");
-    wire::send(&mut *remote.socket.lock().unwrap(), &true)?;
-    let parent = process::getpid();
     loop {
-        let Some((tag, fd)) = receive(&remote)? else {
-            return Ok(());
+        let (call, [peer, slots, errors]) = match host.recv() {
+            Ok(request) => request,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e).context("receiving a request"),
         };
-        ensure!(tag == wire::IMAGE, "unknown factory command");
+        let peer = Socket::from(peer);
+        #[cfg(target_os = "macos")]
+        // The host waits for this before it closes its copy.
+        let _ = peer.send(&[], &[]);
+        // No runtime, locks or other threads exist in this process, and the
+        // new one ends without unwinding into this loop.
         match unsafe { libc::fork() } {
+            // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = (|| -> Result<()> {
-                    let mut socket = UnixStream::from(fd);
-                    identify(parent, &socket)?;
-                    wire::send(&mut socket, &process::getpid().as_raw_nonzero().get())?;
-                    let roots = wire::recv(&mut socket)?;
-                    *remote.socket.lock().unwrap() = socket;
-                    image(session, remote, roots)
-                })();
+                let result = guest(keeper, peer, &[slots, errors], call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
-            _ => drop(fd),
-        }
-    }
-}
-
-fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
-    loop {
-        match wire::receive(&*remote.socket.lock().unwrap()) {
-            Ok(pair) => return Ok(Some(pair)),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e).context("receive worker socket"),
-        }
-    }
-}
-
-fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
-    let (zeroed, names): (Vec<crate::Zeroed>, Vec<String>) =
-        wire::recv(&mut *remote.socket.lock().unwrap())?;
-    // Never reenter ORC from the data generator to look up a gate.
-    match session.prepare_data(&zeroed, names) {
-        Ok(gates) => ensure!(remote.gates.set(gates).is_ok(), "duplicate image setup"),
-        Err(error) => return remote.done(Err(error), session.take_names()),
-    }
-    for symbol in roots {
-        if let Err(e) = session.prelink(&symbol) {
-            return remote.done(Err(e), session.take_names());
-        }
-    }
-    remote.done(Ok(Outcome::Return(0)), session.take_names())?;
-    let parent = process::getpid();
-    loop {
-        let Some((tag, fd)) = receive(&remote)? else {
-            return Ok(());
-        };
-        if tag == wire::PROMOTE {
-            // Service a private promotion stream to completion before another
-            // fork. Never read object payloads from the descriptor channel.
-            let mut stream = UnixStream::from(fd);
-            let name: String = wire::recv(&mut stream)?;
-            std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
-            let result = session.prelink(&name);
-            let reply = remote.done(result.map(|_| Outcome::Return(0)), session.take_names());
-            std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
-            reply?;
-            continue;
-        }
-        ensure!(tag == wire::FORK, "unknown image command");
-        // No runtime, locks or background LLVM work in this process. All
-        // child branches terminate with _exit, never unwinding into the loop.
-        match unsafe { libc::fork() } {
-            -1 => continue, // Dropping the test socket returns EOF to this caller.
-            0 => {
-                let result = guest(parent, fd.into(), session, remote);
-                unsafe { libc::_exit(i32::from(result.is_err())) }
-            }
-            _ => drop(fd),
+            _ => {}
         }
     }
 }

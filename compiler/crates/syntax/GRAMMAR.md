@@ -23,14 +23,14 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   from `//` to the end of its line.
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
-- Keywords: `as asm break const continue else enum exists extern false fn
-  for forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted try type unfold union use
+- Keywords: `as asm break const continue else enum exists extern false fn for
+  forall if impl in let logic loop match move mut prop prove pub return
+  self Self static struct trait true trusted try type unfold union use
   using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
-  `import`, `interface`.
+  `import`, `interface`, `rewrite`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
-  loops, `by` before a proof, `take` before a name, `derive` before `impl`,
+  loops, `by` before a proof, `take` before a name, `derive` before `impl`, `open` before `logic`,
   and the module and visibility words below.
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
@@ -42,19 +42,21 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   each run of text (escapes, `{{` and `}}` included), each hole as `{`,
   the tokens of its place, the format from its `:` to before its `}` as
   one token, and `}`, then the closing `"`. It too ends on its line.
+- `.*` is one token, and `.**` is an error: a space goes after `.*`.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
 
 ## Declarations
 
-A `use` of a C header takes no visibility in either mode. The `::` anchor
+An `import` takes no visibility in either mode. Its name is the language
+of the source in the string (`mod.import`). The `::` anchor
 in a module import starts a dependency path. It cannot follow an existing
 prefix. An alias applies to one entry in an explicit module import.
 
 ```
 file        = shebang? frontmatter? item*
-item        = attr* vis? ( use | function | trait | impl | const | static | module
+item        = attr* vis? ( use | import | function | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
             | `#` `[` tokens `]`
@@ -64,16 +66,16 @@ derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 module      = (`spec` | `impl`)? `mod` name (`;` | `{` (item | `..`)* `}`)
 vis         = `pub` (`(` (root | `in` root (`::` name)*) `)`)?
 root        = `crate` | `self` | `super`
-use         = `use` `::`? use-tree `;` | foreign
+use         = `use` `::`? use-tree `;`
 use-tree    = (name | `self`) ( `as` (name | `_`) | `::` use-tree )?
             | `*` | `{` list(use-tree) `}`
 
 -- Loose files. A loose use has no visibility.
 vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
-use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;` | foreign
-foreign     = `use` string `{` (item | `..`)* `}`           -- either mode
+use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;`
+import      = `import` name string `{` (item | `..`)* `}`   -- either mode
 
-function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
+function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
@@ -81,7 +83,7 @@ param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` ty
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
-contract    = `..` | (`mut`? name `:`)? type (`if` expr)?
+contract    = `..` | (`mut`? name `:`)? type
 
 generics    = `<` list(attr* generic) `>`
 generic     = name (`:` bounds)? default? | `const` name `:` type default?
@@ -90,9 +92,9 @@ bounds      = bound (`+` bound)*
 bound       = `?`? type1    -- trait arguments may end with associated bindings Name = type
 where       = `where` type1 `:` bounds (`,` type1 `:` bounds)* `,`?
 
-struct      = `struct` name generics? where?
+struct      = (`trusted` string)? `struct` name generics? where?
               ( `{` list(field) `}` | `;` )
-            | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
+            | (`trusted` string)? `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
               `{` list( attr* name (`(` list(type) `)`)? ) `}`
@@ -117,7 +119,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
             | `const` path-type                         -- a C pointer to constant data
-            | `extern`? `fn` `(` list(type) `)` (`->` type)?
+            | `extern`? `fn` `(` list(type) `)` (`->` type)?   -- then `needs`, `gives`, unless after a result
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
@@ -156,7 +158,6 @@ binding a value from naming its proof.
 block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
             | label `:` (`needs` `(` list(entry) `)`)?      -- only in asm code
 label       = `'` name                                      -- with no `'` directly after it
@@ -164,11 +165,6 @@ bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
-
-`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
-expression, `_`, `compute` or `linear`. A `by` after the right side is the
-rewrite's, even when the right side ends in a `prove!`, a quantifier or a
-closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
 `loop`, `for`, `using .. { }`, `try`, `asm`, a block) needs no `;` as a statement.
@@ -193,13 +189,14 @@ From loosest to tightest. Operators on one line hold equally.
 | `+` `-` | to the left |
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
-| prefix `-` `!` `*` `&` `&mut` `take` | |
-| postfix: call, index, `.name`, `.name(..)`, `?`, `#(..)`, `@ proof` | |
+| prefix `-` `!` `&` `&mut` `take` | |
+| postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+              (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
             | postfix
@@ -207,6 +204,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
+                   | `.*`                            -- the value that it leads to
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -348,6 +346,11 @@ pub(crate) mod store {
 
 fn capture(n: u32) {
     apply([n] |x| x.wrapping_add(n));
+    apply(
+        [n] |x| needs(&Abort) {
+            x + n
+        },
+    );
 }
 
 spec mod api {
@@ -358,10 +361,17 @@ impl mod api {
     fn get() {}
 }
 
-use "math.h" {
+import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+
+    fn each(items: &[u32], f: extern fn(&u32) needs(&Abort)) needs(&Abort);
+}
+
+import c "list.h" {
+    pub trusted "a list keeps nothing outside itself"
+    struct list;
 }
 ```
 
@@ -384,6 +394,12 @@ struct Aligned<T, const ALIGN: usize> {
 enum Maybe<T> {
     No,
     Yes(T),
+}
+
+#[repr(C, u8)]
+extern enum Event {
+    Closed,
+    Moved(i32, i32),
 }
 
 union Bits {
@@ -447,6 +463,10 @@ prop Ready(x: u32) {
 #[decidable(prove!(valid(x) <==> x > 0))]
 logic fn valid(x: u32) -> Prop {
     x > 0
+}
+
+open logic fn small(x: u32) -> Prop {
+    x < 10
 }
 
 fn read<T>(x: T) -> (r: u32) where T: Read<Item = u32> needs(mut own: Own(x)) gives(@(r >= 0)) {
@@ -555,9 +575,6 @@ fn reasoning() {
     let t = Now() @ proof;
     prove!(true) by compute;
     prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
-    rewrite a => b by p;
-    rewrite a => b by (prove!(a === b) by p);
-    rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);
@@ -572,7 +589,8 @@ fn reasoning() {
 
 ```proverb
 fn update() {
-    x = *p as u32;
+    x = p.* as u32;
+    p.*.at[1] = r.*[0] * r.*.*;
     x += 1 by proof;
     x -= 2;
     x *= 3;

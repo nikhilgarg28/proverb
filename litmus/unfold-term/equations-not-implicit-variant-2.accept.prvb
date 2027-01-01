@@ -1,0 +1,4 @@
+//~ question: Does a hole use a stated equation between a call and its opened body?
+//~ spec: logic.hole.equal, logic.unfold.open
+
+logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove!(relation(n) === unfold!(relation(n))); _ }

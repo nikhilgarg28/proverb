@@ -1,0 +1,12 @@
+{
+  "question": "Can a runtime function establish a two-way range contract from feasible branches?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn is_ascii_alphabetic(value: u32) -> (r: bool)\n    gives(@(r <==> ((65 <= value && value <= 90) || (97 <= value && value <= 122))))\n{\n    if value < 65 {\n        false\n    } else if value <= 90 {\n        true\n    } else if value < 97 {\n        false\n    } else if value <= 122 {\n        true\n    } else {\n        false\n    }\n}\n\nfn main() -> u32 {\n    if !is_ascii_alphabetic(64u32)\n        && is_ascii_alphabetic(65u32)\n        && is_ascii_alphabetic(90u32)\n        && !is_ascii_alphabetic(91u32)\n        && is_ascii_alphabetic(97u32)\n        && is_ascii_alphabetic(122u32)\n        && !is_ascii_alphabetic(123u32)\n    {\n        0\n    } else {\n        1\n    }\n}\n"
+  }
+}

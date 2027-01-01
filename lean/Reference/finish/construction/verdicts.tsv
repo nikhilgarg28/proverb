@@ -1,0 +1,21 @@
+after_move.reject.prvb	reject	values.moved
+bool_fields.accept.prvb	accept
+bool_fields.reject.prvb	reject	types.primitive
+declared_n_move_first.prvb	reject	values.moved
+declared_n_read_first.prvb	accept
+expression_arm.accept.prvb	accept
+few.reject.prvb	reject	types.enum
+many.reject.prvb	reject	types.enum
+missing.reject.prvb	reject	types.struct.literal
+move_first.reject.prvb	reject	values.moved
+nested.accept.prvb	accept
+read_first.accept.prvb	accept
+record_enum.accept.prvb	accept
+record_enum_move.accept.prvb	accept
+repeated.reject.prvb	reject	types.struct.literal
+same_argument.reject.prvb	reject	values.moved
+unit_variant.accept.prvb	accept
+unknown.reject.prvb	reject	types.struct.literal
+unknown_variant.reject.prvb	gap	mod.names.lookup
+variant_payload.accept.prvb	accept
+variant_payload.reject.prvb	reject	types.primitive

@@ -1,0 +1,13 @@
+{
+  "question": "May C call a function that waits?",
+  "spec": [
+    "fiber.cut.entry"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::task;\n\npub extern fn after_the_others(n: u32) -> u32 needs(&mut Suspend) {\n    task::yield_now();\n    n.wrapping_add(1)\n}\n"
+  }
+}

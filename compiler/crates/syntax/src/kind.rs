@@ -24,12 +24,18 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
+            /// A node whose contents can have addresses of their own: an
+            /// implementation or a trait, and the braces around its members.
+            pub(crate) fn holds_members(self) -> bool {
+                matches!(self, Self::ImplItem | Self::TraitItem | Self::ItemList)
+            }
+
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*
                 $(Kind::$made,)*];
 
-            /// The bytes that stand for the kind in stored trees and hashes.
-            pub const fn tag(self) -> [u8; 2] {
+            /// The kind's place among all of them.
+            pub fn tag(self) -> [u8; 2] {
                 (self as u16).to_le_bytes()
             }
 
@@ -104,6 +110,7 @@ kinds! {
         Colon "`:`",
         ColonColon "`::`",
         Dot "`.`",
+        DotStar "`.*`",
         DotDot "`..`",
         DotDotEq "`..=`",
         Arrow "`->`",
@@ -159,7 +166,7 @@ kinds! {
         Forall "forall",
         If "if",
         Impl "impl",
-        OldImport "import",
+        Import "import",
         Use "use",
         In "in",
         OldInterface "interface",
@@ -174,7 +181,7 @@ kinds! {
         Prove "prove",
         Pub "pub",
         Return "return",
-        Rewrite "rewrite",
+        OldRewrite "rewrite",
         Unfold "unfold",
         SelfLower "self",
         SelfUpper "Self",
@@ -219,6 +226,7 @@ kinds! {
         ForeignBlock,
         FnItem,
         TrustedNote,
+        OpenMark,
         StructItem,
         EnumItem,
         UnionItem,
@@ -304,7 +312,6 @@ kinds! {
 
         // statements
         LetStmt,
-        RewriteStmt,
         ExprStmt,
 
         // expressions
@@ -372,6 +379,7 @@ kinds! {
         CallExpr,
         MethodCall,
         FieldExpr,
+        DerefExpr,
         IndexExpr,
         TryExpr,
         WithPerms,

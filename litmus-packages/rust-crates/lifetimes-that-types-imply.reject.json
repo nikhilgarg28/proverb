@@ -1,0 +1,18 @@
+{
+  "question": "May a Rust function shorten a borrow because its types say that one lifetime outlives another, if no argument shows it?",
+  "spec": [
+    "rust.references.checked"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Book(Vec<u32>);\npub struct Iter<'a>(std::slice::Iter<'a, u32>);\n\nimpl Book {\n    pub fn new() -> Self { Book(vec![7]) }\n    pub fn iter(&self) -> Iter<'_> { Iter(self.0.iter()) }\n}\n\npub fn pick<'a, 'b>(_: Option<&'a Iter<'b>>, b: &'b Book) -> Iter<'a> { b.iter() }\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{Book, Iter, pick};\nuse std::lifetime::{Alive, Lifetime, Ref};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn longer<a: Lifetime, b: Lifetime>(b: Ref<b, Book>) -> Iter<a> needs(&Alive<a>, &Alive<b>, &Rust) {\n    pick(None, b)\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) { 0 }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "pick"
+  }
+}

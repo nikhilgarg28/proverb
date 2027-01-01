@@ -7,7 +7,10 @@
 [RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
 and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
-`corp.owns`.** Until they are
+`corp.owns`, and
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (accepted, not built) has
+`mach.model` name the exact type, and
+[RFC 0212](../design/rfcs/0212-spare-values.md) (accepted, not built) changes `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -21,8 +24,8 @@ its range leaves the block, its address is not aligned as the operation
 says, or, for a copy, its ranges overlap. Layer 0 knows no types, logical
 data or Corps. Layer 1, typed memory, adds to each block the Corp it
 belongs to and a ghost record holding, for each location where a value was
-stored, that value's logical part; the ghost record erases, and the
-records are shared by every Corp. Records are keyed by location: `Loc`
+stored, that value's logical part and its exact type ([mach.type](166-proposed-exact-types.md)); the
+ghost record erases, and the records are shared by every Corp. Records are keyed by location: `Loc`
 pairs an address (`mem.model`, a block and an offset) with the cell
 identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
 pointer's location. Distinct zero-sized cells have equal addresses and
@@ -57,12 +60,19 @@ and `2^k`: the alignment is a power of two and divides the size. The
 layout is `T`'s own, not its snapshot type's. It is computed by the rule
 the backends lay values out with ([mach.value.size]), so two types whose
 layouts are known have provably equal sizes exactly where their sizes are
-equal. Three kinds of type have a layout that is not known: a type
+equal. Four kinds of type have a layout that is not known: a type
 parameter and an associated type of one, which have one layout each, equal
 to that of a type the bounds fix them to; a hidden type of a trait value;
-and a trait value itself, whose layout is one for the same payload type
-under the same bounds. A type made of these has a layout computed from
-theirs. No proof sees the order or the offsets of a type's fields. The
+a `Static` of any of these, since the parameter of `Static`'s own members may
+also be a slice or a text; and a trait value itself, whose layout is one for the same payload
+type under the same bounds. A type made of these has a layout computed from
+theirs. An enum without a `repr` is an exception. Its layout is not
+known if at least two of its variants are not known to be absent
+(`layout.enum.absent`), and it holds inline a part of which it is not known whether it
+has values, or which spare values it has. This is judged by that form alone. Such a layout is equal
+only to that of the same enum at the same arguments, and follows from no fact about sizes and
+alignments. `Option<NonZero<T>>` has 4 bytes for `u32`, and 8 for a struct of one
+`u32` that a program made `Zeroable`. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
@@ -70,7 +80,9 @@ bytes; decoding takes it as a second argument, and decoding an encoded
 value with its own ghost part gives the value. A load takes the ghost part
 from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
-once. No other fact
+once. The bytes of a `Static<T>` are
+those of a pointer to the value, followed by the length as a `usize` where `T`
+is a slice or a text, and no proof speaks of them. No other fact
 about a type's bytes is available.
 
 r[mach.value.size]
@@ -80,23 +92,22 @@ of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4. Each
 has the alignment the target's C gives it, a power of two that is at most
 its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
 `u128` on s390x. `Ptr<T>`, a function pointer, `usize` and
-`isize` have the target's pointer width, whatever `T` is. A reference to a
-slice or to a `str` is a pointer and a `usize`. An array of `n` elements
+`isize` have the target's pointer width, whatever `T` is, and so does a
+`Static<T>` of a sized `T`. A reference to a
+slice or to a `str` is a pointer and a `usize`, and so are `Static<[T]>` and `Static<str>`. An array of `n` elements
 takes `n` times the element's size and has its alignment, or 1 where the
-size is 0. A struct and a tuple place their run-time fields in turn, each
-at the next multiple of its alignment. A union places its variants, each
-as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
-its variants placed as a union's at the next multiple of their alignment;
-where no variant has bytes it is the tag alone. A struct, tuple, union or
+size is 0. A struct with a fixed layout places its run-time fields in the
+order of their declaration, and any other struct and a tuple in the order of
+`layout.order`, each at the next multiple of its alignment. A union places
+its variants, each as a struct of its fields, in the same bytes. An enum
+without a `repr` has the size and alignment of `layout.enum`: it stores a tag,
+or uses values that its largest variant can never have. Its variants that no
+value can have take no bytes (`layout.enum.absent`). A struct, tuple, union or
 enum is aligned to the largest alignment in it, and its size is rounded up
-to a multiple of that. One kind of enum has no tag: one without a `repr`
-and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
-nothing else with bytes, has the size and alignment of that pointer, and
-null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
-pointer may be inside structs and tuples whose other fields have no bytes.
-A function pointer does not count, nor does an enum that is stored this way
-itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
-`Option<T>` has a tag depends on the type parameter, so its size is not
+to a multiple of that. `Option<Ptr<T>>` has the size and alignment of a
+pointer, and `Option<Option<Ptr<T>>>` has a tag, since a pointer has one spare
+value. Whether an enum such as `Option<T>` has a tag depends on the type
+parameter, so its size is not
 known. Where a size computed this way is over the target's
 largest `isize`, the layout is instead that of a type without bytes. This
 holds for each struct, tuple, array and union, and for each variant of an
@@ -127,7 +138,12 @@ all of that run is claimed as part of it, with each of its cells claimed whole.
 So no exchange gives up a value stored in the Heap. At a Corp's asset, a claim
 is created only by a birth, given up only by a retire, and otherwise split,
 joined, or changed by an access the books allow or by an exchange that keeps
-the books for every rest; `update` is refused there. `reads<C, T>(x, a, v)`
+the books for every rest; `update` is refused there. The claim to the empty
+stake is an exception: `no_claim` makes one and `end_claim` gives one up, at
+any time. `exchange_beside` exchanges a claim to `x` for one to `y` while a
+claim to `b` in the same books is lent to it. The caller proves that the
+exchange of `join(b, x)` for `join(b, y)` keeps the books for every rest. The
+claim to `b` stays as it is. `reads<C, T>(x, a, v)`
 holds when `a` is in a block of `C` and, in every memory that `C`'s books
 accept with `x` joined to some rest, observing a `T` at `a` gives `v`;
 `writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and
@@ -180,7 +196,8 @@ outside `foundation::corp` may assign or replace the state, or lend it
 exclusively. `claim(h, x)` turns a Holding into a Claim with the state `x`,
 given a proof that its stake is `G::stake(x, i)` and one of `G::holds(x,
 i)`; `holding(c)` turns it back, and `valid(&c)` gives
-`G::holds(c.state, i)`.
+`G::holds(c.state, i)`. `holding_of(&c)` lends the Holding of the stake
+`G::stake(c.state, i)` for as long as `c` is lent.
 
 r[ptr.borrow]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. Two trusted
@@ -234,7 +251,9 @@ accepted only in the module that declares that type, or a descendant. When that 
 memory is born into that Corp with the stake `born`; a declaration that
 takes such Shares by value retires the block and takes back its whole
 `born` stake. Its contract has to make sure that every record left in the
-block is copyable.
+block is copyable. The steps of `corp.trait` and `corp.claim` on claims alone,
+which `foundation::corp` declares for every Corp, are no such declarations: they
+make and take back no memory.
 
 r[mach.assign]
 Every assignment `p = e` to an initialized place installs the new value

@@ -2,7 +2,8 @@
   "question": "On x86-64, may a right to one element be used at the address of another?",
   "spec": [
     "asm.mem.right",
-    "asm.mem.address"
+    "asm.mem.address",
+    "core.asm.mem.at"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

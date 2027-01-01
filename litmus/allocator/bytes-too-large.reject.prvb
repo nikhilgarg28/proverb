@@ -7,7 +7,7 @@ use foundation::mem::{FULL, Loc, layout_align, layout_size};
 use std::heap::{Bytes, Grant, Spent};
 
 fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
-    needs(@(layout_size<T>() <= n && layout_align<T>() <= b.align()))
+    needs(@(layout_size<T>() <= n && layout_align<T>() <= snap!(b).align()))
 {
     b.into_grant<T>() //~ error[P0312]: cannot prove
 }

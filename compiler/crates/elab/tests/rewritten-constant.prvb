@@ -1,7 +1,7 @@
 use std::alloc::AllocId;
-use std::logical;
 use std::marker::{Copy, Logical};
 use std::option::Option;
+use std::proof::Goal;
 
 #[derive(Logical, Copy)]
 enum Source {
@@ -9,7 +9,9 @@ enum Source {
     Other,
 }
 
-const FIRST: AllocId = AllocId::named(0);
+struct Pool {}
+
+const FIRST: AllocId = AllocId::of<Pool>();
 
 fn ask() -> Option<(id: AllocId, x: u32, h: @(id === FIRST))> {
     Some((FIRST, 42, _))
@@ -33,10 +35,8 @@ fn main() -> u32 {
                         id
                     },
                 >(x);
-            let _named: @(s === Source::Direct(FIRST)) = {
-                rewrite FIRST => id by logical::sym(first);
-                _
-            };
+            let _named: @(s === Source::Direct(FIRST)) =
+                prove!(_) by |g: Goal| g.substitute().check();
             y
         },
     }

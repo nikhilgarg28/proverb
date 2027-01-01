@@ -1,0 +1,17 @@
+{
+  "question": "Is a circle found that closes where a hidden type fills in a link?",
+  "spec": [
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\ntrait Shape { type Link: ?Discard; }\n\n#[derive(!Discard)]\nstruct Node<S: Shape> { next: Arc<Mutex<Option<S::Link>>> }\n#[derive(!Discard)]\nstruct Dyn { node: Any<|S: Shape| -> Box<Node<S>, Malloc>> }\nstruct Ring {}\n\nimpl Shape for Ring { type Link = Dyn; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Dyn`"
+  }
+}

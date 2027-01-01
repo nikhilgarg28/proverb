@@ -42,7 +42,8 @@ def memSig (op : MemOp) : Sg :=
   | .store => one [("p", .val, ptr), ("v", .val, T)] (.owned unit)
   | .copy | .move => one [("src", .val, ptr), ("dst", .val, ptr), ("n", .val, usize)] (.owned unit)
   | .writeBytes => one [("dst", .val, ptr), ("b", .val, u8), ("n", .val, usize)] (.owned unit)
-  | .reserveSystem | .returnSystem | .enterInline | .leaveInline
+  | .reserveSystem | .returnSystem | .enterInline | .leaveInline | .inlineBytes | .inlineBlock
+  | .staticMark | .staticStorage | .staticUnmark
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
@@ -57,6 +58,7 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }]
       params := [("p", .val, ptr), ("c", .mut, permission)], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
+  | .staticGet => { one [("h", .val, .static T)] (.places [(false, T)]) with typeParams := [{ name := "T" }] }
   | .sizeOf | .alignOf => one [] (.owned usize)
 
 def memFns : List (String × Sg) :=

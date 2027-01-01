@@ -1,0 +1,14 @@
+{
+  "question": "May two parts that borrow one permission mutably be combined with `Merged`?",
+  "spec": [
+    "gen.trait.perm.modes",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\npub trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\n\npub struct Counter { n: u32 }\nimpl Source for Counter {\n    type Needs = ();\n    type NeedsMut = Journal;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut) {\n        self.n = self.n.wrapping_add(1);\n        self.n\n    }\n}\n\npub struct Pair<A, B> { a: A, b: B }\nimpl<A: Source, B: Source> Source for Pair<A, B> {\n    type Needs = (A::Needs, B::Needs);\n    type NeedsMut = Merged<A::NeedsMut, B::NeedsMut>;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut) { self.a.next().wrapping_add(self.b.next()) }\n}\n\npub fn client() -> u32 needs(&mut Journal) {\n    let mut p = Pair { a: Counter { n: 0 }, b: Counter { n: 0 } };\n    p.next()\n}\n"
+  }
+}

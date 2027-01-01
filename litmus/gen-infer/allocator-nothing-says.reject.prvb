@@ -6,7 +6,7 @@ use std::perm::Heap;
 
 fn main() -> u32 needs(Heap) {
     let mut v = Vec::new(); //~ error[P0334]: nothing says what `A` is; there is no default allocator
-    match v.try_push(40u32) {
+    match v.push(40u32) {
         Ok(_) => 0,
         Err(_) => 1,
     }

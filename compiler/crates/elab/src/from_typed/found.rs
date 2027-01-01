@@ -12,11 +12,12 @@
 //! and a guard whose test does not itself prove what it states.
 
 use super::conditions::{lemma, not, tested};
-use super::term::{self, Along, app, args_of, beta_head, is_const};
+use super::term::{self, Along, args_of, beta_head, is_const, split_last};
 use super::{Body, R, Values, map_now, ranges};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// What a path of a `match` found.
 pub(super) enum Found {
@@ -179,6 +180,13 @@ impl<'b> Body<'b> {
         rest: &mut Rest<'b, '_>,
     ) -> R<Verdict> {
         match &pat.kind {
+            // such a value's pattern is a case on its snapshot, which the
+            // search opens
+            t::PatKind::Struct { .. } | t::PatKind::Variant { .. }
+                if self.tys.holds_snapshots(pat.ty) =>
+            {
+                Ok(None)
+            }
             t::PatKind::Wild => rest(self, w, prop, sure),
             t::PatKind::Deref(inner) => self.matches(w, prop, inner, at, sure, rest),
             t::PatKind::Bind { local, sub, .. } => {
@@ -259,7 +267,7 @@ impl<'b> Body<'b> {
                 };
                 // `prop` and its proof at the variant, along the proof that the
                 // value is the variant
-                let Some((states, model)) = app(self.st, prop) else {
+                let Some((states, model)) = split_last(self.st, prop) else {
                     return Ok(None);
                 };
                 let View::Model { r, .. } = self.st.tm_view(model) else {
@@ -302,7 +310,7 @@ impl<'b> Body<'b> {
                         f: f.clone(),
                     },
                     snapshot: c::TmTree::Field {
-                        t: Box::new(snapshot.clone()),
+                        t: Arc::new(snapshot.clone()),
                         f: f.clone(),
                     },
                 };
@@ -313,7 +321,10 @@ impl<'b> Body<'b> {
                     _ => Ok(None),
                 }
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Proof { .. } => Ok(None),
+            t::PatKind::Any { .. }
+            | t::PatKind::Tuple(_)
+            | t::PatKind::Slice { .. }
+            | t::PatKind::Proof { .. } => Ok(None),
         }
     }
 
@@ -414,16 +425,18 @@ impl<'b> Body<'b> {
         pat: &t::Pat,
         rest: &mut Rest<'b, '_>,
     ) -> R<Verdict> {
-        let (path, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
+        let (_, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
         let of = adt.params.len();
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
-        let rec = format!("{path}.rec");
-        let (Some((states, value)), Some((_, _, args))) =
-            (app(self.st, prop), term::spine(self.st, prop))
-        else {
+        let (Some((states, value)), Some((ty, by, levels, args))) = (
+            split_last(self.st, prop),
+            term::elimination(self.st, prop, 1),
+        ) else {
             return Ok(None);
         };
+        // whether each case has a hypothesis for a field of the same type
+        let (ty, hypotheses) = (ty.to_string(), by.hypotheses());
         // the parameters, the motive, the arms and the value
         let Some(View::Lam { domain: whole, .. }) = args.get(of).map(|m| self.st.tm_view(*m))
         else {
@@ -459,7 +472,7 @@ impl<'b> Body<'b> {
                 .iter()
                 .zip(&domains)
                 .rev()
-                .filter(|(_, d)| **d == whole)
+                .filter(|(_, d)| hypotheses && **d == whole)
             {
                 let field = mk::app(self.st, states, *x);
                 let field = not(self.st, field);
@@ -476,7 +489,7 @@ impl<'b> Body<'b> {
         let any = mk::app(self.st, states, any);
         let any = not(self.st, any);
         let motive = mk::lam(self.st, whole, any);
-        let rec = mk::c(self.st, &rec, &[0]);
+        let rec = by.at(self.st, &ty, &levels, 0);
         let args = args[..of].iter().copied().chain([motive]);
         let args: Vec<c::Tm> = args.chain(never).chain([value]).collect();
         Ok(Some((false, mk::apps(self.st, rec, args))))

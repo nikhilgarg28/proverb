@@ -2,7 +2,8 @@
   "question": "On x86-64, do two places with one value have one address?",
   "spec": [
     "asm.mem.address",
-    "logic.hole.linear.facts"
+    "logic.hole.linear.facts",
+    "core.place.ptr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

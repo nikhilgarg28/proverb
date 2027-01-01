@@ -6,8 +6,7 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
-#[plain]
-struct Abort { _seal: () }
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
 
 #[plain]
 struct Tok { _seal: () }
@@ -19,6 +18,25 @@ struct LinTok { _seal: () }
 #[copy]
 #[c_abi]
 struct Wire { left: bool, right: bool, hidden: Bool }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Heap { _seal: () }
+
+#[plain]
+struct Here<; t: Nat> { _seal: () }
+
+#[plain]
+struct Open { _open: () }
+
+#[plain]
+struct Claim { claim: False }
+
+struct Table { first: bool, other: bool, group: (bool,) }
+
+struct Generic<T> { value: T }
 
 enum Opt { None, Some(bool) }
 
@@ -38,7 +56,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 

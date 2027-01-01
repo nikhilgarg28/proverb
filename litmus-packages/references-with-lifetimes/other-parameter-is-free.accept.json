@@ -1,0 +1,16 @@
+{
+  "question": "Does a result keep only the borrows that have its lifetime?",
+  "spec": [
+    "refs.share",
+    "refs.lower"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn first<'a>(x: &'a u32, y: &u32) -> &'a u32 { x }\n\nfn f() -> u32 {\n    let x = 42u32;\n    let mut y = 1u32;\n    let r = first(&x, &y);\n    y = 2;\n    *r\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Can a by-value match ignore a linear struct field?",
+  "spec": [
+    "values.match.move",
+    "ops.pat.linear"
+  ],
+  "rfc": "0209",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nimpl Drop for Guard {\n    type Needs = ();\n\n    type NeedsMut = ();\n\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nstruct S {\n    a: Guard,\n    b: Guard,\n}\n\nfn consume(_r: Guard) {}\n\nfn whole(_p: S) {}\n\n#[derive(!Discard)]\nstruct Ticket {\n    id: u32,\n}\n\n#[derive(!Discard)]\nstruct L {\n    a: Guard,\n    t: Ticket,\n}\n\nfn f(p: L) {\n    match p {\n        L { a, t: _ } => consume(a),\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "discarded",
+    "code": "P0311"
+  }
+}

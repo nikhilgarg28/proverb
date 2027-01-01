@@ -1,0 +1,75 @@
+//~ exit 42
+// A `match` in logic on an enum, or a struct, that holds a struct with a
+// record of typed memory. Each arm's equation is at the universe of the
+// snapshot type, one above that of an ordinary type.
+use foundation::typed::{Rec, rec_of};
+use std::logical::Snap;
+
+struct Note {
+    count: u32,
+    seen: Rec,
+}
+
+struct Env {
+    a: u32,
+    note: Note,
+}
+
+enum May {
+    No,
+    Yes(Note),
+}
+
+struct Two<T> {
+    x: T,
+    may: May,
+}
+
+open logic fn holds(m: Snap<May>) -> bool {
+    match m {
+        May::Yes(_) => true,
+        May::No => false,
+    }
+}
+
+logic fn count(m: Snap<May>) -> Snap<u32> {
+    match m {
+        May::Yes(n) => n.count,
+        May::No => snap!(0u32),
+    }
+}
+
+// std's enum, with a struct in between
+logic fn three(e: Snap<Option<Env>>) -> Prop {
+    match e {
+        Option::Some(x) => x.note.count === snap!(3u32),
+        Option::None => true,
+    }
+}
+
+logic fn inside<T>(t: Snap<Two<T>>) -> bool {
+    match t.may {
+        May::Yes(_) => true,
+        May::No => false,
+    }
+}
+
+// a proof by cases, each with its arm's equation
+logic fn one_of(m: Snap<May>) -> @(m === May::No || matches!(m, May::Yes(_))) {
+    match m {
+        May::Yes(_) => _,
+        May::No => _,
+    }
+}
+
+fn wrap(n: Note) -> (m: May) gives(@(holds(snap!(m)) === true)) {
+    May::Yes(n)
+}
+
+fn main() -> u32 {
+    let m = wrap(Note { count: 42, seen: rec_of(snap!(5u32), true) });
+    match m {
+        May::Yes(n) => n.count,
+        May::No => 0,
+    }
+}

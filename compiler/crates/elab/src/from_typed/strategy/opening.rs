@@ -1,12 +1,15 @@
 //! One layer of a call, for the steps that open definitions: what
 //! [`super::super::opening`] does on trees for `unfold!`.
 
+use proverb_core::chapter13::snaps::eliminates;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, subst, unshift};
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
-use super::super::term::{Along, At, Tm, abstract_term, beta_head, has_loose, spine, tm};
+use super::super::term::{
+    Along, At, Tm, abstract_term, aligned, arity, beta_head, has_loose, spine, tm,
+};
 use super::term::{Logic, apps};
 
 /// What a `match` reads of a logical struct or enum.
@@ -18,8 +21,9 @@ pub(super) struct Constructors {
 }
 
 impl Constructors {
-    /// Those of an inductive type of the kernel.
-    pub fn of_inductive(ty: &Inductive) -> Constructors {
+    /// Those of an inductive type of the kernel, for case analysis with or
+    /// without induction `hypotheses`.
+    pub fn of_inductive(ty: &Inductive, hypotheses: bool) -> Constructors {
         fn recursive(mut t: &Term, ty: &str) -> bool {
             while let Term::App { r#fn, .. } = t {
                 t = r#fn;
@@ -29,7 +33,7 @@ impl Constructors {
         let each = ty.ctors.iter().map(|ctor| {
             let (mut t, mut fields): (&Term, _) = (&ctor.r#type, vec![]);
             while let Term::Pi { domain, body } = t {
-                fields.push(recursive(domain, &ty.name));
+                fields.push(hypotheses && recursive(domain, &ty.name));
                 t = body;
             }
             (
@@ -95,9 +99,7 @@ impl Logic<'_, '_> {
         let View::Const { name, .. } = self.st.tm_view(rec) else {
             return None;
         };
-        if !self.st.name(name).ends_with(".rec") {
-            return None;
-        }
+        eliminates(self.st.name(name))?;
         let of = self.constructors(name)?;
         let (n, m) = (of.params, of.each.len());
         let major = n + 1 + m;
@@ -119,23 +121,29 @@ impl Logic<'_, '_> {
     }
 }
 
-/// `t` with each part that is `body` at some arguments (`body` under `arity`
+/// `t` with each part that is `body` at some arguments (`body` under `params`
 /// binders, the definition's parameters) written as `f` at them.
-fn fold(st: &mut Store, t: Tm, f: Tm, (body, arity): (Tm, u32), done: &mut FxMap<Tm, Tm>) -> Tm {
+fn fold(st: &mut Store, t: Tm, f: Tm, (body, params): (Tm, u32), done: &mut FxMap<Tm, Tm>) -> Tm {
     if let Some(u) = done.get(&t) {
         return *u;
     }
-    let mut found = vec![None; arity as usize];
-    let whole = matches(st, body, t, (arity, 0), &mut found)
+    let mut found = vec![None; params as usize];
+    let whole = matches(st, body, t, (params, 0), &mut found)
         .then(|| found.into_iter().rev().collect::<Option<Vec<_>>>())
         .flatten();
-    let mut go = |st: &mut Store, u| fold(st, u, f, (body, arity), done);
+    let mut go = |st: &mut Store, u| fold(st, u, f, (body, params), done);
     let u = match (whole, st.tm_view(t)) {
         // `found[i]` is binder `i` counted from the innermost
         (Some(xs), _) => apps(st, f, &xs),
-        (_, View::App { f, a }) => {
-            let (f, a) = (go(st, f), go(st, a));
-            mk::app(st, f, a)
+        (_, View::App { f: g, args }) => {
+            let args = st.args_items(args);
+            // `body` may give a function, and so be the start of a call
+            let start = Some(arity(st, body)).filter(|n| *n < args.len());
+            let (start, rest) = args.split_at(start.unwrap_or(0));
+            let g = apps(st, g, start);
+            let g = go(st, g);
+            let rest: Vec<Tm> = rest.iter().map(|a| go(st, *a)).collect();
+            apps(st, g, &rest)
         }
         (_, View::Lam { domain, body }) => {
             let (domain, body) = (go(st, domain), go(st, body));
@@ -172,7 +180,13 @@ fn matches(st: &mut Store, p: Tm, t: Tm, (arity, e): (u32, u32), found: &mut [Op
         }
         // a binder of the pattern's own
         (View::Bound { i }, View::Bound { i: j }) => i < e && i == j,
-        (View::App { f, a }, View::App { f: g, a: b }) => go(st, f, g, 0) && go(st, a, b, 0),
+        (View::App { .. }, View::App { .. }) => {
+            let Some(((f, g), args)) = aligned(st, p, t) else {
+                return false;
+            };
+            let mut go = |st: &mut Store, p, t| matches(st, p, t, (arity, e), found);
+            go(st, f, g) && args.into_iter().all(|(a, b)| go(st, a, b))
+        }
         (View::Lam { domain: a, body: b }, View::Lam { domain: x, body: y })
         | (View::Pi { domain: a, body: b }, View::Pi { domain: x, body: y }) => {
             go(st, a, x, 0) && go(st, b, y, 1)

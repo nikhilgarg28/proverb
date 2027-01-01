@@ -40,8 +40,9 @@ r[elab.table]
 | `let mut x = e;` | The same; mutability is a surface check |
 | An integer literal | A constant carrying its resolved integer type and checked value |
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
-| Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
+| By-value `let` with a struct or tuple pattern | From an owned place, `unpack` before a field move when needed, then bind the requested fields and leave the ignored parts in place ([ops.pat.let-place](31-proposed-patterns-and-matching.md#patterns)). For a temporary, bind the requested fields and clean up the remainder |
 | `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p += e;` and the other compound assignments | `r` is the value of `e`. On integers `a := copy p`, the operation on `a` and `r`, and its result put into `p` as for `p = e;`. With an operator trait, `add_assign(&mut p, r)` ([ops.assign.order](06-operations.md)) |
 | `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
@@ -62,7 +63,7 @@ r[elab.table]
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
-| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the negated condition when the body has no `break` of its own |
+| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the facts that all its exits have, so the negated condition when no `break` lacks it ([logic.facts.exits](05-logic.md)) |
 | A call of a logic fn with a permission in its signature | `step` |
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
@@ -72,7 +73,7 @@ r[elab.table]
 | `assert(c)` | A call of the library function |
 | A function's name where a function pointer type is expected | `fn g<..>`, its address |
 | `f(args)` where `f` is a function pointer | `call f(args)` |
-| A static in an expression | The place `static X` |
+| A static in an expression | The place `static X`, or `&static X` where a handle to it is expected ([types.static.form](52-proposed-static-data.md)) |
 | `X.acquire()`, `X.release(p)` for a `static mut X` | Calls of `X::acquire` and `X::release` |
 | A string or byte literal | A `&` of a range of an anonymous static that holds its bytes |
 | A closure | A core closure; its captures are borrows of the enclosing places it uses, and its body is checked to leave each whole |
@@ -111,6 +112,8 @@ r[elab.hole]
 A hole is resolved where it stands by the three steps of
 [logic.hole](05-logic.md). The term found is written into the core program.
 If no step succeeds, elaboration fails with the goal and the known facts.
+A hole introduced by elaboration uses the same rules for inconsistent
+facts as a written hole ([logic.hole.fact](05-logic.md)). [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 r[elab.perm-search]
 A permission entry not given explicitly is resolved by comparing its
@@ -135,8 +138,18 @@ re-established".
 r[elab.join]
 At a merge after an `if` or `match`, each place written in some branch is
 listed in the join point, and each kept binding assigned in some branch is
-a logical parameter. A fact known in only one branch is not available
-after the merge unless it is passed.
+a logical parameter. A fact that every arriving branch has is a logical
+parameter too ([logic.facts.exits](05-logic.md)). A fact known in only one
+branch is not available after the merge. A loop lists in the same way each
+place that its body writes.
+
+A write to a field lists that field and not the local it is part of: `x.f`
+for a write to `x.f`, to an element of `x.f` or to the payload of its
+variant. A field below another listed one is not listed itself. The local
+`x` is listed where a branch writes all of it, where it is not whole at the
+statement, and where the type of a sibling mentions a field on the way to
+the one written. So a field that no branch writes keeps its value and what
+is known of it.
 
 A plain local that is available on only some paths is merged as
 unavailable under `values.open.join`; it is not given a whole content
@@ -159,7 +172,9 @@ the implementation's function. Neither changes the checked program.
 r[elab.accessor-extent]
 An accessor call is a hold ([core.check.accessor](13-core.md)) that begins
 just before the smallest statement that uses the yielded place and is
-released just after it, or, where the place is bound by an alias, that is
+released just after it. In an assignment to the place, that statement is the
+write alone, so the hold begins after the right side, the indices and the
+arguments are evaluated ([ops.assign.order](06-operations.md)). Or, where the place is bound by an alias, that is
 released at the end of the alias's block and before each earlier exit from
 it. The `final` facts of a `&mut` accessor are bound at the release,
 except at an exit that returns the place as the enclosing accessor's
@@ -191,8 +206,9 @@ On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
 `v[a..b]` the range place `v[a..b; t]`, each with a hole for its bound.
 Where two element or range places of one array or slice are arguments of
 one call, or held at once, each `apart` proof is a hole. Assigning
-`v[i] = e` is `replace(&mut v[i; t], e)` and the drop of the value it
-returns.
+`v[i] = e` is `replace(&mut v[i; t], r)` and the drop of the value it
+returns, where `r` is the value of `e`, evaluated before `i`
+([ops.assign.order](06-operations.md)).
 
 r[elab.drop-order]
 At the end of a block, locals are dropped newest first. Inside a `Drop`

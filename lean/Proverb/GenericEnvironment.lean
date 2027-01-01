@@ -68,7 +68,7 @@ private partial def associatedCandidates (p : Program) (goal : TraitApplication)
     | .apply _ args _ => args.flatMap projected
     | .ptr t | .array t _ | .slice t => projected t
     | .fnPtr ps r => projected r ++ ps.flatMap (fun (_,t) => projected t)
-    | .externFn ps r => projected r ++ ps.flatMap projected
+    | .externFn ps r => projected r ++ ps.flatMap (fun (_,t) => projected t)
     | _ => []
   let mut out := []
   for t in (goal.receiver :: goal.types).flatMap projected do
@@ -125,7 +125,9 @@ partial def normalize (p : Program) (s : Scope) (t : Ty) : Except String Ty := d
   | .fnPtr ps r =>
     let ps ← ps.mapM fun (m,u) => do return (m,← normalize p s u)
     return .fnPtr ps (← normalize p s r)
-  | .externFn ps r => return .externFn (← ps.mapM (normalize p s)) (← normalize p s r)
+  | .externFn ps r =>
+    let ps ← ps.mapM fun (m,u) => do return (m,← normalize p s u)
+    return .externFn ps (← normalize p s r)
   | .indexed n is => return .indexed n (is.map (rewriteIndex s.rewrites))
   | .perm n i => return .perm n (rewriteIndex s.rewrites i)
   | _ => pure t
@@ -203,7 +205,9 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
   | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
   | .perm name _ => return {discard := !(p.perms.lookup name).getD true}
   | .array u _ => classes p s seen u
-  | .slice _ | .str => return {}
+  -- no value of it is copied out of its place
+  | .slice u => return {← classes p s seen u with copy := false}
+  | .str => return {discard := true,plain := true}
   | .named n | .indexed n _ =>
     if let some d := p.struct? n then
       return {copy := d.copy,discard := d.plain,plain := d.plain}
@@ -238,6 +242,110 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
     throw s!"unknown generic type {n}"
 end
 
+/-! ## `Send` (`types.class.send`)
+
+A type lacks `Send` where it reaches `OneThread`. A pointer reaches its target,
+so a type may reach itself, and with other arguments each time. So what a
+declaration reaches is worked out once for all its instances, over the
+declarations, and an instance puts its arguments in. -/
+
+abbrev ReachTable := List (String × Reached)
+
+/-- How many nodes an associated type in the table may have, and how many of
+them a declaration may reach. A declaration that goes past this, because it
+names itself with arguments that grow, counts as one that reaches `OneThread`. -/
+def reachLimit : Nat := 64
+
+partial def nodes : Ty → Nat
+  | .assoc _ r ts _ _ _ => 1 + nodes r + (ts.map nodes).sum
+  | .apply _ ts _ => 1 + (ts.map nodes).sum
+  | .ptr t | .array t _ | .slice t => 1 + nodes t
+  | .fnPtr ps r => 1 + nodes r + (ps.map (nodes ·.2)).sum
+  | .externFn ps r => 1 + nodes r + (ps.map (nodes ·.2)).sum
+  | _ => 1
+
+/-- What a type written in a declaration reaches, by what `table` says of the
+others. The declaration's own parameters are `names`. -/
+private partial def reach (p : Program) (table : ReachTable) (names : List String) : Ty → Reached
+  | .param n => match names.findIdx? (· == n) with
+    | some i => {parameters := [i]}
+    | none => {}
+  | t@(.assoc ..) => if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
+  | .ptr t | .array t _ | .slice t => reach p table names t
+  | .apply n args is => Id.run do
+    let some own := table.lookup n | return {}
+    let some d := p.genericStructs.find? (·.definition.name == n) | return {}
+    let ts := (d.parameters.map (·.name)).zip args
+    let inside := own.parameters.filterMap (args[·]?) ++
+      own.projections.map (subst ts (d.indices.zip is))
+    inside.foldl (init := {oneThread := own.oneThread}) fun all t =>
+      let r := reach p table names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters).eraseDups
+       projections := (all.projections ++ r.projections).eraseDups}
+  -- a function owns nothing, and the other types have no parts
+  | _ => {}
+
+/-- One round: what each declaration reaches by what is known of the others. -/
+private def reachRound (p : Program) (table : ReachTable) : ReachTable :=
+  p.genericStructs.map fun d =>
+    let names := d.parameters.map (·.name)
+    let old := (table.lookup d.definition.name).getD {}
+    let parts := d.definition.fields.map (·.2) ++
+      (if d.over == .arguments then names.map Ty.param else [])
+    let found := parts.foldl (init := old) fun all t =>
+      let r := reach p table names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters.filter (!all.parameters.contains ·)).eraseDups
+       projections := (all.projections ++ r.projections.filter (!all.projections.contains ·)).eraseDups}
+    let found := {found with
+      oneThread := found.oneThread || d.oneThread || d.over == .everyType ||
+        found.projections.length > reachLimit}
+    -- nothing more is asked of one that reaches `OneThread` in every instance
+    (d.definition.name, if found.oneThread then {oneThread := true} else found)
+
+/-- What each declaration reaches: the least answer. Each round but the last
+adds something, and each declaration has finitely much to add. -/
+partial def reachTable (p : Program) (table : ReachTable := []) : ReachTable :=
+  let next := reachRound p table
+  if next == table then table else reachTable p next
+
+/-- Whether a type has `Send`. A parameter and an associated type that nothing
+fixes have it unless they are marked. `seen` has the associated types that are
+being looked up, and one that leads to itself this way adds nothing. -/
+partial def hasSend (p : Program) (table : ReachTable) (s : Scope) (t : Ty)
+    (seen : List Ty := []) : Except String Bool := do
+  match ← normalize p s t with
+  | .param n =>
+    let some d := s.parameters.find? (·.name == n) | throw s!"unbound type parameter {n}"
+    return d.send
+  | .assoc name _ _ _ member _ =>
+    let some tr := p.traits.find? (·.name == name) | throw s!"unknown trait {name}"
+    let some a := tr.associated.find? (·.name == member) | throw s!"unknown associated type {member}"
+    return a.send
+  | .ptr u | .array u _ | .slice u => hasSend p table s u seen
+  | .apply n args is =>
+    let some own := table.lookup n | throw s!"unknown generic type {n}"
+    if own.oneThread then return false
+    let some d := p.genericStructs.find? (·.definition.name == n) | throw s!"unknown generic type {n}"
+    if args.length != d.parameters.length then throw s!"{n}: wrong generic argument count"
+    for i in own.parameters do
+      if let some a := args[i]? then
+        if !(← hasSend p table s a seen) then return false
+    for t in own.projections do
+      let t := subst ((d.parameters.map (·.name)).zip args) (d.indices.zip is) t
+      if seen.contains t then continue
+      if nodes t > reachLimit then return false
+      if !(← hasSend p table s t (t :: seen)) then return false
+    return true
+  | _ => return true
+
+def withReached (p : Program) : Program := {p with reached := some (reachTable p)}
+
+def requireSend (p : Program) (s : Scope) (of : String) (t : Ty) : Except String Unit := do
+  let some table := p.reached | return
+  if !(← hasSend p table s t) then throw s!"{of}: Send is required"
+
 def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (args : List Ty) : Except String Types := do
   if parameters.length != args.length then throw "wrong type argument count"
   for (parameter,arg) in parameters.zip args do
@@ -245,6 +353,7 @@ def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (
       let c ← classes p s [] arg
       if parameter.copy && !c.copy then throw s!"{parameter.name}: Copy is required"
       if parameter.discard && !c.discard then throw s!"{parameter.name}: Discard is required"
+    if parameter.send then requireSend p s parameter.name arg
   pure ((parameters.map (·.name)).zip args)
 
 /-- Erased record identities are available to evidence selection and
@@ -263,7 +372,7 @@ partial def checkRuntimeType (p : Program) : Ty → Except String Unit
     params.forM (fun (_,ty) => checkRuntimeType p ty)
     checkRuntimeType p ret
   | .externFn params ret => do
-    params.forM (checkRuntimeType p)
+    params.forM (fun (_,ty) => checkRuntimeType p ty)
     checkRuntimeType p ret
   | _ => pure ()
 
@@ -358,7 +467,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
     for (_,t) in ps do wellFormed p s t
     wellFormed p s r
   | .externFn ps r =>
-    for t in ps do wellFormed p s t
+    for (_,t) in ps do wellFormed p s t
     wellFormed p s r
   | .named n | .indexed n _ =>
     if (p.struct? n).isNone && (p.enum? n).isNone then throw s!"unknown type {n}"
@@ -375,6 +484,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
 partial def applicationWellFormed (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
   let some d := p.traits.find? (·.name == a.name) | throw s!"unknown trait {a.name}"
   wellFormed p s a.receiver
+  if d.send then requireSend p s a.name a.receiver
   for t in a.types do wellFormed p s t
   discard <| checkArguments p s d.parameters a.types
   if a.indices.length != d.indices.length then throw s!"{a.name}: wrong logical argument count"

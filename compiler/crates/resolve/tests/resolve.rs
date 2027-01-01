@@ -111,11 +111,16 @@ fn litmus() -> Vec<PathBuf> {
 /// is completed; none should join it.
 #[test]
 fn the_litmus_programs_resolve_as_recorded() {
-    let mut out = String::new();
-    for path in litmus() {
+    let paths = litmus();
+    // `resolving_beside_the_prefix_is_resolving_with_the_library` holds this
+    // way of resolving to the one that starts from the library's source.
+    let prefix = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
+    // the programs are independent: several at a time, read in order
+    let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         // a program of several files marks each with `// file:`
-        let text = fs::read_to_string(&path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
+        let sources = PackageSource::from_example(&fs::read_to_string(&paths[i]).unwrap());
+        let parsed = proverb_resolve::parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(&prefix, sources, parsed, 1);
         let mut found: Vec<String> = Vec::new();
         for d in resolved.files.iter().flat_map(|f| &f.diags) {
             found.push(if d.code == codes::UNRESOLVED {
@@ -124,11 +129,14 @@ fn the_litmus_programs_resolve_as_recorded() {
                 d.code.to_string()
             });
         }
-        if !found.is_empty() {
-            let name = path.strip_prefix(here().join("../../../litmus")).unwrap();
-            out.push_str(&format!("{}: {}\n", name.display(), found.join(" ")));
-        }
-    }
+        (!found.is_empty()).then(|| {
+            let name = paths[i]
+                .strip_prefix(here().join("../../../litmus"))
+                .unwrap();
+            format!("{}: {}\n", name.display(), found.join(" "))
+        })
+    });
+    let out: String = lines.into_iter().flatten().collect();
     let mut wrong = Vec::new();
     recorded(&here().join("tests/litmus.txt"), &out, &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -168,7 +176,7 @@ fn damaged_programs_are_resolved() {
                     name: format!("p{i}"),
                     standard: false,
                     shown_under: String::new(),
-                    files: vec![("f.prvb".to_string(), text.clone())],
+                    files: vec![("f.prvb".to_string(), text.clone().into())],
                 })
                 .collect(),
         );
@@ -402,10 +410,10 @@ fn written(r: &proverb_resolve::Resolved) -> String {
         w.files.len(),
         w.items.len()
     );
-    for (i, it) in w.items.iter().enumerate() {
+    for (id, it) in w.items.iter() {
         out += &format!(
-            "item {i}: {} {:?} {:?} {}\n",
-            it.name, it.module, it.file, it.node
+            "item {}: {} {:?} {:?} {}\n",
+            id.0, it.name, it.module, it.file, it.node
         );
     }
     for (i, f) in r.files.iter().enumerate() {
@@ -429,7 +437,8 @@ fn written(r: &proverb_resolve::Resolved) -> String {
 
 /// A program resolved after the standard library resolved alone is
 /// resolved as it is with the library: every litmus program and test
-/// package.
+/// package. Each case resolves the library again, so the litmus programs
+/// share a few.
 #[test]
 fn resolving_beside_the_prefix_is_resolving_with_the_library() {
     let prefix = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 1);
@@ -444,20 +453,16 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
-    for (name, sources) in cases {
+    cases.extend(fixture::together(&litmus()));
+    // the cases are independent: several at a time
+    proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        let (name, sources) = &cases[i];
         if sources.iter().any(|s| s.standard) {
-            continue;
+            return;
         }
         let whole = resolve(sources.clone());
-        let parsed = proverb_resolve::parse_all(&sources, 1);
-        let beside = proverb_resolve::resolve_beside(&prefix, sources, parsed, 1);
+        let parsed = proverb_resolve::parse_all(sources, 1);
+        let beside = proverb_resolve::resolve_beside(&prefix, sources.clone(), parsed, 1);
         let (a, b) = (written(&whole), written(&beside));
         if a != b {
             let at = a
@@ -471,7 +476,7 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
                 b.lines().nth(at)
             );
         }
-    }
+    });
 }
 
 #[test]
@@ -498,13 +503,13 @@ fn comparison_derives_do_not_depend_on_file_order() {
                 let own = file.path.ends_with("a.prvb") || file.path.ends_with("b.prvb");
                 own && file.expansion.is_some()
             })
-            .map(|file| (&file.path, &file.text))
+            .map(|file| (&file.path, file.text.as_str()))
             .collect::<Vec<_>>();
         generated.sort();
         assert_eq!(generated.len(), 2);
         generated
             .into_iter()
-            .map(|(_, text)| text.clone())
+            .map(|(_, text)| text.to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(collect(false), collect(true));
@@ -551,7 +556,7 @@ fn comparison_macro_follows_a_renamed_language_item() {
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![("lib.prvb".into(), String::new())],
+            files: vec![("lib.prvb".into(), String::new().into())],
         },
     );
     sources.insert(
@@ -646,8 +651,29 @@ fn only_production_modules_are_embedded() {
     };
     let production = loaded(false);
     let tests = loaded(true);
-    for path in ["array/tests.prvb", "slice/tests.prvb", "test/tests.prvb"] {
-        assert!(tests.contains(path), "missing test module {path}");
+    // every `tests.prvb` in std, and the files of its child modules
+    let mut written = BTreeSet::new();
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for path in sorted(&directory) {
+            let name = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let name = name.replace('\\', "/");
+            if path.is_dir() {
+                directories.push(path);
+            } else if name.ends_with("/tests.prvb") || name.contains("/tests/") {
+                written.insert(name);
+            }
+        }
+    }
+    for path in [
+        "array/tests/views.prvb",
+        "slice/tests.prvb",
+        "test/tests.prvb",
+    ] {
+        assert!(written.contains(path), "missing test file {path}");
+    }
+    for path in &written {
+        assert!(tests.contains(path), "no module declares {path}");
         assert!(!production.contains(path), "embedded test module {path}");
     }
     assert_eq!(
@@ -657,4 +683,71 @@ fn only_production_modules_are_embedded() {
             .map(|(name, _)| name.to_string())
             .collect()
     );
+}
+
+#[test]
+fn organized_imports_beside_the_library_match_clean_resolution() {
+    use proverb_resolve::{
+        StdPrefix, organization::read_embedded_script, organized_foundation, organized_standard,
+        resolve_organized, resolve_organized_beside,
+    };
+    let target = proverb_target::Target::host();
+    let prefix = StdPrefix::organized(target, 1);
+    let (_, library) = prefix.resolved().import_work();
+    assert!(library > 0);
+    for (name, leaves, source) in [
+        ("ok", 1, "use std::option::Option; fn f(x: Option<bool>) {}"),
+        (
+            "ok",
+            2,
+            "use opt::Option; use std::option as opt; fn f(x: Option<bool>) {}",
+        ),
+        ("missing", 1, "use std::option::Absent; fn f(x: Absent) {}"),
+        (
+            "clash",
+            2,
+            "use std::option::Option; use std::option::Option;",
+        ),
+    ] {
+        let client = read_embedded_script("example", source, &Default::default()).unwrap();
+        let crates = [
+            organized_foundation(target),
+            organized_standard(target),
+            client.clone(),
+        ];
+        let whole = resolve_organized(
+            crates.iter().map(|c| c.source.clone()).collect(),
+            crates.iter().flat_map(|c| c.parsed.clone()).collect(),
+            crates
+                .into_iter()
+                .flat_map(|c| c.modules)
+                .map(Some)
+                .collect(),
+            vec![],
+            1,
+        );
+        let beside = resolve_organized_beside(
+            &prefix,
+            vec![client.source],
+            client.parsed,
+            client.modules.into_iter().map(Some).collect(),
+            vec![],
+            1,
+        );
+        assert_eq!(
+            whole.files.last().unwrap().diags.is_empty(),
+            name == "ok",
+            "{name}: {}",
+            whole.render()
+        );
+        assert_eq!(whole.import_work(), (0, library + leaves));
+        assert_eq!(beside.import_work(), (library, leaves));
+        for (i, (clean, reused)) in whole.files.iter().zip(&beside.files).enumerate() {
+            assert_eq!(clean.uses.len(), reused.uses.len(), "{name}, file {i}");
+        }
+        assert!(
+            written(&whole) == written(&beside),
+            "{name}: different resolutions"
+        );
+    }
 }

@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, for the baseline CPU, may an instruction be used whose feature nothing proves?",
+  "question": "On x86-64, may an instruction be used whose feature nothing proves?",
   "spec": [
     "asm.arch.has",
     "logic.hole.fact"

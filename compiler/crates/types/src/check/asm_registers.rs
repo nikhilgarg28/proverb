@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashSet};
 const DEPTH: usize = 32;
 
 /// The types through which a register's type can come into another type
-/// (`Dep::Derived(5)`). Programs that keep to the rule have none beyond the
+/// (`Dep::Derived(6)`). Programs that keep to the rule have none beyond the
 /// registers' own, and so no type of theirs is looked into.
 #[derive(Default)]
 pub(crate) struct Registers {
@@ -204,7 +204,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ) {
             return false;
         }
-        record(Dep::Derived(5));
+        record(Dep::Derived(6));
         if !self.cx.registers.projected && !self.names_a_register(ty) {
             return false;
         }

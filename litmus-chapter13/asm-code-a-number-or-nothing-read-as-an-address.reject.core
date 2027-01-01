@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -69,7 +71,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -207,7 +225,7 @@ fn whole(s: &u64; q: Ptr = ptr s) -> (result: val (); k: Eq.{1} Nat (PSigma.fst.
 
 fn first(s: &mut (u64, u64); q: Ptr = ptr s.0) -> (result: val ());
 
-fn main(p: Ptr<u64>, q: Ptr<u64>; at: Eq.{1} Nat 1 (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual p)), back: Eq.{1} (PSigma.{1, 0} Nat u64.fits) (Ptr.virtual p) @61510abf, lent: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) Mem<PSigma.{1, 0} Nat u64.fits>::Full(Ptr.virtual p) @5a4a1b94) -> (result: val u64) {
+fn main(p: Ptr<u64>, q: Ptr<u64>; at: Eq.{1} Nat 1 (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual p)), back: Eq.{1} (PSigma.{1, 0} Nat u64.fits) (Ptr.virtual p) @1e0f0148, lent: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) Mem<PSigma.{1, 0} Nat u64.fits>::Full(Ptr.virtual p) @4007acc1) -> (result: val u64) {
     var m: Maybe<u64>;
     m := Maybe<u64>::None();
     var unit: ();
@@ -216,7 +234,7 @@ fn main(p: Ptr<u64>, q: Ptr<u64>; at: Eq.{1} Nat 1 (PSigma.fst.{1, 0} Nat u64.fi
     var cf: Reg<Carry, u64>;
     var x0: Reg<X0, u64>;
     asm x86_64 [] new [rax, rcx, cf];
-    unit := same(mem m, 0u64; @1a50a018);
+    unit := same(mem m, 0u64; @ed6f8b8c);
     clear unit;
     end asm [rax, rcx, cf];
     return (1u64)
@@ -227,13 +245,9 @@ fn main(p: Ptr<u64>, q: Ptr<u64>; at: Eq.{1} Nat 1 (PSigma.fst.{1, 0} Nat u64.fi
 @8752352b := fun _: Nat.le (Nat.succ #0) 18446744073709551616 => @459a35ef
 @2c5d5f29 := fun _: Nat => @8752352b
 @4c058542 := Nat.ble.sound 1 18446744073709551616 (Eq.refl.{1} Bool Bool.true)
-@d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
-@0bf6a13b := fun _: Nat => @d15af1f2
-@3a4d5341 := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 18446744073709551614
-@61510abf := PSigma.mk.{1, 0} Nat u64.fits 1 @3a4d5341
-@5a4a1b94 := Mem<PSigma.{1, 0} Nat u64.fits>::Full(@61510abf)
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@1f421d53 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 18446744073709551615
-@e38f0ffb := PSigma.mk.{1, 0} Nat u64.fits 0 @1f421d53
-@1a50a018 := Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) @e38f0ffb
+@19e46335 := Nat.ble.sound 1 18446744073709551615 (Eq.refl.{1} Bool Bool.true)
+@1e0f0148 := PSigma.mk.{1, 0} Nat u64.fits 1 @19e46335
+@4007acc1 := Mem<PSigma.{1, 0} Nat u64.fits>::Full(@1e0f0148)
+@c12e724e := Nat.ble.sound 0 18446744073709551615 (Eq.refl.{1} Bool Bool.true)
+@0322ac18 := PSigma.mk.{1, 0} Nat u64.fits 0 @c12e724e
+@ed6f8b8c := Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) @0322ac18

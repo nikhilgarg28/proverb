@@ -1,0 +1,99 @@
+error[P0200]: expected `Static<str>`, found `str`
+  --> app/main.prvb:60:41
+   |
+50 | fn length(s: Static<str>) -> usize { s.len() }
+   |              ----------- the parameter `s` is `Static<str>`
+...
+60 | fn from_text(s: &str) -> usize { length(s) }
+   |                                         ^ this is `str`
+   |
+   = a `Static<str>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
+
+error[P0200]: expected `Static<u32>`, found `u32`
+  --> app/main.prvb:61:48
+   |
+61 | fn from_local() -> Static<u32> { let x = 7u32; x }
+   |                    ----------- the function returns `Static<u32>`
+   |                                                ^ this is `u32`
+   |
+   = a `Static<u32>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
+
+error[P0200]: expected `Static<u32>`, found `u32`
+  --> app/main.prvb:62:33
+   |
+62 | fn from_call() -> Static<u32> { three() }
+   |                   ----------- the function returns `Static<u32>`
+   |                                 ^^^^^^^ this is `u32`
+   |
+   = a `Static<u32>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
+
+error[P0200]: a `static mut` has no handle
+  --> app/main.prvb:64:36
+   |
+64 | fn from_written() -> Static<u32> { COUNT }
+   |                                    ^^^^^ a `Static` is expected here
+   |
+   = a `Static` leads to a value that never changes, and a `static mut` is written while the program runs
+
+error[P0200]: expected `Static<u32>`, found `str`
+  --> app/main.prvb:65:34
+   |
+65 | fn from_other() -> Static<u32> { "seven" }
+   |                    ----------- the function returns `Static<u32>`
+   |                                  ^^^^^^^ this is `str`
+   |
+   = a `Static<u32>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
+
+error[P0200]: expected `Static<T>`, found `{integer}`
+  --> app/main.prvb:66:48
+   |
+66 | fn unknown_target<T: Literal>() -> Static<T> { 7 }
+   |                                    --------- the function returns `Static<T>`
+   |                                                ^ this is `{integer}`
+   |
+   = a `Static<T>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
+
+error[P0225]: `Loose` is not `Literal`
+  --> app/main.prvb:67:19
+   |
+67 | fn not_literal(x: Static<Loose>) -> u32 { x.x }
+   |                   ^^^^^^^^^^^^^ `Static<Loose>` requires `Loose: Literal`
+   |
+   = a `Static` leads to a value that is written out when the program is compiled
+help: write `#[derive(Literal)]` on the declaration of `Loose`, if each of its parts can be written out
+
+error[P0210]: a shared accessor yields a read-only place, so this place cannot be assigned
+  --> app/main.prvb:68:33
+   |
+68 | fn written(s: Static<Limits>) { s.get().low = 3; }
+   |                                 ^^^^^^^^^^^ the accessor returns by `&`
+
+error[P0228]: a value that `Static<Limits>` leads to cannot be assigned
+  --> app/main.prvb:69:34
+   |
+69 | fn stepped(s: Static<Limits>) { s.*.low = 3; }
+   |                                  ^^ it is part of the compiled program, and is never written
+help: copy it into a local first, or keep it in a `static mut`
+
+error[P0228]: a value that `Static<Limits>` leads to cannot be borrowed by `&mut`
+  --> app/main.prvb:70:43
+   |
+70 | fn lent(s: Static<Limits>) { change(&mut s.low); }
+   |                                           ^ it is part of the compiled program, and is never written
+help: copy it into a local first, or keep it in a `static mut`
+
+error[P0203]: `Limits` has no field `middle`
+  --> app/main.prvb:72:41
+   |
+72 | fn no_field(n: Named) -> u32 { n.limits.middle }
+   |                                         ^^^^^^ not a field
+   |
+   = its fields are `low`, `high`
+
+error[P0200]: expected `Static<u8>`, found `Static<u32>`
+  --> app/main.prvb:73:49
+   |
+73 | fn wrong_target(s: Static<u32>) -> Static<u8> { s }
+   |                                    ---------- the function returns `Static<u8>`
+   |                                                 ^ this is `Static<u32>`
+

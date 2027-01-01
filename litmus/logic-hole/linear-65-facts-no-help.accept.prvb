@@ -1,0 +1,38 @@
+//~ question: Do 65 facts of which none can help use up `linear`'s limit of 64?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0165
+
+// Nothing bounds any `m` from below, so `m <= x` says nothing about `x`.
+logic fn next(
+    m0: Nat, m1: Nat, m2: Nat, m3: Nat, m4: Nat, m5: Nat, m6: Nat, m7: Nat,
+    m8: Nat, m9: Nat, m10: Nat, m11: Nat, m12: Nat, m13: Nat, m14: Nat,
+    m15: Nat, m16: Nat, m17: Nat, m18: Nat, m19: Nat, m20: Nat, m21: Nat,
+    m22: Nat, m23: Nat, m24: Nat, m25: Nat, m26: Nat, m27: Nat, m28: Nat,
+    m29: Nat, m30: Nat, m31: Nat, m32: Nat, m33: Nat, m34: Nat, m35: Nat,
+    m36: Nat, m37: Nat, m38: Nat, m39: Nat, m40: Nat, m41: Nat, m42: Nat,
+    m43: Nat, m44: Nat, m45: Nat, m46: Nat, m47: Nat, m48: Nat, m49: Nat,
+    m50: Nat, m51: Nat, m52: Nat, m53: Nat, m54: Nat, m55: Nat, m56: Nat,
+    m57: Nat, m58: Nat, m59: Nat, m60: Nat, m61: Nat, m62: Nat, m63: Nat,
+    m64: Nat,
+    x: Nat, y: Nat, z: Nat,
+    h0: @(m0 <= x), h1: @(m1 <= x), h2: @(m2 <= x), h3: @(m3 <= x),
+    h4: @(m4 <= x), h5: @(m5 <= x), h6: @(m6 <= x), h7: @(m7 <= x),
+    h8: @(m8 <= x), h9: @(m9 <= x), h10: @(m10 <= x), h11: @(m11 <= x),
+    h12: @(m12 <= x), h13: @(m13 <= x), h14: @(m14 <= x), h15: @(m15 <= x),
+    h16: @(m16 <= x), h17: @(m17 <= x), h18: @(m18 <= x), h19: @(m19 <= x),
+    h20: @(m20 <= x), h21: @(m21 <= x), h22: @(m22 <= x), h23: @(m23 <= x),
+    h24: @(m24 <= x), h25: @(m25 <= x), h26: @(m26 <= x), h27: @(m27 <= x),
+    h28: @(m28 <= x), h29: @(m29 <= x), h30: @(m30 <= x), h31: @(m31 <= x),
+    h32: @(m32 <= x), h33: @(m33 <= x), h34: @(m34 <= x), h35: @(m35 <= x),
+    h36: @(m36 <= x), h37: @(m37 <= x), h38: @(m38 <= x), h39: @(m39 <= x),
+    h40: @(m40 <= x), h41: @(m41 <= x), h42: @(m42 <= x), h43: @(m43 <= x),
+    h44: @(m44 <= x), h45: @(m45 <= x), h46: @(m46 <= x), h47: @(m47 <= x),
+    h48: @(m48 <= x), h49: @(m49 <= x), h50: @(m50 <= x), h51: @(m51 <= x),
+    h52: @(m52 <= x), h53: @(m53 <= x), h54: @(m54 <= x), h55: @(m55 <= x),
+    h56: @(m56 <= x), h57: @(m57 <= x), h58: @(m58 <= x), h59: @(m59 <= x),
+    h60: @(m60 <= x), h61: @(m61 <= x), h62: @(m62 <= x), h63: @(m63 <= x),
+    h64: @(m64 <= x),
+    low: @(x < y), high: @(y < z)
+) -> @(x + 1 < z) { _ }
+
+fn main() {}

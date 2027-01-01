@@ -2,15 +2,15 @@
 //~ spec: corp.owns
 //~ rfc: 0118
 
-use foundation::corp::{Corp, alone, keeps_of, view, writes, writes_of};
+use foundation::corp::{Access, Corp, alone, keeps_of, may, view, writes, writes_of};
 use foundation::logical::Snap;
 use foundation::marker::typeid;
-use foundation::mem::Loc;
+use foundation::mem::{Loc, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::typed::{Mem, copyable, store, stored, take, with_rec};
 
-// The old value goes to the writer, `v` takes its place, and the books hold.
+// `x` allows writing the place. The old value goes to the writer, `v` takes its place, and the books hold.
 // And where `v` may not be lost, no claim that may be out beside `y` owns a
 // part of the place.
 logic fn from_books_and_owner<K: Corp, T: ?Discard>(
@@ -20,6 +20,7 @@ logic fn from_books_and_owner<K: Corp, T: ?Discard>(
     v: Snap<T>,
     y: <K as Corp>::Stake,
     owner: @(copyable<T>() === false ==> alone<K>(y, a)),
+    room: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     held: @(
         forall |m: Mem|
             forall |rest: <K as Corp>::Stake|
@@ -44,7 +45,17 @@ logic fn from_books_and_owner<K: Corp, T: ?Discard>(
                     )
     ),
 ) -> @(writes<K, T>(x, a, old, v, copyable<T>(), y)) {
-    writes_of<K, T>(x, a, old, v, copyable<T>(), y, keeps_of<K>(y, a, copyable<T>(), owner), held)
+    writes_of<K, T>(
+        x,
+        a,
+        old,
+        v,
+        copyable<T>(),
+        y,
+        room,
+        keeps_of<K>(y, a, copyable<T>(), owner),
+        held,
+    )
 }
 
 fn main() -> u32 {

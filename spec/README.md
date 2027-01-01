@@ -52,10 +52,12 @@ predate numbered RFCs without changing their status.
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
+| [63-proposed-search-visible-bodies](63-proposed-search-visible-bodies.md) | `open logic fn`, which logic bodies proof search sees, and what proves `v[i]` in bounds (RFC 0063, accepted, being built) |
 | [70-proposed-inductive-propositions](70-proposed-inductive-propositions.md) | Declared propositions: arms and their parts, recursion on a proof, `Or`, the core's declaration (RFC 0070, accepted, being built) |
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
+| [166-proposed-exact-types](166-proposed-exact-types.md) | What a memory cell says about the type of its value, and which types can be stored (RFC 0166, accepted, not built) |
 | [90-proposed-allocators](90-proposed-allocators.md) | Allocators feed the Heap: `Fresh` blocks, `adopt`, the Heap's `Bytes` (RFC 0090, accepted, not built) |
 | [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [88-proposed-proof-argument-inference](88-proposed-proof-argument-inference.md) | Logic-call parameters found from proof arguments' propositions (RFC 0088, proposed) |
@@ -74,16 +76,41 @@ predate numbered RFCs without changing their status.
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 | [123-proposed-closure-lists](123-proposed-closure-lists.md) | Closures list everything they use, by name or by type (RFC 0123, accepted, not built) |
 | [127-proposed-types-in-groups](127-proposed-types-in-groups.md) | Types that contain each other, and logic fns that call each other (RFC 0127, accepted, not built) |
-| [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
-| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121 and 0130, accepted, not built) |
+| [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, built) |
+| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121, 0130, 0171 and 0172, accepted, not built) |
+| [49-proposed-drop-contracts](49-proposed-drop-contracts.md) | What `drop` borrows and gives, `Merged` for two parts that need one permission, and the `drop` of `Vec` and `Box` (RFC 0049, accepted, built but for some drops) |
+| [128-proposed-static-mut](128-proposed-static-mut.md) | `static mut` for every type: `StaticMut`, `StaticCell`, `MemBlock::UNINIT`, a `MemBlock`'s bytes (RFC 0128, accepted, being built) |
 | [135-proposed-contracts-as-parameters](135-proposed-contracts-as-parameters.md) | `needs` and `gives` behave as parameters and results: blocks, `final!`, mixed results, function pointers (RFC 0135, accepted, being built) |
-| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, not built) |
+| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, built) |
+| [146-proposed-ignored-values](146-proposed-ignored-values.md) | A statement may not ignore a value (RFC 0146, accepted, not built) |
 | [140-proposed-asm-core](140-proposed-asm-core.md) | How the core writes asm blocks, labels and a union read in place (RFC 0140, accepted, not built) |
 | [142-proposed-asm-memory-operands](142-proposed-asm-memory-operands.md) | How the core writes a variable or stack data as an operand of an instruction (RFC 0142, accepted, not built) |
+| [149-proposed-asm-borrowed-memory](149-proposed-asm-borrowed-memory.md) | Addresses, and memory behind a borrow as an operand of an instruction (RFC 0149, accepted, not built) |
+| [153-proposed-asm-parts](153-proposed-asm-parts.md) | Parts of registers, and addresses as numbers, as arguments of instructions (RFC 0153, accepted, not built) |
+| [158-proposed-asm-pointers](158-proposed-asm-pointers.md) | Loading a pointer from memory, and taking one out of a register, in asm code (RFC 0158, accepted, not built) |
+| [162-proposed-copy-for-generic-types](162-proposed-copy-for-generic-types.md) | A generic type is `Copy` where its fields are, `Option` and `Result` included (RFC 0162, accepted) |
+| [169-proposed-asm-operand-forms](169-proposed-asm-operand-forms.md) | How the core writes the form of an instruction's operand (RFC 0169, accepted, not built) |
+| [134-proposed-threads](134-proposed-threads.md) | Threads, atomics, locks, shared statics, `Send`, and types that can't own themselves (RFC 0134, accepted, not built) |
+| [150-proposed-waiting-and-fibers](150-proposed-waiting-and-fibers.md) | Waiting, fibers, groups, cancelling and `select` (RFC 0150, accepted, not built) |
+| [151-proposed-runtimes-and-io](151-proposed-runtimes-and-io.md) | Runtimes of one's own, std's I/O, and simulation (RFC 0151, accepted, not built) |
+| [115-proposed-foreign-boundary](115-proposed-foreign-boundary.md) | What may pass between Proverb and code in another language, `import c`, and what is trusted (RFC 0115, accepted, being built) |
+| [175-proposed-memory-of-a-waiting-fiber](175-proposed-memory-of-a-waiting-fiber.md) | How a function that may wait is compiled, and what a waiting fiber keeps (RFC 0175, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
-| [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |
+| [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built; its rules for the core changed by RFCs 0210, 0211 and 0213, accepted) |
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
+| [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
+| [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
+| [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, accepted, not implemented) |
+| [215-proposed-kept-values](215-proposed-kept-values.md) | A value that a scope keeps from its start to its end (RFC 0215, accepted, not built) |
+| [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
+| [222-proposed-repeated-variants](222-proposed-repeated-variants.md) | Arrays of one variant without fields, for types that are not `Copy` (RFC 0222, accepted, being built) |
+| [217-proposed-cells](217-proposed-cells.md) | Cells, values that change behind `&`, and the types stored in place on top of them (RFC 0217, accepted, not built) |
+| [227-proposed-references](227-proposed-references.md) | One kind of reference, with lifetimes as in Rust, and where borrows end (RFC 0227, accepted, being built) |
+| [229-proposed-deref-as-in-rust](229-proposed-deref-as-in-rust.md) | Following a type to its value as Rust does: `*x`, and `&b` at an argument (RFC 0229, accepted, being built) |
+| [228-proposed-rust-crates](228-proposed-rust-crates.md) | Rust crates in a Proverb program (RFC 0228, accepted, being built) |
+| [232-proposed-more-rust-functions](232-proposed-more-rust-functions.md) | 128-bit integers, arrays and `!` for Rust functions (RFC 0232, accepted) |
+| [234-proposed-generic-rust](234-proposed-generic-rust.md) | Generic Rust functions and types (RFC 0234, accepted) |
 
 ## Conventions
 

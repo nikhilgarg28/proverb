@@ -1,5 +1,6 @@
 //! Compare the same admitted Chapter 13 fixtures with the two Lean models.
 //! The fixture directory determines coverage, including for skipped runs.
+use proverb_core::chapter13::terms::from_json;
 use proverb_erase::chapter13::Checked13;
 use serde_json::Value as J;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
@@ -152,7 +153,7 @@ impl Model {
 /// checked, and a line for each disagreement.
 pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
     use proverb_core::chapter13::{Fixture, Program, check, terms};
-    use proverb_core::generics::instances::{self, TooDeep};
+    use proverb_core::generics::instances::{self, Rejected};
     use proverb_store::terms::Store;
     use std::sync::Arc;
 
@@ -183,20 +184,10 @@ pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
         let program = f.whole(&mut st, &prelude);
         let got = check::check_program(&mut st, &program)
             .err()
-            .or_else(|| instances::check(&program).map(TooDeep::error));
+            .or_else(|| instances::check(&program).map(Rejected::error));
         if want.is_none() || got != want {
             disagreements.push(format!("{name}: model {want:?}, compiler {got:?}"));
         }
     }
     Ok((paths.len(), disagreements))
-}
-
-/// Parse JSON with no nesting limit: a program's statements nest, one
-/// inside the next, as deep as the program is long.
-pub fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
-    let mut de = serde_json::Deserializer::from_str(text);
-    de.disable_recursion_limit();
-    let value = T::deserialize(&mut de)?;
-    de.end()?;
-    Ok(value)
 }

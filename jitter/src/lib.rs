@@ -1,40 +1,43 @@
-//! Jitter. Lazy linking and sharded artifact resolution.
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-compile_error!("Jitter targets x86-64 Linux with LLVM 19.");
+//! Jitter runs functions of a program as they are compiled, each run in a
+//! process of its own.
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+compile_error!("Jitter targets Linux on x86-64 or 64-bit ARM, and macOS on ARM.");
+#[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
+mod arch;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 mod engine;
 pub mod isolate;
-mod orc;
+mod link;
+#[cfg_attr(target_os = "linux", path = "memory/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "memory/macos.rs")]
+mod memory;
 mod revision;
-#[cfg(test)]
-mod scheduler_tests;
+mod space;
 pub use jitter_store as store;
 pub use revision::{Initializer, Revision, Snapshot, Zeroed};
 mod timing;
 use anyhow::{Context, Result, ensure};
-use async_trait::async_trait;
-pub use engine::{Client, Config, Service, Stats};
-pub use orc::Execution;
-use std::{collections::BTreeMap, sync::Arc};
+pub use engine::{Client, Stats};
+use std::{any::Any, collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
-use tokio::sync::{mpsc, oneshot};
 
+pub use arch::ABI;
 use jitter_store::hash;
-pub use jitter_store::{Bytes, IrSlot, Key};
-pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
+pub use jitter_store::{Bytes, Key};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Priority {
-    Demand,
-    Prefetch,
-}
 #[derive(Debug, Clone)]
 pub struct Function {
     name: Arc<str>,
     source: Bytes,
     source_digest: Key,
     environment: Key,
+    prepared: Option<Arc<dyn Any + Send + Sync>>,
 }
 impl Function {
     /// The input can be source bytes or an immutable compiler input handle.
@@ -46,7 +49,21 @@ impl Function {
             source_digest: blake3::hash(&source).into(),
             source,
             environment,
+            prepared: None,
         })
+    }
+
+    /// With something that spares the code generator work if it is asked for
+    /// the object. It must follow from the source.
+    pub fn with_prepared(self, prepared: Arc<dyn Any + Send + Sync>) -> Self {
+        Self {
+            prepared: Some(prepared),
+            ..self
+        }
+    }
+
+    pub fn prepared<T: 'static>(&self) -> Option<&T> {
+        self.prepared.as_ref()?.downcast_ref()
     }
 
     pub fn name(&self) -> &str {
@@ -64,31 +81,17 @@ impl Function {
     pub fn gate(&self) -> String {
         format!("jitter_call_{}", self.name)
     }
-    pub fn ir_slot(&self, compiler: &str) -> IrSlot {
-        IrSlot::from_digest(
-            compiler,
-            self.name(),
+    fn key(&self, build: &Key) -> Key {
+        hash(&[
+            build,
+            self.name.as_bytes(),
             &self.source_digest,
             &self.environment,
-        )
-    }
-
-    fn keys(&self, compiler: &str, backend: &str) -> (IrSlot, Key) {
-        let ir = self.ir_slot(compiler);
-        (
-            ir,
-            hash(&[
-                b"jitter/object/v1",
-                &ir.key(),
-                ABI.as_bytes(),
-                backend.as_bytes(),
-            ]),
-        )
+        ])
     }
 }
 #[derive(Clone)]
 pub struct Program {
-    digest: Key,
     functions: Arc<BTreeMap<String, Function>>,
 }
 impl Program {
@@ -96,17 +99,12 @@ impl Program {
     pub fn new(sources: BTreeMap<String, Bytes>, environment: Key) -> Result<Self> {
         ensure!(!sources.is_empty(), "empty program");
         let mut functions = BTreeMap::new();
-        let mut digest = blake3::Hasher::new();
-        digest.update(&environment);
         for (name, source) in sources {
             let f = Function::new(&name, source, environment)?;
-            // BTreeMap gives a canonical order. Each entry has a fixed width.
-            digest.update(&hash(&[name.as_bytes(), &f.source_digest]));
             functions.insert(name, f);
         }
         Ok(Self {
             functions: Arc::new(functions),
-            digest: digest.finalize().into(),
         })
     }
     fn contains(&self, name: &str) -> bool {
@@ -132,58 +130,12 @@ impl Program {
 fn valid_name(s: &str) -> bool {
     (1..=128).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
-#[async_trait]
-pub trait Compiler: Send + Sync + 'static {
-    fn identity(&self) -> &str;
-    async fn compile(&self, function: Function, priority: Priority) -> Result<Bytes>;
-}
-/// Attach this marker as anyhow context only when the packed input fails
-/// validation. Jitter can replace a bad cached record once. Fresh input
-/// failures and ordinary codegen errors propagate to the requester.
-#[derive(Debug)]
-pub struct InvalidIr;
-impl std::fmt::Display for InvalidIr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("invalid packed IR")
-    }
-}
-impl std::error::Error for InvalidIr {}
-
-/// Emit one PIC ELF object exporting function.body(). Calls use jitter_call_NAME.
+/// Compiles a function to one PIC ELF object, which exports only
+/// `function.body()` and has no data that it writes to. It calls others as
+/// `jitter_call_NAME`.
 pub trait Codegen: Send + Sync + 'static {
+    /// Changes with everything that an object depends on besides its
+    /// function's source and environment.
     fn identity(&self) -> &str;
-    fn emit(&self, function: &Function, erased: &[u8]) -> Result<Vec<u8>>;
-}
-pub struct CompileRequest {
-    pub function: Function,
-    pub priority: Priority,
-    pub reply: oneshot::Sender<Result<Bytes>>,
-}
-pub struct ChannelCompiler {
-    identity: String,
-    send: mpsc::Sender<CompileRequest>,
-}
-impl ChannelCompiler {
-    pub fn channel(identity: String, capacity: usize) -> (Self, mpsc::Receiver<CompileRequest>) {
-        let (send, recv) = mpsc::channel(capacity);
-        (Self { identity, send }, recv)
-    }
-}
-#[async_trait]
-impl Compiler for ChannelCompiler {
-    fn identity(&self) -> &str {
-        &self.identity
-    }
-    async fn compile(&self, function: Function, priority: Priority) -> Result<Bytes> {
-        let (reply, rx) = oneshot::channel();
-        self.send
-            .send(CompileRequest {
-                function,
-                priority,
-                reply,
-            })
-            .await
-            .map_err(|_| anyhow::anyhow!("compiler disconnected"))?;
-        rx.await.context("compiler dropped response")?
-    }
+    fn emit(&self, function: &Function) -> Result<Vec<u8>>;
 }

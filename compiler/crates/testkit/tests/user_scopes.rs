@@ -149,14 +149,14 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     let program = |item: &str| with(KEYS, &format!("{helpers}{item}"));
     for body in [
         // the same one back, another one, and one under a name
-        "relay<t>(go); read<t>(&x)",
-        "eat<t>(go); issue<t>(); read<t>(&x)",
-        "eat<t>(go); let () # p = issue<t>(); x.v",
+        "let _ = relay<t>(go); read<t>(&x)",
+        "let _ = eat<t>(go); issue<t>(); read<t>(&x)",
+        "let _ = eat<t>(go); let () # p = issue<t>(); x.v",
         // on each path of a join, and on each turn of a loop
         "if eat<t>(go) { issue<t>(); } else { issue<t>(); } read<t>(&x)",
         "while relay<t>(go) {} read<t>(&x)",
         // an early exit with it in hand
-        "if relay<t>(go) { return 1u32; } eat<t>(go); issue<t>(); x.v",
+        "if relay<t>(go) { return 1u32; } let _ = eat<t>(go); issue<t>(); x.v",
     ] {
         accepted(&program(&format!(
             "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
@@ -164,17 +164,20 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     }
     for (body, code) in [
         (
-            "eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
+            "let _ = eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
             "P0316",
         ),
-        ("while go { eat<t>(go); break; } x.v", "P0316"),
-        ("if go { eat<t>(go); } x.v", "P0311"),
+        ("while go { let _ = eat<t>(go); break; } x.v", "P0311"),
+        ("if go { let _ = eat<t>(go); } x.v", "P0311"),
         (
-            "eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
+            "let _ = eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
             "P0316",
         ),
         // what was used up is not there to be read with
-        ("eat<t>(go); let v = read<t>(&x); issue<t>(); v", "P0224"),
+        (
+            "let _ = eat<t>(go); let v = read<t>(&x); issue<t>(); v",
+            "P0224",
+        ),
     ] {
         rejected(
             &program(&format!(
@@ -187,7 +190,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     rejected(
         &program(
             "fn f(l: &Lock, v: Option<u32>) -> Option<u32> {
-                using<t> l as _x { eat<t>(true); let n = v?; issue<t>(); Some(n) }
+                using<t> l as _x { let _ = eat<t>(true); let n = v?; issue<t>(); Some(n) }
             }",
         ),
         "P0316",
@@ -321,4 +324,27 @@ fn a_result_is_at_the_key_it_returns() {
          fn f() { let mut w = two(1u32); let z = two(2u32); w.1 = z.1; }",
         "P0200",
     );
+}
+
+#[test]
+fn hiding_a_reference_does_not_hide_its_key() {
+    let prelude = "
+        use std::lifetime::{Lifetime, Ref};
+        trait Peek {}
+        impl Peek for u32 {}
+        impl<k: Lifetime> Peek for Ref<k, u32> {}
+        fn hide<T: Peek>(t: T) -> Some<|S: Peek| -> S> { t }
+    ";
+    for body in [
+        "let m = using t.lend() as r { hide(r) };",
+        "let m = using t.lend() as r { let y: Some<|S: Peek| -> S> = r; y };",
+        "let m = using<k> t.lend() as r { let y: Any<|S: Peek| -> Ref<k, S>> = Any(r); y };",
+        "let m; using t.lend() as r { m = hide(r); }",
+        "let m = loop { using t.lend() as r { break hide(r); } };",
+    ] {
+        rejected(&format!("{prelude} fn f(t: &u32) {{ {body} }}"), "P0234");
+    }
+    accepted(&format!(
+        "{prelude} fn f(t: &u32) {{ let m = using t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
+    ));
 }

@@ -20,9 +20,11 @@ def oracle : Oracle String LTy where
   hasType L t A := L.lookup t == some A || A == .prop "true"
   conv _ _ A B := A == B
   convTy _ _ T U := T == U
-  memberBounds _ := true
+  writtenLevelsOk _ _ := true
+  levelsOk _ _ _ := true
+  memberBounds _ _ := true
   implements _ _ := false
-  proves _ _ _ := false
+  proves _ _ _ _ := false
   copy
     | .bool | .int _ _ _ => true
     | _ => false
@@ -60,7 +62,7 @@ private def listedRead (filling : Bool) : String :=
   let reads := { oracle with
     holesTy := fun _ => [(0, some "place")]
     var := some }
-  match (paramsHere toy reads {} [("place", "joined")] [("h", .prop "p")]).run
+  match (paramsHere toy decls reads {} [("place", "joined")] [("h", .prop "p")]).run
       { filling := filling } with
   | .error e => e.rule
   | .ok (_, g) => if g.fills == [(0, "joined")] then "filled" else "missing"

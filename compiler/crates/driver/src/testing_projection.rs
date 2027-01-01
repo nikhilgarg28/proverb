@@ -1,11 +1,11 @@
 //! Differential check for collecting only selected report bridges.
-//! Use fresh verification state on both sides. Comparing every packed
-//! body must not populate the live session's lazy plan or artifact caches.
-use super::{Failure, HarnessOptions, Options, Result, Test, Timings, publish_reports};
-use proverb_codegen::{ImageDefinition, Prepared, UnitRequest, VerifiedProgram};
+//! Use fresh verification state on both sides. Comparing every body must
+//! not populate the live session's lazy plan or artifact caches.
+use super::{Failure, Options, Result, Test, Timings, publish_reports};
+use proverb_codegen::{ImageDefinition, Prepared, Unit, UnitRequest, VerifiedProgram};
 use proverb_erase::{
     Program,
-    chapter13::{Checked13, Erasure},
+    chapter13::{Checked13, Entries, Erasure, Policy, Roots},
 };
 use std::collections::BTreeMap;
 
@@ -14,12 +14,12 @@ enum Selection {
     Unavailable(String),
     Aot,
     Native {
-        functions: BTreeMap<String, Vec<u8>>,
+        functions: BTreeMap<String, Unit>,
         data: BTreeMap<String, ImageDefinition>,
     },
 }
 
-fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
+fn selection(ir: Program, selected: &[&Test]) -> Result<Selection> {
     let verified = VerifiedProgram::new(ir, 1)
         .map_err(|_| Failure::mismatch("projected runtime interface"))?;
     let exports: BTreeMap<_, _> = verified
@@ -46,52 +46,57 @@ fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
     };
     let mut functions = BTreeMap::new();
     for unit in units {
-        let bytes = unit
-            .plan()
-            .and_then(|plan| plan.pack().ok())
-            .ok_or_else(|| Failure::mismatch("projected packed unit"))?;
-        if functions.insert(unit.symbol(), bytes).is_some() {
+        let plan = (unit.plan()).ok_or_else(|| Failure::mismatch("projected unit"))?;
+        if functions.insert(unit.symbol(), plan.unit()).is_some() {
             return Err(Failure::mismatch("projected function symbols"));
         }
     }
     Ok(Selection::Native { functions, data })
 }
 
-pub(super) fn verify_projection(
+pub(crate) fn verify_projection(
     checked: &Checked13<'_>,
-    batch: &Program,
-    tests: &[Test],
-    flags: &HarnessOptions,
+    linked: &Program,
+    tests: &[&Test],
+    roots: &Roots,
     options: &Options,
     timings: &mut Timings,
 ) -> Result<()> {
-    if flags.list || tests.is_empty() {
+    if tests.is_empty() {
         return Ok(());
     }
-    let selected: Vec<_> = tests
-        .iter()
-        .filter(|t| flags.matches(t) && !flags.skip_ignored(t))
-        .cloned()
-        .collect();
-    if selected.is_empty() {
-        return Ok(());
-    }
-    let roots = selected.iter().map(|t| t.path.as_str()).collect::<Vec<_>>();
-    let (instances, native) = timings.measure("verify-projection", || {
-        let mut projected = Erasure::new(checked, options.target, options.specialization())
-            .and_then(|plan| plan.collect_roots(&roots, 1))
-            .map_err(|_| Failure::mismatch("projected erasure"))?;
-        let instances = projected.functions.len();
-        publish_reports(&mut projected, &selected)?;
-        let actual = selection(projected, &selected)?;
-        if actual != selection(batch.clone(), &selected)? {
+    let sizes = timings.measure("verify-projection", || {
+        // A member that only an unselected test calls has an entry in the
+        // whole program's tables and none in the projection's. Compare the
+        // two with every entry present.
+        let policy = Policy {
+            entries: Entries::All,
+            ..options.erasure()
+        };
+        let plan = Erasure::new(checked, options.target, policy);
+        let projected = plan.and_then(|plan| Ok((plan.collect_roots(roots, 1)?, plan)));
+        let Ok((mut projected, plan)) = projected else {
+            return Err(Failure::mismatch("projected erasure"));
+        };
+        // A function that these tests do not reach may be one that cannot
+        // be translated.
+        let Ok(mut whole) = plan.collect(options.threads) else {
+            return Ok(None);
+        };
+        let batch = whole.functions.len();
+        publish_reports(&mut whole, tests)?;
+        publish_reports(&mut projected, tests)?;
+        let actual = selection(projected, tests)?;
+        if actual != selection(whole, tests)? {
             return Err(Failure::mismatch("selected runtime closure"));
         }
-        Ok((instances, matches!(actual, Selection::Native { .. })))
+        Ok(Some((batch, matches!(actual, Selection::Native { .. }))))
     })?;
-    timings.stages.push(serde_json::json!({
-        "stage": "projection-size", "ms": 0.0, "roots": roots.len(),
-        "projected": instances, "batch": batch.functions.len(), "native": native
-    }));
+    if let Some((batch, native)) = sizes {
+        timings.stages.push(serde_json::json!({
+            "stage": "projection-size", "ms": 0.0, "roots": tests.len(),
+            "projected": linked.functions.len(), "batch": batch, "native": native
+        }));
+    }
     Ok(())
 }

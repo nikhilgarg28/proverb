@@ -11,7 +11,10 @@
 //! ([`Open`]), and the form that is built closes over the name. So no term
 //! here has an index of a binder outside it, and none is ever shifted.
 
-use super::term::{Tm, any, bool_const, bool_eq, head, is_const, konst, replace, spine, tm};
+use super::term::{
+    Tm, any, bool_const, bool_eq, elimination, head, is_const, konst, replace, spine, tm,
+};
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 use proverb_store::terms::Store;
 
@@ -428,8 +431,11 @@ impl Constructors {
 /// `T.rec params motive minors value rest` whose motive ends in `Prop`, or in
 /// `Bool`: a `match`, or an `if`, of propositions or of what decides them.
 pub(super) struct Recursor {
+    /// The inductive's own levels precede the motive level.
+    levels: Vec<u32>,
     /// The type matched, by its name.
     name: String,
+    by: Eliminator,
     params: Vec<Tm>,
     /// The type matched, and the binders of the motive after the value, each
     /// over the value and those before it.
@@ -463,14 +469,10 @@ impl Recursor {
         st: &Store,
         t: Tm,
         into: Into,
-        constructors: impl Fn(&str) -> Option<Constructors>,
+        constructors: impl Fn(&str, Eliminator) -> Option<Constructors>,
     ) -> Option<Recursor> {
-        let (name, levels, args) = spine(st, t)?;
-        let name = name.strip_suffix(".rec")?;
-        if levels != [1] {
-            return None;
-        }
-        let Constructors { params, fields } = constructors(name)?;
+        let (name, by, levels, args) = elimination(st, t, 1)?;
+        let Constructors { params, fields } = constructors(name, by)?;
         if args.len() < params + fields.len() + 2 {
             return None;
         }
@@ -491,7 +493,9 @@ impl Recursor {
         let value = args.next()?;
         let rest: Vec<_> = args.collect();
         (rest.len() == taken.len()).then(|| Recursor {
+            levels,
             name: name.to_owned(),
+            by,
             params,
             of,
             taken,
@@ -540,7 +544,7 @@ impl Recursor {
     /// The recursor at `level` with its motive and minor premises, before the
     /// value.
     fn with(&self, st: &mut Store, level: u32, motive: Tm, minors: Vec<Tm>) -> Tm {
-        let rec = mk::c(st, &format!("{}.rec", self.name), &[level]);
+        let rec = self.by.at(st, &self.name, &self.levels, level);
         let params = self.params.iter().copied();
         mk::apps(st, rec, params.chain([motive]).chain(minors))
     }

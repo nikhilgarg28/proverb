@@ -183,11 +183,11 @@ impl<'a> Formatter<'a> {
                     | ChainExpr
                     | ByExpr
                     | QuantExpr
-                    | RewriteStmt
                     | ProveExpr
                     | WithPerms
                     | MethodCall
                     | FieldExpr
+                    | DerefExpr
                     | LetStmt
             ) {
                 if !inside && matches!(sep, Wrap | Soft) {
@@ -331,6 +331,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         return Tight;
     }
     if p == Dot
+        || c == DotStar
         || matches!(
             c,
             GenericArgs | Generics | ValueArgs | TupleFieldList | AnyNames
@@ -341,7 +342,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (c == LParen && !matches!(p, At | Return | Kind::Break | Eq | Arrow | FatArrow))
         || (c == Bang && !matches!(p, Colon | Eq | Arrow))
         || (p == Bang && !matches!(k, NeverType))
-        || (p == Amp && matches!(k, RefType | RefPat | SelfParam | RefExpr))
+        || (p == Amp && matches!(k, RefType | RefPat | SelfParam | RefExpr | Capture))
         || (p == At && k == ProofType)
         || (p == Minus && matches!(k, Lit | LitPat | GenericArgs | GenericParam))
         || k == PrefixExpr
@@ -353,7 +354,6 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (k == WithPerms && c == Hash && p != Kind::Break)
         || (k == ByExpr && c == Ident)
         || (k == ProveExpr && c == Ident)
-        || (k == RewriteStmt && matches!(c, FatArrow | Ident))
     {
         return Wrap;
     }

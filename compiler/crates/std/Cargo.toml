@@ -11,4 +11,5 @@ proverb-target = { path = "../target_config" }
 [build-dependencies]
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
+proverb-work = { path = "../work" }
 serde = { version = "1", features = ["derive"] }
