@@ -118,8 +118,8 @@ supertrait's methods, and that generic code couldn't let go a value whose `Drop`
 step that the compiler writes for each implementation.
 
 The cost is that every generic function has one more permission in its contract for each type parameter. It is erased. For types without lifetimes it is `()`.
-Written by hand as a bound with an associated type, it takes a small function with two type parameters and two generic calls from about 97 to 151 µs to check
-(40,000 such functions, best of ten runs). `std` has about 1,600 generic functions with 2,900 type parameters, by a rough count. So we expect a few percent more time for `std`. That is an estimate, and built into the compiler it may cost less.
+Written by hand, it adds about 76 µs of checking for each generic function in the slice of `std` described under "What has been run". That code is generic throughout, and takes about 60% longer to check. `std` has about 1,560 functions with type parameters by a rough count, and a check of all of it takes about
+5 s on one thread. So we expect 2 to 3% more time for `std`. That is an estimate. About half of the time goes into the companions and their implementations, which the compiler can make only where something asks for them.
 
 ### Closures and function pointers
 
@@ -395,15 +395,20 @@ Two trials, both with today's `Ref` in place of new syntax:
   two calls of a method that writes through a stored reference, given the promise that the origin is the same. Exchanged origins, exchanged values and a missing or false promise are all refused. A function that returns a part, by *Split* for one type, proves what the whole ends with.
   Its caller stops at a missing feature of the compiler (P0300), and one more correct program at the proof search. A loop that calls the method on each pass works too, if it keeps the fact that the origin is the same.
   The trial states that fact, and the compiler would have to add it. A walk along a list that sets each element to 0 proves the sum of the final list, and is refused if it writes 1 or claims another sum. There, nothing checks which variant the list has when it is split. **Not tried:** *Freeze*, *Return*, *Through*, and `final!` in the source.
-- **`Live`, by hand.** With one trait for `Live` and the permissions written out, a generic function runs over a struct with a reference, through a supertrait, and through an implementation for a
-  `Pair<T>` with a bound on `T`. Leaving the permission out is refused. The step to an associated type's `Live` runs too. One program that uses it below a second generic type, and one that takes a part out of a tuple, stop with errors of the compiler
-  itself (P0907), which haven't been looked into. A tuple whose parts come in another order can't be lent as one, so the rule has the step yield the parts separately. That hasn't been tried.
+- **`Live`, by hand** ([`spike/references`](https://github.com/nikhilgarg28/proverb/tree/spike/lean-drop-lifetimes/spike/references)). A slice of `std` was written with the permissions spelled out: copies and comparisons of `Option` and of pairs, an iterator with `Map`, `Filter` and `Take`,
+  and closures that borrow. It runs over references. The step to the `Live` of an associated type works in each adapter. Leaving a permission out, taking the wrong one, and using a value after its borrow are all refused (seven programs).
+  A tuple whose parts come in another order can't be lent as one, so the step yields the parts separately. The two errors of the compiler itself (P0907) that an earlier trial met have nothing to do with references. A field whose type is an associated type, as `x: I::Item`,
+  can't be used at a concrete type yet. And a field of a place whose type is an associated type gives a core program that the checker refuses. The code that the compiler writes for `Live` would meet the second, so it has to be fixed first.
+- **Letting a value go.** It needs no new rule in the core. In the Lean model, twelve cases with a `Drop` that needs `Alive<k>` come out right ([`DropLifetimeLitmus`](https://github.com/nikhilgarg28/proverb/tree/spike/lean-drop-lifetimes/lean/Proverb/CoreSpec/DropLifetimeLitmus.lean)): such a value can go only with the permission of its own borrow, in generic code as well,
+  and one whose `drop` doesn't read the borrow can go after it. The same kind of programs, with `Option`, `Box` and `Vec`, come out right in today's compiler. The attribute `OnlyDrops` itself hasn't been built.
+- **The rules for final values, in Lean** ([`FinalValues`](https://github.com/nikhilgarg28/proverb/tree/spike/lean-drop-lifetimes/lean/Proverb/CoreSpec/FinalValues.lean)). A small machine has a step for each rule of `refs.final.rules` except *Shorten*, which makes no final value. It is proved that whenever `Last<b, v>` and `Left<b, w>` both exist, `v` is `w`, that the permission of
+  *Split*, *Through* and *Return* gives a value of which the promise holds, and that nothing gives a `Last` while a part is still in hand. A program shows that *Give up* without `Alive` would be wrong. The proof takes for granted what the core's holds give today, that nothing else writes a borrowed place. It doesn't cover `alias!`, how the compiler finds that two references
+  are the same, or structs with a field that another field's type mentions.
 - **Speed.** Finding the ends took 1.5 µs for a function with references that are stored. For a generated program of 3,000 small functions, front end to core, a function took 57 µs
-  if its references were only passed, and 190 µs if they were `Ref`s. Leaving out the fact about the borrowed value saved 7% of that. The rest is probably the five generic calls of
-  each borrow. Two steps built into the elaboration might cost less. That hasn't been built.
+  if its references were only passed, and 190 µs if they were `Ref`s. No much cheaper form was found. Three calls for each borrow in place of five, and leaving out the fact about the borrowed value, each save about a tenth. The rest is spread over many small steps.
 
-**Not tried at all:** the syntax, `*x` in existing code, `Drop` with a hidden `Live`, function pointers with lifetimes in the compiler (the rule has only a proof in Lean), closures with a hidden `Live`, trait values with a lifetime, and all of
-it on `std`. The compiler doesn't choose groups, earlier starts or shorter lifetimes yet.
+**Not tried at all:** the syntax, `*x` in existing code, function pointers with lifetimes in the compiler (the rule has only a proof in Lean), trait values with a lifetime, `OnlyDrops`, and all of
+it built into the compiler or used on the real `std`. The compiler doesn't choose groups, earlier starts or shorter lifetimes yet.
 
 ## Interactions
 
@@ -419,7 +424,7 @@ it on `std`. The compiler doesn't choose groups, earlier starts or shorter lifet
 | Calls | Borrows by arguments start when the call is entered ([RFC 0224](https://github.com/nikhilgarg28/proverb/pull/1186), draft) |
 | Threads | `Closed` refuses a value with a borrow, as now, and says that its `Live` is `()` |
 | Diagnostics | P0307 shows the borrow, the conflicting use and the later use that keeps the borrow going. If a borrow started early, it names the `if` or loop. No message mentions `Alive` or `Live`. P0005, for `'a`, goes |
-| Trust model and Lean model | The core gets the rule for joins and the one for function pointers, both in the Lean model first. `std::lifetime` gets the trusted rules of `refs.final.rules`. The walk that finds the ends, the groups and `Live` aren't trusted: a mistake there can refuse a good program, and the core refuses a bad one. This rests on a `Drop` borrowing its type's `Ends` in the core as well. The core's `drop` has no such argument today, so that may be a **third change to the core**. It is to be settled in the Lean model before the build |
+| Trust model and Lean model | The core gets the rule for joins and the one for function pointers, both in the Lean model first. `std::lifetime` gets the trusted rules of `refs.final.rules`. The walk that finds the ends, the groups and `Live` aren't trusted: a mistake there can refuse a good program, and the core refuses a bad one. This rests on a `Drop` borrowing its type's `Ends` in the core as well. That needs no third change: the core's `drop` exists only for types whose drop asks for nothing, and any other value goes by a call of its `Drop::drop` with the permission (tried in the Lean model) |
 
 ## Calling Rust crates
 
@@ -467,12 +472,11 @@ review of this text.
 
 Left for later: `'static`, bounds between lifetimes that a signature writes out, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
 
-If this is accepted, the build goes in this order. The first two steps can still change the design:
+If this is accepted, the build goes in this order. The first step can still change the design:
 
-1. The two core rules in the Lean model, with programs that they accept and refuse, and an argument there for `refs.final.rules`. The rule for joins has been tried there, and the one for pointers has a proof but no programs.
-2. A cheaper form of a borrow, measured.
-3. The core checker's rules, and `Live`.
-4. The syntax, and the walk that ends borrows. Then groups, earlier starts and shorter lifetimes, with the examples here and the trials' programs as tests.
+1. The two core rules in the Lean model, with programs that they accept and refuse, and the two bugs of the compiler named under "What has been run". The rule for joins has been tried there, and the one for pointers has a proof but no programs.
+2. The core checker's rules, and `Live`.
+3. The syntax, and the walk that ends borrows. Then groups, earlier starts and shorter lifetimes, with the examples here and the trials' programs as tests.
 5. Function pointers and closures.
 6. `std` and existing code move to `*x` and the new types, in pull requests of their own. `Ref`, `RefMut`, `lend` and
    `lend_mut` go last.

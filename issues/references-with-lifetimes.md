@@ -138,3 +138,15 @@ missing patch rows are there.
 The same session read them and found one more false proof: by the new definition, a `&mut` itself didn't "hold a `&mut`", so `alias!` was true for any two of them. It also found that `OnlyDrops` has to name the type parameters, since `Vec::drop` uses its allocator, and that `Outlasts` has to follow it. Statics with cells had lost their lifetime. These are changed. The
 pattern is clear: rules in words that nothing executes go on having such mistakes. So the trials of step 0 write them in the core's model, where a mistake shows.
 
+The same session read the last changes and found no sentence left that accepts something false. Two small gaps are closed: with `OnlyDrops`, a type keeps the `Alive` of its own lifetimes, and a permission in the result may mention `final!` in both places that speak of it.
+
+### 2026-12-31, the trials of step 0
+
+They ran on `spike/lean-drop-lifetimes`, and nothing of them is merged. None changes the design.
+
+- `Live` works on a slice of `std` written by hand, iterators and closures included. It adds about 76 µs for each generic function, by estimate 2 to 3% for `std`.
+- Letting a value go needs no change in the core.
+- The rules for final values never contradict each other, by a proof in Lean about a small machine.
+- A much cheaper stored borrow wasn't found.
+
+Two bugs of today's compiler turned up that have nothing to do with references. The RFC's section "What has been run" names them, with what the trials leave out.
