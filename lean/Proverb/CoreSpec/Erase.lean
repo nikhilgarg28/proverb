@@ -4726,6 +4726,12 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   if ← holdShared P x f as then return
   let some (g, types, evs, params, ret, i) ← targetEv P f
     | throwE (unsupported "a call of a function the program does not declare")
+  -- the place of a shared static, known here (`static.shared`)
+  if let some (.mem (.sharedStatic s)) := i then
+    let some d := P.statics.find? (·.name == s)
+      | throwE (unsupported "the place of a static the program does not declare")
+    setName x (if (← liftE (staticStorage P d)).isRuntime then .place ⟨.static s, []⟩ d.ty else .erased d.ty)
+    return
   if (← getThe Fx).shares g types evs then
     let some sig := sharedSig P g
       | throwE (unsupported "a call of a function the program does not declare")
