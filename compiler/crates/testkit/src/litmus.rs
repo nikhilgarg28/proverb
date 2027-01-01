@@ -250,7 +250,8 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
             message: failure.message,
         },
     };
-    let erasure = |checked: proverb_erase::chapter13::Checked13<'_>| {
+    let erasure = |checked: proverb_erase::chapter13::Checked13<'_>,
+                   origins: &[proverb_elab::from_typed::FnOrigins]| {
         use proverb_erase::chapter13::{Erasure, Specialization};
         let e = Erasure::new(&checked, target, Specialization::AlwaysShare)
             .and_then(|e| e.collect(1))
@@ -259,6 +260,19 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
             proverb_elab::codes::NOT_YET.0,
             proverb_elab::codes::NOT_YET_HELP,
         ));
+        // Use the statement path recorded by erasure, just as the
+        // driver does for a refused instance (Metadata.report_chapter13).
+        if let Some(f) = e
+            .function
+            .as_deref()
+            .and_then(|n| origins.iter().find(|f| f.name == n))
+        {
+            let file = &resolved.world.files[f.file as usize];
+            let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
+            let at = file.parsed.tree.node(node.0);
+            let d = diagnostics::Failure::new(code, e.message, help).at(at, &file.text);
+            return Some(error(f.file as usize, &d));
+        }
         Some(Error {
             code: proverb_syntax::Code(code).to_string(),
             line: None,
@@ -267,8 +281,8 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
             message: e.message,
         })
     };
-    match verify(&resolved, checked, target, 1, |checked| {
-        erase.then(|| erasure(checked)).flatten()
+    match verify(&resolved, checked, target, 1, |checked, origins| {
+        erase.then(|| erasure(checked, origins)).flatten()
     }) {
         Ok(None) => {}
         Ok(Some(error)) => out.elaboration.push(error),
@@ -279,8 +293,7 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
         }
         Err(Rejection::Core(e, origins)) => {
             out.core = Some(reported(diagnostics::rejection(&e, &origins, |file| {
-                let f = resolved.world.files.get(file as usize)?;
-                Some((&f.parsed.tree, &f.text))
+                resolved.world.files.get(file as usize)
             })));
         }
     }

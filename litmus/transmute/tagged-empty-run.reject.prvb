@@ -1,0 +1,11 @@
+//~ question: Can an empty run certify the alignment of a pointer?
+//~ spec: ptr.tag, heap.grants
+
+use foundation::mem::{FULL, Loc};
+use std::heap::Grants;
+
+fn tag<a: Loc>(g: &Grants<u32, a, 0, FULL>, p: Ptr<u32>) needs(@(p.loc() === a)) {
+    let clear = g.aligned(p); //~ error[P0312]: cannot prove
+}
+
+fn main() {}

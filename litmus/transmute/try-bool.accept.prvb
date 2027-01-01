@@ -1,0 +1,23 @@
+//~ question: Does `try_transmute` give the value, or the argument back?
+//~ spec: transmute.try
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn flag(n: u8) -> Option<bool> {
+    match n.try_transmute<bool>() {
+        Ok(b) => Some(b),
+        Err(_) => None,
+    }
+}
+
+fn back(n: u8) -> (m: u8)
+    gives(@(m === n))
+{
+    match n.try_transmute<bool>() {
+        Ok(_) => n,
+        Err(e) => e,
+    }
+}
+
+fn main() {}

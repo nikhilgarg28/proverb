@@ -3,7 +3,7 @@
 **The rules in this chapter are from
 [RFC 0216](../design/rfcs/0216-partial-values.md), which the owner has
 accepted.** They are not built yet. The conversions build on
-[RFC 0187](../design/rfcs/README.md), which is a draft, and wait for it.
+[RFC 0187](../design/rfcs/0187-proof-directed-reinterpretation.md).
 
 These rules make an exception to rules that stand elsewhere:
 

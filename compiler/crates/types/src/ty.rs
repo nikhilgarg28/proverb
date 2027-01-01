@@ -508,6 +508,19 @@ impl Interner {
         self.add_list(tys, 0)
     }
 
+    pub(crate) fn mentions_parameter(&self, t: Ty) -> bool {
+        let kind = self.global_kind(t);
+        matches!(kind, Kind::Param(_))
+            || !kind.parts_all(
+                |l| {
+                    self.global_list(l)
+                        .iter()
+                        .all(|&t| !self.mentions_parameter(t))
+                },
+                |t| !self.mentions_parameter(t),
+            )
+    }
+
     pub fn global_kind(&self, t: Ty) -> Kind {
         debug_assert!(t.0 & LOCAL == 0);
         self.kind(t)

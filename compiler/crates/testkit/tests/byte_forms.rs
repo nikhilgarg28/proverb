@@ -429,6 +429,7 @@ fn readable_c_keeps_nested_loop_targets() {
     let p = Program {
         types: vec![Type::U32, Type::Bool, Type::Enum(0), Type::Unit],
         enums: vec![Enum {
+            tag_values: vec![],
             name: "Step".into(),
             linkage: Linkage::Internal,
             variants: vec![
@@ -616,6 +617,7 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
             Type::Bool,
         ],
         enums: vec![Enum {
+            tag_values: vec![],
             name: "Side".into(),
             linkage: Linkage::Internal,
             variants: vec![variant("Left"), variant("Right")],
