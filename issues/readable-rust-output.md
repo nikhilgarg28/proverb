@@ -47,7 +47,9 @@ graph. Identical version strings cannot ensure this.
 
 Nikhil chose explicit external entries and shared parts of `&Rust`.
 An ordinary `pub fn` stays inside. A C entry can also have a safe Rust
-function. The [earlier rights test](../design/decisions/rust-exports-take-foreign-roots.md)
+function. A [separate module](../design/decisions/rust-c-entries-use-c-api.md)
+exports C symbols only when `c-api` is enabled. The feature defaults to off.
+The [earlier rights test](../design/decisions/rust-exports-take-foreign-roots.md)
 is superseded. Libraries generated together share one implementation.
 Only crates calling Rust or caller code guard against unwinding.
 Cargo tests use a hook. The printer refuses unknown operations.
@@ -89,3 +91,9 @@ working printer before incremental caching. They asked for an explicit
 language if the two interfaces differ, and for case-insensitive names.
 The two interfaces differ. The formatter spelling and optional `c-api`
 adapters are proposals from the coordinator. The RFC is still a draft.
+
+### 2027-01-01 21:42:07Z, same thread
+
+Nikhil answered “This is great” to the safe Rust function and the
+separate C entry behind `c-api`, off by default. They endorsed this
+as a later build step. The two questions above still await a decision.
