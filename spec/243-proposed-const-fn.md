@@ -115,7 +115,7 @@ r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for every `N`. `e` is a constant
 expression and names no variable. Its type need not be `Copy`.
 
-If `e` calls a function, no type and no const argument in it mentions a variable of any kind, also where it is inferred. A parameter with the bound `Closed` is a variable too.
+If `e` calls a function or its type isn't `Literal`, no type and no const argument in it mentions a variable of any kind, also where it is inferred. A parameter with the bound `Closed` is a variable too.
 Its value holds no address but that of a plain static or of a function, and the type of the value reaches no root permission. In logical code `e` calls none.
 In the initializer of a static, the limits on the type of that static apply too.
 The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
@@ -123,7 +123,7 @@ The compiler runs `e` once, also where the array stands in a function and where 
 cell in it is a new one. In a function, and in a static that is made, an element is only known to have its type. A constant or a plain static has the value
 that `const.fn.value` says.
 
-If `e` calls no function, its type is `Literal`, as for a constant. It may name parameters, and its operations are proved for all of their values, as in a constant of a generic `impl` (`const.impl`).
+If `e` calls no function and its type is `Literal`, it is as a constant. It may name parameters, and its operations are proved for all of their values, as in a constant of a generic `impl` (`const.impl`).
 Each element is known to have its value, at every index.
 
 `const { .. }` is accepted nowhere else.
@@ -179,7 +179,7 @@ shape of that type:
 It doesn't check that `f` returns `d`, or that `f` returns at all. That is trusted (`trusted.evaluator`).
 
 r[core.check.array.made]
-The core has two more array values. The first is for a block that calls a function:
+The core has two more array values. The first is for a block that the compiler runs:
 
 ```
 f<a..> : () -> T      run f<a..> = d  by core.check.run, and d has the shape of T
@@ -189,7 +189,7 @@ f<a..> : () -> T      run f<a..> = d  by core.check.run, and d has the shape of 
 
 It needs no permission, since `f` has run already. At run time it stores `d` in each element, and calls nothing.
 
-The second is for a block that calls none. Such a block is a constant without a name, `c`, with the parameters that it mentions (`core.syntax.const.item`, `core.check.const.item`):
+The second is for a block that calls no function and has a `Literal` type. Such a block is a constant without a name, `c`, with the parameters that it mentions (`core.syntax.const.item`, `core.check.const.item`):
 
 ```
 c<a..> is a constant of type T

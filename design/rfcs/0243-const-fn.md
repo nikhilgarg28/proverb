@@ -110,7 +110,7 @@ static SLOTS: [Mutex<u64>; 64] = [const { Mutex::new(0) }; 64];
 
 The compiler runs the block once and stores the result in each element, with a new cell in each. `[Mutex::new(0); 64]` would read as one lock that is
 copied, and stays an error. The form works in functions too, for a length that is a parameter, which today can be written only
-for a variant. Since the block has run before the program starts, it can't abort there, and 1,024 tables cost 1,024 copies, not 1,024 computations. If the block calls nothing, as in `[const { Entry { key: 0, used: false } }; N]`, proofs know every element.
+for a variant. Since the block has run before the program starts, it can't abort there, and 1,024 tables cost 1,024 copies, not 1,024 computations. If the block calls nothing and `Entry` is `Literal`, as in `[const { Entry { key: 0, used: false } }; N]`, proofs know every element.
 
 `[None; N]` stays as it is.
 
