@@ -1,0 +1,20 @@
+{
+  "question": "Is the rest of a value known after a method lent a part of it and didn't say?",
+  "spec": [
+    "refs.final",
+    "refs.final.rules"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nimpl Pair {\n    fn a_mut(&mut self) -> &mut u32 { self.b = 9; &mut self.a }\n}\n\nfn f() -> (n: u32) gives(@(n === 2)) {\n    let mut p = Pair { a: 1, b: 2 };\n    *p.a_mut() = 33;\n    p.b\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "n === 2"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

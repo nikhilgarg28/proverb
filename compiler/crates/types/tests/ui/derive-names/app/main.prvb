@@ -1,0 +1,54 @@
+// A derive list names the classes that a type declares, `!Discard`, and
+// traits to implement (`types.class.derive`). Any other entry is an error.
+struct Plain { x: u32 }
+
+trait Shape { }
+
+#[derive(!Send)]
+struct Stays { x: u32 }
+
+#[derive(Copy, !Send)]
+enum Sends { A, B }
+
+#[derive(Send)]
+struct Claims { x: u32 }
+
+#[derive(!Closed)]
+struct Open { x: u32 }
+
+#[derive(!Copy)]
+struct Moves { x: u32 }
+
+#[derive(!Logical, !Phantom, !Literal)]
+struct Runs { x: u32 }
+
+#[derive(Discard)]
+struct Drops { x: u32 }
+
+#[derive(!Shape)]
+struct Shapeless { x: u32 }
+
+#[derive(!Drop)]
+struct Kept { x: u32 }
+
+#[derive(Plain)]
+struct Named { x: u32 }
+
+#[derive(u32, (u32, u32))]
+struct Numbers { x: u32 }
+
+#[derive(T)]
+struct Holds<T> { x: T }
+
+#[derive(Model(derive(!Copy)))]
+struct Modelled { x: u32 }
+
+#[derive(!Send)]
+union Either { A(u32), B }
+
+// These say something.
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(Copy, Model, Literal)]
+struct Point { x: u32 }
