@@ -10,6 +10,12 @@ pub enum Form {
     Char,
     /// `f32` or `f64`, as its bits: the compiler can't compare one with a C header yet.
     Float(u8),
+    /// `i128` or `u128`, as its two halves, the low one first.
+    Wide(&'static str),
+    /// `!`: no value of it ever crosses.
+    Never,
+    /// An array: for each plain value of an element, one array of these.
+    Array(Box<Form>, u64),
     /// `&str`, or `&[T]` for the element. With a key it is a value, `Str<k>`;
     /// without one it is how a parameter or a result is passed.
     Text {
@@ -42,6 +48,7 @@ pub enum Form {
         rust: String,
         variants: Vec<Variant>,
         is_enum: bool,
+        copy: bool,
     },
 }
 
@@ -87,9 +94,11 @@ pub enum Lang {
 use Lang::*;
 
 /// One plain value of the wire.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Wire {
     Scalar(&'static str, &'static str),
+    /// a struct that holds an array, since C passes no array by value
+    Many(Box<Wire>, u64),
     /// an address of elements
     Slice(Element),
     /// an address of a Rust value
@@ -97,42 +106,59 @@ pub enum Wire {
 }
 
 impl Wire {
-    pub fn rust(self) -> String {
+    /// What the struct of an array is called.
+    fn many(&self) -> String {
         match self {
-            Wire::Scalar(t, _) => t.into(),
+            Wire::Many(w, n) => format!("Many_{}_{n}", w.many()),
+            w => w.rust(),
+        }
+    }
+    pub fn rust(&self) -> String {
+        match self {
+            Wire::Scalar(t, _) => (*t).into(),
+            Wire::Many(..) => self.many(),
             Wire::Slice((t, _)) => format!("*mut {t}"),
             Wire::Value => "*mut c_void".into(),
         }
     }
-    pub fn proverb(self) -> String {
+    pub fn proverb(&self) -> String {
         match self {
-            Wire::Scalar(t, _) => t.into(),
+            Wire::Scalar(t, _) => (*t).into(),
+            Wire::Many(..) => self.many(),
             Wire::Slice((t, _)) => format!("Ptr<{t}>"),
             Wire::Value => "Ptr<c_void>".into(),
         }
     }
-    pub fn c(self) -> String {
+    pub fn c(&self) -> String {
         match self {
-            Wire::Scalar(_, c) => c.into(),
+            Wire::Scalar(_, c) => (*c).into(),
+            Wire::Many(..) => format!("struct {}", self.many()),
             Wire::Slice((_, c)) => format!("{c} *"),
             Wire::Value => "void *".into(),
         }
     }
     /// What stands where there is no value. Proverb never looks at it.
-    fn nothing(self, lang: Lang) -> String {
+    fn nothing(&self, lang: Lang) -> String {
         match (self, lang) {
             (Wire::Scalar("bool", _), _) => "false".into(),
             (Wire::Scalar(..), _) => "0".into(),
+            (Wire::Many(w, n), _) => self.hold(lang, &format!("[{}; {n}]", w.nothing(lang))),
             (Wire::Slice((t, _)), Rust) => format!("std::ptr::dangling_mut::<{t}>()"),
             (Wire::Value, Rust) => "std::ptr::dangling_mut::<u8>().cast()".into(),
-            (Wire::Slice(of), Proverb) => format!("raw::no_{}()", helper(Some(of))),
+            (Wire::Slice(of), Proverb) => format!("raw::no_{}()", helper(Some(*of))),
             (Wire::Value, Proverb) => "raw::no_value()".into(),
         }
+    }
+    /// The struct around an array.
+    fn hold(&self, lang: Lang, array: &str) -> String {
+        let of = if lang == Rust { "" } else { "raw::" };
+        format!("{of}{} {{ v: {array} }}", self.many())
     }
 }
 
 const BOOL: Wire = Wire::Scalar("bool", "bool");
 const TAG: Wire = Wire::Scalar("u32", "uint32_t");
+const HALF: Wire = Wire::Scalar("u64", "uint64_t");
 const BYTE: Element = ("u8", "uint8_t");
 const USIZE: Wire = Wire::Scalar("usize", "size_t");
 
@@ -142,7 +168,13 @@ impl Form {
             Form::Unit => vec![],
             Form::Scalar(t, c) => vec![Wire::Scalar(t, c)],
             Form::Char | Form::Float(32) => vec![TAG],
-            Form::Float(_) => vec![Wire::Scalar("u64", "uint64_t")],
+            Form::Float(_) => vec![HALF],
+            Form::Wide(_) => vec![HALF, HALF],
+            Form::Never | Form::Array(_, 0) => vec![],
+            Form::Array(x, n) => {
+                let of = x.wires().into_iter();
+                of.map(|w| Wire::Many(Box::new(w), *n)).collect()
+            }
             Form::Text { of, .. } => vec![Wire::Slice(of.unwrap_or(BYTE)), USIZE],
             Form::Own { .. } | Form::Lent { .. } => vec![Wire::Value],
             Form::Copied(x) => x.wires(),
@@ -171,6 +203,9 @@ impl Form {
             Form::Scalar(t, _) => t.to_string(),
             Form::Char => "char".into(),
             Form::Float(n) => format!("f{n}"),
+            Form::Wide(t) => t.to_string(),
+            Form::Never => "!".into(),
+            Form::Array(x, n) => format!("[{}; {n}]", x.proverb()),
             Form::Text { of, key, .. } => {
                 format!("{}<{}>", lent(*of), key.as_deref().unwrap_or("?"))
             }
@@ -214,6 +249,15 @@ impl Form {
         }
     }
 
+    /// Whether the type is `Copy` in Proverb.
+    fn copies(&self) -> bool {
+        match self {
+            Form::Mirror { copy, .. } => *copy,
+            Form::Array(x, _) => x.copies(),
+            _ => true,
+        }
+    }
+
     /// `value` as a list of plain values: an expression, a tuple unless it is one.
     pub fn lower(&self, lang: Lang, value: &str, n: &mut usize) -> String {
         match self {
@@ -222,6 +266,19 @@ impl Form {
             Form::Char if lang == Rust => format!("({value} as u32)"),
             Form::Char => format!("({value} as u32)"),
             Form::Float(_) => format!("{value}.to_bits()"),
+            Form::Wide(_) => {
+                let x = fresh(n);
+                match lang {
+                    Rust => {
+                        format!("{{ let {x} = {value} as u128; ({x} as u64, ({x} >> 64) as u64) }}")
+                    }
+                    Proverb => format!(
+                        "{{ let {x} = u128::truncate({value}); (u64::truncate({x}), u64::truncate({x} >> 64)) }}"
+                    ),
+                }
+            }
+            Form::Never => value.into(),
+            Form::Array(x, len) => lower_array(lang, x, *len, &self.wires(), value, n),
             Form::Text { of, .. } => match lang {
                 Rust => {
                     let x = fresh(n);
@@ -285,7 +342,16 @@ impl Form {
                 rust,
                 variants,
                 is_enum,
+                ..
             } => {
+                // Rust reads it in place, since it may be lent and not `Copy`
+                let mut variants = variants.clone();
+                if lang == Rust {
+                    for (_, f) in variants.iter_mut().flat_map(|v| &mut v.fields) {
+                        *f = Form::Copied(Box::new(f.clone()));
+                    }
+                }
+                let by = if lang == Rust { "&" } else { "" };
                 let mut arms = Vec::new();
                 for (i, v) in variants.iter().enumerate() {
                     let names: Vec<_> = v.fields.iter().map(|_| fresh(n)).collect();
@@ -311,7 +377,7 @@ impl Form {
                         list(lang, &tag, &parts, n)
                     ));
                 }
-                format!("match {value} {{ {} }}", arms.join(", "))
+                format!("match {by}{value} {{ {} }}", arms.join(", "))
             }
         }
     }
@@ -324,6 +390,19 @@ impl Form {
             Form::Char if lang == Rust => format!("char::from_u32({}).unwrap()", w[0]),
             Form::Char => format!("raw::to_char({})", w[0]),
             Form::Float(n) => format!("f{n}::from_bits({})", w[0]),
+            Form::Wide(t) => {
+                let whole = format!("((({} as u128) << 64) | ({} as u128))", w[1], w[0]);
+                match lang {
+                    Rust => format!("({whole} as {t})"),
+                    Proverb if *t == "u128" => whole,
+                    Proverb => format!("{t}::truncate({whole})"),
+                }
+            }
+            Form::Never => match lang {
+                Rust => "no_value_of_never()".into(),
+                Proverb => "raw::no_value_of_never()".into(),
+            },
+            Form::Array(x, len) => lift_array(lang, x, *len, w),
             Form::Text { of, key, exclusive } => match lang {
                 Rust if *exclusive => format!("std::slice::from_raw_parts_mut({}, {})", w[0], w[1]),
                 Rust => format!(
@@ -387,6 +466,7 @@ impl Form {
                 rust,
                 variants,
                 is_enum,
+                ..
             } => {
                 let of = if lang == Rust { rust } else { name };
                 let mut rest = if *is_enum { &w[1..] } else { w };
@@ -438,6 +518,105 @@ impl Variant {
             }
             Some(_) => format!("{name}({})", values.join(", ")),
         }
+    }
+}
+
+fn lower_array(
+    lang: Lang,
+    of: &Form,
+    len: u64,
+    wires: &[Wire],
+    value: &str,
+    n: &mut usize,
+) -> String {
+    if wires.is_empty() {
+        return format!("{{ let _ = {value}; }}");
+    }
+    if let Form::Scalar(..) = of {
+        return wires[0].hold(lang, value);
+    }
+    let (i, x) = (fresh(n), fresh(n));
+    let arrays: Vec<_> = wires.iter().map(|_| fresh(n)).collect();
+    let mut made = String::new();
+    for (w, a) in wires.iter().zip(&arrays) {
+        let Wire::Many(w, _) = w else { unreachable!() };
+        made += &format!("let mut {a} = [{}; {len}]; ", w.nothing(lang));
+    }
+    let parts: Vec<_> = wires.iter().map(|_| fresh(n)).collect();
+    let (open, item) = match lang {
+        Rust => (
+            format!("for ({i}, {x}) in {value}.into_iter().enumerate()"),
+            x,
+        ),
+        // read in place, since an element may not be `Copy`
+        Proverb => {
+            let by = if matches!(of, Form::Mirror { .. }) {
+                "&"
+            } else {
+                ""
+            };
+            (
+                format!("for {i} in 0..{len}usize"),
+                format!("{by}{value}[{i}]"),
+            )
+        }
+    };
+    let lowered = of.lower(lang, &item, n);
+    let bound = match &parts[..] {
+        [one] => one.clone(),
+        _ => format!("({})", parts.join(", ")),
+    };
+    let set: String = arrays
+        .iter()
+        .zip(&parts)
+        .map(|(a, p)| format!("{a}[{i}] = {p}; "))
+        .collect();
+    let held: Vec<_> = wires
+        .iter()
+        .zip(&arrays)
+        .map(|(w, a)| w.hold(lang, a))
+        .collect();
+    let held = match &held[..] {
+        [one] => one.clone(),
+        _ => format!("({})", held.join(", ")),
+    };
+    format!("{{ {made}{open} {{ let {bound} = {lowered}; {set}}} {held} }}")
+}
+
+fn lift_array(lang: Lang, of: &Form, len: u64, w: &[String]) -> String {
+    if let (Form::Scalar(..), [w]) = (of, w) {
+        return format!("{w}.v");
+    }
+    if len == 0 {
+        return "[]".into();
+    }
+    // an array inside has an index of its own
+    let mut depth = 0;
+    let mut inner = of;
+    while let Form::Array(x, _) = inner {
+        depth += 1;
+        inner = x;
+    }
+    let at = |i: &str| -> Vec<String> { w.iter().map(|w| format!("{w}.v[{i}]")).collect() };
+    let i = format!("i{depth}");
+    match lang {
+        Rust => format!(
+            "std::array::from_fn::<_, {len}, _>(|{i}| {})",
+            of.lift(lang, &at(&i))
+        ),
+        // what isn't `Copy` can't be repeated first
+        Proverb if !of.copies() => {
+            let all: Vec<_> = (0..len)
+                .map(|i| of.lift(lang, &at(&i.to_string())))
+                .collect();
+            format!("[{}]", all.join(", "))
+        }
+        Proverb => format!(
+            "{{ let first{depth}: {} = {}; let mut all{depth} = [first{depth}; {len}]; for {i} in 1..{len}usize {{ all{depth}[{i}] = {}; }} all{depth} }}",
+            of.proverb(),
+            of.lift(lang, &at("0")),
+            of.lift(lang, &at(&i))
+        ),
     }
 }
 

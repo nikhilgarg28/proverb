@@ -11,6 +11,7 @@ struct Out {
     imports: String,
     api: String,
     traits: BTreeMap<String, String>,
+    arrays: BTreeSet<String>,
     count: usize,
 }
 
@@ -21,6 +22,8 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         header: HEADER.into(),
         ..Out::default()
     };
+    // before the functions, whose structs hold them
+    out.slices(facts);
     for f in &facts.functions {
         let text = out.function(f, None);
         out.api += &text;
@@ -151,7 +154,6 @@ impl{declared} {of} {{
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
-    out.slices(facts);
     // a trait that the program names only for its methods
     for name in &facts.traits {
         out.traits
@@ -257,7 +259,7 @@ impl{declared} {of} {{
         format!("{MADE}{}{raw}{}}}\n", roots(&out.imports), out.imports),
     );
     files.insert("src/shim.h".into(), out.header);
-    let waits = out.rust.contains("enter(); wait(");
+    let waits = out.rust.contains("match wait(");
     if waits {
         out.rust += WAIT;
     }
@@ -297,6 +299,28 @@ fn declare(keys: &[String]) -> String {
 impl Out {
     /// What the slices that cross need, for each type of element. Text has
     /// the address of bytes.
+    /// The struct that an array is passed in.
+    fn array(&mut self, wire: &Wire) {
+        let Wire::Many(of, n) = wire else {
+            return;
+        };
+        let name = wire.rust();
+        if !self.arrays.insert(name.clone()) {
+            return;
+        }
+        self.array(of);
+        let _ = writeln!(self.header, "struct {name} {{ {} v[{n}]; }};", of.c());
+        let (p, r) = (of.proverb(), of.rust());
+        let _ = writeln!(
+            self.imports,
+            "    #[derive(Copy)]\n    pub struct {name} {{ pub v: [{p}; {n}] }}"
+        );
+        let _ = writeln!(
+            self.rust,
+            "#[repr(C)]\n#[derive(Clone, Copy)]\npub struct {name} {{ v: [{r}; {n}] }}"
+        );
+    }
+
     fn slices(&mut self, facts: &Facts) {
         let mut all: BTreeSet<Element> = BTreeSet::from([("u8", "uint8_t")]);
         let functions = facts
@@ -315,6 +339,8 @@ impl Out {
             for wire in params.chain([&f.ret]).flat_map(Form::wires) {
                 if let Wire::Slice(of) = wire {
                     all.insert(of);
+                } else {
+                    self.array(&wire);
                 }
             }
         }
@@ -496,7 +522,7 @@ impl<k: Lifetime> {0}<k> {{
                         rust.push(format!("{x}: {}", w.rust()));
                     }
                     calls.extend(names.iter().cloned());
-                    let by = if matches!(p.form, Form::Mirror { .. }) {
+                    let by = if matches!(p.form, Form::Mirror { .. } | Form::Array(..)) {
                         p.mode
                     } else {
                         ""
@@ -659,24 +685,22 @@ impl<k: Lifetime> {0}<k> {{
         let mut m = 0;
         let _ = writeln!(
             self.rust,
-            "{}\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {shim}({}){rust_ret} {{ unsafe {{\n{rust_before}    let r = {}({}){};\n    {}{give}\n}} }}",
+            "{}\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {shim}({}){rust_ret} {{ unsafe {{\n{rust_before}{}    match {}({}){} {{ r => {{ {}{give} }} }}\n}} }}",
             f.check.replacen("fn check_", &format!("fn check{id}_"), 1),
             rust.join(", "),
+            if f.waits || f.enters {
+                "    let _in = enter();\n"
+            } else {
+                ""
+            },
+            // what is made for the call lives until its result is copied
             if f.waits {
-                format!("{{ let _in = enter(); wait({}", f.rust)
-            } else if f.enters {
-                format!("{{ let _in = enter(); {}", f.rust)
+                format!("wait({}", f.rust)
             } else {
                 f.rust.clone()
             },
             given.join(", "),
-            if f.waits {
-                ") }"
-            } else if f.enters {
-                " }"
-            } else {
-                ""
-            },
+            if f.waits { ")" } else { "" },
             bind(&f.ret, Lang::Rust, "r", &names, &mut m),
         );
         let ret = match &f.ret {
@@ -685,8 +709,10 @@ impl<k: Lifetime> {0}<k> {{
             _ => format!(" -> {}", through_ret.proverb()),
         };
         let call = format!("raw::{shim}({})", calls.join(", "));
-        let end = if wires.is_empty() {
+        let end = if f.ret == Form::Unit {
             format!("{call};")
+        } else if wires.is_empty() {
+            format!("{call};\n        {}", f.ret.lift(Lang::Proverb, &got))
         } else {
             format!(
                 "let r = {call};\n        {}",
@@ -733,6 +759,14 @@ impl<k: Lifetime> {0}<k> {{
                     format!(" -> {t}")
                 }
             };
+            // C has no result for one that never returns
+            let never = m.ret == Form::Never;
+            let across = |t: String| if never { String::new() } else { ret(t) };
+            let (open, close) = if never {
+                ("{ ", "; std::process::abort() }")
+            } else {
+                ("", "")
+            };
             let (p_types, c_types, r_types) = wire_types(m);
             let ps: Vec<_> = p_types
                 .iter()
@@ -758,7 +792,7 @@ impl<k: Lifetime> {0}<k> {{
             raw.push(format!(
                 "{f}: extern fn({by}{g}{}){} needs({EACH})",
                 more(&p_types),
-                ret(m.ret.proverb())
+                across(m.ret.proverb())
             ));
             let c_ret = m.ret.wires().first().map_or("void".into(), |w| w.c());
             c.push(format!(
@@ -769,7 +803,7 @@ impl<k: Lifetime> {0}<k> {{
             rust.push(format!(
                 "{f}: extern \"C\" fn(*mut c_void{}){}",
                 more(&r_types),
-                ret(m.ret.wires().first().map_or("()".into(), |w| w.rust()))
+                across(rust_type(&m.ret))
             ));
             calls.push(tramp.clone());
             self.traits.insert(
@@ -778,7 +812,7 @@ impl<k: Lifetime> {0}<k> {{
                     "extern fn {tramp}<C: {} + Closed>(c: {by}C{}){} needs({EACH}) {{ c.{}({}) }}\n\n",
                     call.of,
                     more(&ps),
-                    ret(m.ret.proverb()),
+                    across(m.ret.proverb()),
                     m.name,
                     uses.join(", ")
                 ),
@@ -800,14 +834,14 @@ impl<k: Lifetime> {0}<k> {{
                 .collect();
             fields.push(f.clone());
             closure = format!(
-                "move |{}| {f}({}{})",
+                "move |{}| {open}{f}({}{}){close}",
                 r_params.join(", "),
                 call.param,
                 more(&r_args)
             );
-            let _ = write!(
+            let _ = writeln!(
                 implemented,
-                "        fn {}({by}self{}){} {{ (self.{f})(self.c{}) }}\n",
+                "        fn {}({by}self{}){} {{ {open}(self.{f})(self.c{}){close} }}",
                 m.name,
                 more(&r_params),
                 ret(rust_type(&m.ret)),
@@ -828,7 +862,7 @@ impl<k: Lifetime> {0}<k> {{
             .zip(&call.methods)
             .map(|(f, m)| {
                 let (_, _, r) = wire_types(m);
-                let ret = if m.ret == Form::Unit {
+                let ret = if matches!(m.ret, Form::Unit | Form::Never) {
                     String::new()
                 } else {
                     format!(" -> {}", rust_type(&m.ret))
@@ -860,7 +894,7 @@ fn wire_types(m: &Method) -> (Vec<String>, Vec<String>, Vec<String>) {
                 r.push(format!("*const {}, usize", of.map_or("u8", |of| of.0)));
             }
             f => {
-                let w: Wire = f.wires()[0];
+                let w: Wire = f.wires().remove(0);
                 p.push(f.proverb());
                 c.push(w.c());
                 r.push(w.rust());
@@ -873,6 +907,7 @@ fn wire_types(m: &Method) -> (Vec<String>, Vec<String>, Vec<String>) {
 fn rust_type(f: &Form) -> String {
     match f {
         Form::Unit => "()".into(),
+        Form::Never => "!".into(),
         Form::Text { of, .. } => format!("&{}", slice(*of)),
         f => f.wires()[0].rust(),
     }
@@ -939,7 +974,8 @@ fn bind(form: &Form, lang: Lang, value: &str, names: &[String], n: &mut usize) -
     let _ = fresh;
     let lowered = form.lower(lang, value, n);
     match names {
-        [] => String::new(),
+        [] if *form == Form::Unit => String::new(),
+        [] => format!("{lowered}; "),
         [one] => format!("let {one} = {lowered}; "),
         _ => format!("let ({}) = {lowered}; ", names.join(", ")),
     }
@@ -951,7 +987,7 @@ const EACH: &str = "&Abort, &Heap, &Globals, &Spawn, &Deadlock";
 const MADE: &str = "// Printed by the Proverb compiler from what rustc says. Do not edit.\n";
 
 const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
-#![allow(dead_code, unused_unsafe, unused_variables, unused_parens, unused_braces, non_camel_case_types, clippy::all)]
+#![allow(dead_code, unused_unsafe, unused_variables, unreachable_code, unreachable_patterns, unused_parens, unused_braces, non_camel_case_types, clippy::all)]
 use std::ffi::c_void;
 
 unsafe fn super_text(p: *mut u8, n: usize) -> &'static str {
@@ -968,6 +1004,10 @@ pub extern \"C\" fn str_view(p: *mut u8, n: usize) -> View<u8> { View { ptr: p, 
 pub extern \"C\" fn str_ptr(p: *mut u8, _: usize) -> *mut u8 { p }
 #[unsafe(no_mangle)]
 pub extern \"C\" fn no_value() -> *mut c_void { std::ptr::dangling_mut::<u8>().cast() }
+#[unsafe(no_mangle)]
+pub extern \"C\" fn to_char(c: u32) -> u32 { c }
+#[unsafe(no_mangle)]
+pub extern \"C\" fn no_value_of_never() -> ! { std::process::abort() }
 ";
 
 /// How a thread waits for a future: it sleeps until the future says that it
@@ -1008,6 +1048,8 @@ typedef struct Str { const char *ptr; size_t len; } Str;
 Str str_view(uint8_t *p, size_t n);
 uint8_t *str_ptr(const char *s, size_t n);
 void *no_value(void);
+void no_value_of_never(void);
+uint32_t to_char(uint32_t c);
 ";
 
 const RAW: &str = "use crate::Rust;
@@ -1021,6 +1063,10 @@ import c \"shim.h\" {
     fn str_ptr(s: &str) -> Ptr<u8>;
     pub trusted \"an address that nothing reads\"
     fn no_value() -> Ptr<c_void>;
+    pub trusted \"Rust never returns to ask for it, since its type has no value\"
+    fn no_value_of_never() -> !;
+    pub trusted \"the number is from a `char` of Rust\"
+    fn to_char(c: u32) -> char;
 ";
 
 const API: &str = "mod raw;

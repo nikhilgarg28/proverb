@@ -570,7 +570,7 @@ impl<'tcx> Reader<'tcx> {
 
     /// How a type crosses. A lifetime without a key is only how a parameter is passed.
     fn form(&mut self, t: Ty<'tcx>) -> Answer<Form> {
-        Ok(match t.kind() {
+        let form = match t.kind() {
             ty::Bool => Form::Scalar("bool", "bool"),
             ty::Char => Form::Char,
             ty::Int(i) => match i {
@@ -579,7 +579,7 @@ impl<'tcx> Reader<'tcx> {
                 ty::IntTy::I32 => Form::Scalar("i32", "int32_t"),
                 ty::IntTy::I64 => Form::Scalar("i64", "int64_t"),
                 ty::IntTy::Isize => Form::Scalar("isize", "ptrdiff_t"),
-                ty::IntTy::I128 => return Err("`i128`, which C has no type for".into()),
+                ty::IntTy::I128 => Form::Wide("i128"),
             },
             ty::Uint(i) => match i {
                 ty::UintTy::U8 => Form::Scalar("u8", "uint8_t"),
@@ -587,10 +587,25 @@ impl<'tcx> Reader<'tcx> {
                 ty::UintTy::U32 => Form::Scalar("u32", "uint32_t"),
                 ty::UintTy::U64 => Form::Scalar("u64", "uint64_t"),
                 ty::UintTy::Usize => Form::Scalar("usize", "size_t"),
-                ty::UintTy::U128 => return Err("`u128`, which C has no type for".into()),
+                ty::UintTy::U128 => Form::Wide("u128"),
             },
             ty::Float(ty::FloatTy::F32) => Form::Float(32),
             ty::Float(ty::FloatTy::F64) => Form::Float(64),
+            ty::Never => Form::Never,
+            ty::Array(x, n) => {
+                let len = n
+                    .try_to_target_usize(self.tcx)
+                    .ok_or_else(|| format!("the type `{t}`, whose length isn't known"))?;
+                match self.form(*x)? {
+                    of @ (Form::Scalar(..)
+                    | Form::Char
+                    | Form::Float(_)
+                    | Form::Wide(_)
+                    | Form::Array(..)
+                    | Form::Mirror { .. }) => Form::Array(Box::new(of), len),
+                    _ => return Err(format!("the type `{t}`")),
+                }
+            }
             ty::Tuple(xs) if xs.is_empty() => Form::Unit,
             ty::Tuple(xs) => Form::Tuple(xs.iter().map(|x| self.form(x)).collect::<Answer<_>>()?),
             ty::Ref(r, x, m) => match x.kind() {
@@ -613,6 +628,7 @@ impl<'tcx> Reader<'tcx> {
                 _ if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) => {
                     Form::Copied(Box::new(self.form(*x)?))
                 }
+                ty::Array(..) if m.is_not() => Form::Copied(Box::new(self.form(*x)?)),
                 ty::Adt(..) => match self.form(*x)? {
                     Form::Own { name, keys, rust } => Form::Lent {
                         name,
@@ -665,7 +681,14 @@ impl<'tcx> Reader<'tcx> {
                 }
             }
             _ => return Err(format!("the type `{t}`")),
-        })
+        };
+        // the core has no instance of a type for `!`
+        if form != Form::Never && never(&form) {
+            return Err(format!(
+                "the type `{t}`, which Proverb can't take apart yet"
+            ));
+        }
+        Ok(form)
     }
 
     /// A type with nothing hidden and nothing to free is the same type in Proverb.
@@ -693,7 +716,11 @@ impl<'tcx> Reader<'tcx> {
             let mut fields = Vec::new();
             for f in &v.fields {
                 let x = f.ty(self.tcx, *args).skip_norm_wip();
-                let plain = x.is_integral()
+                let plain = (x.is_integral()
+                    && !matches!(
+                        x.kind(),
+                        ty::Int(ty::IntTy::I128) | ty::Uint(ty::UintTy::U128)
+                    ))
                     || x.is_bool()
                     || x.is_floating_point()
                     || (x.is_adt() && x != t && self.mirror(x).is_some());
@@ -722,6 +749,7 @@ impl<'tcx> Reader<'tcx> {
             rust: self.rust(t),
             variants,
             is_enum: def.is_enum(),
+            copy: self.tcx.type_is_copy_modulo_regions(self.env(), t),
         })
     }
 
@@ -1418,11 +1446,7 @@ impl<'tcx> Reader<'tcx> {
             let output = output.fold_with(&mut ty::BottomUpFolder {
                 tcx,
                 ty_op: |t| match t.kind() {
-                    ty::Ref(_, x, m)
-                        if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) =>
-                    {
-                        *x
-                    }
+                    ty::Ref(_, x, m) if m.is_not() && copied(*x) => *x,
                     _ => t,
                 },
                 lt_op: |r| r,
@@ -1544,30 +1568,46 @@ impl<'tcx> Reader<'tcx> {
                 continue;
             }
             let form = match self.form(*t)? {
-                Form::Copied(x) if matches!(*x, Form::Mirror { .. }) => *x,
+                Form::Copied(x) if matches!(*x, Form::Mirror { .. } | Form::Array(..)) => *x,
                 form => form,
             };
             if let ty::Ref(r, ..) = t.kind()
-                && matches!(form, Form::Copied(_) | Form::Mirror { .. })
+                && matches!(
+                    form,
+                    Form::Copied(_) | Form::Mirror { .. } | Form::Array(..)
+                )
                 && (self.key(*r).is_some() || by_place && place == Some(*r))
             {
                 return Err("a borrow that Rust may keep of a value that is copied".into());
             }
-            let mode = match t.kind() {
-                ty::Ref(..) if matches!(form, Form::Copied(_)) => "",
-                ty::Ref(r, _, m)
-                    if self.key(*r).is_none() || matches!(form, Form::Mirror { .. }) =>
-                {
-                    if m.is_mut() { "&mut" } else { "&" }
-                }
-                _ => "",
-            };
+            let mode =
+                match t.kind() {
+                    ty::Ref(..) if matches!(form, Form::Copied(_)) => "",
+                    ty::Ref(r, _, m)
+                        if self.key(*r).is_none()
+                            || matches!(form, Form::Mirror { .. } | Form::Array(..)) =>
+                    {
+                        if m.is_mut() { "&mut" } else { "&" }
+                    }
+                    _ => "",
+                };
+            if never(&form) {
+                return Err(format!("the parameter `{t}`, which no value can fill"));
+            }
             if mode.is_empty() && !t.is_ref() && needs_value(&form) {
                 return Err(format!("the parameter `{t}`"));
             }
             out.push(Arg::Plain(Param { name, form, mode }));
         }
         let ret = self.form(output)?;
+        // its elements can't be copied out of it in Rust
+        let lent = output
+            .walk()
+            .filter_map(|a| a.as_type())
+            .find(|t| matches!(t.kind(), ty::Ref(_, x, _) if x.is_array() && !copied(*x)));
+        if let Some(t) = lent {
+            return Err(format!("the type `{t}`"));
+        }
         let path = crate::named!(tcx.def_path_str(id));
         let own: Vec<_> = tcx
             .generics_of(id)
@@ -1910,7 +1950,7 @@ impl<'tcx> Reader<'tcx> {
 
     fn returned(&mut self, t: Ty<'tcx>) -> Answer<Form> {
         match self.form(t)? {
-            f @ (Form::Scalar(..) | Form::Unit) => Ok(f),
+            f @ (Form::Scalar(..) | Form::Unit | Form::Never) => Ok(f),
             _ => Err(format!("a callback that returns `{t}`")),
         }
     }
@@ -1989,6 +2029,25 @@ fn boxed(form: &Form) -> bool {
         Form::Option(x) => boxed(x),
         Form::Result(a, b) => boxed(a) || boxed(b),
         Form::Tuple(xs) => xs.iter().any(boxed),
+        _ => false,
+    }
+}
+
+/// Whether Rust lends it only to be read: a number, or an array of these.
+fn copied(t: Ty<'_>) -> bool {
+    match t.kind() {
+        ty::Array(x, _) => copied(*x),
+        _ => t.is_numeric() || t.is_bool() || t.is_char(),
+    }
+}
+
+/// Whether a `!` would have to be passed.
+fn never(f: &Form) -> bool {
+    match f {
+        Form::Never => true,
+        Form::Option(x) | Form::Copied(x) => never(x),
+        Form::Result(x, y) => never(x) || never(y),
+        Form::Tuple(xs) => xs.iter().any(never),
         _ => false,
     }
 }

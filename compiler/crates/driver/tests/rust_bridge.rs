@@ -576,3 +576,119 @@ fn stated_permissions_count_in_every_crate() {
         "{said}"
     );
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn arrays_and_wide_integers_cross() {
+    let f = Fixture::new(
+        r#"pub struct Small { pub b: bool, pub n: u16 }
+pub struct Point { pub x: u32, pub s: Small }
+pub enum Kind { Dot(u8), Line(Point), Other }
+pub fn turn(ps: [Point; 2]) -> [Point; 2] { let [a, b] = ps; [b, a] }
+pub fn kinds(k: [Kind; 3]) -> [Kind; 3] { let [a, b, c] = k; [c, a, b] }
+pub fn grid(x: [[u8; 3]; 2]) -> [[u8; 2]; 3] { std::array::from_fn(|i| std::array::from_fn(|j| x[j][i])) }
+pub fn grid_ref(x: &[[u8; 3]; 2]) -> &[[u8; 3]; 2] { x }
+pub fn cgrid(x: [[char; 2]; 2]) -> [[char; 2]; 2] { [x[1], x[0]] }
+pub fn wides(x: [u128; 2]) -> Option<[i128; 2]> { Some([-(x[1] as i128), x[0] as i128]) }
+pub fn floats(x: [f64; 3]) -> ([f32; 3], u128) { (x.map(|v| v as f32 * 2.0), 7) }
+pub fn empty(x: [u32; 0]) -> [u64; 0] { x.map(u64::from) }
+pub fn empties(x: [[u32; 0]; 3]) -> [[u32; 0]; 3] { x }
+pub fn big(x: [u64; 1000]) -> [u64; 1000] { x.map(|v| v + 1) }
+pub fn maybe(x: Option<[u8; 4]>) -> Result<[u8; 4], [u16; 2]> { x.ok_or([1, 2]) }
+pub fn cell(x: &u128) -> u128 { *x * 2 }
+pub struct Hash { h: [u8; 32], w: u128 }
+impl Hash {
+    pub fn new(h: [u8; 32], w: u128) -> Self { Hash { h, w } }
+    pub fn wide(&self) -> &u128 { &self.w }
+    pub fn bytes(&self) -> &[u8; 32] { &self.h }
+    pub fn fields(&self) -> (u32, &[u8; 32]) { (9, &self.h) }
+    pub fn point(&self) -> Option<&[u8; 32]> { Some(&self.h) }
+}
+pub struct Parts<const N: usize> { v: [u16; N] }
+impl<const N: usize> Parts<N> { pub fn of(v: [u16; N]) -> Self { Parts { v } } pub fn get(&self) -> [u16; N] { self.v } }
+pub type Two = Parts<2>;
+pub struct Lent { s: [Small; 2] }
+impl Lent { pub fn new() -> Self { Lent { s: [Small { b: true, n: 1 }, Small { b: false, n: 2 }] } } pub fn small(&self) -> &[Small; 2] { &self.s } }
+pub fn larger<'a>(a: &'a u32, b: &'a u32) -> &'a u32 { a.max(b) }
+pub struct Inner { pub n: u8 }
+pub struct Outer { pub i: Inner, pub m: u32 }
+pub struct Keeps { o: Outer }
+impl Keeps { pub fn new() -> Self { Keeps { o: Outer { i: Inner { n: 3 }, m: 4 } } } pub fn outer(&self) -> &Outer { &self.o } }
+#[derive(Clone, Copy)]
+pub struct Twin { pub a: u32, pub b: bool }
+pub fn twins(x: [[Twin; 2]; 2]) -> [[Twin; 2]; 2] { [[x[0][1], x[0][0]], [x[1][1], x[1][0]]] }
+pub fn total(xs: &[u128]) -> u128 { xs.iter().sum() }"#,
+        "use rust::helpers::{Hash, Keeps, Kind, Point, Small, Twin, Two, big, cell, cgrid, empties, empty, floats, grid, grid_ref, kinds, larger, maybe, twins, turn, wides};
+fn p(x: u32) -> Point { Point { x: x, s: Small { b: true, n: 5u16 } } }
+fn code(k: &Kind) -> u32 { match k { Kind::Dot(n) => n as u32, Kind::Line(p) => p.x, Kind::Other => 99 } }",
+        "    let t = turn([p(1), p(2)]);
+    check(!(t[0].x != 2 || t[1].x != 1 || t[1].s.n != 5u16 || !t[0].s.b));
+    let k = kinds([Kind::Dot(4u8), Kind::Line(p(8)), Kind::Other]);
+    check(!(code(&k[0]) != 99 || code(&k[1]) != 4 || code(&k[2]) != 8));
+    let g = grid([[1u8, 2u8, 3u8], [4u8, 5u8, 6u8]]);
+    check(!(g[0][1] != 4u8 || g[2][0] != 3u8 || g[1][1] != 5u8));
+    let rows = [[1u8, 2u8, 3u8], [4u8, 5u8, 6u8]];
+    let r = grid_ref(&rows);
+    check(!(r[1][2] != 6u8));
+    let c = cgrid([['a', 'b'], ['c', 'é']]);
+    check(!(c[0][1] != 'é' || c[1][0] != 'a'));
+    match wides([18446744073709551617u128, 3u128]) { Some(w) => check(!(w[0] != -3i128 || w[1] != 18446744073709551617i128)), None => abort() }
+    let (f, seven) = floats([0.5, 1.5, 2.5]);
+    check(!(f[2].to_bits() != 0x40a00000 || f[0].to_bits() != 0x3f800000 || seven != 7u128));
+    let e = empty([]);
+    check(!(e.len() != 0usize));
+    let es = empties([[], [], []]);
+    check(!(es.len() != 3usize));
+    let b = big([41u64; 1000]);
+    check(!(b[999] != 42u64 || b[0] != 42u64));
+    match maybe(Some([1u8, 2u8, 3u8, 4u8])) { Ok(x) => check(!(x[3] != 4u8)), Err(_) => abort() }
+    match maybe(None) { Ok(_) => abort(), Err(e) => check(!(e[1] != 2u16)) }
+    check(!(cell(9223372036854775808u128) != 18446744073709551616u128));
+    let h = Hash::new([7u8; 32], 18446744073709551617u128);
+    let hs = h.bytes();
+    check(!(h.wide() != 18446744073709551617u128 || hs[31] != 7u8));
+    let (n, hb) = h.fields();
+    check(!(n != 9 || hb[0] != 7u8));
+    match h.point() { Some(x) => check(!(x[1] != 7u8)), None => abort() }
+    let two = Two::of([3u16, 4u16]).get();
+    check(!(two[1] != 4u16));
+    check(!(larger(3, 9) != 9));
+    let _o = Keeps::new();
+
+    let w = twins([[Twin { a: 1, b: true }, Twin { a: 2, b: false }], [Twin { a: 3, b: true }, Twin { a: 4, b: false }]]);
+    check(!(w[0][1].a != 1 || w[1][0].b || w[1][1].a != 3));",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c", "--profile", "release"]);
+    f.main(
+        "use rust::helpers::total;",
+        "    let xs = [1u128, 2u128];\n    let _n = total(&xs[..]);",
+    );
+    f.fails(&["check"], "`&[u128]`");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_rust_function_may_never_return() {
+    let f = Fixture::new(
+        "pub fn quit(code: i32) -> ! { std::process::exit(code) }
+         pub fn next() -> Result<u32, !> { Ok(7) }
+         pub fn take(r: Result<u32, !>) -> u32 { match r { Ok(n) => n } }
+         pub trait End { fn end(&self, n: u32) -> !; }
+         pub fn until(e: &dyn End) -> u32 { e.end(8) }",
+        "use rust::helpers::quit;\nfn code(n: u32) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { if n == 1 { 5 } else { quit(7) } }",
+        "    check(code(1) == 5);\n    let _n = code(2);\n    abort()",
+    );
+    let (output, said) = f.proverb(&["run"]);
+    assert_eq!(output.status.code(), Some(7), "{said}");
+    f.main("use rust::helpers::next;", "    let _n = next();");
+    f.fails(&["check"], "can't take apart yet");
+    f.main("use rust::helpers::take;", "    let _n = take(Ok(3));");
+    f.fails(&["check"], "`rust::helpers::take`");
+    f.main(
+        "use rust::Rust;\nuse rust::helpers::{End, quit, until};\nstruct Quits {}\nimpl End for Quits { fn end(&self, n: u32) -> ! needs(&Rust) { quit(i32::truncate(n)) } }",
+        "    let quits = Quits {};\n    let _n = until(&quits);",
+    );
+    let (output, said) = f.proverb(&["run"]);
+    assert_eq!(output.status.code(), Some(8), "{said}");
+}

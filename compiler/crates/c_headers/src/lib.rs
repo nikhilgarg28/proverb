@@ -457,6 +457,7 @@ impl Writer<'_> {
         Some(match kind {
             Kind::Int(int) => c_integer(int)?.into(),
             Kind::Bool => "bool".into(),
+            Kind::Char => "uint32_t".into(),
             // C sees no logical argument: `db<id>` is its `struct db`
             Kind::Adt(id, _)
                 if sigs.adts.get(&id).is_some_and(|adt| {
