@@ -1,0 +1,16 @@
+{
+  "question": "May a function return a borrow of a constant?",
+  "spec": [
+    "refs.value",
+    "refs.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn zero<'a>() -> Option<&'a u32> { Some(&0) }\n\nfn f() -> u32 {\n    match zero() { Some(r) => *r, None => 1 }\n}\n\n// f() => 0\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

@@ -6189,6 +6189,40 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
     (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (typeLevelsOk under L)) && typeLevelsOk under L body
   | _ => true
 
+/-- The type parameters of the struct or enum `nm`. -/
+def typeParamsOf (P : Program) (nm : String) : List TyParam :=
+  match P.structs.find? (·.name == nm) with
+  | some d => d.typeParams
+  | none => ((P.enums.find? (·.name == nm)).map (·.typeParams)).getD []
+
+/-- Each type argument in `T` has the classes its parameter asks for
+(`core.check.instance`), and so has each that its evidence names
+(`core.check.evidence`). The bounds are `boundsMetBy`'s. -/
+partial def argumentClasses (P : Program) : Ty → Bool
+  | .named n Ts _ es =>
+    ((typeParamsOf P n).zip Ts).all (fun (q, T) => hasClasses P q T) &&
+      es.all (evidenceClasses P) && Ts.all (argumentClasses P)
+  | .assoc _ _ Ts _ es => es.all (evidenceClasses P) && Ts.all (argumentClasses P)
+  | .ptr T | .static T | .slice T | .array T _ => argumentClasses P T
+  | .tuple Ts _ => Ts.all (argumentClasses P)
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all (argumentClasses P)
+  | .any bs _ body =>
+    let P := P.inAny bs
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (argumentClasses P)) &&
+      argumentClasses P body
+  | _ => true
+
+/-- The types that a statement itself writes, without those of the
+statements in it. -/
+def writtenTys (stmt : Stmt KTm KTy) : List Ty :=
+  let all := fun (_ : String) (ts : List Ty) => ts
+  match stmt with
+  | .var _ t _ | .openAny _ t .. => [t]
+  | .assign _ r _ => rvalTys all r
+  | .holdCall _ f args .. => targetTys all f ++ argsTys all args
+  | .enter _ f .. => targetTys all f
+  | .ret o _ => operandTys all o
+  | _ => []
 
 def oracle (P : Program) : Oracle KTm KTy where
   proofType L
@@ -6199,15 +6233,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   same L a b := accepted (sameIn P L a b)
   convTy L _ T U := convTyIn P L T U
   levelsOk := levelsOk P
-  writtenLevelsOk L stmt :=
-    let all := fun (_ : String) (ts : List Ty) => ts
-    (match stmt with
-      | .var _ t _ | .openAny _ t .. => [t]
-      | .assign _ r _ => rvalTys all r
-      | .holdCall _ f args .. => targetTys all f ++ argsTys all args
-      | .enter _ f .. => targetTys all f
-      | .ret o _ => operandTys all o
-      | _ => []).all (typeLevelsOk P L)
+  writtenLevelsOk L stmt := (writtenTys stmt).all (typeLevelsOk P L)
+  writtenClassesOk stmt := (writtenTys stmt).all (argumentClasses P)
   memberBounds := memberBounds P
   implements T b := meets P T b
   proves L e T b := evidenceLevelsOk P L e && provesBound P e T b
@@ -6921,12 +6948,6 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .owned R => [R]
     | .places cs => cs.map (·.2)
 
-/-- The type parameters of the struct or enum `nm`. -/
-def typeParamsOf (P : Program) (nm : String) : List TyParam :=
-  match P.structs.find? (·.name == nm) with
-  | some d => d.typeParams
-  | none => ((P.enums.find? (·.name == nm)).map (·.typeParams)).getD []
-
 mutual
 /-- Every part of a type that is a value there has a known size: a foreign
 object stands only behind `&`, `&mut` and `Ptr` (`foreign.object.foreign`).
@@ -7016,6 +7037,32 @@ def Program.foreignOk (P : Program) : Chk Unit := do
     if let some sig := P.sigs.lookup name then bodySized name sig body
   for (name, sig, body) in P.erasedFns do
     if let some body := body then bodySized name sig body
+
+/-- `argumentClasses` of every type that a declaration writes; the checker of
+statements asks the same of a body's (`Oracle.writtenClassesOk`). A value has
+a type that is written where it is made, and substitution keeps the classes
+of an argument, so no value has a type whose arguments lack a class
+(`core.check.instance`). -/
+def Program.instancesOk (P : Program) : Chk Unit := do
+  let ok (decl : String) (scope : List TyParam) (tys : List Ty) : Chk Unit := do
+    let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
+    unless (bounds ++ tys).all (argumentClasses { P with scope }) do
+      throw { decl, rule := "core.check.instance"
+              detail := "an argument of a type lacks a class its parameter asks for" }
+  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2))
+  for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
+  for d in P.statics do ok d.name [] [d.ty]
+  for (name, sig) in P.sigs do ok name sig.typeParams (sigTys sig)
+  for t in P.traits do
+    ok t.name t.lead []
+    for (m, sig) in t.members do
+      -- a call gives the classes that the default asks beyond the trait's,
+      -- also one that reaches an override (`memberBounds`)
+      let asked := (((t.defaults.lookup m).bind (fun g => P.sigs.lookup g)).map (·.typeParams)).getD t.lead
+      let lead := (t.lead.zip asked).map fun (q, a) =>
+        { q with copy := a.copy, maybeLinear := a.maybeLinear, maybeLocal := a.maybeLocal }
+      ok m (lead ++ sig.typeParams) (sigTys sig)
+  for i in P.impls do ok i.trait i.typeParams (i.ty :: i.args ++ i.assocTys.map (·.2))
 
 /-- The program with the kernel's constant for each trait value type it
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
@@ -7328,6 +7375,7 @@ def Program.check (P : Program) : Chk Unit := do
   P.foundedOk
   P.finiteOk
   P.boundOk
+  P.instancesOk
   -- A Copy type has no cleanup: no `Drop` of its own, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
