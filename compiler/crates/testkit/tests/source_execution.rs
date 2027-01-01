@@ -2236,6 +2236,18 @@ fn large_locals_dropped_at_exits_return_42() {
 }
 
 #[test]
+fn a_struct_that_holds_a_ref_states_a_fact_about_itself() {
+    assert_source_returns_42(include_str!("source-runs/struct-with-a-ref-claims.prvb"));
+}
+
+#[test]
+fn a_function_pointer_in_a_generic_struct_takes_one_word() {
+    assert_source_returns_42(include_str!(
+        "source-runs/function-pointer-in-generic-struct.prvb"
+    ));
+}
+
+#[test]
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }
