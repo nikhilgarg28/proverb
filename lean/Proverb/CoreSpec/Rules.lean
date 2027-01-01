@@ -337,6 +337,15 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
   (S.locals.filter fun e => e.1 ∉ listed.map (·.place)).map fun e =>
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
+def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
+  { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
+
+/-- `S` without the holds `R`, which every path to a join point released
+(`core.check.join.release`). What was known of the variant of a hold's place
+ends with it, as a later hold may take the name. -/
+def State.dropHolds (S : State Tm LT) (R : List String) : State Tm LT :=
+  R.foldl (fun S x => (S.forget ⟨.loc x, []⟩).dropHold x) S
+
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
@@ -643,9 +652,6 @@ inductive YieldedWhole : Content Tm LT → List Tm → Prop
 scope entered through it has been exited (`core.check.release`). -/
 def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
   (∀ e ∈ S.held, e.1.root ≠ .loc x) ∧ (h.entered = true → h.exited = true)
-
-def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
 
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to
@@ -1146,11 +1152,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ xs) →
       Checks J (armState K S S1 T t h v (some xs) Us) s →
       Checks J S (.selectVal o v pr h xs s)
-  /-- `core.check.join`. -/
-  | join {J S j listed params body rest U Mv Sh Sb} :
-      Enters K D S listed params U Mv Sh Sb →
+  /-- `core.check.join`. `R` are the holds of `S` that every jump has
+  released (`core.check.join.release`): the body starts without them, and a
+  jump is compared with `S` without them. -/
+  | join {J S j listed params body rest U Mv Sh Sb R} :
+      (∀ x ∈ R, x ∈ S.holds.map Hold.name) →
+      Enters K D (S.dropHolds R) listed params U Mv Sh Sb →
       Checks J Sb body →
-      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest →
+      Checks ((j, { listed, params, base := S.dropHolds R, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest →
       Checks J S (.join j listed params body rest)
   | jump {J S j js args} :
       J.lookup j = some js → Arrives K D S js args →

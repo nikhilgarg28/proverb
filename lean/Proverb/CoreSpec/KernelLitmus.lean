@@ -2393,6 +2393,226 @@ def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
     (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
     (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
 
+/-- Holds that end before a join (`core.check.join.release`): one that every
+path released isn't in force after it, and one that only some released is
+an error. `fn keep(c: bool, b: bool) -> (bool; pf: @(result = <claim>))` starts
+with `var p: bool := b; var r: bool; hold h = &p`. -/
+def releaseCases : List TraitCase :=
+  let p := loc "p"
+  let r := loc "r"
+  let no : Operand KTm KTy := .const (.bool false)
+  let plainSig : Sig := { keepSig with gives := [] }
+  let start (ex : Bool) (rest : S) : S :=
+    .var "p" .bool (.assign p (.use (.copy (loc "b"))) (.var "r" .bool (.hold "h" ex p [] rest)))
+  let fork (listed : List (Listed KTm)) (yes no body : S) : S :=
+    .join "j" listed [] body (.case (.copy (loc "c")) "e" [("true", none, yes), ("false", none, no)])
+  let only : List (Listed KTm) := [("r", "rv")]
+  let set (q : Place KTm KTy) (o : Operand KTm KTy) (rest : S) : S := .assign q (.use o) rest
+  let over (q : Place KTm KTy) (o : Operand KTm KTy) (rest : S) : S := .clear q (set q o rest)
+  let jump : S := .jump "j" []
+  let release (x : String) (rest : S) : S := .release x [] rest
+  let back : S := .ret (.copy r) []
+  -- `r := copy h; release h; jump j`
+  let reads (rest : S) : S := set r (.copy (loc "h")) rest
+  let ends : S := reads (release "h" jump)
+  let case (name : String) (body : S) (expect : String) (sig : Sig := plainSig) : TraitCase :=
+    { name := s!"a hold and a join: {name}", sig, body, expect }
+  [ case "released on every path, and the place written after"
+      (start false (fork only ends ends (over p no back))) "ok",
+    case "released on no path, and after the join"
+      (start false (fork only (reads jump) (reads jump) (release "h" back))) "ok",
+    case "released on one path only"
+      (start false (fork only ends (reads jump) back)) "core.check.hold.exit",
+    case "released on one path only, and after the join"
+      (start false (fork only ends (reads jump) (release "h" back))) "core.check.hold.exit",
+    case "released on every path, and again after"
+      (start false (fork only ends ends (release "h" back))) "core.check.release",
+    case "released on every path, and read through after"
+      (start false (fork only ends ends (.ret (.copy (loc "h")) []))) "core.ctx",
+    case "released on every path, with another hold still on the place"
+      (start false (.hold "k" false p [] (fork only ends ends (over p no (release "k" back))))) "core.check.hold",
+    case "the inner of two released on every path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" jump)) (reads (release "k" jump)) (release "h" (over p no back))))) "ok",
+    case "both of two released on every path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" (release "h" jump))) (reads (release "k" (release "h" jump))) (over p no back)))) "ok",
+    case "both of two released, the outer first on one path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" (release "h" jump))) (reads (release "h" (release "k" jump))) (over p no back))))
+      "core.check.release",
+    case "one path holds another place by the same name"
+      (start false (fork only (reads (release "h" (.hold "h" false (loc "c") [] jump))) (reads jump)
+        (release "h" back))) "core.check.join",
+    -- the place of an exclusive hold has the content its release gave it
+    case "an exclusive one written through, its place listed"
+      (start true (fork [("r", "rv"), ("p", "pv")] (over (loc "h") no ends) ends (over p no back))) "ok",
+    case "an exclusive one written through, its place not listed and written after"
+      (start true (fork only (over (loc "h") no ends) ends (set p no back))) "ok",
+    case "an exclusive one written through, its place not listed and read after"
+      (start true (fork only (over (loc "h") no ends) ends (.ret (.copy p) []))) "core.check.copy",
+    case "an exclusive one written before the statement, its old content claimed after"
+      (start true (over (loc "h") no (fork only ends ends (.ret (.copy p) [.term (refl boolTy (v "b"))]))))
+      "core.check.copy" (sig := keepSig),
+    case "an exclusive one written before the statement, its old content claimed of the listed place"
+      (start true (over (loc "h") no (fork [("r", "rv"), ("p", "pv")] ends ends
+        (.ret (.copy p) [.term (refl boolTy (v "b"))])))) "core.check.join" (sig := keepSig),
+    case "an exclusive one not written, its place's content still known"
+      (start true (fork only ends ends (.ret (.copy p) [.term (refl boolTy (v "b"))]))) "ok" (sig := keepSig),
+    -- a loop's head and exit are as before
+    case "released in a loop's body, which continues"
+      (start false (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, release "h" (.continue "l" [])), ("false", none, .break "l" [])])
+        (set r no (release "h" back)))) "core.check.join",
+    case "released in a loop's body, which breaks"
+      (start false (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, .continue "l" []), ("false", none, release "h" (.break "l" []))])
+        (set r no back))) "core.check.join",
+    case "released in a loop's body, which jumps out to the join"
+      (start false (.join "j" only [] (over p no back) (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, .continue "l" []), ("false", none, ends)])
+        ends))) "ok",
+    case "an outer join, reached after an inner one that ended the hold"
+      (start false (.join "o" only [] (over p no back) (fork only ends ends (.jump "o" [])))) "ok",
+    case "an outer join, reached after an inner one and past it with the hold"
+      (start false (.join "o" only [] back (fork only ends (reads (.jump "o" [])) (.jump "o" [])))) "core.check.hold.exit" ]
+
+/-- A hold that ends before a join, beside a place that is partly moved there
+(`core.check.join.release` with the partial shapes of `core.check.join`), and
+what else the checker knows of a hold's name. -/
+def releaseShapeCases : List TraitCase :=
+  let p := loc "p"
+  let o := loc "o"
+  let r := loc "r"
+  let no : Operand KTm KTy := .const (.bool false)
+  let jump : S := .jump "j" []
+  let set (q : Place KTm KTy) (x : Operand KTm KTy) (k : S) : S := .assign q (.use x) k
+  let over (q : Place KTm KTy) (k : S) : S := .clear q (set q no k)
+  let release (x : String) (k : S) : S := .release x [] k
+  let reads (x : String) (k : S) : S := set r (.copy (loc x)) k
+  let fork (listed : List (Listed KTm)) (yes no_ body : S) : S :=
+    .join "j" listed [] body (.case (.copy (loc "c")) "e" [("true", none, yes), ("false", none, no_)])
+  let only : List (Listed KTm) := [("r", "rv")]
+  let named (name : String) : String := s!"a hold and a partly moved place: {name}"
+  -- `fn keep(c: bool, b: bool) -> (bool; pf: @(result = b))`, or without `pf`.
+  -- `var p: (bool, bool, bool)`, open: `p.0` is missing, and `p.1` and `p.2` are
+  -- `b`; `var r: bool; hold h = &mut p.1`
+  let y := Place.field p "1"
+  let z := Place.field p "2"
+  let b : Operand KTm KTy := .copy (loc "b")
+  let claim (q : Place KTm KTy) : S := .ret (.copy q) [.term (refl boolTy (v "b"))]
+  let part (name : String) (rest : S) (expect : String) (sig : Sig := keepSig) : TraitCase :=
+    { name := named name, sig, expect
+      body := .var "p" (.tuple [.bool, .bool, .bool]) (.unpack p (set y b (set z b
+        (.var "r" .bool (.hold "h" true y [] rest))))) }
+  let noFact : Sig := { keepSig with gives := [] }
+  let listsField : List (Listed KTm) := [("r", "rv"), { place := "p", fields := ["1"], var := "pv" }]
+  let ends : S := reads "h" (release "h" jump)
+  let writes : S := over (loc "h") ends
+  -- `fn spend(c: bool, o: (Opt, bool, bool)) -> bool`, where `Opt` isn't plain.
+  -- `var r: bool; unpack o; hold h = &o.1`
+  let first := Place.field o "0"
+  let second := Place.field o "1"
+  let third := Place.field o "2"
+  let sink (k : S) : S :=
+    .var "s" .bool (.assign (loc "s") (.call { callee := .fn "sink" } [.val (.move first)] [] [] []) (.endE "s" k))
+  let moves (name : String) (rest : S) (expect : String) : TraitCase :=
+    { name := named name, expect
+      fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)]
+      sig := spendSig (.tuple [opt, .bool, .bool])
+      body := .var "r" .bool rest }
+  let held (rest : S) : S := .unpack o (.hold "h" false second [] rest)
+  let back (q : Place KTm KTy) : S := .ret (.copy q) []
+  let spent : S := reads "h" (release "h" (sink jump))
+  -- `loop l { <body> } <after>`
+  let round (body after : S) : S := .loop "l" [] [] [] [] [] body after
+  let stop : S := .break "l" []
+  -- `fn look(c: bool, o: &Opt, q: &Opt) -> bool`:
+  -- `var r: bool; hold h = &o; case h { None => .., Some => <rest> }`
+  let look (name : String) (rest : S) (expect : String) : TraitCase :=
+    { name := s!"a hold and a join: {name}", expect
+      sig := { params := [("c", .val, .bool), ("o", .shr, optTy), ("q", .shr, optTy)], ret := .owned .bool }
+      body := .var "r" .bool (.hold "h" false o [] (.casePlace false (loc "h") "k"
+        [("None", release "h" (retBool false)), ("Some", rest)])) }
+  let payload (x : String) (k : S) : S :=
+    .clear r (set r (.copy (.field (.payload (loc x) "Some") "0")) k)
+  let seen : S := payload "h" (release "h" jump)
+  let again (rest : S) : S := .hold "h" false (loc "q") [] rest
+  [ part "a field written through the hold and listed, its sibling still known"
+      (fork listsField writes ends (claim z)) "ok",
+    part "a field written through the hold and listed, its old content claimed"
+      (fork listsField writes ends (claim y)) "core.check.join",
+    part "a field written through the hold and not listed, read after"
+      (fork only writes writes (back y)) "ok" noFact,
+    part "a field written through the hold and not listed, its old content claimed"
+      (fork only writes writes (claim y)) "core.check.join",
+    part "a field written through the hold and not listed, written after"
+      (fork only writes writes (over y (back y))) "ok" noFact,
+    part "a field not written, its content still known"
+      (fork only ends ends (claim y)) "ok",
+    part "a field whose hold ended on one path only"
+      (fork listsField writes (reads "h" jump) (back z)) "core.check.hold.exit" noFact,
+    part "a sibling of the field written and not listed"
+      (fork listsField (reads "h" (release "h" (over z jump))) ends (back y)) "core.check.join" noFact,
+    part "the missing field filled on one path, the hold ended on both"
+      (fork only (reads "h" (release "h" (set (.field p "0") no jump))) ends (back z)) "core.check.unpack" noFact,
+    moves "a field moved out on every path after the hold ended"
+      (held (fork only spent spent (back second))) "ok",
+    moves "a field moved out on every path, and moved again after the join"
+      (held (fork only spent spent (sink (back r)))) "core.check.move",
+    moves "a field moved out on one path only, the hold ended on both"
+      (held (fork only spent ends (back second))) "core.check.join",
+    moves "a field moved out on every path, the hold ended on one only"
+      (held (fork only spent (reads "h" (sink jump)) (back second))) "core.check.hold.exit",
+    moves "the whole place held, and moved from on every path after the hold ended"
+      (.hold "h" false o [] (fork [] (release "h" (.unpack o (sink jump))) (release "h" (.unpack o (sink jump)))
+        (over second (back second)))) "ok",
+    moves "the whole place held, and moved from before the hold ended"
+      (.hold "h" false o [] (fork [] (.unpack o (sink (release "h" jump))) (release "h" (.unpack o (sink jump)))
+        (back second))) "core.check.hold",
+    moves "a second hold on a sibling lasts past the join"
+      (held (.hold "k" true third [] (fork only spent spent (over (loc "k") (release "k" (over second (back third)))))))
+      "ok",
+    moves "a second hold on a sibling lasts past the join, and the sibling is written"
+      (held (.hold "k" true third [] (fork only spent spent (over third (release "k" (back third))))))
+      "core.check.hold",
+    moves "a hold made in a loop's body ends before a join, which breaks"
+      (.unpack o (round (.hold "h" false second [] (fork only spent spent stop)) (back second))) "ok",
+    moves "a hold made in a loop's body ends before a join, and the moved field is used after the loop"
+      (.unpack o (round (.hold "h" false second [] (fork only spent spent stop)) (sink (back second)))) "core.check.move",
+    moves "a hold made before a loop ends before a join in its body, which breaks"
+      (held (round (fork only spent spent stop) (back second))) "core.check.join",
+    -- the name of a hold that ended is free
+    look "released on every path, and its name holds another place after"
+      (fork only seen seen (again (.casePlace false (loc "h") "m"
+        [("None", release "h" (back r)), ("Some", payload "h" (release "h" (back r)))]))) "ok",
+    look "released on every path, and the variant known of it claimed of another place by its name"
+      (fork only seen seen (again (payload "h" (release "h" (back r))))) "core.check.select" ]
+
+/-- A hold of an accessor call that ends before a join
+(`core.check.join.release`): it ends as one, with what its arguments lent.
+`fn first_mut(t: &mut bool) -> &mut bool`, trusted. -/
+def releaseCallCases : List TraitCase :=
+  let p := loc "p"
+  let a := Place.field p "a"
+  let no : Operand KTm KTy := .const (.bool false)
+  let over (q : Place KTm KTy) (k : S) : S := .clear q (.assign q (.use no) k)
+  let jump : S := .jump "j" []
+  let ends : S := .release "h" [] jump
+  let case (name : String) (listed : List (Listed KTm)) (yes no_ body : S) (expect : String) : TraitCase :=
+    { name := s!"a hold and a join: {name}", expect
+      fns := [("pair_get", pairGetSig), ("first_mut",
+        { params := [("t", .mut, .bool)], ret := .places [(true, .bool)] })]
+      sig := { params := [("c", .val, .bool), ("p", .mut, pair)], ret := .owned .bool }
+      body := .holdCall "h" { callee := .fn "first_mut" } [.mut a] [] [] []
+        (.join "j" listed [] body (.case (.copy (loc "c")) "e" [("true", none, yes), ("false", none, no_)])) }
+  let listed : List (Listed KTm) := [{ place := "p", fields := ["a"], var := "pv" }]
+  let back : S := .ret (.copy a) []
+  [ case "an accessor's released on every path, its place listed" listed (over (loc "h") ends) ends (.unpack p (over a (.pack p [] back))) "ok",
+    case "an accessor's released on every path, its place not listed" [] (over (loc "h") ends) ends back "core.check.join",
+    case "an accessor's released on one path only" listed ends jump back "core.check.join",
+    case "an accessor's released on no path, and its argument read after" [] jump jump back "core.check.hold" ]
+
 /-- A join point or loop that lists fields of a local, `p.0 -> v`
 (`core.check.join`, `core.check.loop`): the other fields keep what they hold
 at the statement, so every arrival must leave them that.
@@ -2494,7 +2714,8 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++
+  releaseCases ++ releaseShapeCases ++ releaseCallCases
 
 /-- Breaks may leave a common partial shape. The checker must infer it
 from the actual breaks and keep the missing field unavailable. -/
@@ -4803,6 +5024,12 @@ def scopeCases : List TraitCase :=
   let copyCall : S := .var "out" .bool (.assign (loc "out")
     (.call { callee := .fn "begin_exit", indices := [v "key"] }
       [.shr (loc "held"), .val (.copy given)] [] ["done"] []) release)
+  let exits (rest : S) : S :=
+    .var "out" .bool (.assign (loc "out") (exitOf "begin_exit" (v "key") given) (.endE "out" rest))
+  let leaves : S := exits (.release "held" [] (.jump "j" []))
+  let fork' (yes no : S) : S :=
+    .case (.const (.bool true)) "e" [("true", none, yes), ("false", none, no)]
+  let fork (yes no : S) : S := .join "j" [] [] (retBool true) (fork' yes no)
   let case_ (name : String) (rest : S) (expect : String)
       (endSig := exitSig) (facts := ["fact"]) (scope := some "Scope")
       (copy := false) : TraitCase :=
@@ -4880,7 +5107,15 @@ def scopeCases : List TraitCase :=
     case_ "a path exits before a join inside the scope"
       (.var "early" .bool (.join "j" [] [] endCall
         (.assign (loc "early") (exitOf "begin_exit" (v "key") given) (.jump "j" []))))
-      "core.check.hold.exit" ]
+      "core.check.hold.exit",
+    -- `core.check.join.release`: a path may end the hold once it has exited
+    case_ "every path into a join exits the scope and ends the hold" (fork leaves leaves) "ok",
+    case_ "every path into a join ends the hold, and one has not exited the scope"
+      (fork leaves (.release "held" [] (.jump "j" []))) "core.check.enter.pinned",
+    case_ "every path into a join exits the scope, and one keeps the hold"
+      (fork leaves (exits (.jump "j" []))) "core.check.hold.exit",
+    case_ "every path into a join ends the hold, and the scope is exited again after"
+      (.join "j" [] [] endCall (fork' leaves leaves)) "core.check.enter.pinned" ]
 
 /-- An implementation's function may name its logical parameters and results
 otherwise than the trait's member, which the types it takes and returns

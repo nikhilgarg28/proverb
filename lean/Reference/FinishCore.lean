@@ -20,7 +20,8 @@ theorem checkSplit {site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed j.params j.unavailable j.moved [] (enterFlow K D S j.listed j.unavailable j.params))
     (body : Checks K D h J (enterFlow K D S j.listed j.unavailable j.params) k)
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
-    Checks K D h J S (split site j arms k) := .join entry body rest
+    Checks K D h J S (split site j arms k) :=
+  .join (R := []) (fun _ h => nomatch h) entry body rest
 
 private def shapedTypes (K : Logic T L) (base : State T L) (shaped : List (String × Content T L)) :
     List (String × L) :=
@@ -42,7 +43,8 @@ theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
         unavailable := j.unavailable
         moved := j.moved
         shaped := j.shaped })::J) S arms) :
-    Checks K D h J S (split site j arms k) := .join entry body rest
+    Checks K D h J S (split site j arms k) :=
+  .join (R := []) (fun _ h => nomatch h) entry body rest
 
 -- spec: core.check.loop
 theorem checkCycle {site b k} {top exit : JoinSummary T L}

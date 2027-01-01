@@ -271,9 +271,29 @@ struct Jump {
     moved: Vec<String>,
     /// The partly moved locals among `differ`, with their contents.
     partly: Vec<(String, Content)>,
+    /// The holds of the statement released on the way
+    /// (`core.check.join.release`).
+    released: Vec<String>,
     /// Where the join point leaves its common facts to elaboration
     /// (`elab.join.common`): what this jump knew.
     edge: Option<Edge>,
+}
+
+/// `s` without the holds `released`, which every path to a join point
+/// released (`core.check.join.release`). What was known of the variant of a
+/// hold's place ends with it, as a later hold may take the name.
+fn without_holds<'a>(s: &'a State, released: &[String]) -> std::borrow::Cow<'a, State> {
+    if released.is_empty() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let end = |s: State, x: &String| {
+        let place = RPlace {
+            root: Root::Loc(x.clone()),
+            path: vec![],
+        };
+        s.forget(&place).drop_hold(x)
+    };
+    std::borrow::Cow::Owned(released.iter().fold(s.clone(), end))
 }
 
 /// One arrival at a join point whose common facts elaboration finds: the
@@ -3006,8 +3026,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
-        self.listed_agree(s, &sig.listed, &sig.base)?;
-        let d = Self::differing(&sig.listed, s, &sig.base)?;
+        let released = sig.released_at(s);
+        let base = &*without_holds(&sig.base, &released);
+        self.listed_agree(s, &sig.listed, base)?;
+        let d = Self::differing(&sig.listed, s, base)?;
         let moved: Vec<String> = s
             .locals
             .iter()
@@ -3021,14 +3043,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .map(|e| (e.0.clone(), e.1.content.clone()))
             .collect();
         need!(
-            d.iter().all(|x| self.mergeable(&sig.base, x)
+            d.iter().all(|x| self.mergeable(base, x)
                 || moved.contains(x)
                 || partly.iter().any(|e| e.0 == *x)),
             Rule::CheckJoin,
             "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local"
         );
         need!(
-            s.holds == sig.base.holds,
+            s.holds == base.holds,
             Rule::CheckHoldExit,
             "the holds in force differ from those at the join point"
         );
@@ -3038,6 +3060,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 differ: d,
                 moved,
                 partly,
+                released,
                 edge,
             },
         );
@@ -5149,12 +5172,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    releases: true,
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
                 let jumps = self.take_jumps(name);
                 let (u, moved, shaped) = Self::diffs_of(&jumps);
                 self.put_jumps(name, outer);
+                // A hold that every arrival released is not in force after
+                // the join; one that only some released has no one state.
+                let released = jumps.first().map_or(&[][..], |e| &e.released);
+                need!(
+                    jumps.iter().all(|e| e.released == released),
+                    Rule::CheckHoldExit,
+                    "a hold is released on some paths to the join point only"
+                );
+                let s = without_holds(&s, released);
                 let (listed, params) = &self.common_params(&s, listed, params, &jumps, &[])?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
@@ -5184,11 +5217,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    releases: false,
                 };
                 let exit = JoinSig {
                     listed: exit_listed.clone(),
                     params: exit_params.clone(),
                     base: s.clone(),
+                    releases: false,
                 };
                 let outer_head = self.take_jumps(l);
                 let outer_exit = self.take_jumps(&exit_name);
