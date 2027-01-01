@@ -107,7 +107,7 @@ predate numbered RFCs without changing their status.
 | [217-proposed-cells](217-proposed-cells.md) | Cells, values that change behind `&`, and the types stored in place on top of them (RFC 0217, accepted, not built) |
 | [228-proposed-rust-crates](228-proposed-rust-crates.md) | Rust crates in a Proverb program (RFC 0228, accepted, being built) |
 | [232-proposed-more-rust-functions](232-proposed-more-rust-functions.md) | 128-bit integers, arrays and `!` for Rust functions (RFC 0232, accepted) |
-| [234-proposed-generic-rust](234-proposed-generic-rust.md) | Generic Rust functions and types (RFC 0234, draft) |
+| [234-proposed-generic-rust](234-proposed-generic-rust.md) | Generic Rust functions and types (RFC 0234, proposed) |
 
 ## Conventions
 

@@ -1,6 +1,6 @@
 # RFC 0234: Generic Rust functions and types are generic in Proverb
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/rust-type-parameters.md
 - **Supersedes:** none
 
@@ -48,7 +48,7 @@ first interop RFC, that nothing is known of a Rust value. A Rust value can't imp
 **Who chooses the type decides how it crosses.** Where the program does, as in `HashMap<Name, u32>`, rustc compiles the Rust code for that type, as it would for a Rust program. Where Rust does, as `S` in `serialize<S>`, the program's method is compiled once, and
 Rust hands it a table of `S`'s methods. This is how `dyn` works, but also for traits that Rust doesn't allow as `dyn`. If the method hands `S` on to other Rust code, that call is in the table as well, made for the real `S`.
 
-**The compilers.** Proverb first finds the instances. Then both compilers work out sizes in rounds, since types of either can contain types of the other. Then rustc compiles the instances. `proverb check` has rustc check them and compiles nothing.
+**The compilers.** Proverb first finds the instances. Then both compilers work out sizes in rounds, since types of either can contain types of the other. Then rustc compiles the instances. `proverb check` has rustc check them and compiles nothing. A few errors, as a `const` assertion, show only in a build. The example `refused-in-a-build` is one, so its test has to build it.
 
 **Rust's traits are not Proverb's.** Proverb's `PartialEq` promises `r <==> self == other`. Rust's promises nothing: `NaN` isn't equal to itself. Neither gives the other. `std` implements the common Rust traits for Proverb's `String` and the like.
 
@@ -97,7 +97,7 @@ The `serde` spike used only methods that take `S` by value, and boxed it. Nothin
 | `rust.generic.bounds` | `litmus-packages/generic-rust/no-promise-of-equality.reject.json`, `litmus-packages/generic-rust/share-what-is-only-sent.reject.json`, `litmus-packages/generic-rust/share-what-is-sent-and-shared.accept.json`, `litmus-packages/generic-rust/two-equalities.accept.json` |
 | `rust.generic.implement` | `litmus-packages/generic-rust/implement-a-rust-trait.accept.json`, `litmus-packages/generic-rust/implementation-that-waits.reject.json` |
 | `rust.generic.implement.lifetimes` | `litmus-packages/generic-rust/implementation-with-a-lifetime.accept.json`, `litmus-packages/generic-rust/lifetime-without-a-value.reject.json`, `litmus-packages/generic-rust/maybe-a-value.reject.json` |
-| `rust.generic.picked` | `litmus-packages/generic-rust/keep-a-picked-type.reject.json`, `litmus-packages/generic-rust/picked-type-by-name.reject.json`, `litmus-packages/generic-rust/picked-type-handed-on.accept.json`, `litmus-packages/generic-rust/picked-type-in-a-lent-result.reject.json`, `litmus-packages/generic-rust/type-that-rust-picks.accept.json`, `litmus-packages/generic-rust/write-to-a-picked-type.accept.json` |
+| `rust.generic.picked` | `litmus-packages/generic-rust/keep-a-picked-type.reject.json`, `litmus-packages/generic-rust/picked-type-by-name.reject.json`, `litmus-packages/generic-rust/picked-type-handed-on.accept.json`, `litmus-packages/generic-rust/picked-type-in-a-lent-result.reject.json`, `litmus-packages/generic-rust/picked-type-in-a-rust-type.reject.json`, `litmus-packages/generic-rust/picked-type-through-own-code.accept.json`, `litmus-packages/generic-rust/type-that-rust-picks.accept.json`, `litmus-packages/generic-rust/write-to-a-picked-type.accept.json` |
 | `rust.generic.lifetimes` | `litmus-packages/generic-rust/change-while-a-closure-is-kept.reject.json`, `litmus-packages/generic-rust/kept-borrow.reject.json`, `litmus-packages/generic-rust/lent-from-argument.accept.json` |
 | `rust.generic.kept` | `litmus-packages/generic-rust/borrowing-closure-on-a-thread.reject.json`, `litmus-packages/generic-rust/closure-on-a-thread.accept.json`, `litmus-packages/generic-rust/closure-that-borrows.accept.json` |
 | `rust.generic.needs` | `litmus-packages/generic-rust/two-types.accept.json`, `litmus-packages/generic-rust/waits-with-a-type-of-one-thread.reject.json` |
@@ -135,5 +135,5 @@ The `serde` spike used only methods that take `S` by value, and boxed it. Nothin
 ## Unresolved questions
 
 1. Should `rust::Rust` move to `rust::prelude::Rust`? *Recommended:* yes, so that what the compiler makes is in one place.
-2. Should the bound `Type` alone mean `Type + ?Discard + ?Send`? Every generic function that passes its parameter to Rust would write both marks otherwise. *Recommended:* yes. The rules write them out until this is decided.
+2. Should the bound `Type` alone mean `Type + ?Discard + ?Send`, with `Send` where Rust states both `Send` and `Sync`? Every generic function that passes its parameter to Rust would write both marks otherwise. *Recommended:* yes. The rules write them out until this is decided.
 3. Should a type with a closed logical argument get its own Rust type? *Recommended:* later, when a program needs it.

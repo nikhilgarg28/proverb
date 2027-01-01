@@ -8,7 +8,7 @@ A *program type* is a type that isn't from a Rust crate: a struct, enum or closu
 ## Generic functions and types
 
 r[rust.generic]
-A Rust function or method with type parameters is generic in Proverb, with the same parameters in the same order. Each has the bound `Type + ?Discard + ?Send` and the bounds that Rust states, also those on other types, as
+A Rust function or method with type parameters is generic in Proverb, with the same parameters in the same order. Each has the bound `Type + ?Discard`, `?Send` unless its bounds in Rust include both `Send` and `Sync`, also by a supertrait, and the bounds that Rust states, also those on other types, as
 `StandardUniform: Distribution<T>`. A parameter with `?Sized` in Rust can also be `str` or a slice, behind a reference. An `impl Trait` in a parameter is a type parameter after the named ones. The names that `rust.instances` makes, as `get_usize`, go away.
 
 r[rust.generic.type]
@@ -16,7 +16,7 @@ A generic Rust type is generic in Proverb, with the same name and parameters. A 
 its type. A parameter with a default in Rust is left out, and has that default. Rust's ranges, as `Range<u32>`, have a function `new`, since they have none in Rust.
 
 r[rust.generic.types]
-`rust::prelude` is a module that the compiler makes. It has `Type`, `Rust` and the traits of Rust's own prelude. Only the compiler implements `Type`. It is implemented for Rust's types and for the types that are the same in both languages, if their arguments have it. It
+`rust::prelude` is a module that the compiler makes. It has `Type`, `Rust` and the traits of Rust's own prelude. Only the compiler implements `Type`. `Drop` is a supertrait of it, which needs `&Rust` and `&Self::Needs` and gives nothing, so generic code can let go of a value. It is implemented for Rust's types and for the types that are the same in both languages, if their arguments have it. It
 is implemented for a program type if
 
 - no logical value other than a lifetime, or the thread of `rust.threads.stay`, is in the type's arguments at any depth, in the types that a closure captures or in what stands behind a `Some`, and the body of a closure mentions no open name ([gen.any.closed](23-trait-values.md)) but
@@ -57,7 +57,7 @@ that has no form in Proverb is stated without that member.
 
 
 Rust's `Send` allows a value to be moved to another thread, and its `Sync` to be shared. Proverb's `Send` allows both. So where an argument has to meet `Send` or `Sync`, Proverb asks for `Send`. Where code of the program may build on it, as on a supertrait or the bound of an associated type, it has `Send` only if Rust
-states both, and is `?Send` otherwise. Associated types and `Self` are `?Send` and `?Discard` too.
+states both, and is `?Send` otherwise. Associated types and the `Self` of a trait follow the same rule, and are `?Discard`.
 
 r[rust.generic.implement]
 A program may implement a Rust trait for its own types, if the trait isn't `unsafe` to implement, isn't `Copy` or `Drop`, and each member without a default has a form in Proverb. rustc checks the same implementation for the type's Rust form, so one that overlaps one of Rust's is an error.
@@ -71,9 +71,9 @@ Otherwise Rust doesn't have that implementation, and a Rust function with the bo
 
 r[rust.generic.picked]
 Where Rust chooses a type parameter `S` of a method that the program implements, as `H` in `hash<H: Hasher>`, the program's method is compiled once, for one *stand-in* type made by the compiler. Types that belong to `S`, as `S::Ok`, are stand-ins too. With each call Rust also passes a table, which has an
-entry for each function of Rust that the method calls with a stand-in as a type argument, whether a member of a trait or not, and for each choice of its other arguments. An entry is that function for the types that Rust really chose, so Rust has no stand-in as a type. `S::new()` is such an entry and needs no value.
+entry for each function of Rust that the method calls, itself or through functions of the program, with a stand-in as a type argument, whether a member of a trait or not, and for each choice of its other arguments. An entry is that function for the types that Rust really chose, so Rust has no stand-in as a type. `S::new()` is such an entry and needs no value.
 
-- Such a function has a form here if each stand-in occurs in it only as a whole parameter `S`, `&S` or `&mut S`, or by value in the result, also in an `Option`, `Result` or tuple that is converted, and if the lifetime of the reference occurs nowhere else. If a member has none, generic code can't call it. If the method that the program
+- Such a function has a form here if each stand-in occurs in it only as a whole parameter `S`, `&S` or `&mut S`, or by value in the result, also in an `Option`, `Result` or tuple that is converted, and if the lifetime of the reference occurs nowhere else. If a function that is called has none, that is an error at the call in the method that passed the stand-in on. If the method that the program
   would implement has none, the program can't implement the trait, unless the method has a default.
 - An `S` that Rust gives by value is owned by the stand-in. An `&S` is lent to one that doesn't drop it. For an `&mut S`, the value moves into a stand-in for the call, and after the call the place has the value that this stand-in then holds. So either side may write or swap it.
 - A stand-in has a hidden lifetime that ends with the call. So neither it nor a type that mentions it is `Closed`, also if the trait bounds `S` by `'static`. It has `Send` only if the trait bounds it by both `Send` and `Sync`. Its `Needs` is `()`. A type that mentions a stand-in and isn't one has no `Type`.
@@ -91,7 +91,7 @@ Rust may keep a closure or a value that implements a trait, and may use it on ot
 
 r[rust.generic.needs]
 `Type` has an associated type `Needs: Fungible + ?Discard`, which is what using and dropping a value of the type needs besides `&Rust` and its lifetimes: `Current<t>` for a Rust type that stays on its thread
-(`rust.threads.stay`), and `()` otherwise. For a type with arguments it is that of all of them. A generic Rust function needs `&T::Needs` for each parameter `T`, and a method also for those of its type. A generic function that returns a future or states `Suspend` has the bound `Send` on each parameter. It is left out if rustc can't show that the future is
+(`rust.threads.stay`), and `()` otherwise. For a type with arguments it is that of all of them. For a program type it also has `Current<t>` for each thread `t` that its arguments name, and for a closure what its captures need. A generic Rust function needs `&T::Needs` for each parameter `T`, and a method also for those of its type. A generic function that returns a future or states `Suspend` has the bound `Send` on each parameter. It is left out if rustc can't show that the future is
 then `Send`. A generic Rust type that isn't `Send` even where its arguments are, as `Rc<T>`, has the parameter `t` of `rust.threads.stay` after its own. Here `Send` is Proverb's, which a Rust type has by `rust.threads`. An instance that lacks it though each argument has it, and whose type has no such `t`, isn't allowed.
 
 r[rust.generic.stated]
@@ -106,7 +106,7 @@ the code that is reached through a `dyn` value or a pointer to a function, a pro
 |---|---|
 | `rust.types` and the rules on handles | A Rust value lies in place, as `rust.generic.values` says. Where the chapter says "handle", read "value of a Rust type" |
 | `rust.types.copied` | The type has rustc's layout, by `rust.generic.sizes` |
-| `rust.types.slices` | A slice of any type crosses, by `rust.generic.bytes` |
+| `rust.types.slices` | A slice of any type with `Type` crosses, by `rust.generic.bytes` |
 | `rust.instances` | Goes |
 | `rust.names`, `rust.rights` | `prelude` is no crate, and `Rust` is in it |
 | `rust.references` | A lifetime of Rust is a lifetime of Proverb, and a reference is one |
