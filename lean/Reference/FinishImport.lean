@@ -95,7 +95,9 @@ def integer (s : String) (neg : Bool) : Except String Atom := do
   return .integer v neg explicit
 
 def callParts (f : File) (e : Nat) : Except String (String × Array Nat) := do
-  let fn ← simplePath f (← node f e 0)
+  let callee ← node f e 0
+  if f.kind callee == "FieldExpr" then throw "gap: ops.deref.auto"
+  let fn ← simplePath f callee
   let args ← child f e "Args"
   return (fn,f.nodes args)
 
@@ -105,8 +107,23 @@ def variantPath (f : File) (n : Nat) : Option (String × String) := do
     f.kind i == "PathSeg" && (f.nodes i).isEmpty)
   return (← (ident f ty).toOption,← (ident f tag).toOption)
 
+-- spec: ops.deref.written
+-- Parse the operand first. In particular *x.f is not (*x).f.
+private partial def unparen (f : File) (n : Nat) : Except String Nat := do
+  if f.kind n == "ParenExpr" then unparen f (← node f n 0) else pure n
+
+def starRoot (f : File) (n : Nat) : Except String String := do
+  unless f.has n "Star" do throw "gap: ops.deref.written"
+  let x ← unparen f (← node f n 0)
+  unless f.kind x == "PathExpr" do throw "gap: ops.deref.trait"
+  simplePath f x
+
+private def xorName (e : Nat) := "$xor." ++ toString e
+
 private partial def assignmentPlace (f : File) (n : Nat) :
     Except String (String × List String) := do
+  if f.kind n == "ParenExpr" then return ← assignmentPlace f (← node f n 0)
+  if f.kind n == "DerefExpr" then return (← starRoot f n, [])
   if f.kind n == "FieldExpr" then
     let (root, path) ← assignmentPlace f (← node f n 0)
     return (root, path ++ [← fieldName f n])
@@ -126,6 +143,7 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     unless f.has n "Minus" do throw "unsupported prefix expression"
     let e ← node f n 0
     integer (f.text (← child f e "Int")) true
+  | "DerefExpr" => return .localVar (← starRoot f n)
   | "FieldExpr" =>
     let (x,path) ← assignmentPlace f n
     return match path with | [field] => .field x field | _ => .nested x path
@@ -316,7 +334,15 @@ where
           let no ← rhs.mapM (block f cs r false)
           return .branch c yes (no.getD .done) (← next ())
         | "AssignExpr" =>
-          unless f.has e "Eq" && f.has st "Semi" do throw "assignment outside statement fragment"
+          unless f.has st "Semi" do throw "assignment outside statement fragment"
+          if f.has e "CaretEq" then
+            let lhs ← unparen f (← node f e 0)
+            unless f.kind lhs == "DerefExpr" do throw "compound assignment outside fragment"
+            let x ← starRoot f lhs
+            let rhs ← atom f (← node f e 1)
+            -- Evaluate the RHS before reading the parameter. XOR commutes.
+            return .assign x (.passing (xorName e) [.val,.val] [rhs,.localVar x]) (← next ())
+          unless f.has e "Eq" do throw "assignment outside statement fragment"
           let (x,fields) ← assignmentPlace f (← node f e 0)
           return .assign x (← atom f (← node f e 1)) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
@@ -404,8 +430,18 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
     unless f.kind b == "BinExpr" && f.has b "EqEqEq" do throw "expected final equality"
     let left ← child f b "FinalExpr"
     return (← simplePath f (← node f left 0), ← simplePath f (← node f b 1))
-  let body ← block f cs r true (← child f item "Block")
-  return (name,{params,result := r,needs := (requires.getD #[]).toList,finalEquals := (posts.getD #[]).toList},body)
+  let root ← child f item "Block"
+  let mut stars := []
+  let mut bound := []
+  for i in [root:f.elems[root]!.next] do
+    if f.kind i == "IdentPat" then bound := (← ident f i) :: bound
+    if f.kind i == "DerefExpr" then
+      let x ← starRoot f i
+      if bound.contains x || (params.lookup x).isNone then
+        throw "gap: dereference outside parameter fragment"
+      stars := x :: stars
+  let body ← block f cs r true root
+  return (name,{params,result := r,writtenStars := stars,needs := (requires.getD #[]).toList,finalEquals := (posts.getD #[]).toList},body)
 
 def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with
@@ -422,6 +458,21 @@ def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
     | "Discard",true => return (false,true)
     | _,_ => throw "aggregate attribute outside fragment"
   | _ => throw "aggregate attribute outside fragment"
+
+-- A bare reference argument is not a written reborrow. In a file
+-- using prefix stars, do not misreport it as a value-mode disagreement.
+private def checkImplicitArgs (f : File) (w : World) (item : Nat) : Except String Unit := do
+  let some h := w.functions.lookup (← ident f item) | return
+  for i in [item:f.elems[item]!.next] do
+    if f.kind i != "CallExpr" then continue
+    let .ok (name,args) := callParts f i | continue
+    let some target := w.functions.lookup name | continue
+    for (arg,(_,mode,_)) in args.toList.zip target.params do
+      if mode == .val then continue
+      let a ← unparen f arg
+      if f.kind a != "PathExpr" then continue
+      let some (m,_) := h.params.lookup (← simplePath f a) | continue
+      if m != .val then throw "gap: ops.deref.coerce"
 
 def convert (f : File) : Except String (List Input) := do
   unless f.kind 0 == "File" do throw "invalid compiler tree root"
@@ -475,7 +526,9 @@ def convert (f : File) : Except String (List Input) := do
       let #[trait,forTy,body] := f.nodes n | throw "implementation outside fragment"
       unless f.kind body == "ItemList" && !f.has n "Unsafe" do
         throw "implementation outside fragment"
-      unless (← simplePath f trait) == "Drop" do throw "non-Drop implementation"
+      let traitName ← simplePath f trait
+      if ["Deref","DerefMut"].contains traitName then throw "gap: ops.deref.trait"
+      unless traitName == "Drop" do throw "non-Drop implementation"
       let name ← simplePath f forTy
       unless (w.records.lookup name).isSome do throw "Drop before record declaration"
       let members := f.nodes body
@@ -509,10 +562,24 @@ def convert (f : File) : Except String (List Input) := do
       let b ← block f cs .unit true (← child f method "Block")
       w := {w with records := w.records.map fun (x,d) => (x,{d with drop := d.drop || x == name})}
       rest := ("$method." ++ name,{params := [("self",.mut,.record name)],dropDef := true},b)::rest
-    | "FnItem" => rest := (← fn f cs n)::rest
+    | "FnItem" =>
+      let decl ← fn f cs n
+      rest := decl :: rest
+      -- A parameter is a stable place. Use Core's existing two-input
+      -- xor primitive, then the ordinary assignment check and write.
+      for i in [n:f.elems[n]!.next] do
+        if f.kind i == "AssignExpr" && f.has i "CaretEq" then
+          let x ← starRoot f (← unparen f (← node f i 0))
+          let some (_,ty) := decl.2.1.params.lookup x | throw "xor outside parameter fragment"
+          unless ty matches .int .. | .bool do throw "gap: nonprimitive xor assignment"
+          let op : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := ty,xorPrimitive := true}
+          w := {w with functions := (xorName i,op)::w.functions}
     | k => throw s!"unsupported item {k}"
   if rest.isEmpty then throw "no function bodies"
   w := {w with functions := rest.map (fun (x,h,_) => (x,h)) ++ w.functions}
+  if rest.any (fun (_,h,_) => !h.writtenStars.isEmpty) then
+    for item in items do
+      if f.kind item == "FnItem" then checkImplicitArgs f w item
   return rest.reverse.map fun (_,h,b) =>
     ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
 
