@@ -234,7 +234,7 @@ python3 perf/runtime/run.py --proverb /path/to/proverb --validate-only
 
 ## Array initialization
 
-See [the initialization baseline](INITIALIZATION.md) for scratch, sparse and
+See [the initialization results](INITIALIZATION.md) for scratch, sparse and
 build. The build workload lives in `build-array/` because `build/` contains
 generated files. These kernels deliberately wrap their unsigned recurrence
 and fold modulo 2³². Their valid inputs are 0 through 4096. The suite also
