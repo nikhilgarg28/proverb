@@ -13164,7 +13164,11 @@ impl<'a> Body<'a> {
             self.release_counts.insert(x.clone(), gives.release);
         }
         if gives.places() > 1 {
-            self.tuples.insert(x.clone(), gives.places());
+            // the places of `gives` are no part of what the call is a place of
+            let entries = Self::borrowed_gives(e).map_or(0, |outputs| {
+                outputs.iter().filter(|(_, g)| !g.mode.is_val()).count()
+            });
+            self.tuples.insert(x.clone(), gives.places() - entries);
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
@@ -19616,7 +19620,10 @@ impl<'a> Body<'a> {
                 callee,
                 args,
                 needs,
-            } if self.holds_accessor(e) => self.hold_call(e, callee, args, needs),
+            } if self.holds_accessor(e) => {
+                let held = self.hold_call(e, callee, args, needs)?;
+                Ok(self.written_place(e, held))
+            }
             // A logical binding has no runtime storage. Even when the
             // snapshot and runtime types coincide (e.g. bool), a read of
             // this binding is a term and cannot produce a Core place.

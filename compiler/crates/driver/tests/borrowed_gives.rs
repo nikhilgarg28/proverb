@@ -188,3 +188,35 @@ impl mod permission {
         Some("the `gives` entries differ"),
     );
 }
+
+/// Where the written result is a place too, the call is that place: the
+/// entries of `gives` are held beside it and are no part of it.
+#[test]
+fn a_yielded_place_is_used_as_one_beside_a_borrowed_entry() {
+    const PLACES: &str = "struct Two { n: u32, t: (u32, u32), a: Abort }
+fn one(h: &Two) -> &u32 gives(&Abort) { h.n # (h.a) }
+fn one_mut(h: &mut Two) -> &mut u32 gives(&Abort) { h.n # (h.a) }
+fn pair(h: &Two) -> &(u32, u32) gives(&Abort) { h.t # (h.a) }
+fn two(h: &Two) -> (&u32, &u32) gives(&Abort) { (h.n, h.t.0) # (h.a) }
+fn read(x: &u32) -> u32 { x }
+fn write(x: &mut u32) { x = 7; }
+fn sum(t: &(u32, u32)) -> u32 { t.0.wrapping_add(t.1) }";
+    for body in [
+        "one(&h)",
+        "read(&one(&h))",
+        "match &one(&h) { 0 => 1, n => n }",
+        "match one(&h) { 0 => 1, _ => 2 }",
+        "let x # a = &one(&h); need(x) # (&a)",
+        "one_mut(&mut h) = 7; h.n",
+        "write(&mut one_mut(&mut h)); h.n",
+        "pair(&h).0",
+        "sum(&pair(&h))",
+        "let t = &pair(&h); sum(&t)",
+        "sum(&two(&h))",
+    ] {
+        case(
+            &format!("{PLACES}\nfn test(h: &mut Two) -> u32 {{ {body} }}"),
+            None,
+        );
+    }
+}

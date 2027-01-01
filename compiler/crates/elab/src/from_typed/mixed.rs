@@ -495,6 +495,22 @@ impl Body<'_> {
         Ok((x, held))
     }
 
+    /// The place that the call `e`, held as `held`, is: its written result
+    /// where that is one place, without the entries of its `gives`.
+    pub(super) fn written_place(&self, e: &t::Expr, held: c::Place) -> c::Place {
+        let Some(outputs) = Self::borrowed_gives(e) else {
+            return held;
+        };
+        let given = outputs.iter().filter(|(_, g)| !g.mode.is_val()).count();
+        let c::Place::Loc { x } = &held else {
+            return held;
+        };
+        match self.parts_held.get(x).map(Vec::as_slice) {
+            Some([HeldPart::Place(p), rest @ ..]) if rest.len() == given => p.clone(),
+            _ => held,
+        }
+    }
+
     /// Take the written result of a held call, leaving the contract entries
     /// to the caller's choice of access extent.
     pub(super) fn read_contract_result(
