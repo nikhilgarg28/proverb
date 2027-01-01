@@ -1,7 +1,7 @@
 {
   "question": "Do the selected libraries share the Point that crosses this call?",
   "spec": [
-    "rustout.modules"
+    "rustout.identity"
   ],
   "rfc": "0248",
   "entry": "app",
@@ -14,7 +14,7 @@
     "app/second/Proverb.toml": "[package]\nname = \"second\"\nversion = \"0.1.0\"\n[dependencies]\ngeom = {path=\"../geom\", public=true}\n",
     "app/second/src/lib.prvb": "pub extern \"C\" fn make() -> geom::Point { geom::point() }\n",
     "app/client.rs": "fn main() { demo::demo_read(second::make()); }\n",
-    "app/request.txt": "Emit demo and second in separate invocations. Compile client.rs with distinct implementation packages.\n"
+    "app/request.txt": "Generate both libraries. Compile the client after replacing second's geom with a separate version 0.2.0 with the same definitions.\n"
   },
   "error": {
     "path": "app/client.rs",

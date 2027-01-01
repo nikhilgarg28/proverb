@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** [RFC 0248](../rfcs/0248-readable-rust.md) (draft), issue [readable-rust-output](../../issues/readable-rust-output.md)
 - **Audit:** Ordinary public functions, including those taking proofs, stay inside the implementation.
+- **Superseded by:** [Hidden calls between crates](rust-proof-calls-between-crates.md)

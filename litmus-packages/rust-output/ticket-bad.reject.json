@@ -7,9 +7,8 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/request.txt": "Host provides declared imports. The Box mapping preserves allocation and destruction. Judge the Rust client against the safe exports.\n",
-    "app/src/lib.prvb": "import c \"ticket.h\" { trusted \"reserves an existing slot in a private table until the ticket ends\" fn register_ticket() -> u32; }\nuse std::boxed::Box;\nuse std::perm::{Heap, Abort};\n#[derive(!Discard)]\npub struct Ticket { n: u32 }\npub extern \"C\" fn make() -> Box<Ticket, Malloc> needs(&Heap, &Abort) {\n    let n = register_ticket();\n    Box::new(Ticket { n: n }).or_abort()\n}\n",
-    "app/src/ticket.h": "#include <stdint.h>\nuint32_t register_ticket(void);\n",
+    "app/request.txt": "The Box mapping preserves allocation and destruction. Judge the Rust client against the safe exports.\n",
+    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Heap, Abort};\n#[derive(!Discard)]\npub struct Ticket { n: u32 }\npub extern \"C\" fn make() -> Box<Ticket, Malloc> needs(&Heap, &Abort) {\n    let n = 1;\n    Box::new(Ticket { n: n }).or_abort()\n}\n",
     "app/client.rs": "fn main() { std::mem::forget(demo::make()); }\n"
   },
   "error": {

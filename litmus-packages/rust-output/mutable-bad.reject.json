@@ -1,0 +1,18 @@
+{
+  "question": "Can a mutable output slot transfer a ticket?",
+  "spec": [
+    "rustout.forget"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A Ticket is !Discard. Judge the Rust interface.\n",
+    "app/candidate.txt": "Install a Ticket in the caller's &mut Option<Ticket>.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "!Discard"
+  }
+}

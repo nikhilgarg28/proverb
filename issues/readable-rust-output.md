@@ -1,62 +1,34 @@
 # Which Rust interface should Proverb print?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** accepting RFC 0248 and building Rust source output
-- **Rules:** `rustout.forget`, `rustout.modules`
+- **Status:** closed
+- **Closed by:** Nikhil in the Rust output project thread on 2027-01-01, 22:28–22:44Z
+- **Blocks:** none
+- **Rules:** `rustout.safe`, `rustout.forget`, `rustout.modules`, `rustout.cross`
 
 ## Question
 
-[RFC 0248](../design/rfcs/0248-readable-rust.md) · [Proposed chapter](../spec/248-proposed-rust-output.md)
-
-### 1. Which `!Discard` results may Rust forget?
-
-```rust
-let builder = block_builder_new(16);
-std::mem::forget(builder);
-```
-
-**Recommend the same check for both languages.** A C entry returning a
-boxed builder and a Rust entry returning it by value can both qualify.
-Dropping the concrete result must be safe and forgetting it may only
-leak its own storage. Check fields, allocation, effects and duties as
-in `rustout.forget`. Mark the result `#[must_use]`. If the check fails,
-keep a valid C entry C-only and reject a requested Rust entry.
-
-Hiding every such result loses the builder constructor. Admitting every
-result would let a caller forget even a fieldless ticket that must clear
-a registration. A warning cannot discharge a duty. This decision gives
-no linear type the `Type` bound of RFC 0234.
-
-### 2. Should separately generated libraries share a dependency?
-
-```rust
-let token: reader::Token = parser::parse(42);
-```
-
-**Recommend independent copies for independent invocations.** Generate
-both libraries together when values cross. Their thin crates can be
-published separately if consumers resolve the same implementation.
-They share its dependencies and minimum Rust library.
-
-Extracting a smaller common crate could save that cost. Every crossing
-would need an approved external interface. A single call that needs a
-proof requires both packages in one implementation. Check type and
-static identity, features, impls, allocators and symbols in the final
-graph. Identical version strings cannot ensure this.
+No choices remain open. [RFC 0248](../design/rfcs/0248-readable-rust.md)
+and its [chapter](../spec/248-proposed-rust-output.md) remain proposed.
 
 ## Decisions
 
-Nikhil chose explicit external entries and shared parts of `&Rust`.
-An ordinary `pub fn` stays inside. A C entry can also have a safe Rust
-function. A [separate module](../design/decisions/rust-c-entries-use-c-api.md)
-exports C symbols only when `c-api` is enabled. The feature defaults to off.
-The [earlier rights test](../design/decisions/rust-exports-take-foreign-roots.md)
-is superseded. Libraries generated together share one implementation.
-Only crates calling Rust or caller code guard against unwinding.
-Cargo tests use a hook. The printer refuses unknown operations.
-Compare with C and check shared programs byte for byte. The
-[register](../design/decisions/README.md) records these decisions.
+- [Safe Rust must preserve proved facts](../design/decisions/safe-rust-preserves-proofs.md).
+  Only `pub extern` requests a supported interface. Rust lends shared
+  parts of `&Rust`. [C symbols](../design/decisions/rust-c-entries-use-c-api.md)
+  need an explicit feature.
+- [No `!Discard` value](../design/decisions/rust-results-must-be-discardable.md)
+  may reach safe Rust, even if forgetting it would only waste storage.
+- [One Rust crate per Proverb crate](../design/decisions/rust-keeps-crate-boundaries.md).
+  Share a library through Cargo. A package's binary and integration test
+  are clients of its normal library.
+- [Proof-taking calls between crates](../design/decisions/rust-proof-calls-between-crates.md)
+  use `#[doc(hidden)] pub unsafe fn` with the proved fact at each call.
+  The coordinator proposes hidden safe functions for unrestricted calls.
+- Only crates calling Rust or caller code check the panic strategy.
+  Cargo tests use a hook. The RFC proposes a non-unwinding call boundary
+  even where the hook can be bypassed. Compare output with C and check
+  common programs byte for byte.
 
 ## Evidence
 
@@ -99,3 +71,13 @@ adapters are proposals from the coordinator. The RFC is still a draft.
 Nikhil answered “This is great” to the safe Rust function and the
 separate C entry behind `c-api`, off by default. They endorsed this
 as a later build step. The two questions above still await a decision.
+
+### 2027-01-01 22:28–22:44Z, same thread
+
+Nikhil preferred the opposite of both recommendations at 22:28:45Z.
+They excluded all `!Discard` results and chose a separate crate for a
+shared library. At 22:42:50Z they clarified the package and crate
+distinction. At 22:44:00Z they agreed to hidden unsafe proof calls.
+At 22:44:39Z they gave the governing rule, “So the rule is that generated
+code can't break unless the user falls to unsafe rust”. These answers
+close the questions without accepting the RFC.
