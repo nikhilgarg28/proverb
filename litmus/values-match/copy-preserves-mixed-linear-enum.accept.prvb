@@ -1,0 +1,22 @@
+//~ question: Can a !Discard enum with a linear payload still be used after a copy from another variant?
+//~ spec: values.match.move
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+#[derive(!Discard)]
+enum Mix { Num(u32), Tok(Ticket) }
+
+fn inspect(m: Mix) -> u32 {
+    let value = match m { Mix::Num(n) => n, Mix::Tok(_) => 9 };
+    match m {
+        Mix::Num(_) => {},
+        Mix::Tok(t) => { let Ticket { id: _ } = t; },
+    }
+    value
+}
+
+fn main() -> u32 {
+    if inspect(Mix::Tok(Ticket { id: 1 })) == 9 { inspect(Mix::Num(42)) } else { 0 }
+}
+
+//~ run: main() => 42
