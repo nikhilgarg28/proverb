@@ -16,6 +16,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 type Answer<T> = Result<T, String>;
 
+/// Ends what is said of a method that Rust doesn't have for its type either, as
+/// `flatten` of an iterator over characters.
+pub const UNTRUE: &str = ", which isn't true";
+
 pub struct Param {
     pub name: String,
     pub form: Form,
@@ -2553,13 +2557,16 @@ impl<'tcx> Reader<'tcx> {
                 && !clause.has_escaping_bound_vars()
             {
                 let args = self.still(of.trait_ref.args);
+                let args = tcx
+                    .try_normalize_erasing_regions(self.env(), ty::Unnormalized::new(args))
+                    .unwrap_or(args);
                 let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
                 if !infcx
                     .type_implements_trait(of.def_id(), args, env)
                     .must_apply_modulo_regions()
                 {
                     return Err(format!(
-                        "the bound `{}: {}`",
+                        "the bound `{}: {}`{UNTRUE}",
                         of.self_ty(),
                         tcx.item_name(of.def_id())
                     ));
@@ -2939,13 +2946,16 @@ impl<'tcx> Reader<'tcx> {
             tcx,
             ty_op: |t| match t.kind() {
                 ty::Alias(_, a)
-                    if free(t).next().is_none()
-                        && !t.has_escaping_bound_vars()
+                    if !t.has_escaping_bound_vars()
                         // `impl Display` is no name for what it stands for
                         && !matches!(a.kind, ty::AliasTyKind::Opaque { .. }) =>
                 {
-                    tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(t))
-                        .unwrap_or(t)
+                    match free(t).next() {
+                        None => tcx
+                            .try_normalize_erasing_regions(env, ty::Unnormalized::new(t))
+                            .unwrap_or(t),
+                        Some(_) => self.with_lifetimes(t).unwrap_or(t),
+                    }
                 }
                 _ => t,
             },
@@ -3269,6 +3279,24 @@ impl<'tcx> Reader<'tcx> {
             types,
             on: around,
         })
+    }
+
+    /// The type that `<Chars<'a> as ParallelIterator>::Item` stands for, with the
+    /// lifetimes that it has.
+    fn with_lifetimes(&self, t: Ty<'tcx>) -> Option<Ty<'tcx>> {
+        // rustc can't relate a lifetime that is already erased
+        if t.has_erased_regions() {
+            return None;
+        }
+        let (infcx, env) = (self.tcx.infer_ctxt()).build_with_typing_env(self.env());
+        let all = rustc_trait_selection::traits::ObligationCtxt::new(&infcx);
+        let cause = rustc_middle::traits::ObligationCause::dummy();
+        let is = all.normalize(&cause, env, ty::Unnormalized::new(t));
+        let known = matches!(
+            all.evaluate_obligations_error_on_ambiguity(),
+            rustc_infer::traits::TraitErrors::NoErrors
+        ) && (all.resolve_regions(rustc_hir::def_id::CRATE_DEF_ID, env, [])).is_empty();
+        (infcx.deeply_resolve_via_region_graph(is).ok()).filter(|_| known)
     }
 
     /// What `.await` gives, if a function returns a future: an `async fn`, an

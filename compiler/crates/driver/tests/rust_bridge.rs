@@ -1160,6 +1160,64 @@ fn a_generic_type_has_a_trait_that_all_types_have() {
     f.succeeds(&["run"]);
 }
 
+/// A method may say its types through a trait that its own type has, with the
+/// lifetimes of that type.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn types_named_through_a_trait_keep_their_lifetimes() {
+    let f = Fixture::new(
+        "pub trait Parts: Sized {
+             type Item;
+             fn next(&mut self) -> Option<Self::Item>;
+             fn first(mut self) -> Option<Self::Item> { self.next() }
+             fn least(mut self) -> Option<Self::Item> where Self::Item: Ord {
+                 let mut least = self.next()?;
+                 while let Some(x) = self.next() { least = least.min(x) }
+                 Some(least)
+             }
+             fn flat(self) -> u32 where Self::Item: Iterator { 0 }
+         }
+         pub struct Words<'a> { text: &'a str }
+         pub struct Page(String);
+         impl Page {
+             pub fn new(text: &str) -> Self { Page(text.into()) }
+             pub fn words(&self) -> Words<'_> { Words { text: &self.0 } }
+         }
+         impl<'a> Parts for Words<'a> {
+             type Item = &'a str;
+             fn next(&mut self) -> Option<&'a str> {
+                 let (a, b) = self.text.split_once(' ').unwrap_or((self.text, \"\"));
+                 self.text = b;
+                 (!a.is_empty()).then_some(a)
+             }
+         }",
+        "use rust::helpers::{Page, Parts, Words};",
+        "    let p = Page::new(\"two fifth nine\");
+    let n = using p.lend() as h { match Words::first(Page::words(h)) { Some(w) => w.get().len(), None => 0 } };
+    check(n == 3);
+    let n = using p.lend() as h { match Words::least(Page::words(h)) { Some(w) => w.get().len(), None => 0 } };
+    check(n == 5);
+    let p = Page::new(\"\");
+    let n = using p.lend() as h { match Words::least(Page::words(h)) { Some(w) => w.get().len(), None => 9 } };
+    check(n == 9);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    // Rust has no `flat` there either, and the sixth is the trait itself
+    let (_, said) = f.proverb(&["bridge", "status"]);
+    assert!(said.contains("5 of 6 functions cross"), "{said}");
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("Item: Iterator`, which isn't true"), "{said}");
+    // the word borrows the page
+    f.main(
+        "use rust::helpers::{Page, Parts, Words};",
+        "    let p = Page::new(\"two\");
+    let w = using p.lend() as h { Words::first(Page::words(h)) };
+    drop(p);",
+    );
+    f.fails(&["check"], "P0");
+}
+
 /// Traits of a crate with types of their own, as serde has them
 /// (`rust.generic.picked`). Each value that Rust picks counts itself.
 const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
