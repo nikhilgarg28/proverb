@@ -1759,7 +1759,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 )),
                 None => fail!(Rule::Ctx, "no local {x}"),
             },
-            Place::Stat { x } => match self.reads.lookup(k, x) {
+            Place::Stat { x } => match self.reads.lookup(k, x).filter(|d| !d.shared) {
                 Some(d) => Ok((
                     RPlace::root(Root::Stat(x.clone())),
                     Cow::Owned(d.ty.clone()),
@@ -7426,6 +7426,16 @@ fn mem_op_ok(
         (M::StaticGet, [t], [(Mode::Val, Ty::Static { target })]) => {
             is_param(target, t) && place(false, t)
         }
+        // which static it is, and its type, is for the program to say
+        // (`shared_place_ok`)
+        (M::SharedStatic { .. }, [], needs) => {
+            needs.iter().all(|(m, t)| *m == Mode::Shr && phantom(t))
+                && sig.generic.is_empty()
+                && sig.needs.is_empty()
+                && sig.gives.is_empty()
+                && matches!(&sig.ret, FnResult::Places { components }
+                    if matches!(components.as_slice(), [(false, _)]))
+        }
         (M::SameType, [_, _], []) => matches!(sig.ret, FnResult::Owned { ty: Ty::Bool }),
         (M::SizeOf | M::AlignOf | M::ViewStride, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
@@ -9411,6 +9421,10 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
             CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
         );
     }
+    if let Some(d) = p.statics.iter().find(|d| p.repeats_static(&d.name)) {
+        let detail = "duplicate static declaration";
+        return Err(CoreError::new(Rule::SyntaxDecls, detail).in_decl(&d.name));
+    }
     let checked = base.map_or((0, 0, 0), |b| {
         (b.fns.len(), b.erased_fns.len(), b.traits.len())
     });
@@ -10529,10 +10543,31 @@ fn primitive_ok(
     ) {
         return fail("the signature is not the primitive operation's");
     }
+    shared_place_ok(k, st, name, sig)?;
     if i.proved() {
         prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
     }
     Ok(i.proved())
+}
+
+/// `static.shared`: the function that gives the place of a shared static names
+/// one, and has its type (`Kernel.sharedPlaceOk`).
+fn shared_place_ok(k: &Kernel<'_>, st: &mut Store, name: &str, sig: &FnSig) -> Chk<()> {
+    let Some(super::Intrinsic::Mem {
+        op: super::MemOp::SharedStatic { x },
+    }) = sig.intrinsic
+    else {
+        return Ok(());
+    };
+    let of = (k.program().static_position(&x)).map(|i| &k.program().statics[i]);
+    if let (Some(d), FnResult::Places { components }) = (of.filter(|d| d.shared), &sig.ret)
+        && let [(_, t)] = components.as_slice()
+        && k.norm_ty(st, &d.ty) == k.norm_ty(st, t)
+    {
+        return Ok(());
+    }
+    let detail = "the signature is not the primitive operation's";
+    Err(CoreError::new(Rule::CheckPrim, detail).in_decl(name))
 }
 
 /// What a function takes and gives when C calls it, and that its logical
@@ -10610,13 +10645,24 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
         if k.copy(st, &ty) {
             return fail("its place can be copied");
         }
+        if d.shared {
+            let detail = "it is both shared and mutable";
+            return Err(CoreError::new(Rule::CheckStatic, detail).in_decl(&d.name));
+        }
         ty = k.norm_ty(st, &stored);
     }
     let refuse = |detail| CoreError::new(Rule::CheckStatic, detail).in_decl(&d.name);
+    // every thread may use its place at once (`static.shared.class`)
+    if d.shared && !k.holds_cell(st, &ty) {
+        return Err(refuse("it is shared, and its type holds no cell"));
+    }
+    if d.shared && !k.send(st, &ty) {
+        return Err(refuse("it is shared, and its type must stay on one thread"));
+    }
     if !k.discard(st, 64, &ty) {
         return Err(refuse("its value would never be consumed"));
     }
-    k.datum(st, &ty, &d.init).map_err(refuse)?;
+    k.datum(st, &ty, &d.init, d.shared).map_err(refuse)?;
     if !k.static_aligned(st, &place) {
         let most = proverb_target::STATIC_ALIGN;
         let detail = format!("its type is aligned to more than {most}");
@@ -11140,6 +11186,13 @@ impl Session {
         }
         // a circle leads through a changed static
         addresses_end(p, statics.positions.iter().copied()).ok()?;
+        // and the function that gives a static's place stays as it was where
+        // the static is another or gone
+        if !statics.is_empty() {
+            for (name, sig) in p.fns.iter() {
+                shared_place_ok(&k, st, name, sig).ok()?;
+            }
+        }
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
@@ -11155,6 +11208,9 @@ impl Session {
                 }
                 Table::Static => {
                     if let Some(d) = p.statics.get(i) {
+                        if p.repeats_static(&d.name) {
+                            return None;
+                        }
                         static_levels(&k, st, d).ok()?;
                         static_ok(&k, st, d).ok()?;
                     }
