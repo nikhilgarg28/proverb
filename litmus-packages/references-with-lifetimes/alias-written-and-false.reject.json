@@ -1,0 +1,19 @@
+{
+  "question": "Is it an error in the method that it promises `alias!` and puts another reference there?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Writer<'a> { buf: &'a mut u32 }\n\nimpl<'a> Writer<'a> {\n    fn point(&mut self, r: &'a mut u32) gives(@(alias!(final!(self), self))) { self.buf = r; }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

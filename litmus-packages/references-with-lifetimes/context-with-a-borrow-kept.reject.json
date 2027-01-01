@@ -1,0 +1,20 @@
+{
+  "question": "May a context that C keeps after the call hold a borrow?",
+  "spec": [
+    "refs.fn-pointer.extern"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/c.h": "#include <stdint.h>\nvoid on_exit_do(void *ctx, void (*done)(void *));\n",
+    "app/main.prvb": "use std::boxed::Box;\n\nimport c \"c.h\" {\n    trusted \"keeps ctx, and calls done with it once, when the program ends\"\n    fn on_exit_do<C>(ctx: Box<C, Malloc>, done: extern fn(Box<C, Malloc>));\n}\n\npub struct Limit<'a> { most: &'a u32 }\nextern fn done(l: Box<Limit<'_>, Malloc>) { let _ = l.into_inner(); }\n\npub fn f<'a>(l: Box<Limit<'a>, Malloc>) { on_exit_do(l, done); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`C`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

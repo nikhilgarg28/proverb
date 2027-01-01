@@ -17,7 +17,7 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
-struct StaticMut<T> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
+struct StaticMut<T: ?Discard> { key: Nat, storage: Slot<T>, mark: Slot<bool> }
 
 #[plain]
 struct Turn<; k: Nat> {  }
@@ -34,7 +34,7 @@ enum Opt { None, Some(bool) }
 enum Maybe<T: ?Discard> { Some(T), None }
 
 #[plain]
-enum Slot<T> { Empty, Full(T) }
+enum Slot<T: ?Discard> { Empty, Full(T) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
