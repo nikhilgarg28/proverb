@@ -50,6 +50,46 @@ def Straight (calls drops : List String) : Body → Prop
   | .ret o _ => Source o
   | _ => False
 
+open Shared.Sample
+
+/-- Monomorphic data types have no logical indices in this slice. In
+particular a local cannot smuggle in an out-of-scope index through a
+named type. Record names must be declared, even for unused locals. -/
+def ScopedType (rs : Records) : CTy Term SortOf → Prop
+  | .bool | .int .. | .tuple [] [] => True
+  | .named n [] [] [] => n ∈ rs.map Prod.fst
+  | _ => False
+
+def ScopedTerm (rs : Records) (xs : List String) : Term → Prop
+  | .var x | .unfoldDef x => x ∈ xs
+  | .recordBase n => n ∈ rs.map Prod.fst
+  | .reflexivity t | .symmetry t | .project t _ | .field t _ => ScopedTerm rs xs t
+  | .trans t u | .setField t _ u | .elem t u => ScopedTerm rs xs t ∧ ScopedTerm rs xs u
+  | .write t i u => ScopedTerm rs xs t ∧ ScopedTerm rs xs i ∧ ScopedTerm rs xs u
+  | .boundProof .. | .apartProof .. | .numeral _ | .value _ | .opaque => True
+
+def ScopedSort (rs : Records) (xs : List String) : SortOf → Prop
+  | .equal t u | .lt t u | .ne t u => ScopedTerm rs xs t ∧ ScopedTerm rs xs u
+  | .definition ty t => DataTy rs ty ∧ ScopedTerm rs xs t
+  | .arbitrary ty | .unknown ty | .snap ty => DataTy rs ty
+  | .arm t _ => ScopedTerm rs xs t
+  | .unavailable => True
+
+/-- Check annotations before projection erases logical lets and call
+arguments. Only parameters and prior logical bindings name snapshots.
+A runtime slot declaration does not bind a logical variable. -/
+def TypesInScope (rs : Records) (xs : List String) : Input.Src → Prop
+  | .var _ T k => ScopedType rs T ∧ TypesInScope rs xs k
+  | .letE x A _ k => ScopedSort rs xs A ∧ TypesInScope rs (x::xs) k
+  | .bind x p k => (∃ q, Input.place p = .ok q ∧ Path q) ∧ TypesInScope rs (x::xs) k
+  | .assign _ (.struct T ..) k => ScopedType rs T ∧ TypesInScope rs xs k
+  | .assign _ (.call f ..) k =>
+    f.types = [] ∧ f.indices = [] ∧ f.evidence = [] ∧ TypesInScope rs xs k
+  | .assign _ (.use _) k | .unpack _ k | .pack _ _ k
+  | .clear _ k | .endE _ k => TypesInScope rs xs k
+  | .ret .. => True
+  | _ => False
+
 structure Routine where
   name : String
   header : Shared.Header
@@ -89,6 +129,11 @@ def Accepted (rs : Records) (entry : Routine) (rest : List Routine) : Prop :=
   ((fs.map Routine.name) ++ w.glueSigs.map Prod.fst ++
     rs.map (fun r => "$method." ++ r.1)).Nodup ∧ Checked w fs
 
+/-- Header types and record fields are scoped by DataTy and RecordsOk.
+Body annotations require a separate premise, independent of CoreStage.Valid. -/
+def BodyTypesInScope (rs : Records) (fs : List Routine) : Prop :=
+  ∀ f ∈ fs, TypesInScope rs (f.header.params.map Prod.fst) f.src
+
 /-- The graph of one instruction, including call, cleanup and return
 continuations. No fuel limit or fallback for unsupported operations. -/
 def Step (P : Program) (m n : Machine) : Prop :=
@@ -113,6 +158,7 @@ def dropped (m : Machine) : List Nat :=
 identity must occur once, in any order. Plain values carry no debt. -/
 def StraightLineSafety : Prop :=
   ∀ (env : Lean.Environment) rs entry rest, Accepted rs entry rest →
+    BodyTypesInScope rs (entry::rest) →
     let P := runtime env rs (entry::rest)
     let start : Machine := {pc := .exec entry.code}
     ∀ m, Reaches P start m →

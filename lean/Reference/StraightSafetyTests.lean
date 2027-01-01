@@ -33,6 +33,19 @@ def takeBody : Input.Src :=
     (.call {callee := .fn (Shared.glue "Guard")} [.val (.move (.loc "g"))] [] [] [])
     (.endE "u" (.ret (.const .unit) [])))
 
+-- A declared record alone does not bring a logical index into scope.
+example : ¬ TypesInScope [("Tag",{fields := []})] []
+    (.var "r" (.named "Tag" [] [.var "q"] []) (.ret (.const .unit) [])) := by
+  simp [TypesInScope, ScopedType]
+
+example : ¬ TypesInScope [] []
+    (.letE "q" (.equal (.var "q") (.value .unit)) .opaque (.ret (.const .unit) [])) := by
+  simp [TypesInScope, ScopedSort, ScopedTerm]
+
+example : TypesInScope [] ["q"]
+    (.letE "h" (.equal (.var "q") (.value .unit)) .opaque (.ret (.const .unit) [])) := by
+  simp [TypesInScope, ScopedSort, ScopedTerm]
+
 def program (env : Lean.Environment) : Program :=
   runtime env [("Box",{fields := [("child",.record "Guard")]}),
                ("Guard",{fields := [],drop := true})]
