@@ -1,5 +1,4 @@
 // Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
-//
 // `Ptr` is declared by `mod.std.builtin` and has no source; it is found
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
@@ -14,7 +13,8 @@ use foundation::logical::{
     trans,
     congr,
     Nat,
-    ModelOf, Snap,
+    ModelOf,
+    Snap,
     drop_list,
     get,
     head_cons,
