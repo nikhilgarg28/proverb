@@ -1,0 +1,17 @@
+{
+  "question": "May a consuming arm lose the second linear payload?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\n#[derive(!Discard)]\nenum F { A(Ticket, Ticket) }\n\nfn eat(t: Ticket) { let Ticket { n: _ } = t; }\n\nfn f(e: F) {\n    match e { F::A(l, _) => eat(l) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0245",
+    "contains": "the pattern would drop it"
+  }
+}

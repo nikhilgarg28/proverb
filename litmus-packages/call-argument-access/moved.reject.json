@@ -1,0 +1,17 @@
+{
+  "question": "Is a moved argument available for an earlier borrow?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct G { n: u32 }\nfn gv(x: &mut G, g: G) {}\nfn f(g: G) { let mut g = g; gv(&mut g, g); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no longer available",
+    "code": "P0310"
+  }
+}
