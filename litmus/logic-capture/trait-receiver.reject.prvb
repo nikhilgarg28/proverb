@@ -1,0 +1,11 @@
+//~ question: May a trait for arbitrary types omit the logic receiver type?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+trait Read {
+    logic fn read(self) -> Nat; //~ error[P0269]: write the receiver type of this logic fn
+}
+
+fn main() {}
+
+//~ if-run: The declaration would silently select a model receiver.

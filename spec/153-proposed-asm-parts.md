@@ -45,7 +45,7 @@ not by its name:
 ```
 pub struct Address { sum: u64 }                 // the field is private
 
-impl Address { pub logic fn get(self) -> Nat { self.sum } }
+impl Address { pub logic fn get(self: ModelOf<Self>) -> Nat { self.sum } }
 ```
 
 The parameter is `Address { sum: t mod 2^64 }`. The argument names no place, needs no borrow and gives no

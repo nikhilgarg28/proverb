@@ -1,0 +1,16 @@
+//~ question: Is a plain receiver ambiguous between distinct traits taking different receiver forms?
+//~ spec: logic.method.lookup
+//~ rfc: 0246
+
+use std::logical::ModelOf;
+
+trait Summary { logic fn read(self: ModelOf<Self>) -> Prop; }
+trait Detail { logic fn read(self: Snap<Self>) -> Nat; }
+
+fn check<T: Summary + Detail>(x: &T)
+    needs(@(x.read())) //~ error[P0219]: more than one declared bound supplies the method
+{}
+
+fn main() {}
+
+//~ if-run: The checker would choose one trait without the caller specifying which.
