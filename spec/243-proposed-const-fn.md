@@ -123,7 +123,7 @@ The compiler runs `e` once, also where the array stands in a function and where 
 cell in it is a new one. In a function, and in a static that is made, an element is only known to have its type. A constant or a plain static has the value
 that `const.fn.value` says.
 
-If `e` calls no function, it may name parameters, and its operations are proved for all of their values, as in a constant of a generic `impl` (`const.impl`).
+If `e` calls no function, its type is `Literal`, as for a constant. It may name parameters, and its operations are proved for all of their values, as in a constant of a generic `impl` (`const.impl`).
 Each element is known to have its value, at every index.
 
 `const { .. }` is accepted nowhere else.
@@ -131,18 +131,14 @@ Each element is known to have its value, at every index.
 ## The core
 
 r[core.syntax.static.made]
-The content of a made static in the core (`core.syntax.decls`) is one of these:
+The content of a made static in the core (`core.syntax.decls`) is `run f = d`. It says that `f`, run by itself, returned the data `d`:
 
 ```
-c ::= t                                a constant term
-    | S { c.. } | S::V(c..) | [c..]    a struct or tuple, a variant, an array
-    | run f<a..> = d                   f was run by itself and returned the data d
-    | [c; n]                           n elements, each made from c on its own
 d ::= number | bool | char | S { d.. } | S::V(d..) | [d..] | [d; n]
-    | &static p | fn f<a..> | null | empty | unwritten | absent
+    | &static p | fn g<a..> | null | empty | unwritten | absent
 ```
 
-The compiler writes a function `f` for each call in an initializer: for `Atomic::new(0)` its body is that call. `p` is a place in a plain static.
+`f` is a function that the compiler writes, with the whole initializer as its body. `p` is a place in a plain static.
 `unwritten` stands for memory that the type allows to have no value yet, such as that of `MemBlock::UNINIT`, and `absent` for each part that has no bytes.
 A trait value is not among the data.
 
@@ -150,7 +146,7 @@ A shared static has no term, and no handle leads to it. Naming it needs `&Global
 A `static mut` is used as before (`static.mut.handle`, `core.check.static-mut`).
 
 r[core.check.run]
-`run f<a..> = d` occurs in two places: in the content of a static that is made, and as the element of an array (`core.check.array.made`), which is the value of a statement
+`run f<a..> = d` occurs in two places: as the content of a static that is made, and as the element of an array (`core.check.array.made`), which is the value of a statement
 and not a term. The core accepts it only if `f` *stands on its own*:
 
 1. **It asks for nothing.** `f` has no parameters, and no entry but `&Abort`, which is lent for the run only. It has no `gives` and no logical result. Its one result is owned, and the
@@ -164,14 +160,16 @@ runs, is erased or is logical. These points make it exact:
 - What the end of a value's life calls counts as named.
 - The location of a `static mut` (`static.mut.handle`) is a constant. To name only that is not to name the static.
 - The member of a trait for a type that is known is the one of its implementation. For a type that isn't, it is that member in every implementation.
-- Where only the address of a function is taken, the function is named with its signature and not its body. In return, neither `f` nor anything that it rests on calls a function through a pointer or through a trait
-  value. A function without a body that is given one of these counts as calling it.
+- To take the address of a function is not to rest on it, but only on what its signature names. In return, neither `f` nor anything that it rests on calls a function through a pointer or
+  through a trait value.
+- Of functions without a body, `f` rests only on those that run nothing of the program: the primitive operations (`core.check.prim`), functions that are erased, and a fixed list of functions of
+  std that only move, store or read a value, such as the one that fills a new cell. So it rests on no C function, no `thread::start` and no `has_avx2`.
 - Type arguments are not told apart: `g::<A>` and `g::<B>` are one declaration.
 
 So all runs of a program can be put in an order in which each rests only on earlier ones.
 
 r[core.check.static.made]
-For each `run f = d` in the content of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the part. It also checks that `d` has the
+For the content `run f = d` of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the static (for a `ThreadLocal<T>`, `T`). It also checks that `d` has the
 shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;
@@ -191,10 +189,12 @@ f<a..> : () -> T      run f<a..> = d  by core.check.run, and d has the shape of 
 
 It needs no permission, since `f` has run already. At run time it stores `d` in each element, and calls nothing.
 
-The second is for a block that calls none. Its `t` is a constant term, which may name parameters:
+The second is for a block that calls none. Such a block is a constant without a name, `c`, with the parameters that it mentions (`core.syntax.const.item`, `core.check.const.item`):
 
 ```
-t : T      each operation in t is proved to have a result
-----------------------------------------------------------
-[const t; n] : [T; n]     its content is  replicate(n, t)
+c<a..> is a constant of type T
+------------------------------------------------------------
+[c<a..>; n] : [T; n]     its content is  replicate(n, c.model<a..>())
 ```
+
+It means a use of the constant for each element, so nothing about it is new to the core.

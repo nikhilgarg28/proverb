@@ -144,11 +144,13 @@ The core also checks that the data has the shape of the type: numbers in range, 
 exist, and proof fields where the compiler could supply a proof. So one thing is trusted:
 
 > `trusted.evaluator`: if the compiler says that `f` returned some bytes, then the following holds on every machine that the target allows, and for every placement of statics and functions in
-> memory. The program that consists of `f` and what it rests on, started at `f` with no permission but `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
+> memory. The program with all statics in place, started at `f` with no permission but `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
 
-Why that is enough: take any execution of the whole program, so the machine and the placement are fixed. The runs can be put in an order in which each rests only on earlier ones. So one after the other
-each can be replaced by a real call, made before `main`, as often as its data are used. The program that results has no `run` in it, makes each cell and each right anew, and does the same as the one with
-data. So what the core proves about programs without `run` holds for it.
+Why that is enough: take any execution of the whole program, so the machine and the placement are fixed. Compare it with the execution in which each use of the data is a call of `f` in its
+place: at the statement that makes an array, for each element, or where the static, a thread's value or a simulated machine's copy comes into being. The call returns the same bytes. It does so at any time, since `f` reads nothing
+that can change, and the steps it takes are finite and touch nothing else. So both executions do the same. In the second one each cell and each right is made by a call of its own. What the core's rules promise
+holds for it, step by step: the calls inside `f` and the facts they give come from functions that rest on less, and by the order of runs this ends. That `f` has `&Abort` and the function around it
+perhaps not makes no difference, because this call doesn't abort.
 
 The words "on every machine" matter because a proof may say something about it. A function that returns a proof of `Has(Avx2)` after asking the CPU has a run on some machines only, so the compiler may not say that
 it returned.
@@ -208,10 +210,12 @@ The build adds these programs to the Lean model's examples first, and then to th
 - An `f` that calls an erased function, which reads the static's proof field (review with RFC 0241).
 - An `f` with an entry `@(false)`, whose result has a field of that type, shown as `absent` (review with RFC 0241).
 - `run f<T>` in a function with the parameter `T`, where `f` returns only for some types (fourth review). Also where `T` has the bound `Closed` (fifth review).
+- A block that calls nothing, but whose value holds a permission or a cell (sixth review).
+- An `f` that calls a C function or `has_avx2` (fifth and sixth review).
 - An `f` that calls a function through a pointer, where that function has the block (while writing the rule).
 - An `f` that calls an erased member of a type parameter, whose implementation reads the static (while writing the rule).
 
-And it has to accept a static with a pointer to a function that reads the static, as `static H: Handler = Handler::new(on_signal);`.
+And it has to accept `Lazy::new(table)`, and a static with an atomic and a pointer to a function that reads this static, as `static H: Handler = Handler::new(on_signal);`.
 
 ### What was run
 
@@ -238,7 +242,7 @@ that, so the build should prepare each function once for all of them. The times 
 | Modules, compilation and caching | See "Order and time". A package keeps the compiled form of its `const fn`s for its dependents, as it does for generic functions. |
 | C interoperability | An `extern fn` and a function of C can't be `const`. A constant made by a call can be exported as any other. |
 | Diagnostics | New errors for each part of `const.fn` and `const.fn.bounds`. The message "a constant cannot call a function" adds: that is not `const`. |
-| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values and the check of `core.check.run`, in Lean first. |
+| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values (one of them only a use of a constant for each element) and the check of `core.check.run`, in Lean first. |
 | RFC 0241 | It says what a shared static is, and changes the examples that used `= 0`. The two are accepted together. |
 
 ## Alternatives
