@@ -29,7 +29,7 @@ fn after(o: Option<u32>) -> u32 {
 }
 
 fn guarded(o: Option<u32>, bound: u32) -> u32 {
-    if matches!(o, Option::Some(k) if k < bound && k != 3) {
+    if matches!(o, Option::Some(k) if *k < bound && *k != 3) {
         prove!(matches!(o, Option::Some(k) if k < bound && k != 3));
         return 1;
     }

@@ -9,7 +9,7 @@ use std::thread::{Current, Job, ThreadId, spawn};
 fn until(turn: &Atomic<u32>, wanted: u32) needs(&mut Suspend, &Deadlock) {
     let mut seen = turn.load(Acquire {});
     while seen != wanted {
-        wait_until_woken(&turn, seen);
+        wait_until_woken(turn, seen);
         seen = turn.load(Acquire {});
     }
 }
@@ -29,9 +29,9 @@ impl Job for Pong {
         let mut i = 0u32;
         while i < rounds {
             let odd = i.wrapping_add(i).wrapping_add(1);
-            until(&turn.get(), odd) # (_, &deadlock);
+            until(turn.get(), odd) # (_, &deadlock);
             turn.get().store(odd.wrapping_add(1), Release {});
-            wake_one(&turn.get());
+            wake_one(turn.get());
             i = i.wrapping_add(1);
         }
         turn
@@ -67,9 +67,9 @@ fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend)
                     let mut i = 0u32;
                     while i < 20000 {
                         let even = i.wrapping_add(i);
-                        until(&turn.get(), even);
+                        until(turn.get(), even);
                         turn.get().store(even.wrapping_add(1), Release {});
-                        wake_all(&turn.get());
+                        wake_all(turn.get());
                         i = i.wrapping_add(1);
                     }
                     let _ = end(thread.join());

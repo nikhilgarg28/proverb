@@ -23,7 +23,7 @@ pub fn receive(low: bool) -> Message {
 }
 
 pub fn read(m: &Message, bits: u32) -> u32 {
-    match &m { Any::<F>(_p) => F::decode(bits) }
+    match &*m { Any::<F>(_p) => F::decode(bits) }
 }
 
 pub fn consume(m: Message, bits: u32) -> u32 {

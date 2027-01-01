@@ -17,7 +17,7 @@ impl Drop for Guard {
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         if let Some(mut cell) = DROPS.acquire() {
             let n = cell.get().wrapping_mul(10).wrapping_add(self.n);
-            cell.get_mut() = n;
+            *cell.get_mut() = n;
             DROPS.release(cell);
         }
     }
