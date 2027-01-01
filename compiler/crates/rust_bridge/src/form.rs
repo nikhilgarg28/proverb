@@ -232,7 +232,8 @@ impl Form {
             Form::Own { name, room, .. } => vec![Wire::Bytes(name.clone(), *room)],
             Form::Lent { .. } => vec![Wire::Value],
             Form::Whole { rust, .. } | Form::WholeRef { rust, .. } => {
-                vec![Wire::Whole(self.proverb(), rust.clone())]
+                let rust = viewed(rust).unwrap_or_else(|| rust.clone());
+                vec![Wire::Whole(self.proverb(), rust)]
             }
             Form::Copied(x) => x.wires(),
             Form::Option(x) => [vec![BOOL], x.wires()].concat(),
@@ -376,6 +377,12 @@ impl Form {
                 Proverb if key.is_some() => format!("raw::rs_{name}_at(&{value}.*)"),
                 Proverb => format!("raw::rs_{name}_at(&{value})"),
             },
+            Form::WholeRef {
+                rust, exclusive, ..
+            } if lang == Rust && viewed(rust).is_some() => {
+                let by = if *exclusive { "of_mut" } else { "of" };
+                format!("MaybeUninit::new(View::{by}({value}))")
+            }
             Form::Whole { .. } | Form::WholeRef { .. } => match lang {
                 Rust => format!("MaybeUninit::new({value})"),
                 Proverb => value.into(),
@@ -543,6 +550,12 @@ impl Form {
                     )
                 }
             },
+            Form::WholeRef {
+                rust, exclusive, ..
+            } if lang == Rust && viewed(rust).is_some() => {
+                let by = if *exclusive { "get_mut" } else { "get" };
+                format!("{}.assume_init().{by}()", w[0])
+            }
             Form::Whole { .. } | Form::WholeRef { .. } => match lang {
                 Rust => format!("{}.assume_init()", w[0]),
                 Proverb => w[0].clone(),
@@ -778,6 +791,25 @@ fn list(lang: Lang, first: &str, parts: &[(&Form, String, bool)], n: &mut usize)
 pub fn fresh(n: &mut usize) -> String {
     *n += 1;
     format!("v{n}")
+}
+
+/// How a reference to a slice crosses: where the slice is, and its length.
+/// Rust doesn't say in which order its own reference has them.
+pub fn viewed(rust: &str) -> Option<String> {
+    let of = rust.strip_prefix("&'static ")?;
+    let of = of.strip_prefix("mut ").unwrap_or(of);
+    let of = of.strip_prefix('[')?.strip_suffix(']')?;
+    // an array has a length behind its type
+    let mut depth = 0;
+    for c in of.chars() {
+        match c {
+            '[' | '(' | '<' => depth += 1,
+            ']' | ')' | '>' => depth -= 1,
+            ';' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    Some(format!("View<{of}>"))
 }
 
 pub fn applied(name: &str, args: &[String]) -> String {

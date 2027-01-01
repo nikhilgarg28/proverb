@@ -2,7 +2,7 @@
 use crate::facts::{
     Arg, Call, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam, output,
 };
-use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice};
+use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice, viewed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -595,7 +595,13 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
                 };
                 raw.push(format!("{name}: {by}{}", proverb));
                 calls.push(format!("{by}{value}"));
-                given.push(format!("{by}*p{count}.cast::<{of}>()"));
+                given.push(match viewed(rust) {
+                    Some(view) => {
+                        let get = if *exclusive { "get_mut" } else { "get" };
+                        format!("p{count}.cast::<{view}>().read().{get}()")
+                    }
+                    None => format!("{by}*p{count}.cast::<{of}>()"),
+                });
                 count += 1;
                 continue;
             }
@@ -961,10 +967,19 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
                 false => format!("a{i}"),
             };
             if let Form::WholeRef {
-                exclusive, proverb, ..
+                exclusive,
+                proverb,
+                rust,
+                ..
             } = &p.form
             {
                 let by = if *exclusive { "*mut" } else { "*const" };
+                if viewed(rust).is_some() {
+                    let of = if *exclusive { "of_mut" } else { "of" };
+                    let _ = write!(before, "let mut in_{i} = View::{of}({value}); ");
+                    given.push(format!("(&raw mut in_{i}).cast::<u8>()"));
+                    continue;
+                }
                 let at = format!("({value} as {by} _) as *mut u8");
                 given.push(match picked.iter().find(|(p, _)| p == proverb) {
                     // the record lives until the member returns
@@ -1630,6 +1645,14 @@ unsafe fn super_slice<T>(p: *mut T, n: usize) -> &'static [T] {
 }
 #[repr(C)]
 pub struct View<T> { ptr: *mut T, len: usize }
+impl<T> View<T> {
+    fn of(all: &[T]) -> Self { View { ptr: all.as_ptr().cast_mut(), len: all.len() } }
+    fn of_mut(all: &mut [T]) -> Self { View { ptr: all.as_mut_ptr(), len: all.len() } }
+    // one without elements may have no address in Proverb
+    fn at(&self) -> *mut T { if self.len == 0 { std::ptr::dangling_mut() } else { self.ptr } }
+    unsafe fn get<'a>(self) -> &'a [T] { unsafe { std::slice::from_raw_parts(self.at(), self.len) } }
+    unsafe fn get_mut<'a>(self) -> &'a mut [T] { unsafe { std::slice::from_raw_parts_mut(self.at(), self.len) } }
+}
 #[unsafe(no_mangle)]
 pub extern \"C\" fn str_view(p: *mut u8, n: usize) -> View<u8> { View { ptr: p, len: n } }
 #[unsafe(no_mangle)]

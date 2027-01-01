@@ -81,11 +81,6 @@ pub(crate) fn lower_call(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Result
     let values = values(cx, inst)?;
     for (i, (x, (mode, t))) in closed.params.iter().enumerate() {
         let rt = cx.rty(t)?;
-        if *mode != CMode::Val && cx.descriptor(t)? {
-            return Err(unsupported(
-                "a slice behind a reference of a generic Rust function",
-            ));
-        }
         if i >= values && !rt.is_runtime() {
             continue;
         }
@@ -94,7 +89,13 @@ pub(crate) fn lower_call(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Result
             mode: super::super::link::mode(*mode),
             ..by_value(local)
         });
-        if i < values {
+        if i < values && *mode != CMode::Val && cx.descriptor(t)? {
+            // where a slice is and its length, which Rust reads from a place
+            let held = fx.temp(rt);
+            let slice = Value::Use(Operand::Read(Place::local(local)));
+            fx.emit(Stmt::Assign(Place::local(held), slice));
+            passed.push(fx.address(Place::local(held)));
+        } else if i < values {
             passed.push(fx.address(Place::local(local)));
         }
     }

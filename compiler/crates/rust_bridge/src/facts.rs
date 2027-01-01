@@ -1509,6 +1509,20 @@ impl<'tcx> Reader<'tcx> {
                         _ => return Err(format!("the type `{t}`")),
                     }
                 }
+                // values that both languages write with the same bytes
+                ty::Slice(e) => match self.form(*e)? {
+                    of @ (Form::Own { .. } | Form::Float(_) | Form::Char | Form::Scalar(..)) => {
+                        let mutable = if m.is_mut() { "mut " } else { "" };
+                        Form::WholeRef {
+                            proverb: format!("[{}]", of.proverb()),
+                            rust: format!("&'static {mutable}{}", self.rust(*x)),
+                            keys: of.keys(),
+                            key: self.key(*r),
+                            exclusive: m.is_mut(),
+                        }
+                    }
+                    _ => return Err(format!("the type `{t}`")),
+                },
                 _ if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) => {
                     Form::Copied(Box::new(self.form(*x)?))
                 }
@@ -2293,6 +2307,39 @@ impl<'tcx> Reader<'tcx> {
         on: Option<Ty<'tcx>>,
     ) -> Answer<Vec<Function>> {
         let tcx = self.tcx;
+        let keys = self.keys.clone();
+        let lent = self.instances_with(id, around, name, on, true);
+        let calls = || {
+            let mut all = tcx.clauses_of(id).instantiate_identity(tcx).into_iter();
+            all.any(|(c, _)| {
+                let of = c.skip_norm_wip().as_trait_clause();
+                of.is_some_and(|of| tcx.is_fn_trait(of.def_id()))
+            })
+        };
+        if lent.is_ok() || !calls() {
+            return lent;
+        }
+        // a closure that can't be lent may still cross as a value
+        let before = std::mem::replace(&mut self.keys, keys);
+        let kept = self.instances_with(id, around, name, on, false);
+        if kept.is_err() {
+            self.keys = before;
+            return lent;
+        }
+        kept
+    }
+
+    /// With `lend`, a closure that Rust has no longer than the call is lent, so
+    /// it may borrow. Without, each is a value.
+    fn instances_with(
+        &mut self,
+        id: DefId,
+        around: GenericArgs<'tcx>,
+        name: &str,
+        on: Option<Ty<'tcx>>,
+        lend: bool,
+    ) -> Answer<Vec<Function>> {
+        let tcx = self.tcx;
         let mut choices: Vec<(ty::GenericParamDef, Vec<Ty<'tcx>>)> = Vec::new();
         let mut callbacks = HashMap::new();
         // `impl Send` is a type parameter without a name that can be written
@@ -2367,17 +2414,18 @@ impl<'tcx> Reader<'tcx> {
         // the parameters that are closures, by their places in `types`
         let mut kept_closures: Vec<(usize, Ty<'tcx>)> = vec![];
         // one for which Rust has all types is lent for the call
-        let simple = (tcx.generics_of(id).own_params.iter()).all(|p| {
-            !matches!(p.kind, ty::GenericParamDefKind::Type { .. })
-                || clauses.iter().any(|c| {
-                    let of = c.as_trait_clause().map(|c| c.skip_binder());
-                    of.is_some_and(|of| {
-                        tcx.is_fn_trait(of.def_id()) && of.self_ty().is_param(p.index)
+        let simple =
+            lend && (tcx.generics_of(id).own_params.iter()).all(|p| {
+                !matches!(p.kind, ty::GenericParamDefKind::Type { .. })
+                    || clauses.iter().any(|c| {
+                        let of = c.as_trait_clause().map(|c| c.skip_binder());
+                        of.is_some_and(|of| {
+                            tcx.is_fn_trait(of.def_id()) && of.self_ty().is_param(p.index)
+                        })
                     })
-                })
-        }) && !(around.types().flat_map(|t| t.walk()))
-            .filter_map(|x| x.as_type())
-            .any(|x| matches!(x.kind(), ty::Param(p) if p.index >= OWN));
+            }) && !(around.types().flat_map(|t| t.walk()))
+                .filter_map(|x| x.as_type())
+                .any(|x| matches!(x.kind(), ty::Param(p) if p.index >= OWN));
         // what it asks of the type parameters of its type
         let on_types = |reader: &Self, args| -> Answer<Vec<TypeParam>> {
             let clauses = tcx.clauses_of(id).instantiate(tcx, args);
@@ -2734,7 +2782,7 @@ impl<'tcx> Reader<'tcx> {
         let output = awaited.unwrap_or(sig.output());
         let place = match output.kind() {
             ty::Ref(r, x, _)
-                if x.is_str() || matches!(x.kind(), ty::Slice(_)) && !self.is_whole(*x) =>
+                if x.is_str() || matches!(x.kind(), ty::Slice(e) if e.is_integral()) =>
             {
                 Some(*r)
             }
@@ -3433,9 +3481,7 @@ impl<'tcx> Reader<'tcx> {
                 _ => self.form(t).map_err(|_| no())?,
             };
             let ok = match &form {
-                // a slice of a program's type has a length beside its address
-                Form::WholeRef { proverb, .. } => !proverb.starts_with('['),
-                Form::Whole { .. } | Form::Own { .. } => true,
+                Form::WholeRef { .. } | Form::Whole { .. } | Form::Own { .. } => true,
                 Form::Text { exclusive, .. } => !exclusive,
                 Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
                 _ => false,

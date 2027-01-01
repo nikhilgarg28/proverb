@@ -1176,8 +1176,7 @@ struct Forward<F>([u64; 4], F);
 impl<F: FnMut(&str) -> usize> Sink for Forward<F> { fn put(&mut self, text: &str) -> usize { (self.1)(text) + self.0[3] as usize } }
 pub fn count<S: Shape>(s: &S) -> usize { s.show(&mut Count(5)) }
 pub fn forward<S: Shape>(s: &S, f: impl FnMut(&str) -> usize) -> usize { s.show(&mut Forward([1, 2, 3, 1000], f)) }
-pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }
-pub fn many<T>(x: T, f: impl Fn(&[T]) -> u32) -> u32 { f(&[x]) }";
+pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }";
 
 #[test]
 #[ignore = "needs rustc-dev"]
@@ -1283,7 +1282,81 @@ fn all() -> u32 needs(&rust::Rust) {
         "Suspend",
     );
     refused("back", "", "a closure that returns");
-    refused("many", "", "a closure that is given `&[");
+}
+
+/// A slice crosses as the place of its first element and its length, whoever's
+/// type its elements have (`rust.generic.bytes`).
+const SLICES: &str = "pub fn count<T>(all: &[T]) -> usize { all.len() }
+pub fn which<T: PartialEq>(all: &[T], x: &T) -> Option<usize> { all.iter().position(|y| y == x) }
+pub fn swap<T>(all: &mut [T]) { all.reverse() }
+pub fn first<T>(all: &[T]) -> Option<&T> { all.first() }
+pub fn tail<T>(all: &[T]) -> &[T] { &all[1..] }
+pub struct Bag<T>(Vec<T>);
+impl<T> Bag<T> { pub fn new() -> Self { Bag(vec![]) } pub fn add(&mut self, x: T) { self.0.push(x) } pub fn all(&self) -> &[T] { &self.0 } pub fn all_mut(&mut self) -> &mut [T] { &mut self.0 } }
+pub fn many<T>(x: T, y: T, f: impl Fn(&[T]) -> u32) -> u32 { f(&[x, y]) }
+pub fn change<T>(x: T, y: T, mut f: impl FnMut(&mut [T])) -> T { let mut a = [x, y]; f(&mut a); let [x, _] = a; x }
+pub fn none<T>(x: &T, f: impl Fn(&[T]) -> u32) -> u32 { f(&[]) }
+pub fn sums(all: &[f64]) -> u32 { all.iter().sum::<f64>() as u32 }
+pub fn flags(all: &[bool]) -> bool { all.iter().all(|x| *x) }
+pub struct Word(String);
+impl Word { pub fn new(t: &str) -> Self { Word(t.into()) } pub fn len(&self) -> usize { self.0.len() } }
+pub struct Book(Vec<Word>);
+impl Book { pub fn new() -> Self { Book(vec![Word::new(\"abc\"), Word::new(\"de\")]) } pub fn words(&self) -> &[Word] { &self.0 } pub fn each(&self, f: impl Fn(&[Word]) -> usize) -> usize { f(&self.0) } }
+pub fn lens(all: &[Word]) -> usize { all.iter().map(|x| x.len()).sum() }
+pub enum Color { Red, Blue(u32) }
+pub fn colors(all: &[Color]) -> usize { all.len() }";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn slices_of_any_type_cross() {
+    let f = Fixture::new(
+        SLICES,
+        "use rust::helpers::{flags, lens, sums, Book, change, count, first, many, none, swap, tail, Bag};
+struct Point { x: u32, y: u8 }
+fn sum(all: &[Point]) -> u32 { let mut n = 0u32; for i in 0..all.len() { n = n.wrapping_mul(10).wrapping_add(all[i].x); } n }
+fn go() -> u32 needs(&rust::Rust) {
+    let mut a = [Point { x: 1, y: 1 }, Point { x: 2, y: 1 }, Point { x: 3, y: 1 }];
+    if count(&a[..]) != 3 { return 1; }
+    if count(&a[1..2]) != 1 { return 2; }
+    if count(&a[1..1]) != 0 { return 3; }
+    swap(&mut a[..]);
+    if sum(&a[..]) != 321 { return 4; }
+    swap(&mut a[1..]);
+    if sum(&a[..]) != 312 { return 5; }
+    let mut b = Bag::new();
+    b.add(Point { x: 4, y: 1 });
+    b.add(Point { x: 5, y: 1 });
+    let r = using<_k> b.lend() as h { let s = Bag::all(h); sum(&s.deref()) };
+    if r != 45 { return 6; }
+    let r = using<_k> b.lend() as h { let s = tail(Bag::all(h)); sum(&s.deref()) };
+    if r != 5 { return 7; }
+    let r = using<_k> b.lend() as h { match first(Bag::all(h)) { Some(p) => p.deref().x, None => 0u32 } };
+    if r != 4 { return 8; }
+    using<_k> b.lend_mut() as h { let mut s = Bag::all_mut(h); swap(&mut s.deref_mut()); }
+    let r = using<_k> b.lend() as h { let s = Bag::all(h); sum(&s.deref()) };
+    if r != 54 { return 9; }
+    if many(Point { x: 7, y: 1 }, Point { x: 8, y: 1 }, [] |all| { sum(&all) }) != 78 { return 10; }
+    let p = change(Point { x: 7, y: 1 }, Point { x: 8, y: 1 }, [] |all| { if all.len() == 2 { all[0].x = 6; } });
+    if p.x != 6 { return 11; }
+    if none(&p, [] |all| { u32::truncate(all.len()) }) != 0 { return 12; }
+    let f = [1.5f64, 2.0];
+    if sums(&f[..]) != 3 { return 14; }
+    let f = [true, false];
+    if flags(&f[..]) || !flags(&f[..1]) { return 15; }
+    let b = Book::new();
+    let r = using<_k> b.lend() as h { let s = Book::words(h); let t = &s.deref(); if t.len() != 2 { 0usize } else { t[0].len().wrapping_mul(10).wrapping_add(t[1].len()).wrapping_add(lens(&t[..]).wrapping_mul(100)) } };
+    if r != 532 { return 16; }
+    if b.each([] |all| { all.len() }) != 2 { return 17; }
+    0
+}",
+        "    check(go() == 0);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "llvm"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    // an enum has other bytes in each language
+    f.main("use rust::helpers::colors;", "");
+    f.fails(&["check"], "the type `&[");
 }
 
 /// A type whose parameter has a default has one implementation, and one with a
