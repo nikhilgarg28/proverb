@@ -1,0 +1,16 @@
+{
+  "question": "May a method return a stored reference for as long as `self` is borrowed?",
+  "spec": [
+    "refs.alive",
+    "refs.shorter"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Parser<'a> {\n    text: &'a [u8],\n    at: usize,\n}\n\nimpl<'a> Parser<'a> {\n    fn rest(&self) -> &[u8] { self.text }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

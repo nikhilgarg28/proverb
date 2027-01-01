@@ -109,6 +109,23 @@ An access lasts as long as the call it is an argument to, the accessor
 access it belongs to, or the alias that names it. A read of a `Copy` value ends with its expression, so
 `v.push(v.len())` is accepted.
 
+Evaluate arguments from left to right, counting a method receiver as
+the first argument. When an argument borrows a
+place, fix the place then, including the values of its indices. All
+`&` and `&mut` argument accesses begin together at call entry. Reads
+of `Copy` values and moves in other arguments have finished by then.
+At entry each borrowed place must be whole and available, and the
+accesses must satisfy `values.exclusive`. The callee and its contract
+see the values in those places at entry, including writes by later
+arguments.
+
+An accessor used to select an argument place runs when evaluation
+reaches it. Its own arguments are borrowed from that inner call until
+the outer call returns. Thus a mutable accessor on `p` in the first
+argument excludes a read of `p.b` in the second, even if the accessor
+returns only `p.a`. A lending block around a call still holds its owner while
+evaluating all arguments (`elab.receiver.order`).
+
 r[values.exclusive.fields]
 Accesses to distinct fields of one struct do not conflict.
 
