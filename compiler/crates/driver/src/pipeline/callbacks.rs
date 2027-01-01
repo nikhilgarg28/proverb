@@ -15,6 +15,7 @@ use proverb_types::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+mod constants;
 pub(super) mod diagnostics;
 mod logic;
 mod parameters;
@@ -806,6 +807,9 @@ fn callback(
     {
         return None;
     }
+    if constants::holds(round, owner, closure) {
+        return None;
+    }
     let uses = &resolved.files[file_id.0 as usize].uses;
     let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
@@ -1384,6 +1388,9 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
     {
         return None;
     }
+    if constants::holds(round, owner, c) {
+        return None;
+    }
     let file = r.world.file(owner.file);
     let src = &file.input(owner.file);
     let prefix = names.fresh("ProverbPointer", owner, c.index());
@@ -1448,9 +1455,10 @@ pub(super) struct Round<'a> {
 
 /// What every generated name begins with. The parameters and bindings of
 /// generated functions have `_` before it.
-const GENERATED: [&str; 5] = [
+const GENERATED: [&str; 6] = [
     "ProverbBorrow",
     "ProverbCallback",
+    "ProverbConstant",
     "ProverbFn",
     "ProverbLocal",
     "ProverbPointer",
@@ -1701,6 +1709,10 @@ pub(super) fn lower(
     let mut edits: Vec<Vec<Edit>> = (0..files.len()).map(|_| Vec::new()).collect();
     let mut busy = HashSet::new();
     let first = each(&|_, f, body| {
+        // What its closures use of its blocks has to be there before them.
+        if let Some(edit) = constants::lower(round, f) {
+            return vec![edit];
+        }
         let tree = &resolved.world.file(f.file).parsed.tree;
         let pointers = body.exprs.keys().filter_map(|&i| {
             let c = tree.node(i);

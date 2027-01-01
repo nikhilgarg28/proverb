@@ -1,0 +1,14 @@
+error[P0337]: `Page` needs its own size
+ --> app/main.prvb:5:8
+  |
+5 | struct Page { header: u64, rest: [u8; size_of<Page>()] }
+  |        ^^^^ an array length or alignment needs it
+
+error[P0337]: `Left` needs its own size
+ --> app/main.prvb:7:8
+  |
+7 | struct Left { at: [u8; size_of<Right>()] }
+  |        ^^^^ an array length or alignment needs the size of `Right`
+  |
+  = the size of `Left` needs the size of `Right`, which needs the size of `Left`
+

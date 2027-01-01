@@ -2,12 +2,13 @@
 //! signature. Check these before export, while the declaration sites,
 //! selected callees and source spans are still available.
 use super::*;
-use crate::constants::NoValue;
+use crate::constants::{NoValue, Spot, circle, declared_value};
 use proverb_resolve::World;
 use proverb_syntax::{
     Code, Diagnostic, Span, Tree,
     hash::{FastMap, FastSet},
 };
+use std::collections::hash_map::Entry;
 
 /// Where a declaration stands.
 type Site = (FileId, u32);
@@ -248,11 +249,21 @@ impl<'a> Declarations<'a> {
         if values.peek().is_some() || associated.peek().is_some() {
             let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
             let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
-            let mut settle = |file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {
-                if diagnostics.iter().all(|(_, d)| d.is_warning())
-                    && let Err(why) = value
-                {
-                    errors.push(no_value(file, name, why));
+            // the circles that a constant or static is in, each once
+            let mut circles: Vec<Vec<Spot>> = Vec::new();
+            let mut settle = |spot, file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {
+                match value {
+                    // one that only leads to a circle has no error of its own
+                    Err(NoValue::Circle(path)) => {
+                        if path.contains(&spot) && !circles.iter().any(|c| c.contains(&spot)) {
+                            errors.extend(circle(&cx.reader, &path));
+                            circles.push(path);
+                        }
+                    }
+                    Err(why) if diagnostics.iter().all(|(_, d)| d.is_warning()) => {
+                        errors.push(no_value(file, name, why));
+                    }
+                    _ => {}
                 }
                 errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
             };
@@ -260,7 +271,7 @@ impl<'a> Declarations<'a> {
             let mut leads = FastMap::default();
             for (&id, _) in values {
                 let item = world.item(id);
-                let value = crate::constants::item_value(&cx.reader, sigs, id);
+                let value = declared_value(&cx.reader, sigs, Spot::Item(id));
                 if item.kind == ItemKind::Static
                     && let Ok(value) = &value
                 {
@@ -271,23 +282,35 @@ impl<'a> Declarations<'a> {
                     }
                 }
                 let found = crate::check::check_initializer(&cx, id);
-                settle(item.file, item.name_span, found, value.map(drop));
+                settle(
+                    Spot::Item(id),
+                    item.file,
+                    item.name_span,
+                    found,
+                    value.map(drop),
+                );
             }
-            let circles: Vec<_> = (leads.keys())
-                .filter(|&&id| leads_back(&leads, id))
-                .map(|&id| (world.item(id).file, circle(world.item(id))))
+            let mut led: Vec<_> = (leads.keys().copied())
+                .filter_map(|id| leads_back(&leads, id))
                 .collect();
+            // each circle once, from the static in it that is declared first
+            led.retain(|path| path.iter().min() == path.first());
+            led.sort();
             for (id, k) in associated {
                 let imp = &sigs.impls[id.0 as usize];
                 let decl = cx.reader.node(imp.file, imp.consts[k].node);
                 let name = decl
                     .child(proverb_syntax::Kind::Ident)
                     .map_or(decl.span(), |n| n.span());
-                let value = crate::constants::associated_value(&cx.reader, sigs, id, k);
+                let spot = Spot::associated(imp, k);
+                let value = declared_value(&cx.reader, sigs, spot);
                 let found = crate::check::check_associated_constant(&cx, id, k);
-                settle(imp.file, name, found, value.map(drop));
+                settle(spot, imp.file, name, found, value.map(drop));
             }
-            errors.extend(circles);
+            errors.extend(led.iter().filter_map(|path| {
+                let path: Vec<_> = path.iter().map(|&id| Spot::Item(id)).collect();
+                circle(&cx.reader, &path)
+            }));
         }
     }
 }
@@ -344,58 +367,43 @@ impl DeclarationSession {
     }
 }
 
-/// Whether the static `id` leads to itself, directly or through others.
-fn leads_back(leads: &FastMap<ItemId, Vec<ItemId>>, id: ItemId) -> bool {
-    let mut seen = FastSet::default();
-    let mut todo = vec![id];
-    while let Some(at) = todo.pop() {
+/// The way on which handles lead from the static `id` back to it, a
+/// shortest one (`const.eval.order`).
+fn leads_back(leads: &FastMap<ItemId, Vec<ItemId>>, id: ItemId) -> Option<Vec<ItemId>> {
+    // the static that each one was first reached from
+    let mut from = FastMap::default();
+    let mut todo = std::collections::VecDeque::from([id]);
+    while let Some(at) = todo.pop_front() {
         for &to in leads.get(&at).into_iter().flatten() {
             if to == id {
-                return true;
+                let mut path = vec![at];
+                while let Some(&before) = path.last().and_then(|last| from.get(last)) {
+                    path.push(before);
+                }
+                path.reverse();
+                return Some(path);
             }
-            if seen.insert(to) {
-                todo.push(to);
+            if let Entry::Vacant(new) = from.entry(to) {
+                new.insert(at);
+                todo.push_back(to);
             }
         }
     }
-    false
-}
-
-/// The error for a static whose value holds a handle that leads to it
-/// (`const.eval.order`).
-fn circle(item: &proverb_resolve::Item) -> Diagnostic {
-    let name = &item.name;
-    Diagnostic::new(
-        crate::codes::NOT_CONSTANT,
-        format!("`{name}` needs its own value"),
-        item.name_span,
-        "a `Static` in its initializer leads back to it",
-    )
-    .note("the value of a `Static` is the value that it leads to")
+    None
 }
 
 /// Why the constant or static named at `name` has no value.
 fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
     match why {
-        NoValue::NotConstant(file, at, what) => (
-            file,
-            Diagnostic::new(
-                crate::codes::NOT_CONSTANT,
-                format!("{what} is not a constant expression"),
-                at,
-                "this has a value only while the program runs",
-            )
-            .note("a constant or a static starts from literals, other constants, operators on them, and tuples, arrays, structs and enums of them"),
-        ),
-        NoValue::Stops(file, d) => (file, *d),
+        NoValue::NotConstant(file, d) | NoValue::Stops(file, d) => (file, *d),
         NoValue::NoHandle(file, at) => (file, crate::constants::no_handle(at)),
-        NoValue::Unsupported => (
+        NoValue::Circle(_) | NoValue::Unsupported => (
             file,
             Diagnostic::new(
                 Code(300),
                 "the compiler cannot yet emit this initializer",
                 name,
-                "only literals, other constants, operators on them, and tuples, arrays, structs and enums of them are supported",
+                format!("only {} are supported", crate::constants::MADE_OF),
             ),
         ),
     }

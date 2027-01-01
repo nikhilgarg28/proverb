@@ -19,7 +19,7 @@ error[P0200]: expected `[u8; K]`, found `[u8; 5]`
    |                                ------- the function returns `[u8; K]`
    |                                          ^^^^^^ this is `[u8; 5]`
 
-error[P0294]: a constant expression cannot use the const parameter `K`
+error[P0294]: cannot compute with the const parameter `K` in a type
   --> app/main.prvb:29:45
    |
 29 | fn grown<const K: usize>(a: Buf<K>) -> Buf<{K + 1}> { a }
@@ -28,7 +28,7 @@ error[P0294]: a constant expression cannot use the const parameter `K`
    = a const argument is `K` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
 help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `K` in `needs`
 
-error[P0294]: a constant expression cannot use the const parameter `N`
+error[P0294]: cannot compute with the const parameter `N` in a type
   --> app/main.prvb:30:40
    |
 30 | struct Twice<const N: usize> { b: [u8; N * 2] }
@@ -43,7 +43,7 @@ error[P0200]: expected `usize`, found a `bool`
 33 | fn truth(_a: Buf<{true}>) {}
    |                   ^^^^ this is a `bool`
 
-error[P0207]: `3 - 4` is not a value of `usize`
+error[P0207]: `3 - 4` overflows `usize`
   --> app/main.prvb:34:19
    |
 34 | fn below(_a: Buf<{3 - 4}>) {}
@@ -51,15 +51,13 @@ error[P0207]: `3 - 4` is not a value of `usize`
    |
    = the values of `usize` are 0 to 18446744073709551615
 
-error[P0207]: `SIZE / 0` is not a value of `usize`
+error[P0207]: `16 / 0` divides by 0
   --> app/main.prvb:35:21
    |
 35 | fn by_zero(_a: Buf<{SIZE / 0}>) {}
-   |                     ^^^^^^^^ a division by 0
-   |
-   = the values of `usize` are 0 to 18446744073709551615
+   |                     ^^^^^^^^ this has no result
 
-error[P0207]: `1 << 64` is not a value of `usize`
+error[P0207]: `1 << 64` overflows `usize`
   --> app/main.prvb:36:21
    |
 36 | fn too_far(_a: Buf<{1 << 64}>) {}

@@ -9,7 +9,7 @@ use toml::{Table, Value};
 
 pub(super) struct Workspace {
     pub manifest: PathBuf,
-    data: Table,
+    pub(super) data: Table,
 }
 
 const FIELDS: &[&str] = &[
