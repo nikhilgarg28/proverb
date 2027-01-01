@@ -208,7 +208,7 @@ def observe (P : Program) (h : Shared.Header) (b : Owned.Body) : Except String L
   | _,.outOfFuel => throw "Run fuel"
   | _,_ => throw "MISMATCH outcome"
 
-def test (base : Program) (xs : List Shared.Input) : Except String Lean.Json := do
+def test (base : Program) (xs : List Shared.Input) : Except String (Array Lean.Json × Nat) := do
   let p ← Owned.Input.project base xs
   let some x := xs.head? | throw "empty"
   let some (f,h) := x.world.functions.find? (fun (_,h) => !h.dropDef) | throw "no entry"
@@ -218,10 +218,12 @@ def test (base : Program) (xs : List Shared.Input) : Except String Lean.Json := 
     if i >= count then break
     let (b,setup,src,choices) ← entry x.world f h i
     count := max count choices
-    let r ← observe p h b
+    let r ← match observe p h b with
+      | .error "fuel" => continue
+      | other => other
     results := results.push (Lean.Json.mkObj [("setup",.str setup),("call",.str src),("out",r)])
   if count > 32 then throw "input combinations"
-  return .arr results
+  return (results,count - results.size)
 
 def mutation (base : Program) (xs : List Shared.Input) (name : String) : Except String String := do
   let bug ← match name with
@@ -252,9 +254,11 @@ def corpus (directed : Bool) (base : Program) (trees verdicts : Json) : Except S
         pure [("mutation",Json.str report)]
       else pure []
     let row := match test base inputs with
-      | .ok results => ("runs",results)
-      | .error why => ("gap", Json.str why)
-    rows := rows.push (Json.mkObj (("name",.str name)::row::extra))
+      | .ok (runs,skipped) =>
+        let calls := if runs.isEmpty then ("gap",Json.str "fuel") else ("runs",Json.arr runs)
+        [calls, ("fuel",toJson skipped)]
+      | .error why => [("gap", Json.str why)]
+    rows := rows.push (Json.mkObj (("name",.str name)::(row ++ extra)))
   if directed && rows.size != 3 then throw "expected three accepted mutations"
   return .arr rows
 

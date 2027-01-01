@@ -5,18 +5,16 @@ import Proverb.CoreSpec.Export
 sample. No proof admission or Core rechecking is implied by this test. -/
 open Lean Reference Proverb.CoreSpec Proverb.CoreSpec.Kernel
 
--- The export omits the standard library. Only link the u32 implementation
--- observed in the counter fixture, never a same-named method on another type.
+-- Supply the stable primitive names omitted from the export.
 def linkRuntime (raw : Program) : Program :=
   let u : Ty := .int 32 false false
   let op := fun (i : Intrinsic) (r : Ty) =>
     ({params := [("a",.val,u),("b",.val,u)], ret := .owned r, intrinsic := some i} : FnSig KTm KTy)
-  let add := "std::prim::impl#ad0c02a94ab02dfd0cb56df3391f3983977dab6ee62148bf9da9873bc18e2e8b::wrapping_add"
   let swap : FnSig KTm KTy := {params := [("a",.mut,u),("b",.mut,u)], ret := .owned (.tuple [])}
   {raw with
     fns := [("$drop",{intrinsic := some .drop}), ("std::mem::swap",swap),
       ("$lt.u32.u32",op (.cmp .lt) .bool), ("$eq.u32.u32",op (.cmp .eq) .bool),
-      (add,op (.arith .add .wrapping) u)] ++ raw.fns
+      ("$add.proved.u32.u32",op (.arith .add .proved) u)] ++ raw.fns
     bodies := ("std::mem::swap",Owned.swapU32)::raw.bodies}
 
 def executeCaller (p : Program) (name : String) : Except String (List (String × Int)) := do

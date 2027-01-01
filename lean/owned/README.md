@@ -14,7 +14,7 @@ completed programs. Regenerate after changing Lean, the sources or the generator
 
 The shared checker selects accepted programs. OwnedMain invokes the last
 ordinary function with bounded samples of booleans, enum cases and numbered
-payloads. A program counts as complete only if all sampled calls complete.
+payloads. Each sampled call has its own fuel budget.
 The first unsupported form accounts for each excluded program. The two Lean
 executors compare return cells and termination on the same emitted body.
 OwnedTests also exercises abort, nested cleanup and each named fault.
@@ -32,7 +32,7 @@ CI runs `python3 lean/owned-runs.py --ci` after shared agreement. It requires
 all three directed programs, four fixed owned fixtures, nine programs
 from seed 1004 (including indexed swap) and six cases in owned-extra
 (two continue loops and four exclusive calls) in both C profiles.
-The compiler Core comparison adds a while loop with a wrapping counter. A rejected or unsupported
+The compiler Core comparison adds a while loop with a bounded counter. A rejected or unsupported
 sample fails the run. The full comparison remains available without `--ci`.
 
 The Core checker accepts the swap of two valid drops. Its rules check
@@ -44,8 +44,8 @@ loaned slots alongside the result. Both interpreters use an explicit
 exchange for the imported u32 swap. Exclusive parameters can be moved
 out of whole but must be restored on return. Shared parameters reject
 moves and drops immediately.
-A loop that exhausts fuel on any input excludes the entire program from
-the C run, since executing that input could hang the comparison.
+Only inputs that exhaust fuel are omitted from the C run, since executing
+them could hang the comparison. The fixed CI sample permits no exclusions.
 
 Use --reuse --compiler-core after a full run to execute the compiler's
 own Core. The script submits the same sample callers to elab --core with
@@ -54,8 +54,22 @@ including its final cleanup, with a shared fuel budget of 100,000 steps
 per program. This comparison covers the complete destructor trace in
 both C profiles, including cleanup of exported values. It links drop,
 the same u32 swap, and Prim operations for u32 equality, less-than and
-wrapping addition. The u32 implementation name comes from owned-compiler/counter.prvb
-via elab --core. A change in the name will fail that CI case.
+proved addition. The bounded counter uses the stable `$add.proved.u32.u32`
+primitive so edits to standard library methods cannot change its name.
 The script reports unsupported operations separately and fails on
 ownership faults, missing callers or a trace mismatch. CI also fails
 on any coverage gap in the fixed sample.
+
+## Planned safety theorem
+
+For a closed monomorphic program P in the owned fragment, start a checked entry body in a heap realizing its entry state, with fresh, disjoint allocations, exactly one live owner per obligation and empty call and target stacks. Require the same declaration environment for the rules and machine, well-formed data and glue, satisfied entry assumptions, and a declarative `Checks` derivation for each reachable body, including destructors. Include partial moves, owned calls, joins, jumps, loops, continue and break. Exclude loans, statics, indirect calls and unsupported operations. Treat destructor self as the machine’s transferred value with its own debt removed. Assume sound ghost reasoning for branch facts, bounds and absurdity, and the specified primitive behavior.
+
+For every such initial machine m, fuel k and failure f, `Owned.run P m k ≠ .ok (.stuck f)`. Strengthen this with progress for the supported fragment so the only allowed coverage error is fuel exhaustion. Return, explicit abort and divergence are possible. No claim about drop order or termination.
+
+This excludes reads of moved, dropped or empty storage, dropping moved values, double drop, lost linear or missing drop obligations, duplicate owners, bad projection/tag, freed storage and reaching absurd. The five loan faults are unreachable by fragment restriction.
+
+The plan uses `Checks` directly. Executable checker success would need a separate bridge. Relate local contents (whole, opened, moved) to trees and tombstones, track obligations also in suspended frames and pending glue, and prove one-step preservation plus progress. Use place/operand and rvalue judgments, writes, discardability at clear/end/return, and typed continuations at calls.
+
+The riskiest lemma shows that `Arrives` at a saved target plus its `Enters` derivation reestablishes the target invariant on the *same heap*. Reconcile listed values and logical arguments, moved and shaped fields, and unavailable plain locals without losing an obligation. A continue retains the head. A break switches to its distinct exit state. Induct on finite steps, avoiding recursion on loop syntax.
+
+Estimate 4,000–7,000 Lean lines, roughly half for stores, places and obligations, the rest for control, calls, glue and progress. This excludes proving the logic and checker bridges.

@@ -219,7 +219,10 @@ def compare(args, work):
         if args.ci and corpus == "fixtures":
             continue
         data = json.loads((work / f"{corpus}-run.json").read_text())
-        print(corpus, Counter(r.get("gap", "complete") for r in data), flush=True)
+        skipped = sum(r.get("fuel", 0) for r in data)
+        print(corpus, Counter(r.get("gap", "ran") for r in data), "fuel exclusions", skipped, flush=True)
+        if args.ci and skipped:
+            raise RuntimeError("a required owned call exhausted its fuel")
         for row in data:
             if "mutation" in row:
                 print(row["mutation"], flush=True)
