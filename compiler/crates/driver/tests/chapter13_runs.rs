@@ -1311,7 +1311,8 @@ fn n01(_c: bool, e: E) {
 fn several(e: F) { match e { F::X(a, _, c) => {}, F::N => {} } }
 fn nested(e: Outer) { match e { Outer::X(P { a, b: _ }, _) => {}, Outer::N => {} } }
 fn early(e: F) { if let F::X(_, _b, _) = e { return; } }
-fn leave(e: F) { let F::X(_, _b, _) = e else { return; }; }
+fn leave(e: F) { let F::X(_, _b, _) = e else { return; }; let z = G { tag: 90i32 }; }
+fn moved(e: F) -> G { match e { F::X(a, _, c) => c, F::N => c() } }
 fn repeat(e: F) { while let F::X(_, _b, _) = e { break; } }
 fn main() -> u32 {
     partial(make()); sep();
@@ -1320,7 +1321,8 @@ fn main() -> u32 {
     nested(Outer::X(P { a: a(), b: b() }, c())); sep();
     early(make()); sep();
     leave(make()); sep();
-    repeat(make());
+    repeat(make()); sep();
+    let last = moved(make());
     0
 }
 "#,
@@ -1332,9 +1334,6 @@ fn main() -> u32 {
             "{profile}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(
-            out.stdout, b"BAC|ABZ|CAB|ABC|BAC|BAC|BAC",
-            "{profile}"
-        );
+        assert_eq!(out.stdout, b"BAC|ABZ|CAB|ABC|BAC|ZBAC|BAC|ABC", "{profile}");
     }
 }
