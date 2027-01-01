@@ -88,12 +88,15 @@ still a variable, a named constant or a literal, never another expression. An in
 would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
 
+**Draft RFC 0246 proposes the call rule below.**
+
 r[logic.fn.signature]
 A logic fn's parameters and results have logical types only. Its receiver
 is typed: bare `self` stands for `self: ModelOf<Self>`, and `self:
 Snap<Self>` asks for the snapshot; `&self`, `&mut self` and any other
-reference parameter are rejected. A call in logical code captures a runtime
-receiver or argument as its parameter's type asks (`logic.capture`), so
-`x.len()` reads the model of `x` and `T::same(snap!(x), snap!(y))` compares
-snapshots. A permission, being a runtime value, reaches logic only as a
+reference parameter are rejected. A dot call in logic captures its runtime
+receiver as specified by `logic.method.lookup`. Arguments pass what is
+written (`logic.capture.written`), so a call to a snapshot method can
+be written `x.same(snap!(y))` or `T::same(snap!(x), snap!(y))`.
+A permission, being a runtime value, reaches logic only as a
 snapshot.

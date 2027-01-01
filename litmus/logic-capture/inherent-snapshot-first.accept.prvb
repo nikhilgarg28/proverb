@@ -1,0 +1,14 @@
+//~ question: Does an inherent snapshot method beat a trait model method unless the model is requested?
+//~ spec: logic.method.lookup
+//~ rfc: 0246
+
+struct Meter { v: u32 }
+trait Summary { logic fn read(self) -> Prop; }
+impl Summary for Meter { logic fn read(self) -> Prop { true === true } }
+impl Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }
+
+fn check(x: &Meter)
+    needs(@(x.read() === 1), @(model!(x).read()), @(snap!(x).read() === 1))
+{}
+
+fn main() {}

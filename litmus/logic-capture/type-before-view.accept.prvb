@@ -1,0 +1,33 @@
+//~ question: Does the trait's snapshot method beat the model's method at entry and exit?
+//~ spec: logic.method.lookup, logic.capture.written
+//~ rfc: 0246
+
+use std::marker::Logical;
+
+#[derive(Logical)]
+pub struct View { pub v: Nat }
+
+struct Meter { v: u32 }
+
+impl Model for Meter {
+    type M = View;
+    logic fn model(s: Snap<Self>) -> View { View { v: 0 } }
+}
+
+trait Read { logic fn read(self: Snap<Self>) -> Nat; }
+impl Read for Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }
+impl View { logic fn read(self) -> Prop { true === true } }
+
+impl Meter {
+    logic fn summary(self) -> Prop { self.read() }
+}
+
+fn check(x: &mut Meter)
+    needs(@(x.read() === 1), @(model!(x).read()), @(snap!(x).read() === 1))
+    gives(@(final!(x).read() === snap!(final!(x)).read()),
+          @(model!(final!(x)).read() === View::read(model!(final!(x)))))
+{
+    x.v = 2;
+}
+
+fn main() {}

@@ -1,0 +1,11 @@
+//~ question: Can a bound choose a snapshot for the receiver while the argument explicitly supplies one?
+//~ spec: logic.capture, logic.fn.signature, logic.capture.written, logic.method.lookup
+//~ rfc: 0246
+
+trait Compare {
+    logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop;
+}
+
+fn check<T: Compare>(x: &T, y: &T) needs(@(x.same(snap!(y)))) {}
+
+fn main() {}

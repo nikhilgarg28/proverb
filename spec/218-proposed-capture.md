@@ -1,67 +1,58 @@
-# 218. Proposed: a name in logic is its model (RFC 0218)
+# 218. Capture and method lookup in logic
 
-**Every rule in this chapter is from
-[RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md), which the owner
-accepted on 2026-12-30. It is not built on main yet.**
+**Draft [RFC 0246](../design/rfcs/0246-logic-method-order.md) proposes
+these revisions to [RFC 0218](../design/rfcs/0218-a-name-in-logic-is-its-model.md).
+RFC 0218 remains in force pending a decision.**
 
 ## Capture
 
 r[logic.capture.written]
-In logical code, what is written decides what is captured. The name of a
-runtime place reads the model of its value, and only `snap!` asks for the
-snapshot (`logic.capture`, whose table of forms stays). The type that a
-parameter, a receiver, a field or any other position expects never changes
-this, in any position: an argument, a receiver, a field, a variant's part,
-a `let` with a written type, a result, or the other side of `===`. Where a
-`Snap<T>` is expected and a name is written without `snap!`, the program is
-rejected. The message offers `snap!(..)` around the name. Where the model of
-`T` and `Snap<T>` are one type, as for `bool` and for a logical type
-(`types.logical.snapshot`), the two forms are the same and both are
-accepted.
-
-| Written | Where a `ModelOf<T>` is expected | Where a `Snap<T>` is expected |
-|---|---|---|
-| `x`, `model!(x)`, `final!(x)` | accepted | rejected, unless the two types are one |
-| `snap!(x)`, `snap!(final!(x))` | rejected, unless the two types are one | accepted |
-
-A value that is already logical keeps its type: a parameter `s: Snap<T>` is
-a snapshot wherever it is named.
+A name for a runtime place reads its model, except as the receiver of a
+dot call governed by `logic.method.lookup`. Outside that receiver, the
+expected type never chooses the capture. This includes arguments (even
+the first argument of `T::m(x)`), fields, variant parts, typed bindings,
+results and both sides of `===`. Where a snapshot is required, a plain
+name is rejected with a suggestion to wrap it in `snap!(..)`.
+If the model and snapshot are the same type, either spelling supplies
+that type. A logical value keeps its type.
 
 ## Method calls
 
 r[logic.method.lookup]
-In logical code, `x.m(..)` on a runtime place `x` looks for a logic fn `m`.
-Runtime functions are not candidates. `model!(x).m` and `final!(x).m` are
-looked up as `x.m` is, and `snap!(final!(x)).m` as `snap!(x).m` is. Two
-places are searched in order, and the first that has a candidate decides:
+For a runtime place `x: T`, look up a dot call in the order below.
+Only accessible, in-scope logic methods are candidates. A model receiver
+is `self` or `self: ModelOf<Self>`. A snapshot receiver is `self: Snap<Self>`.
+Search inherent and trait methods on `T`, using the declared bounds for
+a type parameter. Filter by receiver form before resolving precedence
+and ambiguity (`mod.method.outside`, `mod.method.clash`). Search the last
+column only if the first search has no candidate. Capture the model for a
+model receiver and the snapshot for a snapshot receiver at the indicated
+time.
 
-1. The methods of the type of `x`, its own and those of traits
-   (`mod.method.outside`, `mod.method.clash`), whose receiver takes what is
-   written: `self` or `self: ModelOf<Self>` for `x`, and `self: Snap<Self>`
-   for `snap!(x)`.
-2. The methods of the type of the value that was read: the model for `x`,
-   and `Snap<T>` for `snap!(x)`, which has only what the compiler gives a
-   snapshot.
+| Receiver | Time | First search on T | Fallback |
+|---|---|---|---|
+| `x` | current | model and snapshot together | methods of `ModelOf<T>` |
+| `model!(x)` | current | model only | methods of `ModelOf<T>` |
+| `final!(x)` | exit | model and snapshot together | methods of `ModelOf<T>` |
+| `model!(final!(x))` | exit | model only | methods of `ModelOf<T>` |
+| `snap!(x)` | current | snapshot only | compiler-provided methods of `Snap<T>` |
+| `snap!(final!(x))` | exit | snapshot only | compiler-provided methods of `Snap<T>` |
 
-A value of a type parameter is searched through its bounds in the first
-place, so `snap!(x).m()` finds a method of a bound that takes
-`self: Snap<Self>`.
+Current means entry in a `needs` block. Exit is when the exclusive borrow
+ends. Fallback passes the indicated logical value. Runtime methods never
+participate. A snapshot candidate on `T` stops `x.m()` from reaching the
+model's `m`, even if the first search is ambiguous or the call fails to
+typecheck. When only the other explicit form would work, the diagnostic
+says which form to write.
 
-A value that is already a snapshot, such as a parameter or a field of type
-`Snap<T>`, or `self` in a method that takes `self: Snap<Self>`, is searched
-as `snap!(..)` of a `T` is. This rule doesn't change what any other logical
-value finds: `self` in a method with bare `self` keeps the methods of
-`Self`.
+With one candidate of each form on `T`, an inherent method beats a trait
+method in either direction. Two distinct traits make `x.m()` ambiguous.
+In both cases `model!(x).m()` selects the model receiver on `T` and
+`snap!(x).m()` selects the snapshot receiver on `T`.
 
-So where both the type of `x` and its model have a method `m`, what is
-written decides: `x.m()` calls the model's `m` if the type's `m` takes only a
-snapshot, and `snap!(x).m()` calls the snapshot one. When neither place has a
-candidate and the type has an `m` that takes the other form, the message says
-which form to write.
-
-## Changes to accepted rules
-
-| Rule | Change |
-|---|---|
-| `logic.capture` | "Where logical code names a runtime place, it reads the model" holds in every position (`logic.capture.written`). |
-| `logic.fn.signature` | The two sentences from "A call in logical code captures a runtime receiver or argument as its parameter's type asks" to "compares snapshots" become: "A call in logical code passes what is written (`logic.capture.written`), so `x.len()` reads the model of `x` and `T::same(snap!(x), snap!(y))` compares snapshots." |
+An already logical value supplies itself. A value of type `Snap<T>`,
+including a snapshot receiver, uses the snapshot row. Inside a logic fn
+with bare `self` or `self: ModelOf<Self>`, `self` is already the model.
+`self.m()` searches model receivers on `Self`, then methods of its model. It cannot capture a
+snapshot of the original runtime value. If the only `m` takes
+`Snap<Self>` distinct from the model, the call is rejected.
