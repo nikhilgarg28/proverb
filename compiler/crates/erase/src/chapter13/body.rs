@@ -14,6 +14,7 @@ use proverb_core::chapter13::{
 use proverb_core::intern::{FxMap, Name};
 
 pub(crate) mod result;
+pub(crate) mod rust;
 mod shared;
 
 use super::limits::limits;
@@ -57,6 +58,8 @@ pub(crate) struct LocalSlots {
     /// The name of the generic import that it is an instance of
     /// ([`crate::Program::imported_instances`]).
     pub(crate) imported: Option<String>,
+    /// What the function is in Rust ([`crate::Program::rust_calls`]).
+    pub(crate) rust: Option<crate::RustCall>,
     pub(crate) data: Vec<Data>,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
@@ -1322,14 +1325,25 @@ impl<'p> Fx<'_, 'p> {
         let s = bind(&sig.type_params, args)?;
         let es = c::kernel::evidence_for(&sig.type_params, &evs);
         let closed = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
-        let Some(given) = drops_freely(&closed) else {
+        // Rust has each permission that such a drop asks for
+        let by_rust = || self.cx.rust.and_then(|_| rust::drops(&closed));
+        let Some(given) = drops_freely(&closed).or_else(by_rust) else {
             return Ok(self.emit(Stmt::Block(vec![])));
         };
         let ret = self.rty(given)?;
         let mut args_of = vec![];
         let ended = (0, Bind::Place(p, self_ty(&closed)?));
         let lent = closed.params.iter().enumerate().skip(1);
-        let lent = lent.map(|(i, (_, (_, t)))| (i, nothing(t)));
+        let lent = lent.map(|(i, (_, (_, t)))| match partless(t) {
+            true => Ok((i, nothing(t))),
+            // it has no bytes, so nothing has to be written there
+            false => {
+                let rt = self.rty(t)?;
+                let none = self.new_local(&format!("$lent{i}"), rt);
+                Ok((i, Bind::Place(Place::local(none), t.clone())))
+            }
+        });
+        let lent = lent.collect::<Result<Vec<_>>>()?;
         for (i, bind) in std::iter::once(ended).chain(lent) {
             let x = format!("$dropped{i}");
             self.names.insert(x.clone(), bind);
@@ -3407,6 +3421,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             slots: LocalSlots {
                 generated_symbol: None,
                 imported: None,
+                rust: None,
                 types: self.types,
                 callees: self.callees,
                 tables: self.tables,
@@ -3500,6 +3515,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         }
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
         InstanceKey::CResult { .. } => return result::lower(cx, inst),
+        InstanceKey::Rust { .. } => return rust::lower_import(cx, inst),
+        InstanceKey::RustDrop(_) => return rust::lower_drop(cx, inst),
+        InstanceKey::RustUses { .. } => return rust::lower_use(cx, inst),
         InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..)
@@ -3512,6 +3530,13 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    if sig.c_abi
+        && cx
+            .rust
+            .is_some_and(|r| r.functions.contains_key(&*inst.name))
+    {
+        return rust::lower_call(cx, inst, &sig);
+    }
     if cx.shares(&inst.name, &sig, &inst.types, &inst.evidence) {
         return shared::lower_adapter(cx, inst, &sig);
     }
