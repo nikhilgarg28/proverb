@@ -837,3 +837,19 @@ fn payload_free_enum_unavailable_inside_the_arm() {
         "{errors}"
     );
 }
+
+#[test]
+fn guarded_enum_consumes_the_winning_variant_before_its_body() {
+    check(
+        "#[derive(!Discard)] enum U { A, B }
+fn fin(x: U) { match x { U::A => {}, U::B => {}, } }
+fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => {}, U::B => fin(x), } }",
+        Some("P0310"),
+    );
+    check(
+        "#[derive(!Discard)] enum U { A, B }
+fn fin(x: U) { match x { U::A => {}, U::B => {}, } }
+fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => fin(x), U::B => {}, } }",
+        Some("P0310"),
+    );
+}
