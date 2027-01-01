@@ -46,6 +46,17 @@ def main : IO Unit := do
              { companion with coerceField := some 0 },
              { companion with proofs := ["x"] } ] do
     check (program original d) false
+  let params : List Kernel.TyParam := [{name := "N", const := true}]
+  let aligned := {original with typeParams := params, align := some (.param "N")}
+  let other := {companion with typeParams := params, align := some (.param "N")}
+  check (program aligned other) true
+  check (program aligned {other with align := some (.lit 64)}) false
+  let pass : StructDecl := { name := "Pass", fields := [], phantom := true, plain := true }
+  for t in [named "Pass", .named "Tag" [] [.var "x"] [], .logical (.ty (c "Nat")) .plain] do
+    let a := {original with fields := [("x", .bool), ("y", t)]}
+    let b := {companion with fields := [("x", slot .bool), ("y", slot t)]}
+    if Protection.linkOk {p with structs := [a,b,pass]} b then
+      throw (IO.userError "linked a permission, dependent or logical field")
   check {p with enums := [{e with union := false}]} false
   check (program {original with fields := [], partialOf := some "P"} {companion with fields := []}) false
   let (a,b) := (named "S",named "P")

@@ -2727,6 +2727,48 @@ fn partial_layout_declarations() {
         fields: vec![("x".into(), wrapped(Ty::Bool)), ("y".into(), array(2))],
         ..s.clone()
     };
+    let named = |name: &str, indices: Vec<super::Tm>| Ty::Named {
+        name: name.to_owned().into(),
+        args: vec![].into(),
+        indices: indices.into(),
+        evidence: Default::default(),
+    };
+    let mut declarations = Program::default();
+    declarations.enums.push(slot.clone());
+    declarations.structs.push(StructDecl {
+        name: "Pass".into(),
+        fields: vec![],
+        phantom: true,
+        ..s.clone()
+    });
+    let mut indexed = s.clone();
+    indexed.indices = vec![(
+        "n".into(),
+        super::LogicalTy::Ty {
+            r#type: terms::mk::c(&mut st, "Nat", &[]),
+        },
+    )];
+    indexed.name = "Tag".into();
+    indexed.fields.clear();
+    declarations.structs.push(indexed);
+    for field in [
+        named("Pass", vec![]),
+        named("Tag", vec![terms::mk::var(&mut st, "x")]),
+        Ty::Logical {
+            ty: super::LogicalTy::Ty {
+                r#type: terms::mk::c(&mut st, "Nat", &[]),
+            },
+            form: super::Form::Plain,
+        },
+    ] {
+        let mut p = declarations.clone();
+        let mut a = s.clone();
+        let mut b = companion.clone();
+        a.fields[1].1 = field.clone();
+        b.fields[1].1 = wrapped(field);
+        p.structs.push(a);
+        assert!(!super::protection::link_ok(&st, &p, &b));
+    }
     let mut check = |a: StructDecl, b: StructDecl, e: super::EnumDecl, ok: bool| {
         let mut input = Program::default();
         input.structs.push(a);
@@ -2758,6 +2800,19 @@ fn partial_layout_declarations() {
         change(&mut bad);
         check(s.clone(), bad, slot.clone(), false);
     }
+    let mut parameter = slot.type_params[0].clone();
+    parameter.r#const = true;
+    let mut a = s.clone();
+    let mut b = companion.clone();
+    a.type_params.push(parameter.clone());
+    b.type_params.push(parameter.clone());
+    a.align = Some(Len::Param {
+        name: parameter.name,
+    });
+    b.align = a.align.clone();
+    check(a.clone(), b.clone(), slot.clone(), true);
+    b.align = Some(Len::Lit { n: 64 });
+    check(a, b, slot.clone(), false);
     let mut bad = companion.clone();
     bad.fields[1].1 = array(3);
     check(s.clone(), bad, slot.clone(), false);

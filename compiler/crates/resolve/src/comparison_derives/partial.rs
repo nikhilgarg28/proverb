@@ -224,7 +224,10 @@ pub(super) fn expand(
     let mut args = Tokens::default();
     if let Some(params) = params {
         args.splice(&quote!("<"));
-        for p in params.children().filter(|n| n.kind() == K::GenericParam) {
+        for p in params
+            .children()
+            .filter(|n| matches!(n.kind(), K::GenericParam | K::ConstParam))
+        {
             args.splice(&quote!([Tokens::capture(p.child(K::Ident)?, input)] ","));
         }
         args.splice(&quote!(">"));

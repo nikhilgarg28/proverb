@@ -182,7 +182,7 @@ fn a_bound_or_handwritten_impl_does_not_supply_layout() {
 use std::partial::{Partible, Slot};
 use foundation::mem::{reinterpret, reinterprets};
 
-struct Manual {}
+pub struct Manual {}
 impl Partible for Manual {
     type Partial = Manual;
     fn uninit() -> (p: Manual) gives(@(snap!(p) === Self::nothing())) { Manual {} }
