@@ -209,7 +209,10 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
 
     type Kept = Taken<o, T>;
 
-    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Result<RefMut<k, T>, Cancelled>>) -> Prop {
+    logic fn entered<k: Lifetime>(
+        s: ModelOf<Self>,
+        x: ModelOf<Result<RefMut<k, T>, Cancelled>>,
+    ) -> Prop {
         met_by<k, T, C>(s.c, x)
     }
 
