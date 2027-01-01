@@ -30,6 +30,9 @@ fn accepted() -> Vec<PathBuf> {
 /// What is written at each use of a borrowed name in run-time code.
 #[derive(Clone, Copy)]
 enum Form {
+    /// the spelling before `*x`: `x` for `*x`, and the argument `&x` or
+    /// `&mut x` for `x`
+    Old,
     /// `(*x)` for `x`
     Star,
     /// `x` for the argument `&x` or `&mut x`
@@ -108,26 +111,57 @@ impl Uses<'_> {
     /// Whether the name `n` is an argument of a parameter taken by a borrow:
     /// it is that borrow, and `*n` would be a value.
     fn lent_as_it_is(&self, n: Node<'_>) -> bool {
-        let Some(args) = n.parent().filter(|p| p.kind() == K::Args) else {
-            return false;
-        };
+        self.wanted(n).is_some_and(|m| m != Mode::Val)
+    }
+
+    /// The mode of the parameter that `n` is an argument of.
+    fn wanted(&self, n: Node<'_>) -> Option<Mode> {
+        let args = n.parent().filter(|p| p.kind() == K::Args)?;
         let call = args.parent().expect("the call of the arguments");
         let body = self.checked.bodies[self.body].as_ref();
-        let Some(called) = body.and_then(|b| b.calls.get(&call.index())) else {
-            return false;
-        };
+        let called = body.and_then(|b| b.calls.get(&call.index()))?;
         let called = &self.checked.sigs.fns[called.function.0 as usize];
         let at = (args.children().filter(|c| !c.is_token()))
             .position(|c| c.index() == n.index())
             .expect("one of the arguments");
-        called.params.get(at).is_some_and(|p| p.mode != Mode::Val)
+        // `Trait::method(x, y)` has its receiver as the first argument
+        let receiver = (called.receiver.as_ref())
+            .map(|r| r.0)
+            .filter(|_| call.kind() == K::CallExpr);
+        match receiver {
+            Some(mode) if at == 0 => Some(mode),
+            Some(_) => called.params.get(at - 1).map(|p| p.mode),
+            None => called.params.get(at).map(|p| p.mode),
+        }
     }
 
     fn walk(&mut self, n: Node<'_>) {
         if logical(n) {
             return;
         }
-        if matches!(self.form, Form::Bare) {
+        // a name that has its star already
+        let starred = (n.kind() == K::DerefExpr && n.child(K::Star).is_some())
+            .then(|| n.children().find(|c| !c.is_token()))
+            .flatten()
+            .filter(|c| self.borrowed(*c).is_some());
+        if let Some(name) = starred {
+            if matches!(self.form, Form::Old) {
+                let (from, to) = (n.span().start as usize, name.span().start as usize);
+                self.edits.push((from, to, String::new()));
+            }
+            return;
+        }
+        if matches!(self.form, Form::Old) {
+            if self.borrowed(n).is_some() {
+                let at = n.span().start as usize;
+                match self.wanted(n) {
+                    Some(Mode::Shr) => self.edits.push((at, at, "&".into())),
+                    Some(Mode::Mut) => self.edits.push((at, at, "&mut ".into())),
+                    _ => {}
+                }
+                return;
+            }
+        } else if matches!(self.form, Form::Bare) {
             if n.kind() == K::RefExpr
                 && n.parent().is_some_and(|p| p.kind() == K::Args)
                 && let Some(inner) = n.children().find(|c| !c.is_token())
@@ -236,6 +270,35 @@ fn trees(resolved: &Resolved, checked: &Checked) -> Vec<String> {
         .collect()
 }
 
+/// The sources with `form` at each use, if there is any.
+fn rewritten(
+    sources: &[PackageSource],
+    resolved: &Resolved,
+    checked: &Checked,
+    form: Form,
+) -> Option<Vec<PackageSource>> {
+    let mut after = sources.to_vec();
+    let mut any = false;
+    for (file, mut edits) in edits(resolved, checked, form) {
+        // what a derive writes follows the text of the file
+        let whole = &resolved.world.file(proverb_resolve::FileId(file)).text;
+        let files = after.iter_mut().flat_map(|p| p.files.iter_mut());
+        let (_, text) = (files.into_iter())
+            .find(|(_, text)| whole.starts_with(&**text))
+            .expect("the file of the program");
+        edits.retain(|e| e.1 <= text.len());
+        edits.sort();
+        edits.dedup();
+        any |= !edits.is_empty();
+        let mut new = text.to_string();
+        for (from, to, with) in edits.into_iter().rev() {
+            new.replace_range(from..to, &with);
+        }
+        *text = new.into();
+    }
+    any.then_some(after)
+}
+
 fn changes_nothing(form: Form) {
     let target = proverb_target::Target::host();
     let std = proverb_resolve::StdPrefix::new(target, 0);
@@ -252,28 +315,24 @@ fn changes_nothing(form: Form) {
         if checked.errors() > 0 {
             return None;
         }
-        let mut after = sources;
-        let mut any = false;
-        for (file, mut edits) in edits(&resolved, &checked, form) {
-            // what a derive writes follows the text of the file
-            let whole = &resolved.world.file(proverb_resolve::FileId(file)).text;
-            let files = after.iter_mut().flat_map(|p| p.files.iter_mut());
-            let (_, text) = (files.into_iter())
-                .find(|(_, text)| whole.starts_with(&**text))
-                .expect("the file of the program");
-            edits.retain(|e| e.1 <= text.len());
-            edits.sort();
-            edits.dedup();
-            any |= !edits.is_empty();
-            let mut new = text.to_string();
-            for (from, to, with) in edits.into_iter().rev() {
-                new.replace_range(from..to, &with);
-            }
-            *text = new.into();
-        }
-        if !any {
-            return None;
-        }
+        // the examples are written with `*x` by now, so each form but the
+        // old one starts from the old spelling
+        let (sources, resolved, checked) = match form {
+            Form::Old => (sources, resolved, checked),
+            _ => match rewritten(&sources, &resolved, &checked, Form::Old) {
+                None => (sources, resolved, checked),
+                Some(old) => {
+                    let resolved = resolve_beside(&std, old.clone(), parse_all(&old, 1), 1);
+                    let checked = check_beside_prefix(&types, &resolved, 1, true, target);
+                    // the test of the old form says what is wrong
+                    if resolved.errors() + checked.errors() > 0 {
+                        return None;
+                    }
+                    (old, resolved, checked)
+                }
+            },
+        };
+        let after = rewritten(&sources, &resolved, &checked, form)?;
         // `match r.slots[i]` with an arm that writes reaches the element by
         // `index`, and the borrow that it should state, by `index_mut`
         let written = "ops-union/union-in-a-part.accept.prvb";
@@ -343,6 +402,11 @@ fn changes_nothing(form: Form) {
         "{}",
         shown.collect::<Vec<_>>().join("\n\n")
     );
+}
+
+#[test]
+fn without_its_star_a_program_is_the_same() {
+    changes_nothing(Form::Old);
 }
 
 #[test]

@@ -90,7 +90,7 @@ fn main() -> u32 {
 #[attr(Erase)] fn verify_mut<R: ?Discard + Charter, key: Asset<R>, e: R>(
     share: &mut Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    Share::validate(&share)
+    Share::validate(share)
 }
 
 #[attr(Erase)] fn borrow_right<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))

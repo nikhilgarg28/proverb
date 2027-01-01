@@ -16,7 +16,7 @@ struct Marks {}
 impl Family for Marks { type At<n: Nat> = Mark<n>; }
 
 fn twice<F: Family, n: Nat>(x: &F::At<n>) -> u32 {
-    let y = x;
+    let y = *x;
     x.rank().wrapping_add(y.rank())
 }
 

@@ -28,7 +28,7 @@ impl Measured for Sign {
     {
         match self {
             Sign::Zero => 0u32,
-            Sign::More(n) => n,
+            Sign::More(n) => *n,
         }
     }
 }

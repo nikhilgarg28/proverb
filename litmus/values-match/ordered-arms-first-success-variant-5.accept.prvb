@@ -23,10 +23,10 @@ fn restore(p: &mut Parcel<u32>) -> u32 {
     let mut taken = false;
     let mut value = 0u32;
     match p {
-        Parcel::Take(n) => { value = n; taken = true; },
+        Parcel::Take(n) => { value = *n; taken = true; },
         _ => {}
     }
-    if taken { p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }
+    if taken { *p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }
     match p { Parcel::Empty => 0, Parcel::Keep(_) => 1, Parcel::Take(_) => 2 }
 }
 

@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub fn bad(xs: &mut Vec<u32>) {\n    using (xs.lend_mut(), xs.lend()) as (a, b) { }\n}\n"
+    "app/src/lib.prvb": "pub fn bad(xs: &mut Vec<u32>) {\n    using (*xs.lend_mut(), *xs.lend()) as (a, b) { }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

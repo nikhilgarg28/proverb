@@ -11,7 +11,7 @@ struct Pass {}
 
 impl Step for Pass {
     fn step<U, S: Step>(&self, x: U, next: &S) -> u32 {
-        next.step(Wrap { v: x }, &next) //~ error[P0237]: main needs Pass::step at Wrap<u32>, then at Wrap<Wrap<u32>>, without end
+        next.step(Wrap { v: x }, next) //~ error[P0237]: main needs Pass::step at Wrap<u32>, then at Wrap<Wrap<u32>>, without end
     }
 }
 

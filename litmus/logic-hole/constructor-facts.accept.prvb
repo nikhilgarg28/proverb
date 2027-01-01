@@ -9,9 +9,9 @@ impl<T: PartialEq> PartialEq for Opt<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
     {
-        match &self {
-            Opt::No => match &other { Opt::No => true, Opt::Yes(_) => false },
-            Opt::Yes(a) => match &other { Opt::No => false, Opt::Yes(b) => a == b },
+        match &*self {
+            Opt::No => match &*other { Opt::No => true, Opt::Yes(_) => false },
+            Opt::Yes(a) => match &*other { Opt::No => false, Opt::Yes(b) => *a == *b },
         }
     }
 }

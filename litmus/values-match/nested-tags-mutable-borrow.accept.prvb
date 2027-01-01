@@ -5,5 +5,5 @@
 enum Light { On, Off }
 enum Device { Signal(Light) }
 fn observe(x: &mut Device) -> u32 {
-    match &mut x { Device::Signal(Light::On) => 42, _ => 0 }
+    match &mut *x { Device::Signal(Light::On) => 42, _ => 0 }
 }

@@ -5,7 +5,7 @@
         trait Family<A> { type Out: Copy; }
         struct Number { }
         impl Family<u32> for Number { type Out = u32; }
-        fn duplicate<T: Family<u32>>(value: &<T as Family<u32>>::Out) -> <T as Family<u32>>::Out { value }
+        fn duplicate<T: Family<u32>>(value: &<T as Family<u32>>::Out) -> <T as Family<u32>>::Out { *value }
         fn main() { }
     
 

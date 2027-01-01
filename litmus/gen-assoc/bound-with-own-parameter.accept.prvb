@@ -18,8 +18,8 @@ impl Family for Marks { type At<n: Nat> = Mark<n>; }
 fn show<T: Ranked>(x: &T) -> u32 { x.rank() }
 
 fn twice<F: Family, n: Nat>(x: &F::At<n>) -> u32 {
-    let y = x;
-    show(&x).wrapping_add(show(&y))
+    let y = *x;
+    show(x).wrapping_add(show(&y))
 }
 
 fn main() -> u32 {
