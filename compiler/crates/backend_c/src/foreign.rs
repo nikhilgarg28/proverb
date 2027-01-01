@@ -826,7 +826,14 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     let mut state = vec![0; p.types.len()];
     for (i, selected) in used.iter().enumerate() {
         if *selected {
-            declaration(p, TypeId(i), Some(&p.header), &layouts, &mut state, &mut out)?;
+            declaration(
+                p,
+                TypeId(i),
+                Some(&p.header),
+                &layouts,
+                &mut state,
+                &mut out,
+            )?;
         }
     }
     published_aliases(p, &mut out);

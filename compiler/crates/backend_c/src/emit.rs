@@ -684,26 +684,10 @@ impl<'p> Emit<'p> {
                 self.next += 1;
                 self.line("{");
                 self.depth += 1;
-                let (source, ty) = match s {
-                    Stmt::Case(o, _) => {
-                        self.line(format!(
-                            "{} pv_case{tmp} = {};",
-                            c_type(self.p, self.operand_ty(o)),
-                            self.operand(o)
-                        ));
-                        (format!("pv_case{tmp}"), self.operand_ty(o))
-                    }
-                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) if self.indirect(p) => {
-                        let ty = self.p.place_ty(self.f, p);
-                        self.line(format!(
-                            "{} pv_case{tmp} = {};",
-                            c_type(self.p, ty),
-                            self.read(p)
-                        ));
-                        (format!("pv_case{tmp}"), ty)
-                    }
+                let ty = match s {
+                    Stmt::Case(o, _) => self.operand_ty(o),
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                        (format!("({})", self.place(p)), self.p.place_ty(self.f, p))
+                        self.p.place_ty(self.f, p)
                     }
                     _ => unreachable!(),
                 };
@@ -712,12 +696,34 @@ impl<'p> Emit<'p> {
                 };
                 let layouts = self.layouts;
                 let number = number(self.p, id, &layouts[ty.0]);
-                let (bits, tag) = match number {
-                    Some(tag) => (8 * tag.read(), format!("{source}.payload.pv_tag.pv_n")),
-                    None => (
-                        self.p.tag_bits(id).expect("verified case"),
-                        format!("{source}.tag"),
-                    ),
+                let bits = match number {
+                    Some(tag) => 8 * tag.read(),
+                    None => self.p.tag_bits(id).expect("verified case"),
+                };
+                let copied = match s {
+                    Stmt::Case(o, _) => Some(self.operand(o)),
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) if self.indirect(p) => {
+                        Some(self.read(p))
+                    }
+                    _ => None,
+                };
+                let source = match (copied, s) {
+                    (Some(value), _) => {
+                        // without a number to read, only a bound field uses it
+                        let unused = if bits == 0 { " PV_UNUSED" } else { "" };
+                        let ty = c_type(self.p, ty);
+                        self.line(format!("{ty} pv_case{tmp}{unused} = {value};"));
+                        format!("pv_case{tmp}")
+                    }
+                    (
+                        None,
+                        Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _),
+                    ) => format!("({})", self.place(p)),
+                    _ => unreachable!(),
+                };
+                let tag = match number {
+                    Some(_) => format!("{source}.payload.pv_tag.pv_n"),
+                    None => format!("{source}.tag"),
                 };
                 let variant = if bits == 0 {
                     // one variant at most has values

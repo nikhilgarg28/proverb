@@ -313,9 +313,7 @@ impl Lower<'_> {
             return false;
         };
         let e = &self.p.enums[e];
-        e.tag.is_none()
-            && e.linkage.is_internal()
-            && !e.untagged
+        e.tag.is_none() && e.linkage.is_internal() && !e.untagged
     }
     /// The alignment of `bytes` bytes at `at` in a value of type `ty`.
     fn align_at(&self, ty: TypeId, at: u32, bytes: u32) -> u32 {

@@ -458,7 +458,8 @@ impl Rule<'_> {
             let e = self.numbers.r#enum(&variants);
             let over = |l: numbers::Layout, bytes: u128| l.count == 0 && bytes > 0;
             let variant_over = variants.iter().any(|fields| {
-                let parts = (fields.iter().copied()).fold(numbers::Parts::NONE, numbers::Parts::field);
+                let parts =
+                    (fields.iter().copied()).fold(numbers::Parts::NONE, numbers::Parts::field);
                 over(self.numbers.whole(parts), parts.bytes)
             });
             let bytes = match e.tag {
@@ -721,7 +722,8 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             } else {
                 Parts::NONE
             };
-            let payloads = (variants.into_iter()).fold(start, |p, ls| rule.variant(p, rule.r#struct(ls)));
+            let payloads =
+                (variants.into_iter()).fold(start, |p, ls| rule.variant(p, rule.r#struct(ls)));
             let union = rule.whole(payloads);
             match &e.tag {
                 // a struct of C: the tag, then the union of the payloads

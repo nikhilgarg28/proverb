@@ -74,7 +74,10 @@ impl Spare {
             true => Self::new(self.bytes, before, last),
             false => Self::new(self.bytes, first, last.wrapping_add(n) & max),
         };
-        let left = left.map(|left| Self { at: self.at, ..left });
+        let left = left.map(|left| Self {
+            at: self.at,
+            ..left
+        });
         Some((if in_front { before } else { after }, left))
     }
 }
@@ -377,8 +380,7 @@ impl Rule {
         let placed: Vec<_> = (0..variants.len())
             .map(|i| place(fields(i), bytes))
             .collect();
-        let log = (placed.iter().map(|(p, _)| p.log))
-            .fold(bytes.ilog2(), u32::max);
+        let log = (placed.iter().map(|(p, _)| p.log)).fold(bytes.ilog2(), u32::max);
         let end = placed.iter().map(|(p, _)| p.bytes).max().unwrap_or(0);
         let first = (placed.iter())
             .filter_map(|(p, _)| p.lead.checked_sub(1))

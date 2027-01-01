@@ -19,8 +19,8 @@
 use super::super::data;
 use super::super::ty::number;
 use super::super::{
-    ENUM_LAYOUT, RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound, runtime_members,
-    trait_decl,
+    ENUM_LAYOUT, RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound,
+    runtime_members, trait_decl,
 };
 use super::*;
 use proverb_core::chapter13::{List, layout};
@@ -1056,9 +1056,7 @@ impl Fx<'_, '_> {
         let n = u64_const(variants.len() as u64);
         let args = vec![Arg::Value(n), Arg::Value(address)];
         self.entry(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
-        let word = |i: usize| {
-            Operand::Read(Place::local(table).element(Index::Literal(i as u64)))
-        };
+        let word = |i: usize| Operand::Read(Place::local(table).element(Index::Literal(i as u64)));
         let mut all = vec![];
         for fields in places {
             let at = fields.into_iter().map(|f| f.map(|i| self.narrow(word(i))));
@@ -1168,11 +1166,12 @@ impl Fx<'_, '_> {
             .bound_table(p, r#trait, args)
             .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
         let at = runtime_members(self.cx, r#trait)?.len()
-            + RECORD * trait_decl(self.cx, r#trait)?
-                .assocs
-                .iter()
-                .position(|a| a == name)
-                .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
+            + RECORD
+                * trait_decl(self.cx, r#trait)?
+                    .assocs
+                    .iter()
+                    .position(|a| a == name)
+                    .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
         Ok((table, at))
     }
 
@@ -1250,7 +1249,10 @@ impl Fx<'_, '_> {
         let mut variants = vec![];
         for p in payloads {
             let at = p.fields.into_iter();
-            variants.push(at.map(|f| f.map(|at| self.add(at, start.clone()))).collect());
+            variants.push(
+                at.map(|f| f.map(|at| self.add(at, start.clone())))
+                    .collect(),
+            );
         }
         Ok(Layout {
             variants,
@@ -1273,7 +1275,10 @@ impl Fx<'_, '_> {
             // The address and the length of a slice.
             Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
                 let id = self.type_id(byte_ptr());
-                Layout::of(self.add(Operand::SizeOf(id), Operand::SizeOf(id)), Operand::AlignOf(id))
+                Layout::of(
+                    self.add(Operand::SizeOf(id), Operand::SizeOf(id)),
+                    Operand::AlignOf(id),
+                )
             }
             // The pointee or the signature varies, but a pointer always occupies
             // a word.
@@ -3108,9 +3113,7 @@ impl Fx<'_, '_> {
                 return v;
             }
         };
-        let word = |i: usize| {
-            Operand::Read(Place::local(table).element(Index::Literal(i as u64)))
-        };
+        let word = |i: usize| Operand::Read(Place::local(table).element(Index::Literal(i as u64)));
         let big = self.big_endian();
         let pair = RTy::array(u64t, 2);
         let n = self.temp(pair);
@@ -3181,9 +3184,7 @@ impl Fx<'_, '_> {
                 table, at, starts, ..
             } => {
                 let u64t = RTy::int(64, false);
-                let word = |i| {
-                    Place::local(*table).element(Index::Literal((starts[v] + i) as u64))
-                };
+                let word = |i| Place::local(*table).element(Index::Literal((starts[v] + i) as u64));
                 let from = self.address_of(word(NUMBER), u64t);
                 let from = self.byte_address(from);
                 let to = self.offset(l, at.clone(), RTy::int(8, false));

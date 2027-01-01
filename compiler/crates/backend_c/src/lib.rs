@@ -234,14 +234,7 @@ fn number<'l>(p: &Program, id: usize, l: &'l Layout) -> Option<&'l Tag> {
 /// An enum of Proverb's own layout: a union of the number, as `pv_tag`, and of
 /// the variants, each with all that it stores. The padding is written out, since
 /// fields can lie before and after the number of another variant.
-fn numbered(
-    p: &Program,
-    ty: TypeId,
-    id: usize,
-    layouts: &[Layout],
-    tag: &Tag,
-    out: &mut String,
-) {
+fn numbered(p: &Program, ty: TypeId, id: usize, layouts: &[Layout], tag: &Tag, out: &mut String) {
     let d = &p.enums[id];
     writeln!(
         out,
@@ -267,7 +260,8 @@ fn numbered(
     };
     let number = |bytes: u32| {
         let n = (tag.at, tag.read(), format!("uint{}_t pv_n", 8 * tag.read()));
-        let high = (tag.high().filter(|_| bytes == 16)).map(|at| (at, 8, "uint64_t pv_high".into()));
+        let high =
+            (tag.high().filter(|_| bytes == 16)).map(|at| (at, 8, "uint64_t pv_high".into()));
         std::iter::once(n).chain(high)
     };
     if tag.bytes > 0 {

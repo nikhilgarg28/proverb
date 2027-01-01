@@ -130,7 +130,10 @@ impl Canon<'_> {
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
             Operand::OffsetOf(t, i) => tagged("offsetOf", json!([self.ty(t), i])),
-            Operand::SpareOf(t, part) => tagged("spareOf", json!([self.ty(t), format!("{part:?}").to_lowercase()])),
+            Operand::SpareOf(t, part) => tagged(
+                "spareOf",
+                json!([self.ty(t), format!("{part:?}").to_lowercase()]),
+            ),
         })
     }
 

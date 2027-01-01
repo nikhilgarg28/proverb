@@ -1535,7 +1535,9 @@ impl<'p> Cx<'p> {
             Ty::Named { name, .. } => {
                 if declared(&self.p.structs, name).is_some() {
                     let fields = self.struct_fields(t)?;
-                    fields.iter().try_fold(false, |n, f| Ok(n || self.never(&f.1)?))?
+                    fields
+                        .iter()
+                        .try_fold(false, |n, f| Ok(n || self.never(&f.1)?))?
                 } else if declared(&self.p.enums, name)
                     .is_some_and(|d| !d.phantom && !d.union && d.tag.is_none())
                 {

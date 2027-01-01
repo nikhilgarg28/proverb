@@ -540,7 +540,7 @@ impl Shape<'_> {
             Shape::Static(_) => "a `Static`".to_string(),
             Shape::Pointer | Shape::Function | Shape::Empty | Shape::Never | Shape::Other => {
                 return None;
-            },
+            }
         })
     }
 }

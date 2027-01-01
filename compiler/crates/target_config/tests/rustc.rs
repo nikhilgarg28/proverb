@@ -164,8 +164,11 @@ impl Types {
                 _ => None,
             };
             if let Some((at, bytes, number)) = number {
-                writeln!(self.checks, "    number(\"{name}::V{i}\", {value}, {at}, {bytes}, {number});")
-                    .unwrap();
+                writeln!(
+                    self.checks,
+                    "    number(\"{name}::V{i}\", {value}, {at}, {bytes}, {number});"
+                )
+                .unwrap();
             }
             if let [at] = made.fields[i][..]
                 && layouts[i][0].count > 0

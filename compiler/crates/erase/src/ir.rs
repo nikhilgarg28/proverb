@@ -1447,10 +1447,7 @@ impl Program {
         let (rest, pointer) = self.sole_pointer(held)?;
         let mut path = vec![Proj::Payload { variant, field }];
         path.extend(rest);
-        Some(Nullable {
-            path,
-            pointer,
-        })
+        Some(Nullable { path, pointer })
     }
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a

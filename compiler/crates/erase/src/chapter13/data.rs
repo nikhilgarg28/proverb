@@ -490,7 +490,9 @@ pub(super) fn table(
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
     // The words of the record of each associated type.
-    out.item.init.reserve_exact(entries + body::RECORD * assocs.len() + 2);
+    out.item
+        .init
+        .reserve_exact(entries + body::RECORD * assocs.len() + 2);
     if entries > 0 {
         let members = Members {
             bound: bound.clone(),

@@ -141,10 +141,7 @@ impl Code<'_, '_, '_> {
         };
         let to = self.fx.temp(RTy::ptr(RTy::int(64, false)));
         let table = Operand::Read(Place::local(self.table));
-        self.emit(Stmt::Assign(
-            Place::local(to),
-            Value::Offset(table, bytes),
-        ));
+        self.emit(Stmt::Assign(Place::local(to), Value::Offset(table, bytes)));
         to
     }
     fn set(&mut self, x: LocalId, e: E) {
@@ -199,7 +196,10 @@ impl Code<'_, '_, '_> {
     /// `body` gets the position and the offset of each field.
     fn place(&mut self, h: LocalId, end: LocalId, body: impl Fn(&mut Self, LocalId, LocalId)) {
         self.each(word(h, 0), |c, i| {
-            let f = add(add(Var(h), Num(HEADER as u64)), mul(Var(i), Num(PART as u64)));
+            let f = add(
+                add(Var(h), Num(HEADER as u64)),
+                mul(Var(i), Num(PART as u64)),
+            );
             let f = c.new(f);
             let at = c.new(up(Var(end), word(f, 1)));
             c.set(end, add(Var(at), word(f, 0)));
@@ -279,12 +279,7 @@ impl Code<'_, '_, '_> {
             let most = c.spares(none());
             let (al, first, lacks) = (c.new(Num(1)), c.new(Num(0)), c.new(Num(0)));
             c.place(h, end, |c, f, at| {
-                let of = c.spares([
-                    add(Var(at), word(f, 2)),
-                    word(f, 3),
-                    word(f, 4),
-                    word(f, 5),
-                ]);
+                let of = c.spares([add(Var(at), word(f, 2)), word(f, 3), word(f, 4), word(f, 5)]);
                 let more = c.more(of, most);
                 c.when(eq(Var(more), Num(1)), |c| c.copy(most, of));
                 c.max(al, word(f, 1));
