@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### Partial moves at branches and exits (RFC 0237, accepted)
+
+- At a branch, loop exit or `try` exit, a path that still owns a field
+  consumed on another path drops it before the merge. Remaining siblings
+  stay available. Linear fields still require explicit use (`values.open.join`).
+- Core checks the common shape at each exit. Entry and back edges retain
+  the loop head rule (`core.check.join`, `core.check.loop`).
+
 ## 2026-12-31
 
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)

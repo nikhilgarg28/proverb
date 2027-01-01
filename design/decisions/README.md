@@ -491,6 +491,7 @@ when it is out of date.
 | [Trait values: RFCs 0012, 0053, 0022, 0057, 0059 accepted; one bound per trait sorted by declaration; Core carries hidden types](trait-values-rfcs-accepted.md) | 2026-12-10 | ch23, ch25 | D51 |
 | [RFC 0072 is accepted: any trait may be implemented for the structural model of a struct or enum, with any type arguments](traits-on-structural-models.md) | 2026-12-25 22:57Z | `core.check.impl.founded`, `gen.impl.coherence`, `mod.coherence.orphan` | — |
 | [RFC 0002 try blocks and `?` built together; char snapshot carries `n <= 0x10FFFF` (RFC 0078)](try-blocks-and-char-range.md) | 2026-12-13 23:45Z | ch18, ch02 | D79 |
+| [A failing `?` and normal completion of a `try` block merge fields as branches do](try-exits-merge-fields.md) | 2027-01-01 07:23Z | `values.open.join`, `core.check.join`, `core.check.loop` | — |
 | [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) (superseded by [each-type-states-what-try-proves](each-type-states-what-try-proves.md) (the `view` member only)) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |

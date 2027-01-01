@@ -1,6 +1,6 @@
 # RFC 0237: Drop a remaining whole field before a merge
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/field-joins.md
 - **Supersedes:** none
 
@@ -54,12 +54,11 @@ also makes the merge invalid. No new way to open a product is introduced.
 
 [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) makes every `break` merge fields as an `if` does.
 For example, `loop { take(s.a); break; } show(&s.b);` leaves b available
-and a unavailable. The proposed rule includes `try` blocks. Elaboration
-lowers a `try` block to a loop that runs once. A failing `?` and normal
-completion reach the same exit. Nikhil’s decision card named only loops.
-Accepting this RFC would confirm the rule for `try` too.
+and a unavailable. [Nikhil’s acceptance](https://github.com/nikhilgarg28/proverb/pull/1268#issuecomment-8275825141)
+also covers `try` blocks. Elaboration lowers a `try` block to a loop that
+runs once. A failing `?` and normal completion reach the same exit.
 
-Under this proposal, exits merge as for whole locals. For example, two breaks,
+Exits merge as for whole locals. For example, two breaks,
 one after taking a and one leaving it whole, require a drop on the latter
 exit. An implicit loop exit participates when it reaches that same merge.
 A `continue` or ordinary back edge must instead satisfy the loop head,
@@ -77,7 +76,7 @@ Here `take` consumes a guard, `show` borrows it, and s owns guards a and b.
 | `loop { if c { take(s.a); break; } break; } show(&s.b);` | Accepted. The second break drops a. |
 | The same two breaks with a linear a | Refused. The second break still owes a. |
 | `loop { if c { take(s.a); break; } take(s.b); break; }` | Accepted. Drop b on the first path and a on the second. |
-| `let x: Option<u32> = try { let v = o?; take(s.a); v }; show(&s.b);` | Proposed for acceptance. A failing `?` drops a. |
+| `let x: Option<u32> = try { let v = o?; take(s.a); v }; show(&s.b);` | Accepted. A failing `?` drops a. |
 | `loop { take(s.a); continue; }` | Refused. The next iteration needs a. |
 
 ## Rules
@@ -127,15 +126,14 @@ fn branch(c: bool) {
 }
 ```
 
-Rust printed `A|B` for true and `|AB` for false. Under this proposal
+Rust printed `A|B` for true and `|AB` for false. In Proverb
 both paths give `A|B`. On the false path A drops before the bar at the
 merge. B still lives to the end of the function.
 
 The whole-local exception in [chapter 3](../../spec/03-values-and-places.md)
 already ends a value on the incoming path that still owns it. This
-proposal applies that exception to a smaller place within a product.
+RFC applies that exception to a smaller place within a product.
 
 ## Unresolved questions
 
-The [decision issue](../../issues/field-joins.md) asks for approval of the
-wording, including the extension to `try`.
+None. See the [closed decision](../../issues/field-joins.md).

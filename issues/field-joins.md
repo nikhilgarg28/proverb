@@ -1,22 +1,17 @@
 # Which whole fields may drop before a merge?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Nikhil’s acceptance](https://github.com/nikhilgarg28/proverb/pull/1268#issuecomment-8275825141) of RFC 0237
 - **Blocks:** acceptance of RFC 0237
 - **Rules:** `values.open.join`, `core.check.join`, `core.check.loop`
 
-Does [RFC 0237](../design/rfcs/0237-field-joins.md) capture
-[Nikhil's direction](https://github.com/nikhilgarg28/proverb/pull/1247#issuecomment-8273146442)?
-Should a `try` block use the same merge for a failing `?` and normal
-completion? The proposal applies the loop exit rule to both. An exception
-would keep partial results unavailable at this exit and require a separate
-restriction when elaborating `try`.
+[RFC 0237](../design/rfcs/0237-field-joins.md) applies the same field
+merge at branches, loop exits and the shared exit of a `try` block.
+A failing `?` and normal completion participate in the same merge.
 
 ## Log
 
-- 2026-12-31: Nikhil settled the principle. The proposed wording awaits review.
-
-### 2027-01-01, PR #1252
-
-[Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) covers loop exits. The decision card did not explicitly cover
-`try`. Acceptance of the RFC would confirm that extension.
+- 2026-12-31: Nikhil settled the principle for branches.
+- 2027-01-01 07:03 UTC: [Loop exits](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) merge as branches do.
+- 2027-01-01 07:23 UTC: [Nikhil’s acceptance](https://github.com/nikhilgarg28/proverb/pull/1268#issuecomment-8275825141) includes `try`.

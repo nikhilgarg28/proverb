@@ -48,4 +48,4 @@ confirmed the rejection on main. This PR keeps that verdict.
 ### 2027-01-01, PR #1252
 
 [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) chooses option 2. A break merges fields as an if does.
-The wording and its application to `try` await review in RFC 0237.
+[Nikhil’s acceptance](https://github.com/nikhilgarg28/proverb/pull/1268#issuecomment-8275825141) of RFC 0237 includes `try`.
