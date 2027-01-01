@@ -1216,6 +1216,7 @@ fn block_like(k: K) -> bool {
             | K::Block
             | K::UsingExpr
             | K::TryBlockExpr
+            | K::AsmExpr
     )
 }
 
@@ -8774,6 +8775,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ForExpr => self.for_expr(n, exp),
             K::TryExpr => self.try_expr(n, exp),
             K::TryBlockExpr => self.try_block(n, exp),
+            // name resolution reports the block as not supported yet
+            K::AsmExpr => self.error_ty(),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }

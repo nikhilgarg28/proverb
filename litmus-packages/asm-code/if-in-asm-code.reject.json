@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "asm code has no `if`: compare with an instruction and jump to a label"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }
