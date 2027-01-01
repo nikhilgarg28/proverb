@@ -772,6 +772,15 @@ private def alignFields (K : Logic T L) (w : World) (p : String)
         a ← joinParts K w p x 64 [] l.ty localDecl.content cs a
   return a
 
+-- The shared fragment has fixed field types. A retained term needs
+-- no binder, while a fresh leaf gets its snapshot in declaration order.
+def shapedTypes (K : Logic T L) (base : State T L) (shaped : List (String × Content T L)) :
+    List (String × L) :=
+  shaped.flatMap fun (x,c) =>
+    ((c.wholePaths .bool []).zip (c.wholeLeaves .bool)).filterMap fun ((fields,ty),t,_) =>
+      let n := base.leafName x fields
+      if t = K.var n then some (n,K.snap ty) else none
+
 def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (site : JoinState.Site)
     (old : Context T L) (edges : At (Flow T L)) (writes : WrittenPlaces) : Build (JoinSummary T L) := do
   let s := old.flow
@@ -874,9 +883,15 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
     let x := "$h" ++ toString n
     (x,Origin.before x)
   let entry := shaped.foldl (fun t (x,c) =>
-    let name := s.leafName x
-    let contents := c.renameLeaves (K.var ∘ name) []
-    let snapshots := (contents.wholePaths .bool []).map fun (fields,ty) => (name fields,K.snap ty)
+    let read := fun edge fields => do
+      let (_, .whole v) ← fieldAt K (declarations K w) edge x fields | none
+      some v
+    let contents := c.renameLeaves (fun fields =>
+      match read s fields with
+      | some old => if post.all (fun (_,edge) => read edge fields == some old)
+                    then old else K.var (s.leafName x fields)
+      | none => K.var (s.leafName x fields)) []
+    let snapshots := shapedTypes K s [(x,contents)]
     ((t.setContent x contents).forget (path x)).addLogic snapshots)
     (enterFlow K (declarations K w) s ls xs)
   return {

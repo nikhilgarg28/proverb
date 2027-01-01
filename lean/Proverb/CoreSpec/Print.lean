@@ -386,7 +386,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
       | .view => "view" | .viewMut => "view_mut"
       | .zeroed => "zeroed"
-      | .staticGet => "static_get"
+      | .staticGet => "static_get" | .sharedStatic x => "shared_static " ++ x
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline" | .sliceBound => "slice_bound"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
@@ -474,7 +474,7 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else if s.shared then "shared " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

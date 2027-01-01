@@ -2791,20 +2791,26 @@ impl<'p> Fx<'_, 'p> {
                     return Ok(None);
                 }
                 c::Stmt::Join { j, body, rest, .. } => {
-                    let label = self.label(j);
+                    // `j` names this join in `rest` alone. In `body`, and
+                    // after the statement, it names an outer one again.
+                    let label = self.new_label();
                     let saved = self.names.clone();
                     let after = self.nested(0, body)?;
                     self.names = saved;
+                    let outer = self.bind_label(j, label);
                     let first = self.nested(1, rest)?;
+                    self.restore_label(j, outer);
                     let looped = self.emit(Stmt::Loop(label, first));
                     out.push(looped);
                     out.push(after);
                     return Ok(None);
                 }
                 c::Stmt::Loop { l, body, rest, .. } => {
-                    let label = self.label(l);
+                    let label = self.new_label();
                     let saved = self.names.clone();
+                    let outer = self.bind_label(l, label);
                     let inner = self.nested(0, body)?;
+                    self.restore_label(l, outer);
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
@@ -2855,12 +2861,23 @@ impl<'p> Fx<'_, 'p> {
         }
     }
 
-    fn label(&mut self, name: &str) -> usize {
+    fn new_label(&mut self) -> usize {
         let id = self.next_label;
         self.next_label += 1;
-        self.labels
-            .insert(name.to_string(), (id, self.opened_marks.len()));
         id
+    }
+
+    /// Makes `name` mean `id`, and returns what it meant before.
+    fn bind_label(&mut self, name: &str, id: usize) -> Option<(usize, usize)> {
+        self.labels
+            .insert(name.to_string(), (id, self.opened_marks.len()))
+    }
+
+    fn restore_label(&mut self, name: &str, outer: Option<(usize, usize)>) {
+        match outer {
+            Some(outer) => self.labels.insert(name.to_string(), outer),
+            None => self.labels.remove(name),
+        };
     }
 
     fn find_label(&self, name: &str) -> Result<(usize, usize)> {
@@ -2919,6 +2936,20 @@ impl<'p> Fx<'_, 'p> {
                 "a call of a function the program does not declare",
             ));
         };
+        if let Some(c::Intrinsic::Mem {
+            op: c::MemOp::SharedStatic { x: name },
+        }) = f.sig.intrinsic
+            && let FnResult::Places { components } = &f.sig.ret
+            && let [(_, of)] = components.as_slice()
+        {
+            // the place of a shared static, known here (`static.shared`)
+            let bind = match self.cx.static_ids.contains_key(name.as_str()) {
+                true => Bind::Place(self.data_place(Data::Static(name.to_string())), of.clone()),
+                false => Bind::Erased(of.clone()),
+            };
+            self.names.insert(x.to_string(), bind);
+            return Ok(());
+        }
         if matches!(
             f.sig.intrinsic,
             Some(c::Intrinsic::Mem {
