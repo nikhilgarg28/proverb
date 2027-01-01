@@ -704,36 +704,18 @@ fn t(c: bool, run: bool, s0: P) {{ let mut s = s0; {body} }}"
 
 #[test]
 fn a_partial_join_must_preserve_the_type_of_a_proof_field() {
-    for (body, expected) in [
-        ("if c { take(v.a); } else { take(v.a); } take(v.b);", None),
-        (
-            "match c { true => take(v.a), false => take(v.a) } take(v.b);",
-            None,
-        ),
-        ("if c { take(v.a); } take(v.b);", None),
-        ("loop { take(v.a); break; } take(v.b);", None),
-        (
-            "if c { take(v.a); } else { take(v.a); } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        ("if c { take(v.a); } v.a = g(97i32);", Some("P0300")),
-        (
-            "let mut w = V { d: dd(65i32) }; if c { take(w.d.a); } w.d.a = g(97i32);",
-            Some("P0300"),
-        ),
-        ("loop { take(v.a); break; } v.a = g(97i32);", Some("P0300")),
-        (
-            "if c { take(v.a); } if c { } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        (
-            "if c { take(v.a); } while c { } v.a = g(97i32);",
-            Some("P0300"),
-        ),
-        (
-            "if c { take(v.a); } v = dd(66i32); take(v.a); v.a = g(97i32);",
-            None,
-        ),
+    for body in [
+        "if c { take(v.a); } else { take(v.a); } take(v.b);",
+        "match c { true => take(v.a), false => take(v.a) } take(v.b);",
+        "if c { take(v.a); } take(v.b);",
+        "loop { take(v.a); break; } take(v.b);",
+        "if c { take(v.a); } else { take(v.a); } v.a = g(97i32);",
+        "if c { take(v.a); } v.a = g(97i32);",
+        "let mut w = V { d: dd(65i32) }; if c { take(w.d.a); } w.d.a = g(97i32);",
+        "loop { take(v.a); break; } v.a = g(97i32);",
+        "if c { take(v.a); } if c { } v.a = g(97i32);",
+        "if c { take(v.a); } while c { } v.a = g(97i32);",
+        "if c { take(v.a); } v = dd(66i32); take(v.a); v.a = g(97i32);",
     ] {
         check(
             &format!(
@@ -747,7 +729,7 @@ struct V {{ d: D }}
 fn dd(t: i32) -> D {{ D {{ a: g(t), n: 3u32, p: _, b: g(66i32) }} }}
 fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
             ),
-            expected,
+            None,
         );
     }
 }
@@ -1079,5 +1061,63 @@ fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => {}, U::B => fin(x), } }
 fn fin(x: U) { match x { U::A => {}, U::B => {}, } }
 fn f(x: U, c: bool) { match x { U::A if c => {}, U::A => fin(x), U::B => {}, } }",
         Some("P0310"),
+    );
+}
+
+#[test]
+fn partial_join_dependent_fields() {
+    let declarations = r#"struct G { n: u32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+fn take(_x: G) {}
+struct D { a: G, n: u32, p: @(n < 10u32), b: G }
+fn make() -> D { D { a: G { n: 1u32 }, n: 3u32, p: _, b: G { n: 2u32 } } }
+struct Q { a: G, p: @(a.n < 10u32), b: G }
+fn mq() -> Q { Q { a: G { n: 1u32 }, p: _, b: G { n: 2u32 } } }
+"#;
+    for body in [
+        "fn f(c: bool) {
+    let mut v = make();
+    if c { take(v.a); }
+    v.a = G { n: 4u32 };
+}",
+        "struct W { d: D }
+fn f(c: bool) {
+    let mut w = W { d: make() };
+    loop {
+        if c { take(w.d.a); break; }
+        break;
+    }
+    w.d.a = G { n: 4u32 };
+}",
+        "fn w(c: bool) { let mut v = make(); take(v.a); if c { v.n = 4u32; } take(v.b); }",
+        "fn x(c: bool) { let q = mq(); if c { take(q.a); } take(q.b); }",
+        "fn y(c: bool) { let mut q = mq(); if c { q = mq(); take(q.a); } take(q.b); }",
+    ] {
+        check(&format!("{declarations}{body}"), None);
+    }
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        format!(
+            "{declarations}{}",
+            "fn f(c: bool) {
+    let mut v = make();
+    if c { take(v.a); v.n = 4u32; } else { take(v.a); }
+    v.a = G { n: 4u32 };
+}
+"
+        ),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        errors.contains("P0200") && errors.contains("proof") && !errors.contains("P0907"),
+        "{errors}"
     );
 }

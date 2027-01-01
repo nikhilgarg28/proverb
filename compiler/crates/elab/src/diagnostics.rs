@@ -627,6 +627,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "no fact in scope proves what this needs",
             "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
         ),
+        Some(Cause::BindingType) if e.rule == Rule::CheckPack => Failure::new(
+            200,
+            "a logical field no longer matches the other fields of this struct",
+            "When a field changes, replace any proof about its old value with a proof about its new value on every affected path.",
+        ),
         Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
             200,
             "the term does not have the expected logical type",

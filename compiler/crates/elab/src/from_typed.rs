@@ -11016,9 +11016,6 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
-    /// Open structs whose sibling-dependent fields got independent names
-    /// at a join. Using the fields separately is still allowed.
-    detached: BTreeSet<(String, Vec<String>)>,
     /// Outer variants still possible after a test on an owned local.
     /// Absence means no restriction. Core must prove each excluded case.
     variants: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
@@ -11761,12 +11758,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         }
     }
     Flow {
-        detached: arrivals
-            .iter()
-            .flat_map(|a| &a.detached)
-            .filter(|(x, _)| scope.contains(x))
-            .cloned()
-            .collect(),
         variants,
         once,
         scope: scope.to_vec(),
@@ -12561,7 +12552,6 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
-            detached: BTreeSet::new(),
             variants: BTreeMap::new(),
             once: BTreeMap::new(),
             whole: params().collect(),
@@ -13839,7 +13829,6 @@ impl<'a> Body<'a> {
         let Some(x) = root(p).map(str::to_string) else {
             return;
         };
-        self.clear_detached(p);
         self.seg.flow.variants.retain(|(root, _), _| root != &x);
         self.changed(&Source::Place(x.clone()));
         // A place written while its local is whole is never one a sibling's
@@ -14683,7 +14672,7 @@ impl<'a> Body<'a> {
             return Ok(false);
         };
         if self.seg.flow.whole.remove(x) {
-            self.pack(&p)?;
+            self.push(Frame::Pack { p: p.clone() });
             // a place opened with access to write it has new content
             // after `pack`
             if let Some(r) = root(&p)
@@ -14909,7 +14898,8 @@ impl<'a> Body<'a> {
                 self.close(&fp, inner)?;
             }
         }
-        self.pack(p)
+        self.push(Frame::Pack { p: p.clone() });
+        Ok(())
     }
 
     /// Whether `p` is the `self` of the `drop` being elaborated.
@@ -15125,7 +15115,7 @@ impl<'a> Body<'a> {
             if !open.is_empty() || depth == 0 && self.tuples.contains_key(&x) {
                 break;
             }
-            self.pack(q)?;
+            self.push(Frame::Pack { p: q.clone() });
             if depth == 0 {
                 self.seg.flow.open.remove(&x);
                 self.seg.flow.whole.insert(x.clone());
@@ -15281,7 +15271,6 @@ impl<'a> Body<'a> {
             {
                 self.close(p, &fields)?;
             }
-            self.clear_detached(p);
             if self.exits.values().any(|e| e.place == x) {
                 self.used_up.insert(x, node);
             }
@@ -15326,7 +15315,6 @@ impl<'a> Body<'a> {
         {
             self.close(p, &fields)?;
         }
-        self.clear_detached(p);
         Ok(())
     }
 
@@ -16233,73 +16221,12 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    fn clear_detached(&mut self, p: &c::Place) {
-        if !self.seg.flow.detached.is_empty()
-            && let Some((x, path)) = variant_key(p)
-        {
-            self.seg
-                .flow
-                .detached
-                .retain(|(root, fields)| *root != x || !fields.starts_with(&path));
-        }
-    }
-
-    fn pack(&mut self, p: &c::Place) -> R<()> {
-        if !self.seg.flow.detached.is_empty()
-            && variant_key(p).is_some_and(|key| self.seg.flow.detached.contains(&key))
-        {
-            return unsupported(
-                self.at,
-                "rebuilding a struct after a join separated a proof from its sibling field",
-            );
-        }
-        self.push(Frame::Pack { p: p.clone() });
-        Ok(())
-    }
-
-    /// A change of shape gives every whole component a fresh name, including
-    /// proofs about siblings. Only packing needs the connection again.
-    fn mark_detached(
-        &mut self,
-        ty: &c::Ty,
-        open: &Opened,
-        key: (String, Vec<String>),
-        detached: &mut BTreeSet<(String, Vec<String>)>,
-    ) -> R<()> {
-        if let c::Ty::Named { name, .. } = ty
-            && let Some(d) = declared(&self.tys.env.adts.0, name)
-            && d.fields
-                .iter()
-                .enumerate()
-                .any(|(i, (_, u))| d.fields[..i].iter().any(|(f, _)| u.mentions(self.st, f)))
-        {
-            detached.insert(key.clone());
-        }
-        if open.values().any(|p| matches!(p, Part::Open(_))) {
-            for (f, u) in self.fields_of(ty)? {
-                if let Some(Part::Open(inner)) = open.get(&f) {
-                    let mut child = key.clone();
-                    child.1.push(f);
-                    self.mark_detached(&u, inner, child, detached)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`), with a fresh name for each whole place written
     /// on the way, including fields under an unchanged open shape.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
-        for (x, fields) in &flow.open {
-            if self.seg.flow.open.get(x) != Some(fields)
-                && let Some(ty) = self.owned.get(x).cloned()
-            {
-                self.mark_detached(&ty, fields, (x.clone(), vec![]), &mut flow.detached)?;
-            }
-        }
         self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
@@ -23184,7 +23111,8 @@ impl<'a> Body<'a> {
                     if whole(a) {
                         return false;
                     }
-                    ends_token || !pat_locals(&a.pat).is_empty()
+                    ends_token
+                        || !pat_locals(&a.pat).is_empty()
                         || moves
                             && !matches!(a.pat.kind, t::PatKind::Wild | t::PatKind::Bind { .. })
                 }),
