@@ -496,6 +496,8 @@ pub struct Program {
 /// declares it, by the paths of the declarations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rust {
+    /// What no other program has, for the names of the C functions.
+    pub names: String,
     /// The generic imports that are functions of Rust, and how many of their
     /// parameters are values.
     pub functions: std::collections::BTreeMap<String, usize>,

@@ -1,0 +1,12 @@
+//~ question: Is it rejected that an `Option` of a cell that holds a pointer has the pointer's size?
+//~ spec: mach.value.size, cell.bytes
+
+use foundation::mem::layout_size;
+use std::cell::PrimitiveCell;
+
+logic fn untagged() -> @(layout_size<Option<PrimitiveCell<Ptr<u8>>>>() === layout_size<usize>()) {
+    _ //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}
+//~ if-run: the value takes two words, so a block of this size is too small for it

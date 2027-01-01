@@ -3462,6 +3462,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
               apps (c "Layout.array") [max, x, .nat parts.length]
             else struct parts
           | [] => zero
+        -- what lies in a cell gives no spare values (`cell.bytes`), so an
+        -- enum around it has a tag also where that is a pointer
+        let fields := if d.cell.isSome then apps (c "Layout.marked") [max, c "Bool.false", fields] else fields
         match d.align with
         | some n => match P.partTyAt d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]

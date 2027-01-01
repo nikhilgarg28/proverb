@@ -45,6 +45,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+mod statics;
 pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;

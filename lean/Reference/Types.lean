@@ -2157,6 +2157,8 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
     match c.w.kinds.getD key "" with
     | "StructItem" =>
       let l ← product (fields c.w key args)
+      -- what lies in a cell gives no spare values (`cell.bytes`)
+      let l := if c.w.files[fi]!.src.langAttr decl == some "cell.content" then { l with pointer := false } else l
       let (si, spec) := c.w.structSpecs.getD at_ at_
       let some n := c.w.files[si]!.src.declaredAlign spec | return l
       let n ← c.lengthOf (.written si n (standing c.w si spec args) none)

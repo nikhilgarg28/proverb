@@ -113,6 +113,7 @@ said! {
         element_projections,
         tuple_accessors,
         unreachable_fns,
+        static_lenders,
         logic_decls,
         restated,
         own_model_fns,
