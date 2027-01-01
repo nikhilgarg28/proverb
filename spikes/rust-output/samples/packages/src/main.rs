@@ -15,20 +15,13 @@ fn run() -> u32 {
 }
 
 fn main() -> std::process::ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("areas") {
-        areas();
-        return std::process::ExitCode::SUCCESS;
-    }
     std::process::ExitCode::from(run() as u8)
 }
 
-#[cfg_attr(test, test)]
+#[test]
 fn areas() {
     assert!(square(3).size() == 9);
 }
 
 #[path = "shapes/lib.rs"]
 mod shapes;
-
-#[cfg(panic = "unwind")]
-compile_error!("Proverb requires panic = abort in the workspace root");

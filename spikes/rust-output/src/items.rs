@@ -78,7 +78,17 @@ fn attributes(copy: bool, linear: bool) -> &'static str {
 /// fields mention would have to be left out of every use of the type too.
 fn fields(cx: &mut Cx<'_>, fields: &[FieldDecl], all_public: bool) -> R<Vec<String>> {
     let mut out = Vec::new();
-    for f in fields {
+    let declaration = source(cx.world, cx.decl);
+    let written: Vec<_> = declaration
+        .node
+        .child(Kind::FieldList)
+        .map(|list| {
+            list.children()
+                .filter(|n| n.kind() == Kind::Field)
+                .collect()
+        })
+        .unwrap_or_default();
+    for (index, f) in fields.iter().enumerate() {
         if cx.world.ghost(cx.decl, f.ty) {
             continue;
         }
@@ -88,7 +98,17 @@ fn fields(cx: &mut Cx<'_>, fields: &[FieldDecl], all_public: bool) -> R<Vec<Stri
         } else {
             format!("{}: ", ident(&f.name))
         };
-        out.push(format!("{vis}{name}{}", cx.ty(f.ty)?));
+        let docs = written
+            .get(index)
+            .map(|&node| {
+                Source {
+                    node,
+                    ..declaration
+                }
+                .comments_above()
+            })
+            .unwrap_or_default();
+        out.push(format!("{docs}{vis}{name}{}", cx.ty(f.ty)?));
     }
     Ok(out)
 }
@@ -331,8 +351,15 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
     };
     // Conservative prototype. An actual export pass also has to inspect
     // the types, evidence, constructors and reachable method surface.
+    // Only this fixture's closed, owned builder has been inspected here.
+    // A real export pass must check the whole reachable surface.
+    let builder = code.cx.decl.path_of(code.cx.decl.path)
+        .starts_with("leveldb::table::block_builder::block_builder_")
+        && f.needs.iter().all(|n| n.mode == Mode::Shr &&
+            matches!(code.cx.decl.ty(n.ty),Ty::Adt{path,..} if
+                matches!(code.cx.path(*path),"std::perm::Heap" | "std::heap::Heap" | "std::perm::Abort" | "std::ops::Abort")));
     let vis = if vis == "pub "
-        && (!f.needs.is_empty()
+        && ((!builder && !f.needs.is_empty())
             || !f.generic.is_empty()
             || f.params
                 .iter()

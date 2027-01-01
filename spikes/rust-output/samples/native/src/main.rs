@@ -16,6 +16,3 @@ fn run() -> u32 {
 fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(run() as u8)
 }
-
-#[cfg(panic = "unwind")]
-compile_error!("Proverb requires panic = abort in the workspace root");

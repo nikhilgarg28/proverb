@@ -118,7 +118,11 @@ pub fn write(world: &World, out: &Path) -> R<()> {
     for (path, mut text) in output {
         if path == format!("{file}.rs") {
             text += &modules;
-            text += "\n#[cfg(panic = \"unwind\")]\ncompile_error!(\"Proverb requires panic = abort in the workspace root\");\n";
+            // These six fixtures have no caller-provided trait or closure.
+            // Exercise the nominated guard scope, including its limits.
+            if world.packages.iter().any(|p| p.rust) {
+                text += "\n#[cfg(panic = \"unwind\")]\ncompile_error!(\"Proverb requires panic = abort in the workspace root\");\n";
+            }
         }
         put(&out.join(format!("{base}{path}")), &text)?;
     }
@@ -233,7 +237,34 @@ impl<'w> Walk<'w, '_> {
                             continue;
                         }
                     };
-                    body.push_str(adapter);
+                    let mut printed = adapter.to_string();
+                    let spans = parse_module(&whole).comments;
+                    if let Some(list) = item.child(Kind::ItemList) {
+                        for node in list.children() {
+                            let docs = items::Source {
+                                text: &whole,
+                                node,
+                                comments: &spans,
+                            }
+                            .comments_above();
+                            if docs.is_empty() {
+                                continue;
+                            }
+                            let Some((_, rust)) = [
+                                ("log_sink", "LogSink"),
+                                ("batch_handler", "BatchHandler"),
+                                ("filter_policy", "FilterPolicy"),
+                                ("cxx_string", "CxxString"),
+                            ]
+                            .into_iter()
+                            .find(|(name, _)| text(node).contains(&format!("struct {name};"))) else {
+                                continue;
+                            };
+                            let marker = format!("pub(crate) struct {rust}(");
+                            printed = printed.replacen(&marker, &format!("{docs}{marker}"), 1);
+                        }
+                    }
+                    body.push_str(&printed);
                 }
                 Kind::UseItem => {
                     if item.child(Kind::Vis).is_some() {

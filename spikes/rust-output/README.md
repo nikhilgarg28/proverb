@@ -17,7 +17,15 @@ A different crate can call `byte(b"", usize::MAX)` and gets `None`. Calling
 `at` directly failed with E0603. The comment explains where the proof
 came from. The visibility does the work.
 
-This is the step 3 report for RFC 0248. **All choices are open.** See
+Read [the follow-up](FOLLOWUP.md) for the guard counterexamples, the
+comment audit and exactly how the samples were produced. Nikhil decided
+four points after the first report. Proof inputs limit visibility, C-lendable
+roots permit it, Proverb dependencies become modules, selected calls into Rust
+require a guard outside tests, and unknown operations fail emission with
+repository executions compared against C. The scope of the guard and how to
+isolate tests need another look. The `!Discard` exception remains open.
+
+The first report for RFC 0248 has three parts.
 
 * [C builds, printed C, stripped sizes, launch times and two archives](C.md).
   Two independently packaged Rust bridges linked and quietly returned
@@ -25,7 +33,7 @@ This is the step 3 report for RFC 0248. **All choices are open.** See
 * [Panic, Cargo tests, core, alloc, std and allocation failure](RUST.md).
   A normal test dependency compiled with unwinding even under an abort
   profile. Moving the checked code into a child process worked.
-* [Questions for Nikhil, in order of impact](CHOICES.md).
+* [Initial options in order of impact](CHOICES.md).
   RFC 0248 depends on the pending RFC 0249 for access to Rust's std.
 
 ## More of the output
@@ -54,8 +62,8 @@ Apple silicon, `aarch64-apple-darwin`, Rust 1.101.0, Proverb
 on every package. All six passed. `proverb test --manifest-path
 …/app/Proverb.toml --offline --aot -- --require-match` printed
 `test areas ... ok`. [output.py](output.py) built the printed packages
-offline with `--locked` and `RUSTFLAGS=-Dwarnings`. The outer Rust tests
-ran each payload in its own process, first dev, then release.
+offline with `--locked` and `RUSTFLAGS=-Dwarnings`. The in-file Rust test `areas` ran directly.
+The other 11 checks used child processes, first dev, then release.
 
 | Input | Checks in each profile | Change to the release output that made a test fail |
 |---|---|---|
@@ -116,7 +124,7 @@ no compiler change and nothing outside the spike needs it.
   [generated manifest](samples/words/Cargo.toml).
 * The printer binary alone checks names and types. The Python steps do the
   full input check, fixture packaging, native linking, choice of `no_std`
-  for the proof library, test dispatch and formatting. The spike guesses
+  for the proof library, test harnesses, the comment audit and formatting. The spike guesses
   some erasures and conversions, can skip items or comments, moves imports,
   and restricts visibility for some signatures only. It has no general
   check of layouts, lawful implementations, C prototypes, drops, generic
@@ -143,6 +151,10 @@ python3 harness.py
 python3 tiers.py
 python3 printed_tiers.py
 python3 allocation.py
+python3 feature_guard.py
+python3 pure.py
+RUST_MIN_STACK=33554432 python3 pure_assert.py
+python3 test_shape.py
 python3 inputs.py && python3 output.py && python3 compare.py
 ```
 
@@ -167,6 +179,6 @@ local `qcargo xtask check` reported 1,384 rules, 2,978 examples, 447 issues,
 
 No full kernel or type comparison, cross build, upstream LevelDB suite,
 rust-analyzer session or system installation. These are Mac measurements.
-The generated bindings of generic Rust, future reference rules, const
+The generated bindings of generic Rust, accepted reference rules, const
 evaluation and blanket implementations were design inputs, not tested
 implementations of the new printer.

@@ -1,6 +1,6 @@
 """Fixture packaging, the guarded test driver, and negative controls."""
 from inputs import *
-import re
+from comments import audit
 OUT=WORK/"out"
 WARN={"RUSTFLAGS":"-Dwarnings"}
 DB=["hash","crc","bloom","blocks","numbers","foreign"]
@@ -57,12 +57,8 @@ def package(name,d):
         link(d,"answer")
         shutil.copy(src/"libanswer.a",d)
         shutil.copy(src/"src/answer.h",d/"src")
-    if name=="packages":
-        # The child calls the same private source test that was printed.
-        change(d/"src/main.rs","#[test]","#[cfg_attr(test, test)]")
-        change(d/"src/main.rs","std::process::ExitCode::from(run() as u8)",
-               'if std::env::args().nth(1).as_deref() == Some("areas") { areas(); return std::process::ExitCode::SUCCESS; }\nstd::process::ExitCode::from(run() as u8)')
     run("rustfmt","--edition","2024",*sorted(d.rglob("*.rs")))
+    audit(name,d)
     if not (d/"Cargo.lock").exists(): run(Q,"generate-lockfile","--offline",cwd=d)
 
 def outer(name):
@@ -70,7 +66,7 @@ def outer(name):
     if runner.exists(): shutil.rmtree(runner)
     write(runner/"Cargo.toml",f'[package]\nname = "check_{name}"\nversion = "0.1.0"\nedition = "2024"\n[workspace]\n')
     example=',"--example","index"' if name=="proof" else ''
-    tests="".join(f'#[test]\nfn {case}() {{ check("{case}", {n}); }}\n' for case,n in CASES_TEST[name])
+    tests="".join(f'#[test]\nfn {case}() {{ check("{case}", {n}); }}\n' for case,n in CASES_TEST[name] if case!="areas")
     write(runner/"src/lib.rs",f'''#[cfg(test)]
 mod tests {{
     fn check(case: &str, expected: i32) {{
@@ -86,6 +82,15 @@ mod tests {{
 ''')
     return runner
 
+def areas(d, release, broken=False):
+    p=run(Q,"test","--locked","--offline",*(["--release"] if release else []),
+          cwd=d,env=WARN,ok=False)
+    if broken:
+        assert p.returncode==101 and "0 passed; 1 failed" in p.stdout and "test areas ... FAILED" in p.stdout, p.stdout
+    else:
+        assert p.returncode==0 and "test areas ... ok" in p.stdout, p.stdout
+
+
 def tests(name):
     d=OUT/name
     package(name,d)
@@ -96,7 +101,8 @@ def tests(name):
         if release: env.update(RELEASE_CHILD="1")
         run(Q,"build","--offline","--locked",*flags,cwd=d,env=WARN)
         p=run(Q,"test","--offline","--lib","--","--test-threads=1",cwd=runner,env=env)
-        assert f"ok. {len(CASES_TEST[name])} passed" in p.stdout
+        if name=="packages": areas(d,release)
+        assert f"ok. {len(CASES_TEST[name]) - int(name=='packages')} passed" in p.stdout
         print(name, "release" if release else "dev",len(CASES_TEST[name]),"passed",flush=True)
     if name=="proof":
         f=d/"examples/index.rs"
@@ -112,12 +118,18 @@ def tests(name):
     try:
         change(d/file,old,new)
         run(Q,"build","--locked","--offline","--release",cwd=d,env=WARN)
-        p=run(Q,"test","--offline","--lib",case,cwd=runner,env=env,ok=False)
-        assert p.returncode==101 and "0 passed; 1 failed" in p.stdout and "could not compile" not in p.stdout,p.stdout
+        if name=="packages":
+            areas(d,True,True)
+        else:
+            p=run(Q,"test","--offline","--lib",case,cwd=runner,env=env,ok=False)
+            assert p.returncode==101 and "0 passed; 1 failed" in p.stdout and "could not compile" not in p.stdout,p.stdout
         print(name,case,"mutation compiled, test failed")
     finally: write(d/file,save)
-    p=run(Q,"test","--offline","--lib",case,cwd=runner,env=env)
-    assert "1 passed" in p.stdout
+    if name=="packages":
+        areas(d,True)
+    else:
+        p=run(Q,"test","--offline","--lib",case,cwd=runner,env=env)
+        assert "1 passed" in p.stdout
     # Compare published Rust (including driver) and manifests, excluding archives.
     other=WORK/"again"/name
     package(name,other)

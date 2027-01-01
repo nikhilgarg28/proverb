@@ -1,5 +1,8 @@
 # What rustc and Cargo actually accepted
 
+This is the first round. [The follow-up](FOLLOWUP.md) tests the narrower guard,
+feature unification and a single-package test layout.
+
 All results are for the [same Mac and toolchain](README.md#what-ran).
 Commands named `cargo` below went through `JOB_LOCAL=1
 /Users/nikhil/.local/bin/qcargo`. No toolchain changes.
@@ -71,7 +74,7 @@ interior catches and independent workers.
 in an abort profile and checked its exit. The runner's all-target check
 passed. `test healthy` passed. `test background` failed with 101 when
 the child's worker panicked. Overriding the child's profile also failed
-with 101. This is the scheme used for the [printed tests](output.py).
+with 101. This is the scheme used for 11 of the 12 [printed checks](output.py).
 The runner links no checked code.
 
 [harness.py](harness.py) also tried a joint workspace with a runner

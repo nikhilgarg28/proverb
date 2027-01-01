@@ -17,6 +17,3 @@ pub fn byte(bytes: &[u8], i: usize) -> Option<u8> {
     // Here the proof is available.
     Some(at(bytes, i))
 }
-
-#[cfg(panic = "unwind")]
-compile_error!("Proverb requires panic = abort in the workspace root");

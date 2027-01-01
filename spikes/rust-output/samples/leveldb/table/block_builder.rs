@@ -6,6 +6,7 @@
 #[must_use]
 pub struct BlockBuilder {
     interval: usize,
+    /// Entries since the last restart point.
     counter: usize,
     buffer: Vec<u8>,
     restarts: Vec<u32>,
@@ -32,7 +33,7 @@ fn put_varint32(to: &mut Vec<u8>, v: u32) {
     to.push(rest as u8);
 }
 
-pub(crate) fn block_builder_new(interval: usize) -> Box<BlockBuilder> {
+pub fn block_builder_new(interval: usize) -> Box<BlockBuilder> {
     let mut restarts: Vec<u32> = Vec::new();
     // the first entry starts at 0 and is written in full
     restarts.push(0);
@@ -58,7 +59,7 @@ pub fn block_builder_free(b: Box<BlockBuilder>) {
     end(last_key);
 }
 
-pub(crate) fn block_builder_reset(b: &mut BlockBuilder) {
+pub fn block_builder_reset(b: &mut BlockBuilder) {
     b.buffer.clear();
     b.restarts.clear();
     b.restarts.push(0);
@@ -78,7 +79,7 @@ fn shared(last: &[u8], key: &[u8]) -> usize {
     n
 }
 
-pub(crate) fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8]) {
+pub fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8]) {
     if b.counter >= b.interval {
         // a restart point: the entry shares nothing with the one before
         b.restarts.push(b.buffer.len() as u32);
@@ -117,7 +118,7 @@ fn put_fixed32(to: &mut Vec<u8>, v: u32) {
 
 /// Ends the block with its restart points. Its bytes stay valid until the
 /// builder changes.
-pub(crate) fn block_builder_finish(b: &mut BlockBuilder) -> &[u8] {
+pub fn block_builder_finish(b: &mut BlockBuilder) -> &[u8] {
     let mut i = 0usize;
     while i < b.restarts.len() {
         put_fixed32(&mut b.buffer, b.restarts[i]);

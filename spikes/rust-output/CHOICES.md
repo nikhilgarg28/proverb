@@ -1,5 +1,6 @@
 # Questions for Nikhil before RFC 0248
 
+This is the initial report, before the four decisions and [further tests](FOLLOWUP.md).
 These are recommendations for discussion in descending order of impact.
 The examples describe possible output. The [trial](README.md) implements
 only a subset. No new rule or trust is in force.
