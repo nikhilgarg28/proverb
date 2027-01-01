@@ -299,6 +299,9 @@ pub struct FnAttrs {
     /// body is runtime code, checked as erasable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub erase: bool,
+    /// Source cleanup must check implicit calls too (const.fn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub const_fn: bool,
     pub trusted: bool,
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).

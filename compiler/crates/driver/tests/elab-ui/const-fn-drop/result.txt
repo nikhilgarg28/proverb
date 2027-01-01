@@ -1,0 +1,7 @@
+exit: 1
+error[P0340]: dropping this value may run code in a `const fn`
+ --> app/main.prvb:1:18
+  |
+1 | const fn lose<T>(_value: T) -> u32 { 1 }
+  |                  ^^^^^^ here
+help: Return the value, borrow it instead of taking it by value, or remove `const`.

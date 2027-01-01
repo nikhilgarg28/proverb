@@ -304,6 +304,7 @@ impl P<'_> {
                 self.trusted_note();
                 self.structure()
             }
+            Const if self.nth(1) == Fn => self.function(),
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
@@ -721,7 +722,7 @@ impl P<'_> {
             self.bump();
             self.close(m, OpenMark);
         }
-        if !self.eat(Logic) {
+        if !self.eat(Const) && !self.eat(Logic) {
             self.eat(Extern);
         }
         if !self.expect(Fn, "`fn`") {

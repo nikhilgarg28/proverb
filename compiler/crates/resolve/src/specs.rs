@@ -459,7 +459,7 @@ fn no_visibility(world: &World, file: FileId, out: &mut Report) {
     }
 }
 
-/// `mod.spec.restate`: `trusted "reason"` and `extern` are part of a
+/// `mod.spec.restate`: `trusted "reason"`, `const` and `extern` are part of a
 /// function's signature, written in the spec and repeated by the
 /// implementation's copy. The rest of the signature is compared by type
 /// checking.
@@ -471,7 +471,7 @@ fn marks(world: &World, out: &mut Report) {
     }
 }
 
-/// `trusted "reason"` and `extern` on an open function's copy, as the spec
+/// `trusted "reason"`, `const` and `extern` on an open function's copy, as the spec
 /// writes them (`mod.spec.restate`).
 fn same_marks(
     world: &World,
@@ -497,11 +497,18 @@ fn same_marks(
         };
         let ((own_trust, own_extern), (spec_trust, spec_extern)) =
             (mark(own, &f.text), mark(spec, &s.text));
+        let differs = own.child(Kind::Const).is_some() != spec.child(Kind::Const).is_some();
         let why = if own_trust != spec_trust {
             match (&spec_trust, &own_trust) {
                 (Some(_), None) => "the spec marks it `trusted`, and the implementation does not",
                 (None, Some(_)) => "the implementation marks it `trusted`, and the spec does not",
                 _ => "the spec and the implementation give different reasons for `trusted`",
+            }
+        } else if differs {
+            if spec.child(Kind::Const).is_some() {
+                "the spec marks it `const`, and the implementation does not"
+            } else {
+                "the implementation marks it `const`, and the spec does not"
             }
         } else if own_extern != spec_extern {
             if spec_extern {
@@ -524,8 +531,12 @@ fn same_marks(
             name.span(),
             "restated here",
         )
-        .note(why)
-        .note("`trusted \"reason\"` and `extern` are part of the signature: the spec writes them and the implementation repeats them");
+        .note(why);
+        let d = if differs && own_trust == spec_trust {
+            d.help("write `const` on both declarations or on neither")
+        } else {
+            d.note("`trusted \"reason\"` and `extern` are part of the signature: the spec writes them and the implementation repeats them")
+        };
         let at = spec.child(Kind::Ident).map_or(spec.span(), |n| n.span());
         let d = if spec_file == file {
             d.also(at, "the spec's declaration")
