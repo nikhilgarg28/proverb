@@ -479,9 +479,10 @@ private def partsChecks (base : Program) : Bool := Id.run do
   -- No conversion builds `Once<Owner>`, whose declaration asks for `Copy`.
   let once (t : Ty) : Ty := .named "Once" [t] [] []
   let owner : Ty := .named "Owner" [] [] []
-  let boundP := {base with structs := [{decl with name := "Owner", coerceField := none},
-    {decl with name := "Once", fixedLayout := true, typeParams := [{name := "T", copy := true}],
-      fields := [("v", .param "T")]}]}
+  let params : List TyParam := [{ name := "T", copy := true }]
+  let boundP := {base with structs := [
+    {decl with name := "Owner", coerceField := none},
+    {decl with name := "Once", fixedLayout := true, typeParams := params, fields := [("v", .param "T")]}]}
   unless (MatchParts.compare boundP none [] word (once word)).isSome do return false
   if (MatchParts.compare boundP none [] owner (once owner)).isSome then return false
   unless (Protection.record boundP none (once word)).isSome do return false
