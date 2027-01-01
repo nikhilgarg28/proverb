@@ -25,7 +25,8 @@ parameter, might. To index an array or a slice with an integer or a range is an 
 `abort()`. It uses no `assert!`, which can write a message.
 
 The body takes no atomic step, contains no assembly, and names no static that is made (`static.made`). It turns no address into a
-number and no number into an address, and compares no two addresses.
+number and no number into an address, and compares no two addresses. No function of std that tells something of an address or of the machine that runs the program, such as
+`has_avx2` (`asm.arch.has`), is a `const fn`.
 
 A function of a trait or of an implementation of a trait, a `logic fn` and an `extern fn` can't be `const`. A function without a body can be `const` in std,
 where the compiler supplies what it does, and in a `spec mod`, where the implementation has the body and repeats the mark, as
@@ -71,6 +72,7 @@ r[const.fn.order]
 and the *body* of that function name, also in a proof that a `_` or an operator has found, and so on through the functions that the body calls. As before, it is an
 error if a constant, a static or a type needs itself. This holds for the block of a repeated array too (`types.array.repeat.const`): it needs what its functions name, and no
 function that it calls may need the function or static in which the block stands.
+For the initializer of a static that is made, and for such a block, erased functions and proofs need what their bodies name too, and none of it may be a static that is made.
 
 An array length, a count and a const argument may be computed by a function too, directly or through a
 constant. That function then is checked before the declarations that need the length.
@@ -113,8 +115,9 @@ r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for every `N`. `e` is a constant
 expression and names no variable. Its type need not be `Copy`.
 
-If `e` calls a function, no type and no const argument in it mentions an open name (`gen.any.closed`), also where it is inferred. In logical code `e` calls none.
-The value holds no address but that of a plain static or of a function, and its type reaches no root permission. In the initializer of a static, the limits on the type of that static apply too.
+If `e` calls a function, no type and no const argument in it mentions a variable of any kind, also where it is inferred. A parameter with the bound `Closed` is a variable too.
+Its value holds no address but that of a plain static or of a function, and the type of the value reaches no root permission. In logical code `e` calls none.
+In the initializer of a static, the limits on the type of that static apply too.
 The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
 `const.fn.bounds` are those of `e` alone. The array has `N` copies of the bytes, but it is as if `e` had been run for each element: each
 cell in it is a new one. In a function, and in a static that is made, an element is only known to have its type. A constant or a plain static has the value
@@ -152,16 +155,17 @@ and not a term. The core accepts it only if `f` *stands on its own*:
 
 1. **It asks for nothing.** `f` has no parameters, and no entry but `&Abort`, which is lent for the run only. It has no `gives` and no logical result. Its one result is owned, and the
    type of the result reaches no root permission.
-2. **Nothing in it is unknown.** The arguments `a..` mention no open name.
+2. **Nothing in it is unknown.** The arguments `a..`, logical ones among them, mention no variable of any kind, whatever its bounds.
 3. **It rests on nothing that is made, and not on the declaration in which this `run` occurs.**
 
 A declaration *rests on* each declaration that it names, in its signature, its body and the proofs in them, and on all that those rest on. It makes no difference whether what it names
 runs, is erased or is logical. These points make it exact:
 
 - What the end of a value's life calls counts as named.
+- The location of a `static mut` (`static.mut.handle`) is a constant. To name only that is not to name the static.
 - The member of a trait for a type that is known is the one of its implementation. For a type that isn't, it is that member in every implementation.
-- Where only the address of a function is taken, the function is named with its signature and not its body. In return, nothing that `f` rests on calls a function through a pointer or through a trait
-  value.
+- Where only the address of a function is taken, the function is named with its signature and not its body. In return, neither `f` nor anything that it rests on calls a function through a pointer or through a trait
+  value. A function without a body that is given one of these counts as calling it.
 - Type arguments are not told apart: `g::<A>` and `g::<B>` are one declaration.
 
 So all runs of a program can be put in an order in which each rests only on earlier ones.
@@ -171,7 +175,7 @@ For each `run f = d` in the content of a made static the core checks `f` as any 
 shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;
-- `absent` stands exactly where there are no bytes, and `unwritten` only where the type allows it;
+- `absent` stands exactly where there are no bytes, and is an unknown value for a proof about the other parts, and `unwritten` only where the type allows it;
 - where the compiler gives a proof for a proof field of these data, the proof is checked.
 
 It doesn't check that `f` returns `d`, or that `f` returns at all. That is trusted (`trusted.evaluator`).

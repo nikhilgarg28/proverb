@@ -133,17 +133,25 @@ const fn f() -> W {
 ```
 
 If the compiler stored `{ n: 0 }` for the block, `f` would return just that. Reviews of this RFC found such a circle through a static, an array, a constant and an erased function. One
-rule refuses them all, `core.check.run`: what the compiler runs **stands on its own**. It asks for nothing, nothing in it is unknown, and it rests on no static that is made and not on the place
+rule refuses them all, `core.check.run`: what the compiler runs **stands on its own**. It asks for nothing but `&Abort`, nothing in it is unknown, and it rests on no static that is made and not on the place
 that wants its result, however far one follows the names in it. Erased and logical code count as well. The core doesn't rely on the mark `const` for this, which is there for people and for good
 errors.
 
-The check follows names and not calls, so it refuses a little too much, such as a `new::<A>` whose block calls `new::<B>`. It takes one pass over the declarations.
+The check follows names and not calls, so it refuses a little too much, such as a `new::<A>` whose block calls `new::<B>`. It takes one pass over the declarations. `&Abort` is there because a run that aborts is an
+error and gives no value. So a program may get a value from a block that it could make at run time only with `&Abort`.
 
 The core also checks that the data has the shape of the type: numbers in range, variants that exist, addresses of things that
 exist, and proof fields where the compiler could supply a proof. So one thing is trusted:
 
-> `trusted.evaluator`: if the compiler says that `f`, with arguments in which nothing is unknown, returned some bytes, then the program that consists of `f` and what it rests on, started at `f` with no permission but
-> `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
+> `trusted.evaluator`: if the compiler says that `f` returned some bytes, then the following holds on every machine that the target allows, and for every placement of statics and functions in
+> memory. The program that consists of `f` and what it rests on, started at `f` with no permission but `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
+
+Why that is enough: take any execution of the whole program, so the machine and the placement are fixed. The runs can be put in an order in which each rests only on earlier ones. So one after the other
+each can be replaced by a real call, made before `main`, as often as its data are used. The program that results has no `run` in it, makes each cell and each right anew, and does the same as the one with
+data. So what the core proves about programs without `run` holds for it.
+
+The words "on every machine" matter because a proof may say something about it. A function that returns a proof of `Has(Avx2)` after asking the CPU has a run on some machines only, so the compiler may not say that
+it returned.
 
 This is the trust that a backend has for every function (`trusted.backend`), now also for code that runs early. Two kinds of mistake
 would matter. Bytes that break a promise of the type, such as a lock that starts taken, or a number in a `Mutex<Percent>` that is
@@ -179,7 +187,7 @@ steps instead. The compiler also bounds how many run at the same time, for the m
 | `const.fn.dependents` | `litmus-packages/const-fn/value-known.accept.json` |
 | `static.made` | `litmus-packages/const-fn/atomic.accept.json`, `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/type-of-ones-own.accept.json`, `litmus-packages/const-fn/static-mut.accept.json`, `litmus-packages/const-fn/once-and-lazy.accept.json`, `litmus-packages/const-fn/thread-local.accept.json`, `litmus-packages/const-fn/zero-for-an-atomic.reject.json`, `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `types.array.repeat.const` | `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json`, `litmus-packages/const-fn/array-without-const.reject.json`, `litmus-packages/const-fn/array-names-a-variable.reject.json`, `litmus-packages/const-fn/array-of-none-that-aborts.reject.json` |
-| `core.check.run` | `litmus-packages/const-fn/array-in-a-const-fn.accept.json`, `litmus-packages/const-fn/array-proves-itself.reject.json`, `litmus-packages/const-fn/array-of-a-hidden-type.reject.json` |
+| `core.check.run` | `litmus-packages/const-fn/array-in-a-const-fn.accept.json`, `litmus-packages/const-fn/array-proves-itself.reject.json`, `litmus-packages/const-fn/array-of-a-hidden-type.reject.json`, `litmus-packages/const-fn/array-of-a-closed-parameter.reject.json` |
 | `core.syntax.static.made` | `litmus-packages/const-fn/atomic.accept.json` |
 | `core.check.static.made` | `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `core.check.array.made` | `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json` |
@@ -199,7 +207,7 @@ The build adds these programs to the Lean model's examples first, and then to th
 - A constant that holds such an array, named by the function in the block (third review).
 - An `f` that calls an erased function, which reads the static's proof field (review with RFC 0241).
 - An `f` with an entry `@(false)`, whose result has a field of that type, shown as `absent` (review with RFC 0241).
-- `run f<T>` in a function with the parameter `T`, where `f` returns only for some types (fourth review).
+- `run f<T>` in a function with the parameter `T`, where `f` returns only for some types (fourth review). Also where `T` has the bound `Closed` (fifth review).
 - An `f` that calls a function through a pointer, where that function has the block (while writing the rule).
 - An `f` that calls an erased member of a type parameter, whose implementation reads the static (while writing the rule).
 
