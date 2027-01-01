@@ -115,7 +115,8 @@ and a defined `extern fn` may have lifetimes, also if it is exported by name. C 
 Foreign code lends no `Alive`. A lifetime that a call chooses lasts for the call, and as long as a result with that lifetime is in use, as [foreign.borrow](115-proposed-foreign-boundary.md) says. For foreign code nobody checks this, so the text of the trusted declaration vouches for it. Any other lifetime has to last
 whenever foreign code may call the pointer:
 
-- In the declaration of an imported function, each lifetime in an `extern fn` pointer type is one that the pointer type binds.
+- In the declaration of an imported function, each lifetime in the parameters and the result of an `extern fn` pointer type is one that the pointer type binds. This goes for such a type at any depth, also in the field of a struct. Its `needs` block may still borrow a permission that names a lifetime of the import,
+  as `&Alive<k>`, if the import's own block has that permission ([foreign.roots.import](115-proposed-foreign-boundary.md)).
 - The argument for a type parameter of an imported function has a `Live` of `()`, unless the function lends a value of that parameter, as a `&C` or `&mut C` among its own parameters, and neither it nor one of its pointer types takes a `Box` of it. In generic code, a type parameter as the argument has to be `Closed` then.
   A context that is lent is lent for the call, and the `Live` of its type with it. One in a `Box` may be used after the call.
 
@@ -229,7 +230,7 @@ reference lies, and lends no place that holds it by `&mut`, unless to a function
 nothing is known in this way. There a `gives` block has to promise it, as `alias!(final!(self), self)`.
 
 For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
-It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if it is one, or if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it.
+It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if it is one, or if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone, or from other facts of this kind, such as what a callee promises. `alias!` is reflexive, symmetric and transitive, so two calls that each promise it give it for both. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it.
 
 `alias!` may be written wherever a proposition may: in the contract of any function, as an invariant, in the type of a local or a field. Like any other, it has to be proved there, and it is an error if it can't be. So a function that promises it has the error in its own body when a change breaks the promise, and not at its callers. Where it isn't written and the compiler doesn't find it, that is no error, and the interface says nothing.
 

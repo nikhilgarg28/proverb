@@ -158,3 +158,5 @@ written ([decision](../design/decisions/alias-may-be-written-anywhere.md)). The 
 
 The owner also asked whether function pointers with lifetimes work with C. Callbacks do, and their C type stays the same. The text said nothing about `extern fn`, and there was a gap: a library that keeps a context after the call could get one with a borrow in it. `refs.fn-pointer.extern` is new, and refuses that.
 Accepting the RFC is still open.
+
+The third session read these changes. It found nothing that accepts something false. Two sentences refused too much: a callback's `needs` block may name a lifetime of the import, as the decided example `loan-used-by-workers` does, and `alias!` may follow from what a callee promises. Both are changed. All of this is by reading.
