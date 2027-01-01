@@ -6070,9 +6070,15 @@ def layoutCases : List TraitCase :=
   let good := refl (c "Bool") (c "Bool.true")
   let empty := apps (c "Layout.zero") [max]
   let array := apps (c "Layout.array") [max, over, .nat 0]
-  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, c "Bool.false"]
+  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, .nat 0, c "Layout.nothing"]
   let record := apps (c "Layout.whole") [max, apps (c "Layout.field") [max, placed, over]]
-  let tagged := apps (c "Layout.tagged") [max, apps (c "Layout.variant") [max, placed, over]]
+  -- an enum whose only variant holds `placed` and then `over`
+  let tagged :=
+    let p := apps (c "Layout.field") [max, placed, over]
+    let scan := apps (c "Layout.scan") [max, .app (c "Layout.scanned") max, p, .nat 0]
+    apps (c "Layout.enum") [max, c "Bool.true", c "Bool.true", scan,
+      apps (c "Layout.beside") [max, scan, c "Layout.alone", p, .nat 0],
+      apps (c "Layout.after") [max, .app (c "Layout.tag") (.nat 0), p, p], .nat 0]
   let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
   let product (n : Nat) := apps (c "Nat.mul") [.nat n, size]
   let law (n : Nat) := apps (c "Layout.array_size") [max, A, .nat n]
@@ -6093,7 +6099,7 @@ def layoutCases : List TraitCase :=
   let contains (w : KTm) := apps (c "And") [valid A, natLe (apps (c "Nat.add") [offset, w]) (bytes whole)]
   -- A repeated record shares its layout with an array. Its second
   -- offset still places the first field before placing the second.
-  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, .nat 0, c "Layout.nothing"]
   let one := extend zero A
   let two := extend one A
   let repeated (n : Nat) := apps (c "Layout.array") [max, A, .nat n]
@@ -7000,7 +7006,12 @@ def sizeCases : List TraitCase :=
    sizeCase "a struct around one pointer or nothing is one pointer"
      (tagged (.tuple [.tuple [], wrapOf (.ptr u8), snap u32])) (.ptr u8) "ok",
    sizeCase "an integer as wide as a pointer keeps its enum's tag" (tagged u64) (.ptr u8) rejected,
-   sizeCase "two pointers keep their enum's tag" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 3)) "ok",
+   sizeCase "two pointers leave null for nothing" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 2)) "ok",
+   sizeCase "a bool or nothing is one byte" (tagged .bool) (bytes 1) "ok",
+   sizeCase "a bool has spare values for two enums around it" (tagged (tagged .bool)) (bytes 1) "ok",
+   sizeCase "a char or nothing has the size of a char" (tagged .char) .char "ok",
+   sizeCase "a byte has no spare values" (tagged u8) (bytes 2) "ok",
+   sizeCase "a type without values leaves the other variant alone" (tagged .never) (bytes 0) "ok",
    sizeCase "an enum stored as a pointer has no null left" (tagged (tagged (.ptr u8))) (.array u64 (.lit 2)) "ok",
    sizeCase "a union's pointer keeps the tag of an enum around it" (tagged (slot (.ptr u8))) (.array u64 (.lit 2)) "ok",
    -- a pointer would be stored with no tag, and a `u64` with one
@@ -7176,8 +7187,8 @@ def alignCases : List MachineCase :=
   both "an aligned struct after a byte" (.named "After" [at_ u8 16] [] []) 32 16 ++
   both "three aligned structs" (.array line (.lit 3)) 192 64 ++
   both "an aligned struct in one aligned to less" (at_ line 16) 64 64 ++
-  -- nothing is left of a pointer's bytes for null to be told by
-  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 128 64 ++
+  -- null is told by the pointer's bytes
+  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 64 64 ++
   both "an enum with a pointer aligned to 8" (tagged (at_ ptr 8)) 8 8 ++
   both "a u64 aligned to 8 on i686" (at_ (.int 64 false false) 8) 8 8 i686 ++
   [wrong "a byte aligned to 16" (at_ u8 16) .sizeOf 1,

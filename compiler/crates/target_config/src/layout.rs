@@ -304,12 +304,6 @@ impl Rule {
         self.with(self.make(p.log, units(p.bytes, p.log)), p.spare, p.never)
     }
 
-    /// An enum that stores the tag `tag` that it is declared with and then the
-    /// union of its variants (`layout.repr.tag`).
-    pub fn declared(self, tag: Layout, variants: &[Layout]) -> Layout {
-        self.product([tag, self.union(variants)])
-    }
-
     /// A union of these variants, which stores no tag.
     pub fn union(self, variants: &[Layout]) -> Layout {
         self.whole(variants.iter().copied().fold(Parts::NONE, Parts::variant))
