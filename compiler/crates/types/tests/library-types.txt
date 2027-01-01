@@ -10602,60 +10602,62 @@ std/lifetime/api.prvb:
   133:35 v: Snap<T>
   148:20 p: Snap<RefMut<k, T>>
   148:35 v: Snap<T>
-  443:19 k: Lifetime
-  459:35 s: <Lending<T> as Model>::M
-  459:53 x: <Ref<k, T> as Model>::M
-  477:35 s: <LendingMut<T> as Model>::M
-  477:53 x: <RefMut<k, T> as Model>::M
-  522:19 a: State
-  522:28 b: State
-  538:20 a: State
-  640:17 s: <At as Model>::M
-  640:35 w: <[T] as Model>::M
-  644:20 s: <At as Model>::M
-  644:38 w: <[T] as Model>::M
-  644:55 v: <T as Model>::M
-  645:17 a: @(..)
-  673:17 s: <Span as Model>::M
-  673:35 w: <[T] as Model>::M
-  677:20 s: <Span as Model>::M
-  677:38 w: <[T] as Model>::M
-  677:55 v: <[T] as Model>::M
-  701:17 s: <Uncons as Model>::M
-  701:35 w: <[T] as Model>::M
-  723:17 s: <Cut as Model>::M
-  723:35 w: <[T] as Model>::M
-  744:5 whole: Ref<k, T>
-  745:5 part: P
-  746:7 out: Ref<k, <P as Part<T>>::Out>
-  750:9 given: @(..)
-  751:9 s: T, held by `&`
-  752:9 link: @(..)
-  753:9 here: @(..)
-  754:27 z: <T as Model>::M
-  755:9 x: <P as Part<T>>::Out, held by `&`
-  756:9 shown: @(..)
-  757:9 known: @(..)
-  758:22 z: T
-  759:9 view: Lending<<P as Part<T>>::Out>, held by `&`
-  760:9 lent: @(..)
-  761:20 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
-  762:13 entered: @(..)
-  763:13 same: @(..)
-  764:13 found: @(..)
-  767:18 v: <P as Part<T>>::Out
-  792:9 whole: RefMut<k, T>
-  793:5 part: P
-  798:13 s: T, held by `&mut`
-  800:17 x: <P as Part<T>>::Out, held by `&mut`
-  801:36 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
-  812:9 whole: RefMut<k, T>
-  813:5 part: P
-  818:13 s: T, held by `&mut`
-  820:18 x: <P as Split<T>>::Left, held by `&mut`
-  820:21 y: <P as Split<T>>::Right, held by `&mut`
-  821:36 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  822:40 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  542:19 k: Lifetime
+  568:35 s: <Lending<T> as Model>::M
+  568:53 x: <Ref<k, T> as Model>::M
+  572:19 _s: <Lending<T> as Model>::M
+  572:38 _v: <() as Model>::M
+  603:35 s: <LendingMut<T> as Model>::M
+  603:53 x: <RefMut<k, T> as Model>::M
+  648:19 a: State
+  648:28 b: State
+  664:20 a: State
+  766:17 s: <At as Model>::M
+  766:35 w: <[T] as Model>::M
+  770:20 s: <At as Model>::M
+  770:38 w: <[T] as Model>::M
+  770:55 v: <T as Model>::M
+  771:17 a: @(..)
+  799:17 s: <Span as Model>::M
+  799:35 w: <[T] as Model>::M
+  803:20 s: <Span as Model>::M
+  803:38 w: <[T] as Model>::M
+  803:55 v: <[T] as Model>::M
+  827:17 s: <Uncons as Model>::M
+  827:35 w: <[T] as Model>::M
+  849:17 s: <Cut as Model>::M
+  849:35 w: <[T] as Model>::M
+  870:5 whole: Ref<k, T>
+  871:5 part: P
+  872:7 out: Ref<k, <P as Part<T>>::Out>
+  876:9 given: @(..)
+  877:9 s: T, held by `&`
+  878:9 link: @(..)
+  879:9 here: @(..)
+  880:27 z: <T as Model>::M
+  881:9 x: <P as Part<T>>::Out, held by `&`
+  882:9 shown: @(..)
+  883:9 known: @(..)
+  884:22 z: T
+  885:9 view: Lending<<P as Part<T>>::Out>, held by `&`
+  886:9 lent: @(..)
+  887:20 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
+  888:13 entered: @(..)
+  889:13 same: @(..)
+  890:13 found: @(..)
+  893:18 v: <P as Part<T>>::Out
+  918:9 whole: RefMut<k, T>
+  919:5 part: P
+  924:13 s: T, held by `&mut`
+  926:17 x: <P as Part<T>>::Out, held by `&mut`
+  927:36 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
+  938:9 whole: RefMut<k, T>
+  939:5 part: P
+  944:13 s: T, held by `&mut`
+  946:18 x: <P as Split<T>>::Left, held by `&mut`
+  946:21 y: <P as Split<T>>::Right, held by `&mut`
+  947:36 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  948:40 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
 std/mem.prvb:
   31:20 p: Snap<T>
   31:35 v: Snap<T>
