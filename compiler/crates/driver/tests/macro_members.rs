@@ -2846,4 +2846,10 @@ fn text_bytes_are_a_shared_view() {
 }
 fn main() -> u32 { inspect("猫") }"#;
     run(src, 43, None);
+    run(
+        "fn overwrite(s: &str) { let b = &s.bytes(); b[0usize] = 0u8; }\nfn main() {}",
+        1,
+        Some(("error[P0210]: `b` is held by `&`", "main.prvb:1:45")),
+    );
+    run(src, 43, None);
 }
