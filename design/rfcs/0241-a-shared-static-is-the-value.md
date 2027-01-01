@@ -120,6 +120,10 @@ a function in a constant needs as well. Changing a program is mechanical, from `
 | `static.mut.init` | `litmus-packages/threads/static-mut-with-an-atomic.accept.json`, `litmus/static-mut-cell/initializer-calls.reject.prvb` |
 | `static.shared.globals` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-atomic-unmarked.reject.json` |
 | `static.shared.class` | `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-with-a-way-to-an-abort.reject.json` |
+| `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
+
+The text of `asm.instr.atomic` stays. It is listed because the chapter's table of revised rules, which changes, stands right
+after it.
 
 ### What was run
 
