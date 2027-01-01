@@ -47,38 +47,36 @@ fn end(turn: Arc<Atomic<u32>>) -> u32 needs(&Heap, m: &mut Malloc) {
 
 fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
     let mut _m = Malloc {};
-    match Atomic::new(0u32) {
-        Err(_n) => 1,
-        Ok(n) => match Arc::new(n) {
-            Err(n) => {
-                let _ = n.into_inner();
-                2
+    let n = Atomic::new(0u32);
+    match Arc::new(n) {
+        Err(n) => {
+            let _ = n.into_inner();
+            2
+        }
+        Ok(turn) => match spawn(
+            Pong { turn: turn.clone(), rounds: 20000, deadlock: deadlock.duplicate() },
+        ) {
+            Err(job) => {
+                let Pong { turn: other, rounds: _, deadlock: _ } = job;
+                let _ = end(other);
+                let _ = end(turn);
+                3
             }
-            Ok(turn) => match spawn(
-                Pong { turn: turn.clone(), rounds: 20000, deadlock: deadlock.duplicate() },
-            ) {
-                Err(job) => {
-                    let Pong { turn: other, rounds: _, deadlock: _ } = job;
-                    let _ = end(other);
-                    let _ = end(turn);
-                    3
+            Ok(thread) => {
+                let mut i = 0u32;
+                while i < 20000 {
+                    let even = i.wrapping_add(i);
+                    until(&turn.get(), even);
+                    turn.get().store(even.wrapping_add(1), Release {});
+                    wake_all(&turn.get());
+                    i = i.wrapping_add(1);
                 }
-                Ok(thread) => {
-                    let mut i = 0u32;
-                    while i < 20000 {
-                        let even = i.wrapping_add(i);
-                        until(&turn.get(), even);
-                        turn.get().store(even.wrapping_add(1), Release {});
-                        wake_all(&turn.get());
-                        i = i.wrapping_add(1);
-                    }
-                    let _ = end(thread.join());
-                    if end(turn) == 40000 {
-                        42
-                    } else {
-                        4
-                    }
-                },
+                let _ = end(thread.join());
+                if end(turn) == 40000 {
+                    42
+                } else {
+                    4
+                }
             },
         },
     }

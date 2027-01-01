@@ -1,0 +1,17 @@
+{
+  "question": "Can the wildcard arm leave the seat unused?",
+  "spec": [
+    "values.match.move"
+  ],
+  "rfc": "0235",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nenum Seat { Row(u32), Stand }\n\nfn end(s: Seat) -> u32 {\n    match s { Seat::Row(n) => n, Seat::Stand => 0 }\n}\n\nfn f(s: Seat) -> u32 {\n    match s { Seat::Row(n) => n, _ => 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0311",
+    "contains": "discarded"
+  }
+}

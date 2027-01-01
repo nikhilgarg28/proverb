@@ -1,0 +1,10 @@
+fn i(c: bool) {
+    let mut x = 3u32;
+    loop {
+        prove!(x === 3);
+        if c {
+            break;
+        }
+        x = 3;
+    }
+}

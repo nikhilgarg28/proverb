@@ -255,6 +255,25 @@ example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const 
         have impossible : true = false := h
         cases impossible
 
+private def linearTuple : Input :=
+  ⟨{records := [("L",{fields := []})], linearNames := ["L"]},
+   {params := [("p",.val,.tuple [.record "L", .int 32 false])]}, .ret .unit⟩
+
+example : linearTuple.world.nonPlain (T := Term) (L := SortOf)
+    (Ty.array (.record "L") 2).core = true := rfl
+
+example : ¬ CoreStage.Valid logic linearTuple.world linearTuple.header (.ret (.const .unit) []) := by
+  intro checked
+  cases checked.2 with
+  | ret _ _ _ _ operand _ _ discarded _ _ _ _ _ =>
+    cases operand with
+    | const valid =>
+      have bad := discarded _ (List.mem_cons_self ..) rfl rfl
+      cases bad with
+      | plain h =>
+        have impossible : true = false := h
+        cases impossible
+
 private def pickedUnit : Selected Term SortOf :=
   ⟨.tuple [],.const .unit,.value .unit,initial logic withDrop.header,none⟩
 
