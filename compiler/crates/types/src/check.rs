@@ -17836,6 +17836,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
         match scrut {
+            // the places of a tuple of borrows, which a pattern names
+            // (`values.alias.tuple`)
+            Some(s) if mode == Mode::Val && self.returned_borrows(s).is_some() => {
+                self.returned_borrows(s).unwrap_or(mode)
+            }
             // the place that a step yields is no part of the local's
             Some(s) if mode == Mode::Val && self.is_place(s) && self.steps_to(s).is_empty() => {
                 match self.root(s) {
@@ -17847,6 +17852,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => mode,
         }
+    }
+
+    /// The strongest mode of the borrows that `e` is a tuple of, if it is a
+    /// checked call that returns one.
+    fn returned_borrows(&self, e: Node<'r>) -> Option<Mode> {
+        if matches!(e.kind(), K::ParenExpr | K::WithPerms) {
+            return self.returned_borrows(first_expr(e)?);
+        }
+        if !matches!(e.kind(), K::CallExpr | K::MethodCall) {
+            return None;
+        }
+        let call = self.calls.iter().rev().find(|c| c.0 == e.index())?;
+        let places = &self.cx.sigs.fns[call.1.0 as usize].ret_places;
+        let strongest = |a, b| if a == Mode::Mut { a } else { b };
+        places.iter().copied().reduce(strongest)
     }
 
     /// Whether the local declared at `decl`, of type `ty`, is the `self` of

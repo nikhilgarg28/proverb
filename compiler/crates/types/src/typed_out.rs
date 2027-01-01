@@ -4481,6 +4481,8 @@ impl<'a> Emit<'a> {
             {
                 Some(self.term(e)?)
             }
+            // the places that a call returns, which the pattern names
+            Some(e) if self.returned_borrows(e).is_some() => Some(self.expr(e)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -5780,6 +5782,18 @@ impl<'a> Emit<'a> {
             .calls
             .get(&n.index())
             .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+    }
+
+    /// The strongest mode of the borrows that `n` is a tuple of, if it is a
+    /// call that returns one (`values.alias.tuple`).
+    fn returned_borrows(&self, n: Node<'_>) -> Option<t::Mode> {
+        if matches!(n.kind(), K::ParenExpr | K::WithPerms) {
+            return self.returned_borrows(n.children().find(|c| !c.is_token())?);
+        }
+        let call = self.body.calls.get(&n.index())?;
+        let places = &self.sigs.fns[call.function.0 as usize].ret_places;
+        let modes = places.iter().map(|m| mode(*m));
+        modes.reduce(|a, b| if a == t::Mode::Mut { a } else { b })
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -9259,6 +9273,16 @@ impl<'a> Emit<'a> {
             } else {
                 t::Mode::Shr
             };
+            Ok(self.node_expr(
+                scrut,
+                place.ty,
+                t::ExprKind::Borrow {
+                    mode,
+                    place: Box::new(place),
+                },
+            ))
+        } else if let Some(mode) = self.returned_borrows(scrut) {
+            let place = self.expr(scrut)?;
             Ok(self.node_expr(
                 scrut,
                 place.ty,
