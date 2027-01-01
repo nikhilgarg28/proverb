@@ -1371,8 +1371,9 @@ impl Program {
     /// The width in bits of the declared tag of an enum.
     pub fn tag_bits(&self, e: usize) -> Option<u32> {
         match self.types[self.enums[e].tag?.0] {
+            Type::U32 => Some(32),
             Type::Integer { bits, .. } => Some(bits),
-            _ => None,
+            _ => unreachable!("a tag that is no integer"),
         }
     }
 

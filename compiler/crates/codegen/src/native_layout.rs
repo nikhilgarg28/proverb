@@ -766,6 +766,7 @@ mod tests {
                 .map(|fields| proverb_erase::Variant {
                     name: "V".into(),
                     fields: fields.iter().map(|&t| TypeId(t)).collect(),
+                    never: false,
                 })
                 .collect(),
         };
@@ -806,12 +807,12 @@ mod tests {
             (Type::Array(TypeId(1), 8), Some(vec![vector(4, 4); 2])),
             (Type::Struct(4), Some(vec![vector(4, 4); 2])),
             (Type::Struct(5), Some(vec![Bytes(8), Bytes(8)])),
-            // None | Some(u32), None | Some(ptr), ptr | u64, a slice or not. The
-            // second is stored as the pointer.
+            // None | Some(u32), None | Some(ptr), ptr | u64, a slice or not. In
+            // the second and the last, None is a null address.
             (Type::Enum(0), Some(vec![Bytes(8)])),
             (Type::Enum(1), Some(vec![Address])),
             (Type::Enum(2), Some(vec![Bytes(8), Bytes(8)])),
-            (Type::Enum(3), Some(vec![Bytes(8), Address, Bytes(8)])),
+            (Type::Enum(3), Some(vec![Address, Bytes(8)])),
             // A union of a pointer and nothing, and of a pointer and a u32
             (Type::Enum(4), Some(vec![Address])),
             (Type::Enum(5), Some(vec![Bytes(8)])),
@@ -819,10 +820,7 @@ mod tests {
             (Type::Enum(6), Some(vec![Bytes(8), Bytes(4)])),
             // None | Two(u32, u32), and Two(u32, u32) | Bytes(u8, [u8; 20])
             (Type::Enum(7), Some(vec![Bytes(8), Bytes(4)])),
-            (
-                Type::Enum(8),
-                Some(vec![Bytes(8), Bytes(8), Bytes(8), Bytes(4)]),
-            ),
+            (Type::Enum(8), Some(vec![Bytes(8); 3])),
         ];
         let p = Program {
             types: cases.iter().map(|(t, _)| t.clone()).collect(),
@@ -857,8 +855,9 @@ mod tests {
         assert_eq!(cuts(last - 2), [vec![4], vec![]]);
         // So do two fields of a variant.
         assert_eq!(cuts(last - 1), [vec![4], vec![]]);
-        // The 20 bytes start at 5. A cut there would go through a `u32`.
-        assert_eq!(cuts(last), [vec![4], vec![4, 5], vec![4, 5], vec![]]);
+        // The bytes start at 1 and the 20 at 2. In the second word a cut there
+        // would go through a `u32`.
+        assert_eq!(cuts(last), [vec![1, 2, 4], vec![4], vec![1, 2, 4]]);
         assert_eq!(cuts(7), vec![Vec::<u32>::new(); 1]);
         assert_eq!(cuts(10), vec![Vec::<u32>::new(); 4]);
         for (i, (ty, expected)) in cases.iter().enumerate() {
@@ -928,6 +927,7 @@ mod tests {
                         .map(|fields| Variant {
                             name: String::new(),
                             fields: fields.to_vec(),
+                            never: false,
                         })
                         .collect(),
                     untagged,
@@ -937,24 +937,25 @@ mod tests {
                 ..Program::default()
             };
             let l = layouts(&p).unwrap().swap_remove(ENUM.0);
-            (l.size, l.null)
+            (l.size, l.tag.and_then(|t| t.held))
         };
         let word = Program::default().pointer_bits() / 8;
-        for (variants, null) in [
-            ([&[][..], &[PTR][..]], 0),
-            ([&[PTR], &[]], 1),
-            ([&[UNIT], &[WRAPPED]], 0),
-            ([&[], &[UNIT, PTR, UNIT]], 0),
+        for (variants, held) in [
+            ([&[][..], &[PTR][..]], 1),
+            ([&[PTR], &[]], 0),
+            ([&[UNIT], &[WRAPPED]], 1),
+            ([&[], &[UNIT, PTR, UNIT]], 1),
         ] {
-            assert_eq!(layout(false, &variants), (word, Some(null)));
+            assert_eq!(layout(false, &variants), (word, Some(held)));
         }
+        // Fields beside the pointer make no difference.
+        assert_eq!(layout(false, &[&[], &[PAIR]]), (2 * word, Some(1)));
+        assert_eq!(layout(false, &[&[], &[PTR, WORD]]), (2 * word, Some(1)));
         // A tag beside the payload: nothing in it says which variant it is.
-        assert_eq!(layout(false, &[&[], &[PAIR]]), (3 * word, None));
-        assert_eq!(layout(false, &[&[], &[PTR, WORD]]), (3 * word, None));
         assert_eq!(layout(false, &[&[], &[WORD]]), (8, None));
         assert_eq!(layout(false, &[&[PTR], &[PTR]]), (2 * word, None));
         assert_eq!(layout(false, &[&[], &[], &[PTR]]), (2 * word, None));
-        assert_eq!(layout(false, &[&[], &[]]), (4, None));
+        assert_eq!(layout(false, &[&[], &[]]), (1, None));
         // A union has no variant to tell.
         assert_eq!(layout(true, &[&[], &[PTR]]), (word, None));
     }
