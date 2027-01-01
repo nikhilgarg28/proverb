@@ -2277,10 +2277,38 @@ def keepCases : List TraitCase := [
   { name := "a variable defined as a value of another type", sig := keepSig,
     body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
 
+/-- Each merge loses a different component of o. The survivor o.2
+gets a new snapshot even if the previous label has gone out of scope. -/
+def repeatedShapeCases : List TraitCase :=
+  let o := loc "o"
+  let last := Place.field o "2"
+  let ret : S := .ret (.copy last) []
+  let spend (field label : String) : S :=
+    .var "r" .bool (.assign (loc "r")
+      (.call {callee := .fn "sink"} [.val (.move (.field o field))] [] [] [])
+      (.endE "r" (.jump label [])))
+  let second (k : S) : S := .join "again" [] [] k (spend "1" "again")
+  let first (k : S) : S := .join "first" [] [] k (spend "0" "first")
+  let claim (name : String) : S :=
+    .var "v" .bool (.join "claim" [{place := "v", var := "snapshot", value := some (v name)}] []
+      (.ret (.copy (loc "v")) []) (.assign (loc "v") (.use (.copy last)) (.jump "claim" [])))
+  let test (name : String) (body : S) (expect := "ok") : TraitCase :=
+    { name := "repeated shape " ++ name
+      fns := [("pair_get", pairGetSig), ("sink", sinkSig)]
+      bodies := [("pair_get", pairGetBody)]
+      sig := spendSig (.tuple [opt, opt, .bool])
+      body := .unpack o body
+      expect }
+  [test "in sequence" (first (second ret)),
+   test "in a nested join" (first (.join "outer" [] [] ret (second (.jump "outer" [])))),
+   test "in a loop body" (.loop "l" [] [] [] [] [] (first (second ret)) (first (second ret))),
+   test "uses the new snapshot" (first (second (claim "o.2'"))),
+   test "uses the previous snapshot" (first (second (claim "o.2"))) "core.check.join"]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := [
+def joinCases : List TraitCase := repeatedShapeCases ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),

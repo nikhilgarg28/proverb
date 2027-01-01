@@ -858,7 +858,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
     let x := "$h" ++ toString n
     (x,Origin.before x)
   let entry := shaped.foldl (fun t (x,c) =>
-    let name := fun fields => x ++ "." ++ ".".intercalate fields
+    let name := s.leafName x
     let contents := c.renameLeaves (K.var ∘ name) []
     let snapshots := (contents.wholePaths .bool []).map fun (fields,ty) => (name fields,K.snap ty)
     ((t.setContent x contents).forget (path x)).addLogic snapshots)
