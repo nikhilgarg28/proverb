@@ -13599,6 +13599,7 @@ fn fallible_using_head_diagnostics() {
             "this expression does not name a place",
         ),
     ];
+    let mut failures = Vec::new();
     for (source, code, message) in cases {
         w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
         for backend in backends() {
@@ -13612,19 +13613,17 @@ fn fallible_using_head_diagnostics() {
                     profile,
                 ]);
                 let log = text(&out);
-                assert!(!out.status.success(), "{backend} {profile}: {source}");
-                assert!(
-                    log.contains(code) && log.contains(message),
-                    "{backend} {profile}: {source}\n{log}",
-                );
-                assert_eq!(
-                    log.matches("error[").count(),
-                    1,
-                    "{backend} {profile}: {source}\n{log}"
-                );
+                if out.status.success()
+                    || !log.contains(code)
+                    || !log.contains(message)
+                    || log.matches("error[").count() != 1
+                {
+                    failures.push(format!("{backend} {profile}: {source}\n{log}"));
+                }
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A package declares its own scopes, with its own key and permission, and

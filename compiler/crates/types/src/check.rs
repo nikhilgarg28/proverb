@@ -9612,21 +9612,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => t,
             };
-            let scope = self.select_scope(receiver, n.index(), [false, true], &mut vec![]);
-            if scope
-                .is_ok_and(|scope| scope.is_some_and(|entry| self.standard_carrier(entry.inside)))
+            let entry = self
+                .select_scope(receiver, n.index(), [false, true], &mut vec![])
+                .ok()
+                .flatten();
+            let fallible_entry = entry
+                .as_ref()
+                .is_some_and(|entry| self.standard_carrier(entry.inside));
+            // A bound can identify a scope without resolving its
+            // key-indexed Inside projection at this use.
+            if entry.is_some()
+                || ["scope", "during", "scope_mut", "during_mut"]
+                    .into_iter()
+                    .any(|item| self.scope_evidence(item, receiver).is_some())
             {
                 let written = operand.text(self.text);
+                let message = if fallible_entry {
+                    format!("`{written}` gives its result when the scope is entered")
+                } else {
+                    format!("`{written}` is a scope where `?` needs an `Option` or a `Result`")
+                };
+                let help = format!("write `using {written} as t {{ let x = t?; .. }}`");
+                let help = if fallible_entry {
+                    format!("{help} to propagate after entry")
+                } else {
+                    format!("if entering this scope gives a fallible value, {help}")
+                };
                 self.report(
                     Diagnostic::new(
                         codes::GENERIC_REQUIREMENT,
-                        format!("`{written}` gives its result when the scope is entered"),
+                        message,
                         n.child(K::Question).unwrap_or(n).span(),
                         "`?` here acts on the head before entry",
                     )
-                    .help(format!(
-                        "write `using {written} as t {{ let x = t?; .. }}` to propagate after entry"
-                    )),
+                    .help(help),
                 );
                 return self.error_ty();
             }
