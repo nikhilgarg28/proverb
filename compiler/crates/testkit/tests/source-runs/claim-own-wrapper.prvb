@@ -152,7 +152,7 @@ pub struct Counted<T: ?Discard, a: Loc> {
 
 impl<T: ?Discard, a: Loc> Counted<T, a> {
     pub fn of(g: Grant<T, a, FULL>, now: Snap<T>) -> (c: Self)
-        needs(@(g.slot() === filled<T>(now)))
+        needs(@(snap!(g).slot() === filled<T>(now)))
         gives(@(c.cell.state.now === now))
     {
         let h = g.into_holding(filled<T>(now));
@@ -178,7 +178,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
 
     pub fn end(self, now: Snap<T>) -> (g: Grant<T, a, FULL>)
         needs(at: @(self.cell.state.now === now))
-        gives(@(g.slot() === filled<T>(now)))
+        gives(@(snap!(g).slot() === filled<T>(now)))
     {
         let same: @(Value::stake(self.cell.state, a) === cell_of<T>(a, filled<T>(now))) =
             Value::stake_is(self.cell.state, a, now, at);
@@ -268,14 +268,14 @@ fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) ->
     n: u32,
     back: Grant<u32, a, FULL>,
 )
-    needs(@(g.slot() === Slot::Uninit))
-    gives(@(back.slot() === Slot::Uninit))
+    needs(@(snap!(g).slot() === Slot::Uninit))
+    gives(@(snap!(back).slot() === Slot::Uninit))
 {
     let old: u32 = 5;
     let new: u32 = 40;
     let g = init(p, g, old);
     let start = snap!(g);
-    let full: @(g.slot() === filled<u32>(snap!(old))) =
+    let full: @(snap!(g).slot() === filled<u32>(snap!(old))) =
         now_filled<u32>(Grant::slot(start), snap!(old), _);
     let mut c = Counted::of(g, snap!(old));
     c.writes = 2;
@@ -284,7 +284,7 @@ fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) ->
     let n = n.wrapping_add(c.writes);
     let g = c.end(snap!(new));
     let end = snap!(g);
-    let has: @(g.slot() === Slot::Init(snap!(new))) =
+    let has: @(snap!(g).slot() === Slot::Init(snap!(new))) =
         was_filled<u32>(Grant::slot(end), snap!(new), _);
     let (_v, g) = take(p, g);
     (n, g)
@@ -298,8 +298,8 @@ fn within(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
     needs(
         @(n > 0),
         @(n === layout_size<u32>()),
-        @(layout_align<u32>() <= block.bytes.align()),
-        @(block.ticket.issuer() === Malloc::id()),
+        @(layout_align<u32>() <= snap!(block.bytes).align()),
+        @(snap!(block.ticket).issuer() === Malloc::id()),
     )
 {
     let Raw { ptr: raw, at, bytes, ticket, paired } = block;

@@ -1,0 +1,13 @@
+//~ question: Does one side of an `||` say which variant an array element holds?
+//~ spec: logic.hole.fact, ops.union, core.check.select
+// The other side may be the one that is true.
+union Slot { Empty, Full(u32) }
+
+fn either(a: &[Slot; 4], i: usize, c: bool) -> u32
+    needs(@(i < 4), @(c === true || matches!(a[i], Slot::Full(_))))
+{
+    match a[i] {
+        Slot::Full(v) => v, //~ error[P0312]: no fact in scope proves what this needs
+        Slot::Empty => unreachable(_),
+    }
+}

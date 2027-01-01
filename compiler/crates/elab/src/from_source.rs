@@ -591,7 +591,7 @@ pub fn chapter13_revision<'b>(
     {
         if cfg!(debug_assertions) {
             assert_replaced(
-                st, resolved, checked, std_env, base, threads, live, host, &output,
+                st, resolved, checked, std_env, library, threads, live, host, &output,
             );
         }
         let (program, origins) = output.map_err(elaboration_stop)?;
@@ -635,13 +635,17 @@ type Revised = Result<
 
 /// Compare a program in which functions were replaced with one elaborated
 /// as a whole. A session chose the order of its rows, never what each is.
+///
+/// A whole elaboration admits the definitions, and an edit leaves a
+/// changed one to Core, which runs later: where only the whole one refuses,
+/// Core must refuse the edited program too.
 #[allow(clippy::too_many_arguments)]
 fn assert_replaced(
     st: &mut Store,
     resolved: &Resolved,
     checked: crate::from_typed::Exported,
     std_env: &Env,
-    library: &c::Program,
+    base: c::kernel::Base<'_>,
     threads: usize,
     live: &mut crate::from_typed::ElaborationCache,
     host: &mut crate::entry::Host<'_>,
@@ -653,6 +657,7 @@ fn assert_replaced(
         unreachable!("every declaration was exported");
     };
     let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
+    let library = base.program;
     let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
         (Ok((mut program, origins, _)), Ok(edited)) => {
@@ -660,6 +665,15 @@ fn assert_replaced(
             live.assert_revision(&env, library, program, origins, edited);
         }
         (Err(_), Err(_)) => {}
+        (Err(_), Ok((edited, _)))
+            if c::check::check_and_fill(
+                st,
+                &mut edited.clone(),
+                &crate::from_typed::FactSearch,
+                base.kernel,
+                threads,
+            )
+            .is_err() => {}
         (whole, _) => panic!("an edit left another verdict: {:?}", whole.err()),
     }
 }

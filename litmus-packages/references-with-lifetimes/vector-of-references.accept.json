@@ -1,0 +1,12 @@
+{
+  "question": "Does a vector of plain references keep them to the end of its scope?",
+  "spec": [
+    "refs.use"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> u32 needs(a: Abort) {\n    let mut n = 41u32;\n    let mut v = Vec::new();\n    v.push(&n);\n    n = 42;\n    n\n}\n\n// f() => 42\n"
+  }
+}

@@ -1,0 +1,62 @@
+//! `util/crc32c.cc`: the portable CRC-32C. The lookup tables stay in the C++
+//! file and come in as `t`: 256 entries for one byte, then four times 256 for
+//! the bytes of a word that is 16 bytes ahead.
+use super::coding::fixed32;
+
+fn step1(t: &[u32], crc: u32, byte: u8) -> u32 needs(@(1280 <= t.len())) {
+    let c = (u8::truncate(crc) ^ byte) as usize;
+    t[c] ^ (crc >> 8)
+}
+
+fn step4(t: &[u32], crc: u32, word: u32) -> u32 needs(@(1280 <= t.len())) {
+    let a = u8::truncate(crc) as usize;
+    let b = u8::truncate(crc >> 8) as usize;
+    let c = u8::truncate(crc >> 16) as usize;
+    let d = u8::truncate(crc >> 24) as usize;
+    word ^ t[1024 + a] ^ t[768 + b] ^ t[512 + c] ^ t[256 + d]
+}
+
+fn step4w(t: &[u32], crc: u32, word: u32) -> u32 needs(@(1280 <= t.len())) {
+    step1(&t, step1(&t, step1(&t, step1(&t, word ^ crc, 0), 0), 0), 0)
+}
+
+pub extern fn crc32c_extend(t: &[u32], crc: u32, data: &[u8]) -> u32 {
+    if t.len() < 1280 {
+        return 0;
+    }
+    let n = data.len();
+    let mut l = crc ^ 0xffffffffu32;
+    let mut i = 0usize;
+    let mut inside: @(i <= n) = _;
+    if n >= 16 {
+        let mut a = fixed32(&data, 0) ^ l;
+        let mut b = fixed32(&data, 4);
+        let mut c = fixed32(&data, 8);
+        let mut d = fixed32(&data, 12);
+        i = 16;
+        inside = _;
+        while i < n {
+            let left = n - i;
+            if left < 4 {
+                break;
+            }
+            let total = prove!(i + left === n);
+            prove(i + 4 <= n);
+            let next = step4(&t, a, fixed32(&data, i));
+            a = b;
+            b = c;
+            c = d;
+            d = next;
+            i = i + 4;
+            inside = _;
+        }
+        l = step4w(&t, step4w(&t, step4w(&t, step4w(&t, 0, a), b), c), d);
+        inside = _;
+    }
+    while i < n {
+        l = step1(&t, l, data[i]);
+        i = i + 1;
+        inside = _;
+    }
+    l ^ 0xffffffffu32
+}

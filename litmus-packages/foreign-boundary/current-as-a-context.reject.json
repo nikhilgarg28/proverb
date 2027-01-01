@@ -14,6 +14,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`Current<t>` is not `Send`, and `C` is not marked `?Send`"
+    "contains": "`Current<t>` is not `Closed`, and the address of `count` requires it"
   }
 }
