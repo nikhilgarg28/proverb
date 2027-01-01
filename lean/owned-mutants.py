@@ -33,6 +33,32 @@ def action(node):
         return "drop"
 
 
+def repeatable(value):
+    # A move or an exclusive argument could invalidate the second RHS
+    # before the checker gets to the assignment itself.
+    if isinstance(value, dict):
+        return not value.keys() & {"move", "mut", "muts"} and all(map(repeatable, value.values()))
+    if isinstance(value, list):
+        return all(map(repeatable, value))
+    return True
+
+
+def copy_and_drop(node, call, names):
+    """Give the copy its own drop result so the original drop still checks."""
+    value = call["args"][0]["val"]["o"]
+    if "move" not in value:
+        return None
+    z, unit = names
+    copy = {"use": {"o": {"copy": value["move"]}}}
+    drop = {"call": dict(call, args=[{"val": {"o": {"move": {"p": {"loc": {"x": z}}}}}}])}
+    rest = {"endE": {"x": z, "rest": dict(node)}}
+    rest = {"endE": {"x": unit, "rest": rest}}
+    for x, ty, rhs in [(unit, {"tuple": {"elems": []}}, drop), (z, call["f"]["types"][0], copy)]:
+        rest = {"assign": {"p": {"loc": {"x": x}}, "r": rhs, "rest": rest}}
+        rest = {"var": {"x": x, "ty": ty, "rest": rest}}
+    return rest
+
+
 def edits(program, name, body):
     sig = dict(program["fns"])[name]
     types = {x: t for x, (_, t) in sig["params"]}
@@ -44,6 +70,12 @@ def edits(program, name, body):
         if key == "join":
             joins.append(row["j"])
 
+    # Include parameters, case binders and other names outside var nodes.
+    used = json.dumps([sig, body])
+    suffix = 0
+    while any(f'"{base}{suffix}"' in used for base in ("$z", "$zu")):
+        suffix += 1
+    names = (f"$z{suffix}", f"$zu{suffix}")
     flips = {"move": "copy", "copy": "move", "continue": "break", "break": "continue",
              "mut": "shr", "shr": "mut"}
     for node, key, row in nodes(body):
@@ -55,6 +87,13 @@ def edits(program, name, body):
                 other, fields2 = next(iter(rest.items()))
                 first = {key: dict(row, rest=fields2["rest"])}
                 yield "swap " + kind, node, {other: dict(fields2, rest=first)}
+        if key == "assign":
+            if kind == "drop":
+                both = copy_and_drop(node, row["r"]["call"], names)
+                if both is not None:
+                    yield "copy and drop both", node, both
+            elif repeatable(row["r"]):
+                yield "assign twice", node, {"assign": dict(row, rest=dict(node))}
         if key in flips and ("p" in row or "l" in row):
             yield key, node, {flips[key]: row}
         if key == "loc" and row["x"] in types:
@@ -129,8 +168,10 @@ def directed(program, name, body):
             yield "swap clear", node, {"assign": dict(assign, rest=clear)}
 
 
-def generate(work, directory):
-    rng = random.Random(1004)
+def generate(work, directory, seed):
+    rng = random.Random(seed)
+    # Keep the old trial reproducible when these two categories are added.
+    additional = random.Random(seed)
     cases = []
     extra = set()
     with (directory / "inputs.jsonl").open("w") as out:
@@ -161,7 +202,8 @@ def generate(work, directory):
                     if replacement != node:
                         options[label].append((node, replacement, name))
             for label in sorted(options):
-                node, replacement, name = options[label][0] if label in extra else rng.choice(options[label])
+                choices = additional if label in ("copy and drop both", "assign twice") else rng
+                node, replacement, name = options[label][0] if label in extra else choices.choice(options[label])
                 old = node.copy()
                 node.clear()
                 node.update(replacement)
@@ -174,7 +216,7 @@ def generate(work, directory):
 def check_sample(args, d, cases):
     # Replay the full proof library once for a fixed sample of changed bodies.
     indices = list(range(len(cases)))
-    random.Random(1004).shuffle(indices)
+    random.Random(args.seed).shuffle(indices)
     sample = {}
     for i in indices:
         label = cases[i][0]
@@ -202,6 +244,7 @@ def summarize(d, cases, sample):
     if len(rules) != len(cases) or len(outcomes) != len(cases):
         raise RuntimeError("incomplete checker or machine results")
     counts = defaultdict(Counter)
+    by_edit = defaultdict(Counter)
     for i, ((label, name), rule, outcome) in enumerate(zip(cases, rules, outcomes)):
         caller, result = outcome.split(" ", 1)
         if caller.rsplit("::", 1)[0] != name.rsplit("::", 1)[0]:
@@ -211,11 +254,14 @@ def summarize(d, cases, sample):
                 raise RuntimeError((i, name, rule, result))
             continue
         counts[result][rule] += 1
+        by_edit[label][result] += 1
         verdict = sample.get(i, {}).get("kernel")
         if result.startswith("fault ") and (rule == "accept" or verdict == "accept"):
             raise RuntimeError(("accepted fault", i, label, name, rule, verdict, result))
         if verdict and verdict != ("accept" if rule == "accept" else "reject"):
             raise RuntimeError(("checker difference", i, rule, sample[i]))
+    for label, outcomes in sorted(by_edit.items()):
+        print("edit", label, sum(outcomes.values()), dict(outcomes))
     for result, rules in sorted(counts.items()):
         print(result, sum(rules.values()), dict(rules))
 
@@ -225,11 +271,12 @@ def main():
     parser.add_argument("--work", type=Path, default=HERE / ".lake/owned")
     parser.add_argument("--cargo", default="cargo")
     parser.add_argument("--lake", default="lake")
+    parser.add_argument("--seed", type=int, default=1004)
     parser.add_argument("--ci", action="store_true")
     args = parser.parse_args()
     d = args.work.resolve() / "mutants"
     d.mkdir(exist_ok=True)
-    cases = generate(args.work, d)
+    cases = generate(args.work, d, args.seed)
     print(len(cases), Counter(label for label, _ in cases), flush=True)
     (d / "cases.json").write_text(json.dumps(cases))
     sample = {} if args.ci else check_sample(args, d, cases)

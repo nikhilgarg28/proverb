@@ -78,10 +78,17 @@ Estimate 4,000–7,000 Lean lines, roughly half for stores, places and obligatio
 
 Run `owned-mutants.py` with the same --cargo and --lake options after
 `owned-runs.py --reuse --compiler-core`. The manifest must describe the
-current compiler, library and corpus. Seed 1004 picks one edit per
-available category per module. Each module has an unmodified control.
+current compiler, library and corpus. Use `--seed N` to select one edit per
+available category per module and the kernel sample. The default is
+1004. A separate stream chooses the two edits below so the original
+categories keep their previous choices. Each module has an unmodified control.
 The extra directed edits cover faults rarely reachable by substituting
 an existing operand. No mutated program is compiled to C.
+
+The copy-and-drop edit copies the owner into a fresh local before a
+drop, then drops the copy into a fresh unit local and ends both locals.
+The original drop still runs. The double assignment repeats a right
+side without moves or exclusive arguments, writing the same place.
 
 The Rust test checks every exported program against the stamped library.
 The full trial replays the Lean proof library and checks one body per
