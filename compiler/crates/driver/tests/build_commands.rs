@@ -13626,6 +13626,72 @@ fn fallible_using_head_diagnostics() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn using_head_permissions_and_linear_owners() {
+    let w = Workspace::new();
+    for source in [
+        include_str!("using-head/suspend-before-lock.prvb"),
+        include_str!("using-head/permission-after-call.prvb"),
+    ] {
+        w.write("main.prvb", source);
+        success(w.run(&["check", "main.prvb"]));
+    }
+    let cases = [
+        (
+            include_str!("using-head/suspend-after-lock.prvb"),
+            "P0224",
+            "is held by the `using` block",
+        ),
+        (
+            include_str!("using-head/permission-before-call.prvb"),
+            "P0224",
+            "a later head uses up the permission",
+        ),
+        (
+            include_str!("using-head/consume-chosen-permission.prvb"),
+            "P0316",
+            "a later head used up the permission",
+        ),
+        (
+            include_str!("using-head/linear-call.prvb"),
+            "P0311",
+            "Bind the scope to a local with `let`",
+        ),
+        (
+            include_str!("using-head/linear-question.prvb"),
+            "P0311",
+            "Bind the scope to a local with `let`",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (source, code, message) in cases {
+        w.write("main.prvb", source);
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let out = w.run(&[
+                    "build",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                let log = text(&out);
+                if out.status.success()
+                    || !log.contains(code)
+                    || !log.contains(message)
+                    || log.matches("error[").count() != 1
+                {
+                    failures.push(format!(
+                        "{backend} {profile}: expected {code} with {message}\n{log}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A package declares its own scopes, with its own key and permission, and
 /// another package enters them: directly, in a tuple, in generic functions,
 /// and in a block left early.

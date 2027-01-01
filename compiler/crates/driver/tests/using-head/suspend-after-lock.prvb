@@ -1,0 +1,11 @@
+use std::lifetime::Scope;
+
+fn receive<R>(scope: R) -> Option<R> needs(&mut Suspend) { Some(scope) }
+
+fn read<L: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = Suspend>,
+        R: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>
+        (lock: &L, scope: R) -> Option<u32> needs(&mut Suspend) {
+    using (lock, receive(scope)?) as (_, x) { Some(x) }
+}
+
+fn main() {}

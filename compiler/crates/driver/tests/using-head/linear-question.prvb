@@ -1,0 +1,25 @@
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+#[derive(!Discard)]
+struct Gate { n: u32 }
+
+impl Scope for Gate {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.n)) { ((), self.n) }
+    fn exit<k: ()>(&self) needs(_held: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn gate() -> Option<Gate> { Some(Gate { n: 1u32 }) }
+fn read() -> Option<u32> {
+    using gate()? as x { Some(x) }
+}
+
+fn main() {}
