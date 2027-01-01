@@ -312,5 +312,5 @@ The following decisions supersede the corresponding questions above.
 - [Text](../design/decisions/text-shared-bytes.md) uses a checked shared
   reborrow for the byte slice and ordinary library equality.
 - [Proof sharing](../design/decisions/derive-proof-sharing.md) keeps the
-  kernel check for each assembled use. The [universal implementation](macro-universal-implementation.md)
-  remains independent of opt-in derives.
+  kernel check for each assembled use. RFC 0244 governs blanket
+  implementations independently of opt-in derives.

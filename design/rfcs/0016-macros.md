@@ -27,11 +27,10 @@ order. Check the standard library's `Literal` and `Structural` requirements
 on the options type at declaration and on each data attribute at attachment,
 even when the macro never reads the value. `Structural` is in the prelude.
 
-The implementation for every receiver in `gen.impl.no-blanket` is
-written `universal impl<T> Trait for T` in the trait's module. This is the
-trait's only implementation. It applies without an opt-in and remains
-subject to ordinary recursion checks. This preserves `Lend` and `LendMut`
-and keeps the Relay example a recursion error (P0237).
+RFC 0244 governs blanket implementations such as `impl<T> Trait for T`.
+They apply independently of a derive request. The implementations of
+`Lend` and `LendMut` use that rule. The Relay example in RFC 0124 still
+has to be rejected for growing recursion (P0237).
 
 Check a reusable proof lemma once and check every assembled application
 in Core. In particular, the shared view `str.bytes()` preserves the address,
@@ -698,7 +697,6 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.collision` | `litmus-packages/macros/collides-with-written.reject.json`, `litmus-packages/macros/function-name-conflict.reject.json`, `litmus-packages/macros/generated-names-distinct.accept.json`, `litmus-packages/macros/members-collide.reject.json`, `litmus-packages/macros/two-macros-one-name.reject.json` |
 | `macro.model.derived` | `litmus-packages/macros/derived-model-by-hand.reject.json`, `litmus-packages/macros/derived-model-not-required.reject.json`, `litmus-packages/macros/derived-model-required.accept.json`, `litmus-packages/macros/derived-model-written.reject.json` |
 | `gen.derive` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-list.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json` |
-| `gen.impl.no-blanket` | `litmus-packages/macro-boundaries/universal.accept.json`, `litmus-packages/macro-boundaries/universal.reject.json` |
 | `mod.prelude` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/derived-model-by-hand.reject.json` |
 | `gen.derive.impl` | `litmus-packages/macros/derive-impl-retired.reject.json` |
 

@@ -11,9 +11,7 @@ only the current rules; the history lives here.
   opt-in derives. It records the rules for named scalar arguments,
   options records and data attributes. A declaring use may rely on an
   earlier derived implementation if its dependencies are acyclic.
-- The existing exception to `gen.impl.no-blanket` is spelled
-  `universal impl` in the trait's module. The unique implementation for
-  every type is independent of opt-in derives.
+- RFC 0244 governs blanket implementations independently of derives.
 
 ### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
 
