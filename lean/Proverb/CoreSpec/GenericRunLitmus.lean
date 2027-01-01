@@ -833,6 +833,29 @@ def chosenProgram (P : Program) : Program :=
   program P u32 <| set "a" (ask north) <| set "b" (ask south) <| set "c" (wrap north 3) <| set "d" (wrap south 4) <|
     set "e" (sum "a" "b") <| set "f" (sum "c" "d") <| set "g" (sum "e" "f") <| .ret (.copy (loc "g")) []
 
+/-- Types that look the same at run time choose what runs: pointers to `North`,
+to `South` and to `()` are one address, and a trait value does not keep all that
+its bounds say. Each has an implementation of its own, for a digit of 54321:
+
+    fn ask<T: Say>() -> u32 { T::say() } -/
+def alikeProgram (P : Program) : Program :=
+  let none (n : String) : StructDecl := { name := n, fields := [("_seal", .tuple [])], plain := true, phantom := true }
+  let pack (maybeLinear : Bool) : Ty := .ptr (.any [([("Say", [], [])], maybeLinear)] [] (.ptr (.param (anyBinder 0 0))))
+  let types : List (String × Ty × Int) := [("north", .ptr north, 1), ("south", .ptr south, 20), ("unit", .ptr (.tuple []), 300),
+    ("pack", pack false, 4000), ("linear_pack", pack true, 50000)]
+  let P := { P with
+    structs := P.structs ++ [none "North", none "South"]
+    traits := P.traits ++ [{ name := "Say", interface := .lam (.sort 1) boolTy, members := [("say", saySig)] }]
+    impls := P.impls ++ types.map fun (n, t, _) =>
+      { name := "says_" ++ n, ty := t, trait := "Say", witness := star, members := [("say", n ++ "_say")] }
+    fns := P.fns ++ ("ask", askSig) :: types.map fun (n, _) => (n ++ "_say", saySig)
+    bodies := P.bodies ++ ("ask", sayT) :: types.map fun (n, _, k) => (n ++ "_say", .ret (int k 32 false) []) }
+  let set (x : String) (r : RVal KTm KTy) (rest : S) : S := .var x u32 (.assign (loc x) r rest)
+  let sums := types.map fun (n, t, _) (sum : Operand KTm KTy) (rest : Operand KTm KTy → S) =>
+    set n (.call { callee := .fn "ask", types := [t], evidence := [.impl ("says_" ++ n) [] [] []] } [] [] [] []) <|
+    set ("to_" ++ n) (call "add" [] [.val sum, .val (.copy (loc n))]) <| rest (.copy (loc ("to_" ++ n)))
+  program P u32 <| sums.foldr (fun add rest sum => add sum rest) (.ret · []) (int 0 32 false)
+
 /-- Functions called through their addresses, of the C ABI or of Proverb's. One
 takes a tuple whose parts lie apart at a call, and a generic function calls a
 pointer whose type names its type parameter:
@@ -1007,6 +1030,7 @@ def programs (base : Program) : List (String × Program) :=
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
       ("generic runs, two scopes entered for one key through a bound", duringProgram base),
       ("generic runs, types with no value at run time choose what runs", chosenProgram base),
+      ("generic runs, types that look the same at run time choose what runs", alikeProgram base),
       ("generic runs, values end by drops that borrow and give", dropContractProgram base)]
     ++ (nestedPlacesCases.map fun (name, f) =>
       (s!"generic runs, a nested tuple of places lent by &mut, {name}", nestedPlacesProgram base f))

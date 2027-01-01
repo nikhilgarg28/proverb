@@ -37,6 +37,15 @@ has the model's own tests, `model-proofs` proof terms and execution, and
 They start from [`actions/model-setup`](../actions/model-setup/action.yml)
 and share one Lean and one Rust cache, which only main saves.
 
+Two comparisons take hours, so pull requests and pushes do not run them in
+full. [`lean-full`](../workflows/lean-full.yml) does, on main every 30 minutes
+when there is a commit it has not checked, and opens an issue if that fails.
+In a pull request `model` builds the kernel's test without running it, and
+`model-types` checks types only for the programs that the range adds or
+changes. A change to the kernel, the Lean model or the type checker can break
+programs it does not touch: for such a pull request, run
+`gh workflow run lean-full --ref <branch>`.
+
 `arm-linux` runs the tests of the backends, testkit, the driver and Jitter on
 64-bit ARM, where C calls, atomics and machine code differ from x86-64. The
 tests of the checker give the same answers on every host, so only `repository`

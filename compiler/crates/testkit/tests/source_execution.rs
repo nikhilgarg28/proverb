@@ -2261,6 +2261,13 @@ fn large_locals_dropped_at_exits_return_42() {
 }
 
 #[test]
+fn a_member_that_nothing_calls_may_need_several_permissions() {
+    assert_source_returns_42(include_str!(
+        "source-runs/uncalled-member-with-permissions.prvb"
+    ));
+}
+
+#[test]
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }
