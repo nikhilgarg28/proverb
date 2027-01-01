@@ -1,7 +1,8 @@
 {
   "question": "Does an independent premise ground the supertrait?",
   "spec": [
-    "core.check.trait.acyclic"
+    "core.check.trait.acyclic",
+    "logic.fn.total"
   ],
   "rfc": "0244",
   "entry": "app",
