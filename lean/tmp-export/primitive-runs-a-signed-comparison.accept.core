@@ -1,0 +1,8 @@
+#[intrinsic(lt)]
+fn op(a0: i8, a1: i8) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: bool;
+    r := op(-1i8, 1i8);
+    return (copy r)
+}

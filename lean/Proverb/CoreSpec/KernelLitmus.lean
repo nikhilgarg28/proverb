@@ -773,7 +773,7 @@ def indexCases : List TraitCase :=
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),
     case_ "an implementation's function that does not take its indices first" concrete
-      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait" (tagSig := ownedTagSig []),
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait" (tagSig := ownedTagSig [("b", .ty (c "Nat")), ("a", .ty (c "Nat"))]),
     case_ "an implementation index that its head does not fix" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
@@ -5139,6 +5139,52 @@ def signatureNameCases : List TraitCase :=
     called "a call's receiver names the caller's index as the member names its parameter" (.nat 5) "ok",
     called "a call takes a type at the caller's index, not at its argument" (v "n") "core.check.call" ]
 
+/-- A signature names only what it declares (`core.syntax.functions`). A name
+that it doesn't declare would mean one thing in the body, which binds it, and
+another where the function is called. -/
+def signatureScopeCases : List TraitCase :=
+  let T : KTm := c "Bool.true"
+  let F : KTm := c "Bool.false"
+  let nat : KTy := .ty (c "Nat")
+  let isTrue (x : KTm) : KTy := .ty (eq boolTy x T)
+  let tag (k : KTm) : Ty := .named "Tag" [] [k] []
+  let scope := "core.syntax.functions"
+  let yes : S := .ret (.const (.bool true)) []
+  -- a function that nothing calls
+  let declared (name : String) (sig : Sig) (body : S) (expect := scope) (traits : List TraitDecl := []) : TraitCase :=
+    { name, sig := { ret := .owned .bool }, traits, fns := [("pair_get", pairGetSig), ("f", sig)]
+      bodies := [("pair_get", pairGetBody), ("f", body)], body := yes, expect }
+  let lemma_ (A : KTy) (params : List (String × Mode × Ty) := []) : Sig := { params, ret := .owned .bool, gives := [("pf", A)] }
+  [ { name := "a result's fact names a variable of the body, and the caller has another", expect := scope
+      sig := lemma_ (isTrue F), fns := [("pair_get", pairGetSig), ("bad", lemma_ (isTrue (v "Z")))]
+      bodies := [("pair_get", pairGetBody), ("bad", .letE "Z" (.ty boolTy) T (.ret (.const (.bool true)) [.term (refl boolTy T)]))]
+      body := .var "s" .bool (.letE "Z" (.ty boolTy) F (.assign (loc "s")
+        (.call { callee := .fn "bad" } [] [] ["q"] []) (.ret (.const (.bool false)) [.term (v "q")]))) },
+    { name := "a result's type names a variable of the body, and the caller has another", expect := scope
+      sig := { ret := .owned (tag (.nat 2)) }
+      fns := [("pair_get", pairGetSig), ("one", { ret := .owned (tag (.nat 1)) }), ("bad", { ret := .owned (tag (v "N")) })]
+      bodies := [("pair_get", pairGetBody),
+        ("bad", .letE "N" nat (.nat 1) (.var "r" (tag (v "N")) (.assign (loc "r") (.call { callee := .fn "one" } [] [] [] [])
+          (.ret (.move (loc "r")) []))))]
+      body := .letE "N" nat (.nat 2) (.var "r" (tag (v "N")) (.assign (loc "r") (.call { callee := .fn "bad" } [] [] [] [])
+        (.ret (.move (loc "r")) []))) },
+    { declared "a trusted function's fact names an undeclared variable" (lemma_ (isTrue (v "Z"))) yes with
+      bodies := [("pair_get", pairGetBody)] },
+    declared "a parameter's type names an undeclared variable" { params := [("p", .shr, tag (v "N"))], ret := .owned .bool } yes,
+    declared "a parameter's type names a later parameter"
+      { params := [("p", .shr, tag (v "n")), ("n", .val, .logical nat .plain)], ret := .owned .bool } yes,
+    declared "a logical parameter's type names a later one" { generic := [("h", isTrue (v "x")), ("x", .ty boolTy)], ret := .owned .bool } yes,
+    declared "a need names the result" { needs := [{ name := "h", ty := isTrue (v "result") }], ret := .owned .bool } yes,
+    declared "a fact names a later one" { lemma_ (isTrue (v "x")) with gives := [("pf", isTrue (v "x")), ("x", .ty boolTy)] } yes,
+    declared "a fact names the final value of a parameter passed by `&`"
+      (lemma_ (isTrue (v "final x")) [("x", .shr, .bool)]) yes,
+    declared "a fact names the final value of a parameter passed by `&mut`, and the result"
+      { lemma_ (.ty (eq boolTy (v "final x") (v "final x"))) [("x", .mut, .bool)] with
+        gives := [("pf", .ty (eq boolTy (v "final x") (v "final x"))), ("pg", isTrue (v "result"))] }
+      (.ret (.const (.bool true)) [.term (refl boolTy (v "x")), .term (refl boolTy T)]) "ok",
+    declared "a trait's member names an undeclared variable" { ret := .owned .bool } yes
+      (traits := [{ name := "Loose", interface := .lam (.sort 1) boolTy, members := [("m", lemma_ (isTrue (v "Z")) [("x", .shr, .param "Self")])] }]) ]
+
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,
 and what was known of its value is lost at the entry and at the exit. -/
@@ -7336,6 +7382,7 @@ def programs (base : Program) : List (String × Program) :=
   foreignEnumCases.map (fun t => (s!"foreign enums, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
+  signatureScopeCases.map (fun t => (s!"signature scope, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   keyedScopeCases.map (fun t => (s!"keyed scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++

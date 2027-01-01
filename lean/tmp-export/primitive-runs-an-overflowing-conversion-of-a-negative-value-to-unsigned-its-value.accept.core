@@ -1,0 +1,8 @@
+#[intrinsic(convert overflowing)]
+fn op(a0: i8) -> (result: val (u64, bool));
+
+fn main() -> (result: val u64) {
+    var r: (u64, bool);
+    r := op(-1i8);
+    return (copy r.0)
+}

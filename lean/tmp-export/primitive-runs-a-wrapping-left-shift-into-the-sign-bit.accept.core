@@ -1,0 +1,8 @@
+#[intrinsic(shl wrapping)]
+fn op(a0: i32, a1: u8) -> (result: val i32);
+
+fn main() -> (result: val i32) {
+    var r: i32;
+    r := op(1i32, 31u8);
+    return (copy r)
+}

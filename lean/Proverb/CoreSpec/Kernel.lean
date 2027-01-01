@@ -8547,6 +8547,47 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
+/-- The types of a signature name only what it declares
+(`core.syntax.functions`): a variable of its type parameters, or a name it
+binds before the type. Any other name would mean one thing in the body, which
+may bind it, and another where the function is called. Each `final x` is
+known once all the parameters are, and the result's own name only after its
+type. `P.scope` is the scope of the signature. -/
+def signatureScoped (P : Program) (sig : FnSig KTm KTy) : Bool := Id.run do
+  let mut known : Std.HashSet String := .ofList ((scopeContext P).map (·.1))
+  let tm (known : Std.HashSet String) (t : KTm) : Bool := !t.anyVar (!known.contains ·)
+  let lt (known : Std.HashSet String) (A : KTy) : Bool := !A.anyVar (!known.contains ·)
+  let ty (known : Std.HashSet String) (T : Ty) : Bool :=
+    !T.mentions "" (!tm known ·) (!lt known ·)
+  for (x, A) in sig.generic do
+    unless lt known A do return false
+    known := known.insert x
+  for q in P.scope do
+    for b in q.bounds do
+      unless b.args.all (ty known) && b.bindings.all (ty known ·.2) && b.indices.all (tm known) do
+        return false
+  for (x, _, T) in sig.params do
+    unless ty known T do return false
+    known := known.insert x
+  for q in sig.needs do
+    unless lt known q.ty do return false
+    known := known.insert q.name
+  for (x, m, _) in sig.params do
+    if m == .mut then known := known.insert (finalName x)
+  for (x, A) in sig.gives.take sig.results do
+    unless lt known A do return false
+    known := known.insert x
+  match sig.ret with
+  | .owned T => unless ty known T do return false
+  | .places cs =>
+    unless cs.all (ty known ·.2) do return false
+    known := known.insert (finalName sig.result)
+  known := known.insert sig.result
+  for (x, A) in sig.gives.drop sig.results do
+    unless lt known A do return false
+    known := known.insert x
+  return true
+
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
@@ -8562,6 +8603,9 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
+    if let some sig := signature then
+      unless signatureScoped under sig do
+        throw { decl, rule := "core.syntax.functions", detail := "a type of the signature mentions a name that it doesn't declare before it" }
     let fits := match signature with
       | none => match record? with
         | none => tys.all (typeLevelsOk under indices)

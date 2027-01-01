@@ -1,0 +1,18 @@
+#[intrinsic(float_bits)]
+fn op(a0: u32) -> (result: val f32);
+
+#[intrinsic(float_bits)]
+fn op2(a0: f32) -> (result: val u32);
+
+#[intrinsic(eq)]
+fn eq(a0: u32, a1: u32) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: f32;
+    r := op(2143294004u32);
+    var s: u32;
+    s := op2(copy r);
+    var b: bool;
+    b := eq(copy s, 2143294004u32);
+    return (copy b)
+}

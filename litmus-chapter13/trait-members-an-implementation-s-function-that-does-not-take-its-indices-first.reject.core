@@ -74,7 +74,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn owned_tag(x: &Owned<; a>) -> (result: val bool) {
+fn owned_tag<; b: Nat, a: Nat>(x: &Owned<; a>) -> (result: val bool) {
     return (copy x.b)
 }
 

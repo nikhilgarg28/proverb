@@ -1,0 +1,8 @@
+#[intrinsic(mul wrapping)]
+fn op(a0: u64, a1: u64) -> (result: val u64);
+
+fn main() -> (result: val u64) {
+    var r: u64;
+    r := op(4294967296u64, 4294967297u64);
+    return (copy r)
+}

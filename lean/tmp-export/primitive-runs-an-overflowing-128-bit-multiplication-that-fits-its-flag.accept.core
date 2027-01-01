@@ -1,0 +1,8 @@
+#[intrinsic(mul overflowing)]
+fn op(a0: i128, a1: i128) -> (result: val (i128, bool));
+
+fn main() -> (result: val bool) {
+    var r: (i128, bool);
+    r := op(1099511627776i128, -1048576i128);
+    return (copy r.1)
+}
