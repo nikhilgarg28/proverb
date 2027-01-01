@@ -18168,6 +18168,38 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
 }
 
 #[test]
+fn a_condition_in_c_has_one_pair_of_parentheses() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "struct Odd { first: u8, b: u32 }
+impl Odd { fn p(&self) -> bool { self.b == 2u32 } }
+fn mk(n: u8) -> Odd { Odd { first: n, b: 2u32 } }
+fn main() -> u32 {
+    let o = mk(1u8);
+    let c = o.first == 1u8 && o.p() && o.p();
+    if c { 7u32 } else { 8u32 }
+}
+",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "a.c",
+    ]));
+    let source = fs::read_to_string(w.0.join("a.c")).unwrap();
+    assert!(source.contains("if (o.first == UINT8_C(1)) {"), "{source}");
+    let run = w.run(&["run", "main.prvb", "--backend", "c"]);
+    assert_eq!(run.status.code(), Some(7));
+    assert!(!text(&run).contains("warning"), "{run:?}");
+}
+
+#[test]
 fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
     let w = Workspace::new();
     w.write(
