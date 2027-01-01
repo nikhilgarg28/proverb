@@ -32,3 +32,8 @@ RFC 0228 already for a method of `Pool<Timer>`, where `Timer` is from another cr
 
 Option 1 can be built. The lowered program already lists each instance of a generic import, and a program ran with one C function for each, on all three backends.
 Details and a draft are in [RFC 0234](../design/rfcs/0234-generic-rust-functions.md). It also proposes generic types, which Nikhil was asked about.
+
+### 2027-01-01 00:26Z, Nikhil on generic types and traits
+
+Generic types are part of RFC 0234 ("Yep I agree"). Nikhil also proposed that Rust's traits are available in Proverb, that Proverb types can implement them, and that `RustType` gets a name
+under `rust`, perhaps in a prelude. The draft has this as `rust::prelude::Type`. Rust's traits aren't the same as Proverb's, since Proverb's have contracts.
