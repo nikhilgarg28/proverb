@@ -2097,11 +2097,24 @@ impl<'a> Emit<'a> {
                     .get(&a.index())
                     .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
             {
+                // An exit receiver denotes the place at the end of the
+                // borrow, just like the operand of snap!(final!(x)).
+                let mut place = a;
+                while place.kind() == K::ParenExpr
+                    && let Some(inner) = place.children().find(|c| !c.is_token())
+                {
+                    place = inner;
+                }
                 let was = std::mem::replace(&mut self.logic, false);
-                let inner = self.value(a);
+                let inner = if place.kind() == K::FinalExpr {
+                    self.final_value(place)
+                } else {
+                    self.value(a)
+                };
                 self.logic = was;
                 let inner = inner?;
-                let ty = self.intern(t::Ty::Snap(inner.ty));
+                let of = self.expr_ty(a)?;
+                let ty = self.intern(t::Ty::Snap(of));
                 args.push(t::Expr {
                     node: t::NodeId(a.index()),
                     ty,

@@ -6388,7 +6388,8 @@ accessible ordinary method takes precedence over trait methods
 trait that cannot be named here is a candidate only when there is no other,
 for the call to say that it is not visible. -/
 partial def concreteMembers (at_ : Nat) (actual : Ty) (name : String) (own : Array Nat)
-    (legacy : Array Nat) (associated : Bool := false) : B (Array (Nat × Option Nat)) := do
+    (legacy : Array Nat) (associated : Bool := false)
+    (eligible : Nat → Bool := fun _ => true) : B (Array (Nat × Option Nat)) := do
   let w := (← read).w
   let mut out := #[]
   let mut hidden := none
@@ -6396,14 +6397,14 @@ partial def concreteMembers (at_ : Nat) (actual : Ty) (name : String) (own : Arr
     let sig := w.fns[i]!
     -- the trait's own declaration, below, stands for these
     if sig.implementedTrait.isSome then continue
-    if sig.name == name && sig.owner.all (fun h => receiverMayMatch w h actual) then
+    if sig.name == name && eligible i && sig.owner.all (fun h => receiverMayMatch w h actual) then
       out := out.push (i,none)
   for j in [:w.instances.size] do
     let inst := w.instances[j]!
     if !receiverMayMatch w inst.application.receiver actual then continue
     let nameable := traitNameable w (← read).fi inst.application.key
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
-      if w.fns[i]!.name == name then
+      if w.fns[i]!.name == name && eligible i then
         if nameable then out := out.push (i,some j)
         else if hidden.isNone then hidden := some (i,some j)
   if out.isEmpty then return hidden.toArray
@@ -6578,21 +6579,10 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
-  -- `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`)
+  -- Start an explicit model capture on the declared type too.
   let rt := (← modelOperandOf recv).getD rt
   let rt ← zonk (← resolvedType rt)
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
-  let w := (← read).w
-  -- A captured place keeps its declared type. For member lookup use
-  -- the declared model if it supplies the method (logic.capture).
-  let mut rt := rt
-  if (← get).logic && (← modelPending rt) && replacedModel w rt && (← isPlaceExpr recv) then
-    if let some model := w.lang.get? "model" then
-      if let some member := modelMember w model then
-        let view ← resolvedType (.assoc model member [rt])
-        if let .adt key _ := view then
-          let own := w.methods.getD key #[] ++ w.ifaceMethods.getD key #[]
-          if own.any (fun i => w.fns[i]!.name == name) then rt := view
   if (← get).logic || (← hasMethod n rt name) then return ← methodOn n recv rt name exp
   let mut way ← further { types := #[rt] }
   let mut i := 0
@@ -6619,80 +6609,72 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     return .error
   methodOn n recv (← goTo n way (way.types.size - 1)) name exp
 
-/-- Whether `t` declares a logic method `name` whose receiver takes a plain
-name: `self` or `self: ModelOf<Self>`. -/
-partial def hasPlainLogicMethod (t : Ty) (name : String) : B Bool := do
-  let w := (← read).w
-  let among := match ← shallow t with
-    | .adt key _ => ((w.methods[key]?).getD #[]) ++ ((w.ifaceMethods[key]?).getD #[])
-    | .int integer => ((w.intMethods[integer]?).getD #[]) ++ ((w.intIfaceMethods[integer]?).getD #[])
-    | _ => #[]
-  return among.any fun i =>
+/-- One search in the receiver table of `logic.method.lookup`. Filter before
+inherent precedence. An ambiguous search, like a successful one, commits
+the call to this type. -/
+partial def logicMethod (n recv : Nat) (owner : Ty) (name : String)
+    (form : Option Bool) (exp : Option Ty) (wrongForm : Bool := false) : B (Option Ty) := do
+  let cx ← read
+  let w := cx.w
+  let snapshot := fun i => w.fns[i]!.writtenReceiver.any (fun t => t matches .snap _ | .bool)
+  let eligible := fun i =>
     let sig := w.fns[i]!
-    let takesSnapshot := match sig.writtenReceiver with
-      | some (.snap _) => true
-      | _ => false
-    sig.name == name && sig.logic && sig.receiver.isSome && !takesSnapshot
+    sig.logic && sig.receiver.isSome && form.all (· == snapshot i) &&
+      visibleFrom w sig.vis sig.visFile cx.fi
+  let mut choices : Array MethodChoice := #[]
+  if owner matches .param _ | .assoc .. | .opaqueTy .. then
+    for (i,b) in ← boundMembers owner name do
+      if eligible i then choices := choices.push {member := i, bound := some b}
+  if choices.isEmpty then
+    let (own,legacy) := ownMethods w owner name
+    let cs ← concreteMembers n owner name own legacy false eligible
+    if let some i := oneTraitMember w cs then
+      choices := #[{member := i}]
+    else
+      choices := cs.map fun (i,j) => {member := i, instance_ := j}
+  if choices.isEmpty then return none
+  if wrongForm || choices.size > 1 then
+    unknownArgs n
+    report (if wrongForm then "P0203" else "P0219") (((← file).child n "Ident").getD n)
+    return some .error
+  let some choice := choices[0]? | return none
+  let actual ← if snapshot choice.member then snapTy owner else pure owner
+  return some (← selectedCall n recv actual owner choice exp)
 
-/-- The model of `t` where a call in logical code finds `name` there and not
-on `t` itself; `t` otherwise. A run-time method is no candidate. -/
-partial def modelWithMethod (t : Ty) (name : String) : B Ty := do
-  -- what the compiler gives a sequence or a float stays theirs
-  let builtin := match ← shallow t with
-    | .array .. | .slice _ | .str => name == "len" || name == "update" || name == "splice"
-    | .float _ => name == "to_bits"
-    | _ => false
-  if builtin || (← hasPlainLogicMethod t name) then return t
+/-- Try the receiver's declarations first. Explicit captures constrain
+the search, whereas a plain or final place can supply either form. -/
+partial def logicalDot (n recv : Nat) (rt : Ty) (name : String)
+    (exp : Option Ty) : B (Option Ty) := do
+  if let .snap t := rt then
+    return ← logicMethod n recv t name (some true) exp
+  let f ← file
+  let source := f.kind (throughParens f recv)
+  if rt == .bool && source == "SnapExpr" then
+    return ← logicMethod n recv rt name (some true) exp
+  let explicit := source == "ModelExpr"
+  if let some ty ← logicMethod n recv rt name (if explicit then some false else none) exp then
+    return some ty
+  -- Keep built-in sequence and float operations on their original types.
+  match rt with
+  | .array .. | .slice _ | .str => if ["len", "update", "splice"].contains name then return none
+  | .float _ => if name == "to_bits" then return none
+  | _ => pure ()
   let w := (← read).w
-  let some model := w.lang.get? "model" | return t
-  let some m := modelMember w model | return t
-  let projected ← resolvedType (.assoc model m [t])
-  if projected != t && (← hasPlainLogicMethod projected name) then return projected
-  return t
+  let some model := w.lang.get? "model" | return none
+  let some m := modelMember w model | return none
+  let projected ← resolvedType (.assoc model m [rt])
+  if projected != rt then
+    if let some ty ← logicMethod n recv projected name (some false) exp then return ty
+  if explicit then
+    return ← logicMethod n recv rt name (some true) exp (wrongForm := true)
+  return none
 
-/-- `x.m(..)` with `m` a method of the type `rt`, that of `x` or of what it
-leads to. -/
+/-- The call `n` of a method on the receiver or its dereference. -/
 partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) : B Ty := do
   let f ← file
   let w := (← read).w
-  -- A snapshot can select an inherent logical member whose explicit
-  -- receiver is itself a snapshot. Never unwrap it as a runtime owner.
   if (← get).logic then
-    if let .snap owner := rt then
-      -- on a type parameter, the method of a bound that takes a snapshot
-      if owner matches .param _ | .assoc .. then
-        let candidates ← boundMembers owner name
-        if candidates.size == 1 then
-          let (i,bound) := candidates[0]!
-          let sig := w.fns[i]!
-          if sig.logic && sig.receiver.isSome then
-            if let some (.snap _) := sig.writtenReceiver then
-              return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
-      -- a nominal type's methods, or a primitive type's, its own and those
-      -- of traits
-      let among : Option (Array Nat × Array Nat) := match owner with
-        | .adt key _ => some ((w.methods[key]?).getD #[], #[])
-        | .int integer => some ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
-        | _ => none
-      let declared := match among with
-        | some (own, legacy) => match owner with
-          | .adt .. => true
-          | _ => (own ++ legacy).any fun i => w.fns[i]!.name == name
-        | none => false
-      if declared then
-        let (own, legacy) := among.getD (#[], #[])
-        let choices ← concreteMembers n owner name own legacy
-        if let #[(i,o)] := choices then
-          let sig := w.fns[i]!
-          if sig.logic && sig.receiver.isSome then
-            if let some (.snap _) := sig.writtenReceiver then
-              return ← concreteCall n recv rt (i,o) exp
-        unknownArgs n
-        report (if choices.size > 1 then "P0219" else "P0203") ((f.child n "Ident").getD n)
-        return .error
-  -- the model's method, where the value's type has no logic method that
-  -- takes what is written (`logic.method.lookup`)
-  let rt ← if (← get).logic then modelWithMethod rt name else pure rt
+    if let some ty ← logicalDot n recv rt name exp then return ty
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false
@@ -6828,7 +6810,7 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   | none =>
     if ["lend", "lend_mut", "acquire", "release"].contains name then
       unsupported "universal place-method signatures are not represented"
-    else if (← shallow rt) matches .array .. | .slice _ | .str then
+    else if (← shallow rt) matches .snap _ | .array .. | .slice _ | .str then
       unknownArgs n
       report "P0203" ((f.child n "Ident").getD n)
       return .error
@@ -9007,6 +8989,25 @@ def runtimeParameters (w : World) (s : FnSig) : Array Nat := Id.run do
     | none => pure ()
   return out
 
+/-- A bare logic receiver needs a logical type at the declaration.
+A runtime bool is its own snapshot but is not declared Logical. -/
+partial def logicalReceiverType (w : World) (s : FnSig) : Ty → Bool
+  | .tuple ts => ts.all (logicalReceiverType w s)
+  | .bool => false
+  | t => snapReduce w s.file s.generics t == some t
+
+def validLogicReceiver (w : World) (s : FnSig) : Bool := Id.run do
+  let some t := s.owner | return true
+  let logical := match s.traitOwner with
+    | some key => traitLogical w key
+    | none => logicalReceiverType w s t
+  if logical then return true
+  match s.writtenReceiver with
+  | none => return false
+  | some (.assoc key _ [of]) => return w.lang.get? "model" == some key && of == t
+  | some .unknown | some .error => return true
+  | some r => return r == snapOf w s.file s.generics t
+
 /-- The errors of a declaration's defaults (`gen.param.default.check`): a
 type default against its parameter's class and bounds, the other
 parameters abstract under theirs; a const default against its type. The
@@ -9903,7 +9904,7 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
         if a != b then out := out.push (i.file, "P0202", nameAt); continue
       | some _, none | none, some _ => out := out.push (i.file, "P0201", nameAt); continue
       | none, none => pure ()
-      -- Bare logical self is the model in the respective signature's scope.
+      -- Where bare self is allowed, Self is its own model.
       let receiverType (s : FnSig) (t : Ty) : Option Ty := do
         if let some r := s.writtenReceiver then return r
         guard s.logic
@@ -10649,7 +10650,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     if s.logic then
       if let some ps := f.child s.node "Params" then
         if let some p := f.child ps "SelfParam" then
-          if f.has p "Amp" || f.has p "RefType" then
+          if f.has p "Amp" || f.has p "RefType" ||
+              !validLogicReceiver w s then
             out := out.modify s.file fun r => {r with errors := r.errors.push ("P0269", f.line p)}
     for at_ in runtimeParameters w s do
       out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line at_)}
