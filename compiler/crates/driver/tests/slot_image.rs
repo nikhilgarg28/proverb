@@ -15,6 +15,8 @@ fn image_requires_a_filled_slot_of_the_right_type() {
         include_str!("slot-image/empty.prvb"),
         include_str!("slot-image/unknown.prvb"),
         include_str!("slot-image/wrong-type.prvb"),
+        include_str!("slot-image/record.prvb"),
+        include_str!("slot-image/option.prvb"),
     ] {
         runs::refused(program, "P0312", "reinterpret(s,");
     }

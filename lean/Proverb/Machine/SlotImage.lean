@@ -244,9 +244,23 @@ theorem pointer_owns : S.gst (S.Vs.ghost (0,Value.ptr 5)) ≠ empty := by
   change BlkPart.tok 1 1 false = BlkPart.none at eq
   contradiction
 
+-- partial.slot gives Uninit empty holdings. This rules out a move by
+-- holdings alone only when the payload owns something, as this pointer does.
 theorem uninit_fails (x : Leaf S Nat) (uninit : S.gst (S.Vs.ghost x.val) = empty) :
     ¬ Move x (payload (0,8) (sample (.ptr 5) (.ptr .bool))) :=
   fun h => pointer_owns (h.holdings.symm.trans uninit)
+
+-- Uninit may leave the byte unwritten. A byte owns nothing, but its
+-- decoder rejects that image for every possible payload.
+theorem unwritten_byte (b : UInt8) :
+    let x := payload (0,1) (sample (.byte b) (.int 8 false false))
+    S.gst (S.Vs.ghost x.val) = empty ∧
+    S.Vs.decode x.ty [.uninit] (S.Vs.ghost x.val) = none ∧
+    ¬ x.admits [.uninit] := by
+  refine ⟨rfl, rfl, ?_⟩
+  intro h
+  change none = some ((0, Value.byte b) : Nat × Value) at h
+  cases h
 
 end
 end Proverb.Machine.SlotImage.Examples
