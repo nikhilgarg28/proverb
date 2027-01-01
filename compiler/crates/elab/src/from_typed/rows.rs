@@ -26,6 +26,9 @@ pub(super) struct Rows {
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
     pub prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// the constants that its handles lead to, by name. Other declarations
+    /// may give the same ones ([`Types::placed`]).
+    pub placed: BTreeMap<String, c::StaticDecl>,
     /// the functions whose address its body takes at a pointer type with
     /// proofs
     pub pointers: BTreeMap<String, pointers::Wanted>,
@@ -130,10 +133,12 @@ impl Rows {
                     prims,
                     pointers,
                     strings,
+                    placed,
                     sig_holes,
                     unwritten: _,
                 } = *f;
                 rows.prims = prims;
+                rows.placed = by_name(placed);
                 rows.pointers = pointers;
                 let texts = strings.iter().map(|(name, value)| text_place(name, value));
                 rows.statics.extend(texts);
@@ -146,9 +151,10 @@ impl Rows {
                 rows.unfilled.signature = sig_holes;
                 rows.fns.push((name, sig));
             }
-            Elaborated::Static(s) => {
+            Elaborated::Static(s, placed) => {
                 rows.origins.push(FnOrigins::of_static(identity, d, &s));
                 rows.statics.push(s);
+                rows.placed = by_name(placed);
             }
             Elaborated::Struct(s) => {
                 rows.structs.push(s);
@@ -156,7 +162,7 @@ impl Rows {
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
                 rows.r#trait = Some(t);
-                rows.inductives.extend(interface);
+                rows.inductives.extend(interface.map(|i| *i));
                 rows.definitions.extend(deciders);
             }
             Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
@@ -173,6 +179,10 @@ impl Rows {
         }
         Ok(rows)
     }
+}
+
+fn by_name(placed: Vec<c::StaticDecl>) -> BTreeMap<String, c::StaticDecl> {
+    placed.into_iter().map(|d| (d.name.clone(), d)).collect()
 }
 
 impl Declared {

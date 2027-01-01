@@ -1,0 +1,27 @@
+//~ exit 42
+// `x = f(x)` on one path only, with a large result. The other path
+// still owns `x`. The callee builds a fresh result and then reads its
+// parameter, so the result's address must not overlap the argument's
+// on the path that moves it: the call keeps a temporary and the
+// assignment copies it.
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+fn fresh(b: Big, k: u32) -> Big {
+    let mut c = Big { a: [0; 64], n: 0 };
+    c.n = b.n.wrapping_add(1);
+    let mut i = 0u32;
+    while i < k {
+        c = fresh(c, 0);
+        c = fresh(c, 0);
+        i = i + 1;
+    }
+    c
+}
+
+fn run(flag: bool) -> u32 {
+    let mut x = Big { a: [1; 64], n: 5 };
+    if flag { x = fresh(x, 0); }
+    if flag { if x.n == 6 && x.a[0] == 0 { 42 } else { 0 } } else { if x.n == 5 && x.a[0] == 1 { 42 } else { 0 } }
+}
+
+fn main() -> u32 { if run(true) == 42 && run(false) == 42 { 42 } else { 0 } }

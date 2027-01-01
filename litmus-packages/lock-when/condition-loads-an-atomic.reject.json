@@ -1,0 +1,18 @@
+{
+  "question": "May the answer of a condition depend on an atomic?",
+  "spec": [
+    "std.lock.when",
+    "fn.closure.function"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::sync::Mutex;\nuse std::sync::{Acquire, Atomic};\nuse std::task::Cancelled;\n\npub struct Queue {\n    len: u32,\n    stop: Atomic<bool>,\n}\n\nfn wait<k: Lifetime>(queue: Ref<k, Mutex<Queue>>) -> Result<(), Cancelled> needs(&Alive<k>, &mut Suspend) {\n    let w = queue.lock_when(|q| q.stop.load(Acquire {}));\n    using w as q {\n        let _q = q?;\n        Ok(())\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "load"
+  }
+}

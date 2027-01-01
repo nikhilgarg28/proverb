@@ -1,0 +1,12 @@
+{
+  "question": "Can a later argument write the place before the call?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct N { x: u32, y: u32 }\nfn val(x: &mut u32, v: u32) {}\nfn b(n: N) { let mut n = n; val(&mut n.x, { n.x = 3; 1 }); }\n"
+  }
+}

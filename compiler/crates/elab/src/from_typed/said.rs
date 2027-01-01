@@ -76,6 +76,7 @@ said! {
         used_params: used_params::UsedParams,
         exact_params: used_params::ExactParams,
         param_indices: Vec<Option<ParamIndices>>,
+        logic_cycles: Vec<String>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
         source_logic: bool,
@@ -99,6 +100,7 @@ said! {
         decided_by: String,
         statics: Static,
         no_snapshot: no_snapshot::NoSnapshot,
+        unnamed: BTreeSet<String>,
     }
     sets {
         perms,
@@ -113,7 +115,6 @@ said! {
         own_holders,
         large_types,
         decidable,
-        unnamed,
     }
     // The ordered rows, what goes with `field_keys`, what is computed from the
     // others, and what only language items say, which no session follows.
@@ -132,6 +133,9 @@ said! {
         fungible,
         scope_trait,
         scope_trait_mut,
+        during_trait,
+        during_trait_mut,
+        period_trait,
         one_thread,
         bound,
         exists,

@@ -162,12 +162,12 @@ enum Kept {
     Product((Shape, Ctx, At)),
 }
 
-/// Whether a name `x` added to a scope of `names` can change what a term
-/// lowered there becomes: it hides one of them, or it is the reader of a
-/// type variable's model, which a value of that type is lowered with where
-/// there is one.
-pub fn changes_meaning<'a>(mut names: impl Iterator<Item = &'a String>, x: &String) -> bool {
-    is_model_fn_name(x) || names.any(|y| y == x)
+/// Whether a name `x` added to a scope, which has it already if it is `taken`,
+/// can change what a term lowered there becomes: it hides the other one, or it
+/// is the reader of a type variable's model, which a value of that type is
+/// lowered with where there is one.
+pub fn changes_meaning(taken: bool, x: &str) -> bool {
+    taken || is_model_fn_name(x)
 }
 
 /// See [`Memo::closed`].
@@ -178,7 +178,12 @@ struct Closed {
     /// The declaration of each named shape, by its place in the program, with
     /// its variants at the shape's arguments.
     snaps: FxMap<Shape, Named>,
+    /// The name and the fields of each record shape.
+    records: FxMap<Shape, (Sym, Fields)>,
 }
+
+/// The fields of a record shape, shared by all that read them.
+type Fields = Rc<[(Sym, Shape)]>;
 
 /// See [`Closed::snaps`].
 #[derive(Clone)]
@@ -505,11 +510,17 @@ impl<'a> Lo<'a> {
     // -- Shapes of terms --------------------------------------------------
 
     /// The fields of a record shape, by name; `None` for another shape.
-    fn record(&self, s: Shape) -> Option<(Sym, Vec<(Sym, Shape)>)> {
-        match self.st.shape_view(s) {
-            ShapeView::Record { name, fields } => Some((name, self.st.parts_items(fields))),
-            _ => None,
+    fn record(&self, s: Shape) -> Option<(Sym, Fields)> {
+        if let Some(known) = self.memo.closed.borrow().records.get(&s) {
+            return Some(known.clone());
         }
+        let ShapeView::Record { name, fields } = self.st.shape_view(s) else {
+            return None;
+        };
+        let record = (name, Fields::from(self.st.parts_items(fields)));
+        let mut closed = self.memo.closed.borrow_mut();
+        closed.records.insert(s, record.clone());
+        Some(record)
     }
 
     fn is_proof(&self, s: Shape) -> bool {
@@ -639,7 +650,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct or tuple shape `s`; `None` for another shape.
-    fn parts(&mut self, s: Shape) -> Option<Vec<(Sym, Shape)>> {
+    fn parts(&mut self, s: Shape) -> Option<Fields> {
         let record = match self.named(s) {
             Some(n) if self.decl(&n).is_struct => n.variants[0].1,
             Some(_) => return None,
@@ -654,7 +665,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct shape `s`, to read or write its field `f`.
-    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Vec<(Sym, Shape)>, String> {
+    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Fields, String> {
         self.parts(s).ok_or_else(|| {
             format!(
                 "a field {} of a value that is not a struct",
@@ -758,13 +769,9 @@ impl<'a> Lo<'a> {
             // Snapshot declarations are available while their inductives
             // are still being constructed. Their result includes every
             // level argument, including the model slots.
-            if snaps::declared_as(self.scope.types.snaps, name).is_some() {
-                return self
-                    .st
-                    .items(levels)
-                    .to_vec()
-                    .into_iter()
-                    .try_fold(1, |u, v| self.st.level_max(u, v));
+            if let Some(d) = snaps::declared_as(self.scope.types.snaps, name) {
+                let us = self.st.items(levels).to_vec();
+                return d.level_at(self.st, us);
             }
             return Ok(1);
         };
@@ -1008,6 +1015,28 @@ impl<'a> Lo<'a> {
         Ok(r)
     }
 
+    /// Puts `Nat` for each argument that proofs can't describe, such as a
+    /// function's model type, where the declaration of an inductive type
+    /// says nothing about it: any type may stand there (`Kernel.fillIdle`).
+    fn fill_idle(&mut self, f: Tm, args: &mut [Tm]) {
+        let unknown = |st: &Store, a: Tm| matches!(st.tm_view(a), View::Unrepresented { .. });
+        if !args.iter().any(|a| unknown(self.st, *a)) {
+            return;
+        }
+        let View::Const { name, .. } = self.st.tm_view(f) else {
+            return;
+        };
+        let all = self.scope.types.inductives;
+        let Some(d) = super::idle::params_of(all, self.st.name(name)) else {
+            return;
+        };
+        for (i, a) in args.iter_mut().enumerate() {
+            if unknown(self.st, *a) && super::idle::idle_param(all, &mut vec![], d, i) {
+                *a = mk::c(self.st, "Nat", &[]);
+            }
+        }
+    }
+
     fn lower(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
         let v = match self.st.tm_view(t) {
             View::Var { x } => {
@@ -1022,8 +1051,9 @@ impl<'a> Lo<'a> {
                 View::Bound { i }
             }
             View::App { f, args } => {
-                let f = self.tm(ctx, f)?;
                 let mut args = self.st.args_items(args);
+                self.fill_idle(f, &mut args);
+                let f = self.tm(ctx, f)?;
                 for a in &mut args {
                     *a = self.tm(ctx, *a)?;
                 }
@@ -1067,17 +1097,16 @@ impl<'a> Lo<'a> {
             View::SetField { t: inner, f, v } => {
                 let (s, k) = self.shape_of(ctx, inner)?;
                 let fields = self.fields_of(s, f)?;
-                self.position(&fields, f)?;
-                let mut values = Vec::with_capacity(fields.len());
-                for &(g, _) in &fields {
-                    let part = if g == f {
-                        v
-                    } else {
-                        self.st.tm(View::Field { t: inner, f: g })
-                    };
-                    values.push(self.tm(ctx, part)?);
-                }
+                let written = self.position(&fields, f)?;
                 let p = self.struct_at(ctx, k, s)?;
+                let (v, value) = (self.tm(ctx, v)?, self.tm(ctx, inner)?);
+                // the other fields as `View::Field` reads them
+                let values = (0..fields.len())
+                    .map(|i| match i == written {
+                        true => Ok(v),
+                        false => self.project(&p, value, i),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 return self.construct(&p, &values);
             }
             View::Record { s, values } => {
@@ -1135,7 +1164,7 @@ impl<'a> Lo<'a> {
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
                 let us = self.snap_levels(ctx, self.decl(&of), &args)?;
-                let cases = self.decl(&of).cases(self.st, u, us);
+                let cases = self.decl(&of).cases(self.st, u, &us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1489,7 +1518,7 @@ impl Lo<'_> {
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
         let level = self.field_level(r, ctx)?;
-        let cases = self.decl(of).cases(self.st, level, us);
+        let cases = self.decl(of).cases(self.st, level, &us);
         Ok(mk::apps(self.st, cases, args))
     }
 
@@ -1831,7 +1860,7 @@ mod tests {
             }
             memos.last_mut().unwrap().1.cut(to.min(length));
             for at in length.min(to)..to {
-                if changes_meaning(names[..at].iter(), &names[at]) {
+                if changes_meaning(names[..at].contains(&names[at]), &names[at]) {
                     let memo = memos[0].1.beside();
                     memos.push((at + 1, memo));
                 }

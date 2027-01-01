@@ -655,6 +655,54 @@ impl<'a, 'p> Linker<'a, 'p> {
         receiver: &ClosedType,
         pending: &mut Pending<Job>,
     ) -> Result<usize> {
+        let slot = self.table_slot(at, receiver, pending)?;
+        let (Table::Members(b), t, evidence) = at else {
+            return Ok(slot);
+        };
+        let decl = trait_decl(self.cx, &b.r#trait)?;
+        if decl.assoc_bounds.is_empty() {
+            return Ok(slot);
+        }
+        let Some((imp, si, ei)) = evidence.first().and_then(|e| self.cx.named_impl(e)) else {
+            return Err(unsupported(
+                "an associated bound without implementation evidence",
+            ));
+        };
+        let sigma = std::iter::once(Name::new("Self"))
+            .chain(decl.params.iter().copied())
+            .zip(std::iter::once(t.clone()).chain(b.args.iter().cloned()))
+            .collect();
+        let first = self.program.statics[slot].init.len() - decl.assoc_bounds.len();
+        for (i, (name, bound)) in decl.assoc_bounds.iter().enumerate() {
+            let k = decl.assoc_bounds[..i]
+                .iter()
+                .filter(|(n, _)| n == name)
+                .count();
+            let ev = c::kernel::lookup(&imp.assoc_evidence, name.as_str())
+                .and_then(|es| es.get(k))
+                .and_then(|e| self.cx.subst_ev(&si, &ei, &imp.type_params, e))
+                .ok_or_else(|| unsupported("missing evidence for an associated bound"))?;
+            let recv = data::assoc_at(self.cx, b, t, evidence, name);
+            let bound = super::bound_at(self.cx, bound, &[], &sigma, &vec![], &[]);
+            let key = self.cx.closed_type(&recv, std::slice::from_ref(&ev))?;
+            // A projected receiver uses one link. Do not recursively
+            // materialize an unbounded family of further projections.
+            let child = self.table_slot(
+                &(Table::Members(bound.into()), recv, vec![ev].into()),
+                &key,
+                pending,
+            )?;
+            self.write(slot, first + i, Operand::Address(child));
+        }
+        Ok(slot)
+    }
+
+    fn table_slot(
+        &mut self,
+        at: &TableAt,
+        receiver: &ClosedType,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
         let (table, _, evidence) = at;
         if let Some(found) = self.index.tables.get(receiver)
             && let Some(row) = found.iter().find(|row| row.table == *table)
@@ -981,14 +1029,22 @@ impl<'a, 'p> Linker<'a, 'p> {
         Ok(f)
     }
 
-    /// Complete the new data. The slots of older data that got another
-    /// value and those of new data follow, in order.
+    /// Complete the new data, and that of the statics whose addresses it
+    /// holds. The slots of older data that got another value and those of new
+    /// data follow, in order.
     pub fn define_data(&mut self) -> Result<Vec<usize>> {
-        for (slot, data) in std::mem::take(&mut self.data) {
+        let mut unfinished = std::collections::VecDeque::from(std::mem::take(&mut self.data));
+        while let Some((slot, data)) = unfinished.pop_front() {
             let types = match data {
                 Data::Table(types) => types,
                 Data::Source(i) => {
-                    let recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    for word in &mut recipe.item.init {
+                        if let Operand::Address(held) = word {
+                            *held = self.source(recipe.statics[*held]);
+                        }
+                    }
+                    unfinished.extend(self.data.drain(..));
                     self.image().statics[slot] = recipe.item;
                     recipe.types
                 }
@@ -1033,6 +1089,9 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
         RTyKind::Ptr(t) => Ty::Ptr {
             target: Box::new(runtime_type(t)),
         },
+        RTyKind::Static(t) => Ty::Static {
+            target: Box::new(runtime_type(t)),
+        },
         RTyKind::Array(t, n) => Ty::Array {
             elem: Box::new(runtime_type(t)),
             len: c::Len::Lit { n: *n },
@@ -1049,7 +1108,7 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
                     (
                         group
                             .iter()
-                            .map(|i| (c::Name::new(i), List::new()))
+                            .map(|i| c::AnyBound(c::Name::new(i), List::new(), List::new()))
                             .collect(),
                         c::BinderMarks::default(),
                     )
@@ -1228,6 +1287,14 @@ impl Linker<'_, '_> {
             }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTyKind::Static(e) => match **e {
+                RTyKind::Slice(_) | RTyKind::Str => return self.id(e),
+                // a value with no run-time part has the address of no bytes
+                _ => {
+                    let target = self.id(e)?.unwrap_or_else(|| self.node(Type::Unit));
+                    Type::Pointer(target)
+                }
+            },
             RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTyKind::Slice(e) => Type::Slice(self.runtime(e)?),
             RTyKind::Str => Type::Slice(self.node(Type::Integer {
@@ -1426,6 +1493,12 @@ impl Linker<'_, '_> {
                         ty: bytes,
                     });
                 }
+                for i in 0..trait_decl(self.cx, r#trait)?.assoc_bounds.len() {
+                    fields.push(Field {
+                        name: format!("bound{i}"),
+                        ty: bytes,
+                    });
+                }
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
@@ -1567,7 +1640,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         *size -= 1;
         let mut part = |t: &Ty| fits(t, depth - 1, size);
         match t {
-            Ty::Ptr { target } => part(target),
+            Ty::Ptr { target } | Ty::Static { target } => part(target),
             Ty::Any { body, .. } => part(body),
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),

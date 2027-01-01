@@ -3,7 +3,7 @@
 //! trusted: the checker compares what a program has with its declarations
 //! ([`super::checked`]), and the proof kernel admits it in its order.
 
-use super::{SnapDecl, mentions_itself, owner};
+use super::{Declared, SnapDecl, mentions_group, owner, type_name};
 use crate::chapter13::kernel::Kernel;
 use crate::chapter13::terms::{TmId as Tm, named_shapes};
 use crate::chapter13::{Definition, Program};
@@ -11,6 +11,7 @@ use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Inductive};
 use proverb_store::terms::Store;
+use proverb_work::graph::components;
 use std::collections::BTreeSet;
 
 /// The snapshot types of the declarations of `p` after those of `library`
@@ -19,7 +20,8 @@ use std::collections::BTreeSet;
 ///
 /// A declaration's parameters are what its fields mention, which are
 /// arguments for the parameters of the fields' own declarations. So the
-/// parameters start as none and grow until nothing changes, and a
+/// parameters start as none, and its level as an ordinary type's, and they
+/// grow until nothing changes, and a
 /// declaration with a field that has no snapshot type goes. Only those that
 /// name one which changed are looked at again.
 pub fn derive(
@@ -39,7 +41,9 @@ pub fn derive(
                 params: vec![],
                 is_struct,
                 variants: vec![],
+                group: vec![],
                 recursive: false,
+                level: 1,
             })
         })
         .collect();
@@ -64,9 +68,11 @@ pub fn derive(
                     }
                 }
             }
-            // what it is at an instance follows from its parameters, and
-            // whether it is there; the fields matter to those that read them
-            let same = new.as_ref().is_some_and(|d| d.params == old.params);
+            // what it is at an instance follows from its parameters and its
+            // level, and whether it is there; the fields matter to those
+            // that read them
+            let same =
+                (new.as_ref()).is_some_and(|d| d.params == old.params && d.level == old.level);
             if !same {
                 next.insert(i);
             }
@@ -80,7 +86,44 @@ pub fn derive(
             .flat_map(|&i| users[i].iter().copied())
             .collect();
     }
-    decls.into_iter().flatten().collect()
+    let mut decls: Vec<SnapDecl> = decls.into_iter().flatten().collect();
+    group(st, &mut decls);
+    decls
+}
+
+/// Gives each declaration its group (`types.group`).
+fn group(st: &Store, decls: &mut [SnapDecl]) {
+    for members in groups(st, decls).into_iter().filter(|g| g.len() > 1) {
+        let names: Vec<String> = members.iter().map(|&i| decls[i].name.clone()).collect();
+        for i in members {
+            decls[i].group.clone_from(&names);
+        }
+    }
+}
+
+/// The groups of the declarations `decls` (`types.group`): those that reach
+/// each other through the fields' types, in the order of their names. A group
+/// comes after those that it reaches.
+pub fn groups(st: &Store, decls: &[SnapDecl]) -> Vec<Vec<usize>> {
+    let index: FxMap<&str, usize> = (decls.iter().enumerate())
+        .map(|(i, d)| (d.name.as_str(), i))
+        .collect();
+    let contained: Vec<Vec<usize>> = (decls.iter())
+        .map(|d| {
+            let names = d.variants.iter().flat_map(|(_, s)| named_shapes(st, s.0));
+            let found: BTreeSet<usize> = names
+                .filter_map(|n| index.get(st.name(n)).copied())
+                .collect();
+            found.into_iter().collect()
+        })
+        .collect();
+    let mut out = vec![];
+    components(&contained, |members| {
+        let mut members = members.to_vec();
+        members.sort_by_key(|&i| &decls[i].name);
+        out.push(members);
+    });
+    out
 }
 
 /// The snapshot type that the declaration of the struct, enum or union
@@ -96,8 +139,8 @@ struct Sequence {
     inductives: Vec<Inductive>,
     definitions: Vec<Definition>,
     done: FxSet<String>,
-    /// The snapshot types with no place in the order: a cycle of them, or
-    /// one the kernel refuses.
+    /// The snapshot types with no place in the order: a cycle of them
+    /// through a logical type, or a group the kernel refuses.
     banned: BTreeSet<String>,
 }
 
@@ -142,79 +185,117 @@ impl Order<'_> {
         self.s.inductives.push(i);
     }
 
+    /// Places the logical type `i` with those of its group, which stand side
+    /// by side.
     fn inductive(&mut self, st: &mut Store, path: &mut Vec<String>, i: Inductive) {
         if self.s.done.contains(&i.name) || path.contains(&i.name) {
             return;
         }
-        path.push(i.name.clone());
-        self.want(st, path, &named(&i));
-        path.pop();
-        if !self.s.done.contains(&i.name) {
-            // one that comes before every definition stays there, unless it
-            // names what has come after one
-            let uses = named(&i);
-            let first =
-                (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&*j.name));
-            if i.after.is_none() && self.s.definitions.is_empty() && first {
-                self.s.done.insert(i.name.clone());
-                self.s.inductives.push(i);
+        let group: Vec<Inductive> = match i.group.is_empty() {
+            true => vec![i],
+            false => (i.group.iter())
+                .filter_map(|name| self.inductives.get(name).cloned())
+                .collect(),
+        };
+        let member = |c: &str| group.iter().any(|m| m.name == c);
+        let mut uses: BTreeSet<&str> = group.iter().flat_map(named).collect();
+        uses.retain(|c| !member(c));
+        let before = path.len();
+        path.extend(group.iter().map(|m| m.name.clone()));
+        self.want(st, path, &uses);
+        path.truncate(before);
+        if group.iter().any(|m| self.s.done.contains(&m.name)) {
+            return;
+        }
+        // one that comes before every definition stays there, unless it names
+        // what has come after one
+        let first =
+            (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&*j.name));
+        let stays =
+            self.s.definitions.is_empty() && first && group.iter().all(|m| m.after.is_none());
+        for m in group.clone() {
+            if stays {
+                self.s.done.insert(m.name.clone());
+                self.s.inductives.push(m);
             } else {
-                self.push(i);
+                self.push(m);
             }
         }
     }
 
+    /// Places the snapshot type at `at` with those of its group.
     fn snap(&mut self, st: &mut Store, path: &mut Vec<String>, at: usize) {
-        let d = self.program.snaps[at].clone();
+        let d = &self.program.snaps[at];
         let me = d.type_name();
         if self.s.done.contains(&me) || self.s.banned.contains(&d.name) {
             return;
         }
-        // types that contain each other
+        let members = d.members().to_vec();
+        // a cycle through a logical type
         if let Some(from) = path.iter().position(|c| *c == me) {
             let cycle = path[from..].iter().filter_map(|c| owner(c));
             self.s.banned.extend(cycle.map(str::to_string));
+            self.s.banned.extend(members);
             return;
         }
-        let Ok(first) = d.inductive(st, self.program.types(), None) else {
-            self.s.banned.insert(d.name);
-            return;
-        };
-        let mut uses = named(&first.inductive);
-        uses.remove(&*me);
-        uses.retain(|c| !c.starts_with(&format!("{me}.")));
-        path.push(me.clone());
+        let group: Vec<usize> = members.iter().map(|n| self.snaps[n]).collect();
+        if self.group(st, path, &group).is_none() {
+            self.s.banned.extend(members);
+        }
+    }
+
+    /// Places the snapshot types of a group; none when the kernel refuses
+    /// one, or one that they need has no place.
+    fn group(&mut self, st: &mut Store, path: &mut Vec<String>, group: &[usize]) -> Option<()> {
+        let first = self.declared(st, group)?;
+        let mut uses: BTreeSet<&str> = first.iter().flat_map(|m| named(&m.inductive)).collect();
+        let types: Vec<&str> = first.iter().map(|m| &*m.inductive.name).collect();
+        uses.retain(|c| owner(c).is_none_or(|n| !types.contains(&&*type_name(n))));
+        let before = path.len();
+        path.extend(types.iter().map(|t| t.to_string()));
         self.want(st, path, &uses);
-        path.pop();
-        if self.s.banned.contains(&d.name) {
-            return;
-        }
-        // again, now that the types it names are known to mention themselves
+        path.truncate(before);
+        // again, now that the types they name are known to mention themselves
         // or not ([`SnapDecl::cases`])
-        let slot = self.library.2;
-        let d = &mut self.program.snaps.suffix_mut()[at - slot];
-        d.recursive = mentions_itself(&first.inductive);
-        let d = d.clone();
-        let made = d
-            .inductive(st, self.program.types(), None)
-            .and_then(|made| {
-                self.push(made.inductive.clone());
-                let (inductives, definitions) = (&self.s.inductives, &self.s.definitions);
-                let recursor = &mut self.recursor;
-                let cases = d.cases_defs(st, &made, |st, u| {
-                    recursor(st, inductives, definitions, &format!("{me}.rec"), u)
-                })?;
-                Ok((made, cases))
+        for (&at, m) in group.iter().zip(&first) {
+            let slot = self.library.2;
+            let d = &mut self.program.snaps.suffix_mut()[at - slot];
+            if self.s.banned.contains(&d.name) {
+                return None;
+            }
+            d.recursive = mentions_group(&m.inductive);
+        }
+        let made = self.declared(st, group)?;
+        for m in &made {
+            self.push(m.inductive.clone());
+        }
+        let mut defs = vec![];
+        for (&at, m) in group.iter().zip(&made) {
+            let d = &self.program.snaps[at];
+            let (inductives, definitions) = (&self.s.inductives, &self.s.definitions);
+            let recursor = &mut self.recursor;
+            let rec = format!("{}.rec", d.type_name());
+            let cases = d.cases_defs(st, m, |st, u| {
+                recursor(st, inductives, definitions, &rec, u)
             });
-        let Ok((made, cases)) = made else {
-            self.s.banned.insert(d.name);
-            return;
-        };
-        for def in cases.into_iter().chain(d.get_defs(st, &made)) {
+            defs.extend(cases.ok()?);
+            defs.extend(d.get_defs(st, m));
+        }
+        for def in defs {
             self.s.done.insert(def.name.clone());
             self.s.definitions.push(def);
         }
-        self.placed.push(at);
+        self.placed.extend(group);
+        Some(())
+    }
+
+    /// The inductive declarations of a group with the snapshot types that
+    /// the program has now.
+    fn declared(&self, st: &mut Store, group: &[usize]) -> Option<Vec<Declared>> {
+        let types = self.program.types();
+        (group.iter())
+            .map(|&at| self.program.snaps[at].inductive(st, types, None).ok())
+            .collect()
     }
 
     /// Places the inductive declarations that follow `after`.

@@ -1,0 +1,13 @@
+{
+  "question": "Is a chain of comparisons read, and a bound with an operator?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nconst TENS: u8 = 5;\n\nstruct Digit { d: u8, ok: @(48 <= d <= 57) }\nstruct Page { n: u32, ok: @(n < 1 << 20) }\nstruct Low { n: u8, ok: @(n < TENS * 10) }\n\nlogic fn digit() -> @(layout_size<Option<Digit>>() === 1) { _ }\nlogic fn page() -> @(layout_size<Option<Page>>() === 4) { _ }\nlogic fn low() -> @(layout_size<Option<Low>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

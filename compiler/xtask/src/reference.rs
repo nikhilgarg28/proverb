@@ -508,8 +508,8 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
 }
 
 /// A type in the written form both sides use.
-fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
-    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
+fn ty_text(v: View<'_>, w: &World, sigs: &proverb_types::items::Sigs, t: Ty) -> String {
+    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, sigs, *t)).collect() };
     let args = |l| -> String {
         let parts = list(l);
         if parts.is_empty() {
@@ -533,8 +533,8 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, e), ty_text(v, w, n)),
-        Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
+        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, sigs, e), ty_text(v, w, sigs, n)),
+        Kind::Slice(e) => format!("[{}]", ty_text(v, w, sigs, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
         // the Lean reference does not represent an associated type's own
@@ -548,7 +548,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
         Kind::ScopeKey(using) => format!("scope key {using}"),
-        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, key)),
+        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, sigs, key)),
         Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
@@ -558,8 +558,22 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::LogicInt => "Int".to_string(),
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
-        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
-        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
+        Kind::Some(l, body) => format!(
+            "Some<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
+        Kind::Opaque(f, k, l) => {
+            let f = &sigs.fns[f.0 as usize];
+            let (pkg, path) = file_key(w, f.file);
+            format!("opaque {pkg}/{path}#{}.{k}{}", f.node, args(l))
+        }
+        Kind::Any(l, body) => format!(
+            "Any<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
         Kind::Hidden(l, flags) => {
             let mut parts = list(l);
             for (bit, name) in [
@@ -573,20 +587,24 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             }
             format!("hidden({})", parts.join(" + "))
         }
-        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, sigs, t)),
         Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
-        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
         Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
         Kind::FnPtr(l, r, ext) => format!(
             "{}fn({}) -> {}",
             if ext { "extern " } else { "" },
             list(l).join(", "),
-            ty_text(v, w, r)
+            ty_text(v, w, sigs, r)
         ),
-        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Lent(t, m) => format!(
+            "{}{}",
+            if m { "&mut " } else { "&" },
+            ty_text(v, w, sigs, t)
+        ),
         Kind::Entry(t, gives) => {
             let word = if gives { "gives" } else { "needs" };
-            format!("{word} {}", ty_text(v, w, t))
+            format!("{word} {}", ty_text(v, w, sigs, t))
         }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
@@ -645,12 +663,16 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             let mut receiver = format!("{}self", mode_text(m));
             if let Some(ty) = f.written_receiver {
                 receiver.push(':');
-                receiver.push_str(&ty_text(v, w, ty));
+                receiver.push_str(&ty_text(v, w, sigs, ty));
             }
             params.push(receiver);
         }
         for p in &f.params {
-            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));
+            params.push(format!(
+                "{}{}",
+                mode_text(p.mode),
+                ty_text(v, w, sigs, p.ty)
+            ));
         }
         fa.uses.insert(
             f.node,
@@ -661,7 +683,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 f.generics.len(),
                 params.join(", "),
                 mode_text(f.ret_mode),
-                ty_text(v, w, f.ret)
+                ty_text(v, w, sigs, f.ret)
             ),
         );
         let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
@@ -672,7 +694,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
         for (d, l) in &body.locals {
             fa.uses.insert(
@@ -681,7 +704,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                     "local {}{}{}",
                     if l.mutable { "mut " } else { "" },
                     mode_text(l.mode),
-                    ty_text(v, w, l.ty)
+                    ty_text(v, w, sigs, l.ty)
                 ),
             );
         }
@@ -707,7 +730,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
     }
     for (i, ft) in checked.files.iter().enumerate() {
@@ -951,8 +975,20 @@ pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
     }
 }
 
+/// Whether one of the changed files, given from the repository's root, is
+/// part of the case: its file, a file under its folder, or for the standard
+/// library alone, a file of `std`.
+fn from_one_of(case: &str, changed: &[String]) -> bool {
+    let path = case.split('#').next().unwrap_or(case);
+    changed.iter().any(|file| {
+        file.strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it, and `pointer_bits` one of the two widths that
+/// whose name contains it, `changed` only those one of these files is part
+/// of, and `pointer_bits` one of the two widths that
 /// type checking is compared for.
 pub fn compare(
     root: &Path,
@@ -960,6 +996,7 @@ pub fn compare(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: Option<u32>,
+    changed: Option<&[String]>,
 ) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
@@ -973,12 +1010,12 @@ pub fn compare(
         let mut agree = true;
         for bits in [32, 64] {
             if pointer_bits.is_none_or(|only| only == bits) {
-                agree &= compare_target(root, stage, filter, verbose, bits);
+                agree &= compare_target(root, stage, filter, verbose, bits, changed);
             }
         }
         agree
     } else {
-        compare_target(root, stage, filter, verbose, 64)
+        compare_target(root, stage, filter, verbose, 64, changed)
     }
 }
 
@@ -992,6 +1029,7 @@ fn compare_target(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: u32,
+    changed: Option<&[String]>,
 ) -> bool {
     let stage = match stage {
         "resolve" => Stage::Resolve,
@@ -1007,6 +1045,9 @@ fn compare_target(
         return false;
     }
     let mut cases = corpus(root);
+    if let Some(changed) = changed {
+        cases.retain(|c| from_one_of(&c.name, changed));
+    }
     if let Some(f) = filter {
         cases.retain(|c| c.name.contains(f));
     }
@@ -1270,5 +1311,27 @@ mod tests {
             1
         );
         assert_eq!(serialized["cases"][0]["alone"], true);
+    }
+}
+
+#[cfg(test)]
+mod changed_tests {
+    use super::from_one_of;
+
+    #[test]
+    fn a_case_is_selected_by_its_file_or_one_under_its_folder() {
+        let changed = |file: &str| vec![file.to_string()];
+        assert!(from_one_of("litmus/a.prvb", &changed("litmus/a.prvb")));
+        assert!(from_one_of("litmus/a.md#2", &changed("litmus/a.md")));
+        assert!(from_one_of(
+            "c/ui/one",
+            &changed("c/ui/one/app/src/main.prvb")
+        ));
+        assert!(from_one_of("std", &changed("std/src/any.prvb")));
+        assert!(!from_one_of(
+            "c/ui/one",
+            &changed("c/ui/one-more/app/src/main.prvb")
+        ));
+        assert!(!from_one_of("litmus/a.prvb", &[]));
     }
 }

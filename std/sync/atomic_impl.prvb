@@ -20,6 +20,7 @@ use std::heap::{
     shared_ends,
     shared_steps,
 };
+use std::task::{sleep, wake_every, wake_first};
 use foundation::corp::{
     self,
     Claim,
@@ -264,17 +265,20 @@ struct Atomic<T: Atom + Copy + Typed> {
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
-    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === Malloc::id()) && ticket.align() === rest.block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === Malloc::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 fn start<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, v: T) -> (
     c: Claim<Heap, Loc, Shared<T>, a>,
 )
-    needs(at: @(p.loc() === a), free: @(g.slot() === Slot::Uninit))
+    needs(at: @(p.loc() === a), free: @(snap!(g).slot() === Slot::Uninit))
 {
-    let same: @(g.slot() === emptied<T>()) = trans(free, sym(emptied_is<T>()));
+    let same: @(snap!(g).slot() === emptied<T>()) = trans(free, sym(emptied_is<T>()));
     let h = g.into_holding(emptied<T>());
     let b: @(
         atomic::begins<Heap, T>(
@@ -326,7 +330,7 @@ fn stop<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, c: Claim<Heap, Loc, Shared<T>
     g: Grant<T, a, FULL>,
 )
     needs(at: @(p.loc() === a))
-    gives(@(g.slot() === Slot::Uninit))
+    gives(@(snap!(g).slot() === Slot::Uninit))
 {
     let ok = shared_ok<T>(c.state, a);
     let h =
@@ -367,7 +371,7 @@ fn stop<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, c: Claim<Heap, Loc, Shared<T>
             exchanges_equal<Heap>(y, cell_of<T>(a, emptied<T>()), e),
         );
     let g = Grant::from_holding(emptied<T>(), h);
-    let r: @(g.slot() === Slot::Uninit) = trans(_, emptied_is<T>());
+    let r: @(snap!(g).slot() === Slot::Uninit) = trans(_, emptied_is<T>());
     (v, g)
 }
 
@@ -392,8 +396,8 @@ impl<T: Atom + Copy + Typed> Atomic<T> {
     fn made(v: T, a: Loc, n: Nat, block: Raw<a, n>) -> Atomic<T>
         needs(
             @(n === layout_size<T>()),
-            @(layout_align<T>() <= block.bytes.align()),
-            @(n > 0 ==> block.ticket.issuer() === Malloc::id()),
+            @(layout_align<T>() <= snap!(block.bytes).align()),
+            @(n > 0 ==> snap!(block.ticket).issuer() === Malloc::id()),
         )
     {
         let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
@@ -1071,4 +1075,39 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     end_claim(got);
     end_claim(acquired(more));
     old
+}
+
+impl Atomic<u32> {
+    fn wait_while(&self, old: u32) needs(&mut Suspend, &Deadlock) {
+        sleep_at(self.ptr, old, &self.cell) # (self.at, _, _)
+    }
+
+    fn wake(&self, all: bool) {
+        if all {
+            wake_every(self.ptr)
+        } else {
+            wake_first(self.ptr)
+        }
+    }
+}
+
+fn sleep_at<a: Loc>(p: Ptr<u32>, old: u32, c: &Claim<Heap, Loc, Shared<u32>, a>)
+    needs(at: @(p.loc() === a), &mut Suspend, &Deadlock)
+{
+    let ok = shared_ok<u32>(c.state, a);
+    let here = steps_there<u32>(a, p.loc(), shared_cell<u32>(a), at, _);
+    sleep(
+        p,
+        old,
+        &holding_of<
+            HeapStake,
+            Heap,
+            Loc,
+            Shared<u32>,
+            {
+                shared_cell<u32>(a)
+            },
+            a,
+        >(&c),
+    )
 }

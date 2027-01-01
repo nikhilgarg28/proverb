@@ -381,6 +381,28 @@ mod tests {
     }
 
     #[test]
+    fn trait_value_binders_do_not_request_callback_expansion() {
+        assert!(
+            parse_direct_captures("type F = Wrap<|u32| -> u32>;")
+                .tree
+                .has_callbacks()
+        );
+        for ty in ["Some<|S: Show| -> S>", "Any<|S: Show| -> Ptr<S>>"] {
+            let text = format!("fn f() -> {ty} {{ g(1) }}");
+            let parsed = parse_direct_captures(&text);
+            assert!(!parsed.tree.has_callbacks(), "{text}");
+            let next = text.replace("g(1)", "g(|x| x)");
+            let changed = reparse_module(&text, &parsed, &next).unwrap();
+            assert_eq!(changed.tree.root().callbacks().count(), 1);
+        }
+        assert!(
+            parse_direct_captures("fn f(k: |u32| -> u32) {}")
+                .tree
+                .has_callbacks()
+        );
+    }
+
+    #[test]
     fn closures_in_logic_are_no_callbacks() {
         let logic = [
             "logic fn f() -> Nat { g(|y: Nat| y) }",

@@ -169,9 +169,9 @@ theorem Related.selectLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w :
   have coreLocal := (congrArg (fun s : State T L => s.lookup x) same).trans localHere
   have coreHolds := (congrArg State.holds same).trans noHolds
   rcases CoreStage.selectedLocal K w source p x ty localHere accepted with
-    ⟨copyable,rfl⟩ | ⟨noncopy,rfl,rfl⟩
+    ⟨copyable,rfl⟩ | ⟨noncopy,writable,rfl⟩
   · exact ⟨core,CoreStage.copyLocal K w core x ty coreLocal copyable coreHolds,related⟩
-  · exact ⟨take core x,CoreStage.moveLocal K w core x ty coreLocal noncopy coreHolds,related.moveRoot x⟩
+  · exact ⟨take core x,CoreStage.moveLocal K w core x ty coreLocal noncopy coreHolds writable,related.moveRoot x⟩
 
 private theorem lookupExtended {s : State T L} (entry : Local T L)
     (found : s.lookup x = some old) : (s.addLocal y entry).lookup x = some old := by
@@ -204,14 +204,14 @@ theorem Related.framedLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w :
     lookupExtended (y := tmp) slot coreLocal
   have coreHolds : core.holds = [] := (congrArg State.holds same).trans noHolds
   rcases CoreStage.selectedLocal K w source p x ty localHere accepted with
-    ⟨copyable,rfl⟩ | ⟨noncopy,rfl,rfl⟩
+    ⟨copyable,rfl⟩ | ⟨noncopy,writable,rfl⟩
   · exact ⟨core,rfl,CoreStage.copyLocal K w _ x ty here copyable coreHolds,related,fresh,.inl rfl⟩
   · have distinct : tmp ≠ x := by
       intro eq
       subst tmp
       obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp coreLocal
       exact fresh (by simp [State.names,eq])
-    have step := CoreStage.moveLocal K w _ x ty here noncopy coreHolds
+    have step := CoreStage.moveLocal K w _ x ty here noncopy coreHolds writable
     rw [takeExtended _ _ distinct] at step
     refine ⟨take core x,rfl,step,related.moveRoot x,?_,.inr rfl⟩
     unfold State.fresh State.names
@@ -227,6 +227,7 @@ private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
   | const => exact ⟨[],.const,.nil⟩
   | param => exact ⟨[],.param,.nil⟩
   | fnAddr => exact ⟨[],.fnAddr,.nil⟩
+  | staticAddr => exact ⟨[],.staticAddr,.nil⟩
 
 /-- A one-argument by-value call with no logical arguments or results
 adds only the fresh name for its runtime result. -/
@@ -554,28 +555,47 @@ theorem endOrder_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : W
   change Work.Outcome.accept (((s.locals.drop retained).map Prod.fst).reverse) = .accept names at picked
   exact (Work.Outcome.accept.inj picked).symm
 
+private theorem dropAnswer_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (s : Flow T L) (x : String)
+    (accepted : Build.Yields (RuleSite.one .source p "drop action"
+      ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) answer) :
+    dropAction w s x = answer := by
+  obtain ⟨answers,checked,selected⟩ := RuleSite.one_selected accepted
+  have chosen := RuleSite.accepted_answer checked (rule := valuesDropSource)
+    (part := "drop action") (value := dropAction w s x)
+    (by simp [sourceRules]) rfl rfl (by exact .head _)
+  exact Option.some.inj (chosen.symm.trans selected)
+
 theorem dropAction_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (s : Flow T L) (x : String)
     (accepted : Build.Yields (RuleSite.one .source p "drop action"
       ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) (.dropTarget (some target))) :
     ∃ record value, s.lookup x = some ⟨(Ty.record record).core,.owned,.whole value⟩ ∧
       w.cleanup ((Ty.record record).core : CTy T L) = true ∧ target = glue record := by
-  obtain ⟨answers,checked,selected⟩ := RuleSite.one_selected accepted
-  let result : SourceAnswer T L := .dropTarget (match s.lookup x with
-    | some ⟨.named record [] [] [],.owned,.whole _⟩ =>
-      if w.cleanup (CTy.named record [] [] [] : CTy T L) then some (glue record) else none
-    | _ => none)
-  have chosen := RuleSite.accepted_answer checked (rule := valuesDropSource)
-    (part := "drop action") (value := result)
-    (by simp [sourceRules]) rfl rfl (by exact .head _)
-  rw [selected] at chosen
-  unfold result at chosen
-  injection chosen with action
+  have action := dropAnswer_accepted K w s x accepted
+  unfold dropAction at action
   generalize found : s.lookup x = entry at action
   split at action
   · next _ record value =>
     split at action
     · next needsDrop =>
-      exact ⟨record,value,rfl,needsDrop,Option.some.inj (SourceAnswer.dropTarget.inj action)⟩
+      exact ⟨record,value,rfl,needsDrop,Option.some.inj (SourceAnswer.dropTarget.inj action.symm)⟩
+    · cases action
+  · split at action <;> cases action
+  · cases action
+
+private theorem dropFields_accepted [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+    (s : Flow T L) (x : String)
+    (accepted : Build.Yields (RuleSite.one .source p "drop action"
+      ⟨.cleanupRoot x,w,{flow := s}⟩ (sourceRules K)) (.dropFields fields)) :
+    ∃ ty fs obligation, s.lookup x = some ⟨ty,.owned,.opened fs obligation⟩ ∧ w.cleanup ty = true := by
+  have action := dropAnswer_accepted K w s x accepted
+  unfold dropAction at action
+  generalize found : s.lookup x = entry at action
+  split at action
+  · split at action <;> cases action
+  · next _ ty fs obligation =>
+    split at action
+    · exact ⟨ty,fs,obligation,rfl,‹_›⟩
     · cases action
   · cases action
 
@@ -811,11 +831,11 @@ theorem typedBindStep (accepted :
   exact Build.stage_accept accepted
 
 theorem header_accepted (accepted : TypingStage.Valid (⟨w,h,body⟩ : Input) typed) :
-    h.finalEquals = [] := by
+    h.validFinals = true := by
   obtain ⟨_,header,_⟩ := Build.stage_accept accepted.1
-  by_cases empty : h.finalEquals = []
-  · exact empty
-  · simp [functionHeader,List.isEmpty_iff,empty,Build.Yields,Build.blocked,Work.result,Work.replay] at header
+  cases valid : h.validFinals with
+  | true => rfl
+  | false => simp [functionHeader,valid,Build.Yields,Build.blocked,Work.result,Work.replay] at header
 
 /-- A successful typing call exposes the signature, the checked argument
 types and modes, and the rule's chosen type for its result. -/
@@ -851,6 +871,8 @@ theorem typeValueCall_accepted (accepted : Build.Yields (typeValueCall w site f 
     ∃ h, w.functions.lookup f = some h ∧ h.needs = [] ∧ h.finalEquals = [] ∧
       [(Mode.val,arg)] = h.params.map (fun (_,mode,t) => (mode,some t)) ∧ ty = h.result := by
   unfold typeValueCall at accepted
+  split at accepted
+  · cases accepted
   split at accepted
   · cases accepted
   · next noGives =>
@@ -1064,7 +1086,7 @@ theorem Related.dropStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
     exact fresh (by simp [State.names,locals])
   let slot : Local T L := {ty := .tuple [],content := .moved}
   have picked := CoreStage.moveLocal K w (core.addLocal tmp slot) x (.record record)
-    (lookupExtended slot here) noncopy noHolds
+    (lookupExtended slot here) noncopy noHolds (by decide)
   rw [takeExtended _ _ different] at picked
   have afterFresh : (take core x).fresh tmp := by
     unfold State.fresh State.names
@@ -1098,8 +1120,22 @@ def DropGlueOk (K : Logic T L) (w : World) : Prop :=
       (declarations K w).sig (.fn (glue name)) [] =
         some (({params := [("$owned",.val,.record name)]} : Header).sig K)
 
+def ClosedExitRoots (w : World) (flow : Flow T L) : Prop :=
+  ∀ x ty access fields obligation,
+    (x,Local.mk ty access (.opened fields obligation)) ∈ flow.locals → w.cleanup ty = false
+
+private theorem closedExitTake [DecidableEq T] {flow : Flow T L}
+    (closed : ClosedExitRoots w flow) (x : String) :
+    ClosedExitRoots w (take flow x) := by
+  intro y ty access fields obligation mem
+  simp only [take, State.forget, State.setContent] at mem
+  obtain ⟨entry, present, eq⟩ := List.mem_map.mp mem
+  split at eq
+  · cases eq
+  · exact closed y ty access fields obligation (eq ▸ present)
+
 theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (p : String)
-    (glueOk : DropGlueOk K w) (xs : List String)
+    (glueOk : DropGlueOk K w) (xs : List String) (closed : ClosedExitRoots w flow)
     (accepted : Build.Yields (clean (sourceRules K) w flow p xs) edge) :
     ExitRun K w flow edge.cleanup edge.after := by
   induction xs generalizing flow edge with
@@ -1113,23 +1149,33 @@ theorem clean_exit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World) (
     cases answer <;> try cases rest
     case dropTarget target =>
       cases target with
-      | none => exact ih rest
+      | none => exact ih closed rest
       | some target =>
         obtain ⟨record,value,found,drops,rfl⟩ := dropAction_accepted K w flow x choice
         obtain ⟨continued,tailAccepted,shape⟩ := Build.stage_accept rest
         change Work.Outcome.accept _ = Work.Outcome.accept edge at shape
         cases shape
-        exact .drop x record found (glueOk record drops).1 (glueOk record drops).2 (ih tailAccepted)
+        exact .drop x record found (glueOk record drops).1 (glueOk record drops).2
+          (ih (closedExitTake closed x) tailAccepted)
+    case dropFields =>
+      obtain ⟨ty,fs,obligation,found,drops⟩ := dropFields_accepted K w flow x choice
+      obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp found
+      have present : (x,Local.mk ty .owned (.opened fs obligation)) ∈ flow.locals := by
+        rw [locals]
+        simp
+      rw [closed x ty .owned fs obligation present] at drops
+      cases drops
 
 theorem exits_run [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
-    (glueOk : DropGlueOk K w)
+    (glueOk : DropGlueOk K w) (closed : ClosedExitRoots w flow)
     (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) :
     ∃ out, ExitRun K w flow cs out := by
-  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨_,_,restored⟩ := Build.stage_accept accepted
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept restored
   obtain ⟨edge,ran,chosen⟩ := Build.stage_accept rest
   change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
   cases chosen
-  exact ⟨edge.after,clean_exit K w p glueOk xs ran⟩
+  exact ⟨edge.after,clean_exit K w p glueOk xs closed ran⟩
 
 theorem dropPlace_selected [DecidableEq T] (K : Logic T L) (p x : String) (flow : Flow T L)
     (found : flow.lookup x = some ⟨ty,.owned,.whole value⟩)
@@ -1162,6 +1208,8 @@ theorem cleanup_agrees [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w :
     cases plan
     exact continues core related
   | endLocal =>
+    cases plan
+  | dropField =>
     cases plan
   | @drop x chosen _ tmp _ _ rest c picked unused closed ih =>
     cases plan with
@@ -1387,10 +1435,20 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
         have isPlain := (quiet _ present).1
         rw [needDrop] at isPlain
         cases isPlain
+    case dropFields =>
+      obtain ⟨ty,fs,obligation,here,needDrop⟩ := dropFields_accepted K w flow x checked
+      obtain ⟨_,_,locals,_⟩ := List.lookup_eq_some_iff.mp here
+      have present : (x,{ty,content := .opened fs obligation}) ∈ flow.locals := by
+        rw [locals]
+        simp
+      have isPlain := (quiet _ present).1
+      rw [needDrop] at isPlain
+      cases isPlain
 
 private theorem plainExit [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     (quiet : PlainClosed w flow) (accepted : Build.Yields (exits (sourceRules K) w p flow) cs) : cs = [] := by
-  obtain ⟨xs,_,rest⟩ := Build.stage_accept accepted
+  obtain ⟨_,_,restored⟩ := Build.stage_accept accepted
+  obtain ⟨xs,_,rest⟩ := Build.stage_accept restored
   obtain ⟨edge,cleaned,chosen⟩ := Build.stage_accept rest
   change Work.Outcome.accept edge.cleanup = Work.Outcome.accept cs at chosen
   exact (Work.Outcome.accept.inj chosen).symm.trans (plainClean K w quiet xs cleaned)
@@ -1464,12 +1522,21 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
       cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) clean
       cases shape
       cases lowered with
-      | direct =>
+      | direct cert _ =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
-      | ret cleanup =>
+      | ret cert cleanup =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         cases cleanup
         exact quietReturn K laws w state.related quiet state.noHolds (.const ok)
-      | saved operand fresh cleanup =>
+      | saved cert operand fresh cleanup =>
+        have eq := cert.1
+        change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+        cases eq
         cases cleanup
         have tmpFresh := state.available _ (by simp [straightDeclarations]) fresh
         exact quietSavedReturn K laws w state.related result _ tmpFresh quiet
@@ -1498,10 +1565,16 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
         cases plainExit K w (fun e mem => quiet e (sameLocals.symm ▸ mem)) cleanup
         cases shape
         cases lowered with
-        | direct =>
+        | direct cert _ =>
+          have eq := cert.1
+          change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+          cases eq
           exact quietReturn K laws w state.related quiet state.noHolds
             (CoreStage.copyLocal K w core name result coreHere copies state.noHolds)
-        | saved _ unused cleanup =>
+        | saved cert _ unused cleanup =>
+          have eq := cert.1
+          change Work.Outcome.accept [] = Work.Outcome.accept _ at eq
+          cases eq
           cases cleanup
           have fresh := state.available _ (by simp [straightDeclarations]) unused
           exact quietSavedReturn K laws w state.related result _ fresh quiet copies plain
@@ -1515,7 +1588,8 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
     cases planned with
     | bindCall => cases literal
     | bind selected _ continues =>
-      rw [literal.rename] at selected
+      rw [literal.rename] at selected continues
+      rw [show Atom.written _ = [] by cases literal <;> rfl, List.nil_append] at continues
       cases literal.selected K selected
       cases lowered with
       | bind _ fresh rest =>
@@ -1575,7 +1649,8 @@ theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
     (lowered : LoweringStage.Valid K {params := [],result} plan body) :
     CoreStage.Valid K w {params := [],result} body := by
   obtain ⟨_,_,typed⟩ := Build.stage_accept typing.2
-  obtain ⟨_,_,checked⟩ := Build.stage_accept typed
+  obtain ⟨_,_,bodyCheck⟩ := Build.stage_accept typed
+  obtain ⟨_,checked,_⟩ := Build.stage_accept bodyCheck
   apply (coreAtEntry K w _ body rfl).mpr
   exact literalBindingsBody K laws w result fragment checked source lowered
     (StraightState.atEntry K _ _) (by intro _ impossible; cases impossible)
@@ -1589,5 +1664,177 @@ theorem literalAgreement [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (lowered : LoweringStage.Valid K {params := [], result := primitive} plan body) :
     CoreStage.Valid K w {params := [], result := primitive} body :=
   literalBindingsAgreement K laws w raw (.ret literal) typing source lowered
+
+section OwnedJoins
+
+variable {T L : Type} [DecidableEq T]
+
+-- The represented locals either have one partial shape, may be lost under
+-- the plain-local exception, or have only whole and moved-out arrivals.
+def OwnedJoinSupport (w : World) (s : Flow T L) (edges : At (Flow T L)) : Prop :=
+  partialJoinMismatch refusedPartialJoin w s edges = true ∨
+  ∀ (x : String) (l : Local T L), (x,l) ∈ s.locals →
+    (uniformPartial edges x).isSome = true ∨
+    (arrivalContents edges x).any (plainPartialJoin (policy w s x l)) = true ∨
+    (shapes edges x).isSome = true
+
+private theorem mapMSome {α β : Type} (f : α → Option β) (xs : List α)
+    (defined : ∀ x ∈ xs, (f x).isSome = true) : (xs.mapM f).isSome = true := by
+  induction xs with
+  | nil => rfl
+  | cons a as ih =>
+    have ha := defined a (by simp)
+    have hs := ih (fun a m => defined a (by simp [m]))
+    cases eq : f a with
+    | none => simp [eq] at ha
+    | some b =>
+      cases tail : as.mapM f with
+      | none => simp [tail] at hs
+      | some bs => simp [List.mapM_cons, eq, tail]
+
+omit [DecidableEq T] in
+private theorem supportedAtomic (w : World) (s : Flow T L) (edges : At (Flow T L))
+    (good : ∀ (x : String) (l : Local T L), (x,l) ∈ s.locals →
+      (uniformPartial edges x).isSome = true ∨
+      (arrivalContents edges x).any (plainPartialJoin (policy w s x l)) = true ∨
+      (shapes edges x).isSome = true) :
+    (arrivingShapes w s edges).isSome = true := by
+  unfold arrivingShapes
+  apply mapMSome
+  rintro ⟨x,l⟩ mem
+  obtain ⟨original,filter⟩ := List.mem_filter.mp mem
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at filter
+  rcases good x l original with agree | plain | atomic
+  · cases result : uniformPartial edges x with
+    | none => simp [result] at agree
+    | some c => simp [result] at filter
+  · have isUnavailable : x ∈ unavailablePlainPartials w s edges := by
+      simp only [unavailablePlainPartials, List.mem_filterMap]
+      exact ⟨(x,l),original,by simp [plain]⟩
+    simp [isUnavailable] at filter
+  · cases result : shapes edges x with
+    | none => simp [result] at atomic
+    | some _ => simp [result]
+
+omit [DecidableEq T] in
+theorem ownedJoinApplies (s : Context T L) (w : World) (site : JoinState.Site)
+    (edges : At (Flow T L)) (supported : OwnedJoinSupport w s.flow edges) :
+    (valuesOpenJoin (T:=T) (L:=L)).applies ⟨.join site edges,w,s⟩ = true := by
+  rcases supported with bad | good
+  · simp [valuesOpenJoin,bad]
+  · simp [valuesOpenJoin,supportedAtomic w s.flow edges good]
+
+omit [DecidableEq T] in
+theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : JoinState.Site)
+    (edges : At (Flow T L)) (supported : OwnedJoinSupport w s.flow edges) :
+    RuleSite.claims allRules (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K) =
+      [("values.open.join", valuesOpenJoin.says ⟨.join site edges,w,s⟩)] := by
+  have id : (valuesOpenJoin (T:=T) (L:=L)).id = "values.open.join" := rfl
+  simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
+    valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse, valuesOpenClose,
+    typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
+    valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+-- For every supported input, the join site's complete set of claims either
+-- rejects under the join rule or supplies a single unavailable-local answer.
+theorem ownedJoinOutcome [DecidableEq L] (K : Logic T L) (s : Context T L) (w : World)
+    (site : JoinState.Site) (edges : At (Flow T L))
+    (supported : OwnedJoinSupport w s.flow edges) :
+    let outcome := RuleSite.resolve ["join agreement","unavailable locals"]
+      (RuleSite.claims allRules (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K))
+    (∃ xs, outcome = .ok [("unavailable locals",SourceAnswer.unavailable xs)]) ∨
+      outcome = .error (.reject ["values.open.join"]) := by
+  dsimp only
+  rw [ownedJoinClaims K s w site edges supported]
+  simp only [valuesOpenJoin]
+  split
+  · exact Or.inr rfl
+  · rename_i locals eq
+    generalize hb : (locals.map fun (x,p,xs) => (x,ArrivalMerge.merge p xs)).all
+        (fun (_,r) => r.isOk) = passes
+    cases passes
+    · exact Or.inr rfl
+    · exact Or.inl ⟨_,rfl⟩
+theorem ownedJoinKnockout [DecidableEq L] (K : Logic T L) (s : Context T L)
+    (w : World) (site : JoinState.Site) (edges : At (Flow T L)) :
+    RuleSite.resolve ["join agreement","unavailable locals"]
+      (RuleSite.claims (withoutRule "values.open.join")
+        (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .error (.gap (.silent "join agreement")) := rfl
+
+end OwnedJoins
+
+section OwnedLetPatterns
+
+variable {T L : Type} [DecidableEq T] [DecidableEq L]
+
+omit [DecidableEq T] [DecidableEq L] in
+theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String) :
+    let input : SourceInput T L := ⟨.letPlace root pat,w,s⟩
+    RuleSite.claims allRules input (sourceRules K) =
+      if (s.flow.lookup root).any (fun l => l.access == .owned) then
+        [("ops.pat.let-place",opsPatLetPlace.says input)]
+      else [] := by
+  cases owns : (s.flow.lookup root).any (fun l => l.access == .owned) <;>
+    simp [sourceRules, RuleSite.claims, allRules, opsPatLetPlace, owns,
+      valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse,
+      valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin, elabDecides,
+      logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+
+theorem ownedLetPreservesIgnored (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String)
+    (owned : (s.flow.lookup root).any (fun l => l.access == .owned) = true) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims allRules (⟨.letPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .ok [("ignored parts",SourceAnswer.preserve)] := by
+  rw [ownedLetClaims]
+  simp only [owned, ite_true]
+  rfl
+
+theorem ownedLetKnockout (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims (withoutRule "ops.pat.let-place")
+        (⟨.letPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .error (.gap (.silent "ignored parts")) := rfl
+
+end OwnedLetPatterns
+
+/-- The enum arm's complete source answer separates whether the arm takes
+payload apart from whether it may do so. Both use only its type and
+written binding shape. -/
+theorem enumArmOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (w : World) (s : Context T L) (ty : CTy T L) (binds moves : Bool) :
+    let takes := binds || (moves && w.cleanup ty)
+    let answer := RuleSite.resolve ["arm payload","owned payload access"]
+      (RuleSite.claims allRules (⟨.enumArm ty binds moves,w,s⟩ : SourceInput T L) (sourceRules K))
+    answer = if takes && w.hasDrop ty then .error (.reject ["values.open.owned"])
+      else .ok [("arm payload",if takes then SourceAnswer.move else SourceAnswer.preserve)] := by
+  let i : SourceInput T L := ⟨.enumArm ty binds moves,w,s⟩
+  have claims : RuleSite.claims allRules i (sourceRules K) =
+      [("values.open.owned",valuesOpenOwned.says i),
+       ("values.match.move",valuesMatchMove.says i)] := rfl
+  dsimp only
+  rw [show (⟨.enumArm ty binds moves,w,s⟩ : SourceInput T L) = i from rfl, claims]
+  cases cleanup : w.cleanup ty <;> cases ownDrop : w.hasDrop ty <;>
+    cases binds <;> cases moves <;>
+    simp [i, valuesOpenOwned, valuesMatchMove, cleanup, ownDrop] <;> rfl
+
+/-- A supported owned-place match leaves every ignored part alone, through
+the same explicit rule site used for enum arm payload selection. -/
+theorem ownedPlaceMatchOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (w : World) (s : Context T L) (pat : LetPlacePattern) (root : String)
+    (owned : (s.flow.lookup root).any (fun l => l.access == .owned) = true) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims allRules (⟨.matchPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .ok [("ignored parts",SourceAnswer.preserve)] := by
+  have claims : RuleSite.claims allRules (⟨.matchPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K) =
+      [("values.match.move",{answers := [("ignored parts",SourceAnswer.preserve)]})] := by
+    simp [RuleSite.claims, sourceRules, allRules, valuesMatchMove, owned,
+      valuesOpenJoin, valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove,
+      valuesOpenUse, valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin,
+      elabDecides, logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal, valuesOpenBorrowed, holdExit]
+  rw [claims]
+  rfl
 
 end Reference.Shared

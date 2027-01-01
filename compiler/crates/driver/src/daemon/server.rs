@@ -6,7 +6,7 @@ use crate::session::Session;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
-    process::{Signal, kill_process},
+    process::{Pid, Signal, WaitOptions, kill_process, waitpid},
 };
 use std::{
     fmt,
@@ -39,7 +39,7 @@ pub fn abandoned() -> bool {
 
 /// How long a daemon stays without a command, in seconds from
 /// `PROVERB_DAEMON_IDLE`. With 0 it ends after the command that started it,
-/// which waits until the results are on disk.
+/// which waits until it is gone.
 pub(super) fn idle_limit() -> Duration {
     let given = std::env::var("PROVERB_DAEMON_IDLE").ok();
     let seconds = given.and_then(|s| s.parse().ok()).unwrap_or(3 * 60 * 60);
@@ -80,6 +80,8 @@ pub fn detach(socket: &str) -> ExitCode {
 }
 
 pub fn serve(socket: &str) -> ExitCode {
+    // As in `detach`, for a daemon that its command started itself.
+    let _ = rustix::process::setsid();
     let run = || {
         let (daemon, listener) = Daemon::new(socket.into())?;
         let (door, (jobs, queue)) = (Arc::new(daemon), mpsc::channel());
@@ -156,7 +158,7 @@ impl Daemon {
     fn open(&self, listener: &UnixListener, queue: &Sender<Job>) {
         loop {
             let received = listener.accept().and_then(|(command, _)| {
-                command.set_read_timeout(Some(Duration::from_secs(10)))?;
+                wire::wait_at_most(&command, Some(Duration::from_secs(10)))?;
                 Ok((Request::receive(&command)?, command))
             });
             let ((request, streams), command) = match received {
@@ -200,7 +202,9 @@ impl Daemon {
             eprintln!("error: `proverb daemon stop` ended this command");
         }
         let _ = self.leave();
-        kill_children();
+        for child in kill_children() {
+            let _ = waitpid(Some(child), WaitOptions::empty());
+        }
         if let Some(command) = &current.command {
             let _ = Reply::Ended(ExitCode::FAILURE.into()).send(command);
         }
@@ -488,29 +492,42 @@ unsafe fn set_environment(wanted: &Environment) {
     }
 }
 
-fn kill_children() {
-    for child in children() {
+fn kill_children() -> Vec<Pid> {
+    let children = children();
+    for &child in &children {
         let _ = kill_process(child, Signal::KILL);
     }
+    children
 }
 
 /// The processes that this one started and that still run. Elsewhere they
 /// end by themselves: a test has a time limit.
 #[cfg(target_os = "linux")]
-fn children() -> Vec<rustix::process::Pid> {
+fn children() -> Vec<Pid> {
     let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten();
     let lists =
         tasks.filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("children")).ok());
     let ids = lists.flat_map(|list| {
         let ids = list.split_whitespace().filter_map(|id| id.parse().ok());
-        ids.filter_map(rustix::process::Pid::from_raw)
-            .collect::<Vec<_>>()
+        ids.filter_map(Pid::from_raw).collect::<Vec<_>>()
     });
     ids.collect()
 }
 
-#[cfg(not(target_os = "linux"))]
-fn children() -> Vec<rustix::process::Pid> {
+#[cfg(target_os = "macos")]
+fn children() -> Vec<Pid> {
+    let mut ids = vec![0; 1024];
+    let size = std::mem::size_of_val(&ids[..]) as i32;
+    let this = std::process::id().cast_signed();
+    // SAFETY: The system writes at most that many bytes there, and returns how
+    // many numbers it wrote.
+    let count = unsafe { libc::proc_listchildpids(this, ids.as_mut_ptr().cast(), size) };
+    ids.truncate(count.try_into().unwrap_or(0));
+    ids.into_iter().filter_map(Pid::from_raw).collect()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn children() -> Vec<Pid> {
     vec![]
 }
 
@@ -532,12 +549,44 @@ fn machine_memory() -> Option<usize> {
     Some((total << 10).min(container.unwrap_or(usize::MAX)))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn memory() -> Option<usize> {
+    let mut task = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = size_of::<libc::proc_taskinfo>() as i32;
+    let this = std::process::id().cast_signed();
+    // SAFETY: The system writes a value of this type, whole if it says so.
+    let task = unsafe {
+        let to = task.as_mut_ptr().cast();
+        let got = libc::proc_pidinfo(this, libc::PROC_PIDTASKINFO, 0, to, size);
+        (got == size).then(|| task.assume_init())?
+    };
+    task.pti_resident_size.try_into().ok()
+}
+
+#[cfg(target_os = "macos")]
+fn machine_memory() -> Option<usize> {
+    let mut bytes = 0u64;
+    let mut size = size_of::<u64>();
+    // SAFETY: This number has 64 bits, and the name ends with a zero.
+    let done = unsafe {
+        let to = (&raw mut bytes).cast();
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            to,
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (done == 0).then_some(bytes.try_into().ok())?
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn memory() -> Option<usize> {
     None
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn machine_memory() -> Option<usize> {
     None
 }

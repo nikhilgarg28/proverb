@@ -123,9 +123,12 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
-            | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. } => rest,
+            Stmt::Select { h, rest, .. } => {
+                f(h);
+                rest
+            }
             Stmt::SelectVal { h, binds, rest, .. } => {
                 f(h);
                 binds.iter().for_each(|x| f(x));
@@ -140,16 +143,9 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 binds.iter().for_each(|x| f(x));
                 rest
             }
-            Stmt::Enter {
-                v,
-                key,
-                facts,
-                rest,
-                ..
-            } => {
+            Stmt::Enter { v, binds, rest, .. } => {
                 f(v);
-                f(key);
-                facts.iter().for_each(|x| f(x));
+                binds.iter().for_each(|x| f(x));
                 rest
             }
             Stmt::Case { h, arms, .. } => {

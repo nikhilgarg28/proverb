@@ -88,23 +88,23 @@ impl Build {
             &proverb_backend_c::emit(ir, &test_options()).unwrap(),
         );
         self.write("library.h", &proverb_backend_c::header(ir).unwrap());
-        self.cc(
-            &[
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic",
-                "-O0",
-                "-fPIC",
-                "-c",
-                "library.c",
-                "-o",
-                "library.o",
-            ],
-            "library",
-            true,
-        );
+        // Clang also reports the `static inline` helpers without a use.
+        let unused = ["-Wno-unused-function"];
+        let unused = &unused[..usize::from(cfg!(target_os = "macos"))];
+        let flags = [
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pedantic",
+            "-O0",
+            "-fPIC",
+            "-c",
+            "library.c",
+            "-o",
+            "library.o",
+        ];
+        self.cc(&[&flags[..], unused].concat(), "library", true);
     }
     fn native_library(&self, ir: &Program, llvm: bool) {
         let object = if llvm {
@@ -187,6 +187,7 @@ fn check_named_exports(backend: &str) {
         &[
             "caller.o",
             "./library.so",
+            // macOS finds it by the path it was linked with
             "-Wl,-rpath,$ORIGIN",
             "-o",
             "dynamic-caller",
@@ -197,7 +198,10 @@ fn check_named_exports(backend: &str) {
     build.command("./dynamic-caller", &[], "dynamic-run", true);
     let symbols = build.command(
         "nm",
-        &["-D", "--defined-only", "library.so"],
+        match cfg!(target_os = "macos") {
+            true => &["-gU", "library.so"],
+            false => &["-D", "--defined-only", "library.so"],
+        },
         "symbols",
         true,
     );
@@ -205,7 +209,9 @@ fn check_named_exports(backend: &str) {
         .lines()
         .map(|line| line.split_whitespace().last().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["proverb_identity"]);
+    // macOS puts an underscore before every name of C.
+    let underscore = if cfg!(target_os = "macos") { "_" } else { "" };
+    assert_eq!(names, [format!("{underscore}proverb_identity")]);
     let id = ir
         .functions
         .iter()
@@ -270,7 +276,7 @@ pub extern fn at_least(t: &[u8], n: usize) needs(&Heap, &Abort) { assert(t.len()
 extern fn unnamed(_t: &[u8], int: u8) { }
 pub extern fn odd_names(_t: &[u8], int: u8, x_len: u8, x: &[u8]) { }
 pub extern fn again(data: &[u8]) -> u32 { sum(&data) }
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Span { start: usize, shift: isize, wide: u64, next: Ptr<usize> }
 pub extern type Count = usize;
 pub extern fn start_of(s: Span) -> Count { s.start }

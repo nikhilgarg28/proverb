@@ -88,6 +88,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check validation scope selection
         run: python3 .github/scripts/test_validation_scope.py
+      - name: Check how stacked branches move onto main
+        run: python3 .github/scripts/test_restack.py
+      - name: Check when the full Lean run is due
+        run: python3 .github/scripts/test_lean_full.py
       - name: Select regression corpus
         id: validation
         env:
@@ -139,6 +143,8 @@ jobs:
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
+      - name: Check Lean rule inventory
+        run: python3 lean/rule_inventory.py
       - name: Pull request guards
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         working-directory: compiler
@@ -185,6 +191,42 @@ jobs:
           proverb test --jit --manifest-path examples/iterators/Proverb.toml
           proverb test --aot --manifest-path examples/iterators/Proverb.toml
 
+  # What depends on the processor: machine code, C calls, atomics, and the
+  # programs that the driver builds. The other tests give the same answers on
+  # every host, and `repository` runs them.
+  arm-linux:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Test the backends and the driver
+        working-directory: compiler
+        run: |
+          sudo sysctl -q -w kernel.core_pattern=core
+          ulimit -c 0
+          cargo nextest run --locked --profile ci -p proverb-codegen -p proverb-target \
+            -p proverb-backend-c -p proverb-backend-cranelift -p proverb-backend-llvm \
+            -p proverb-testkit -p proverb-driver
+      - name: Standard library unit tests
+        working-directory: compiler
+        run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match
+      - name: Test Jitter
+        working-directory: jitter
+        run: cargo test --locked -p jitter
+
   # Everything that is compared with the Lean model, in four jobs side by side.
   model:
     needs: scope
@@ -202,9 +244,10 @@ jobs:
           base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
           rust: 'false'
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
+      # The kernel's test is built here and run by `lean-full`, on main.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: python3 run-tests.py
+        run: python3 run-tests.py --skip test-core-spec-kernel
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
@@ -254,6 +297,9 @@ jobs:
           if [ -f lean/shared-agreement.py ]; then
             cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
             python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
+            for suite in eighth construction places; do
+              python3 lean/shared-verdict.py --fixtures --only "/$suite/" --expect "lean/Reference/finish/$suite/verdicts.tsv"
+            done
           fi
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
@@ -288,12 +334,17 @@ jobs:
         id: validation
         with:
           base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      # Only the programs that the range adds or changes. `lean-full` compares
+      # all of them, on main.
       - name: The compiler's type checking against its Lean reference
         working-directory: ${{ steps.validation.outputs.root }}
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: |
+          git -C "$GITHUB_WORKSPACE" diff --name-only --diff-filter=d "$BASE_REVISION...HEAD" > "$RUNNER_TEMP/changed"
           (cd lean && lake build reference)
           cd compiler
-          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }}
+          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }} --changed "$RUNNER_TEMP/changed"
       - name: The compiler's lexer, parser and name resolution against their Lean references
         if: matrix.pointer-bits == 32
         working-directory: ${{ steps.validation.outputs.root }}/compiler

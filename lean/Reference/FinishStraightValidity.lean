@@ -35,15 +35,17 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
   | finish : BodyValid K rules w p names s .done .done
   | ret : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (exits rules w p v.after) cs →
-      out = v.wrap (.ret v.op cs) →
+      out = v.wrap (.ret v.op cs v.after) →
       BodyValid K rules w p names s (.ret a) out
   | implicitUnit : Build.Yields (select K rules w s p .unit) v →
       Build.Yields (exits rules w p s.flow) cs →
-      BodyValid K rules w p names s .implicitReturn (.ret v.op cs)
+      BodyValid K rules w p names s .implicitReturn (.ret v.op cs s.flow)
   | bind : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (bindName rules w {s with flow := v.after} p y) () →
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
-        ({s with flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}}) next plan →
+        ({s with
+          flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}
+          writes := (a.rename (TypingCandidate.name names)).written ++ s.writes}) next plan →
       BodyValid K rules w p names s (.bind x a next) (v.wrap (.bind y v.ty v.op plan))
   | call : Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
       BodyValid K rules w (p ++ ".next") names {s with flow := v.after} next plan →
@@ -62,7 +64,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       BodyValid K rules w p names s (.bind x (.applied f arg) next)
         (.bindCall y ty {target := f, before := s.flow, after := v.after} v.op plan)
   | elements :
-      Build.Yields (indexedCall rules w s p f (TypingCandidate.name names x)
+      Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
         (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
       BodyValid K rules w (p ++ ".next") names
         {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
@@ -78,7 +80,7 @@ def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
   ValidWith K (sourceRules K) p plan
 
 def Direct : Atom → Prop
-  | .applied .. => False
+  | .applied .. | .callValue .. => False
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
@@ -113,9 +115,28 @@ private theorem identityName (h : IdentityBindings names) (x : String) :
       have differs : (x == y) = false := beq_eq_false_iff_ne.mpr ne
       simpa [TypingCandidate.name,List.lookup_cons,differs] using ih
 
+mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
-  induction a <;> simp_all [Atom.rename,identityName h]
+  cases a <;> simp only [Atom.rename,identityName h]
+  · rw [renameIdentity h]
+  · rw [renameArgsIdentity h]
+  · rw [renameIdentity h]
+  · rw [renameFieldsIdentity h]
+  · rw [renameArgsIdentity h]
+
+private theorem renameFieldsIdentity (h : IdentityBindings names) (fs : List (String × Atom)) :
+    Atom.renameFields (TypingCandidate.name names) fs = fs := by
+  match fs with
+  | [] => rfl
+  | (_,_)::_ => rw [Atom.renameFields,renameIdentity h,renameFieldsIdentity h]
+
+private theorem renameArgsIdentity (h : IdentityBindings names) (xs : List Atom) :
+    Atom.renameArgs (TypingCandidate.name names) xs = xs := by
+  match xs with
+  | [] => rfl
+  | _::_ => rw [Atom.renameArgs,renameIdentity h,renameArgsIdentity h]
+end
 
 private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : World)
     (header : Header) (straight : Straight indexed tree) (namesOk : IdentityBindings names)
@@ -126,7 +147,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
     obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-    change Work.Outcome.accept (Plan.ret v.op cs,s) = Work.Outcome.accept (plan,output) at h
+    change Work.Outcome.accept (Plan.ret v.op cs s.flow,s) = Work.Outcome.accept (plan,output) at h
     cases h
     exact .implicitUnit picked cleanup
   | @ret a direct =>
@@ -134,7 +155,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     all_goals
       obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
       obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-      change Work.Outcome.accept (v.wrap (.ret v.op cs),_) = Work.Outcome.accept (plan,output) at h
+      change Work.Outcome.accept (v.wrap (.ret v.op cs v.after),_) = Work.Outcome.accept (plan,output) at h
       cases h
       apply BodyValid.ret _ cleanup rfl
       rw [renameIdentity namesOk]
@@ -149,9 +170,11 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
       change Work.Outcome.accept (v.wrap (.bind x v.ty v.op rest),after) =
         Work.Outcome.accept (plan,output) at h
       cases h
-      apply BodyValid.bind _ named (ih (.cons namesOk) continued)
-      rw [renameIdentity namesOk]
-      exact picked
+      refine BodyValid.bind (v := v) ?_ named ?_
+      · rw [renameIdentity namesOk]
+        exact picked
+      · rw [renameIdentity namesOk]
+        exact ih (.cons namesOk) continued
   | @call next f x _ ih =>
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
@@ -238,11 +261,11 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
     (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
     (w.copies (ty.core : CTy T L) = true ∧
       v = ⟨ty.core,.copy (.loc x),y,s.flow,none⟩) ∨
-    (w.copies (ty.core : CTy T L) = false ∧ m = .owned ∧
+    (w.copies (ty.core : CTy T L) = false ∧ canTake m = true ∧
       v = ⟨ty.core,.move (.loc x),y,take s.flow x,none⟩) := by
   cases canCopy : w.copies (ty.core : CTy T L) with
   | true =>
-    simp only [Build.Yields, select, localHere, canCopy, Bool.not_true, Bool.false_and,
+    simp only [Build.Yields, select, selectLocal, localHere, canCopy, Bool.not_true, Bool.false_and,
       Bool.false_eq_true, ↓reduceIte] at accepted
     change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
     obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
@@ -250,15 +273,15 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
     simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
     exact .inl ⟨rfl,got.symm⟩
   | false =>
-    by_cases owner : m = .owned
-    · simp only [Build.Yields,select,localHere,canCopy,Bool.not_false,owner,bne_self_eq_false] at accepted
+    by_cases owner : canTake m = true
+    · simp only [Build.Yields,select,selectLocal,localHere,canCopy,Bool.not_false,owner,Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at accepted
       change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
       obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
       have ⟨content,mode⟩ := bareAnswers K w s x localHere canCopy site
       simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
       exact .inr ⟨rfl,owner,got.symm⟩
-    · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
-      simp [Build.Yields,select,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
+    · have notOwner := Bool.eq_false_iff.mpr owner
+      simp [Build.Yields,select,selectLocal,localHere,canCopy,notOwner,Build.reject,allRules,Work.result,Work.replay] at accepted
 
 omit [DecidableEq L] in
 theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
@@ -271,20 +294,41 @@ theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
 
 omit [DecidableEq L] in
 theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
-    (found : s.lookup x = some ⟨ty.core,.owned,.whole value⟩)
-    (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = []) :
+    (found : s.lookup x = some ⟨ty.core,m,.whole value⟩)
+    (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = [])
+    (writable : canTake m = true) :
     OperandOk K (declarations K w) s (.move (.loc x)) ty.core value (take s x) := by
   refine .move (.loc found) (by simp [declarations,noncopy]) (runtimeShape ty).1 (fragmentValue K w _) (runtimeShape ty).2
     ⟨?_,?_⟩ ?_
   · intro e mem
     simp [State.held,noHolds] at mem
-  · simp [State.exclusive,found,Content.sharedOpenOn]
+  · cases m with
+    | owned => simp [State.exclusive,found,Content.sharedOpenOn]
+    | lent b => cases b <;> simp [canTake,State.exclusive,found,Content.sharedOpenOn] at writable ⊢
+    | yielded _ => contradiction
   · change Writes K (declarations K w) s (path x) .moved (take s x)
     have noPayload : s.payloadUnder (path x) = none := by
       apply List.find?_eq_none.mpr
       intro e _
       simp [path,RPlace.prefixOf,RPlace.push]
     exact unmergedWrite (by intros; rfl) noPayload ⟨x,_,.moved,rfl,found,.here,rfl⟩
+omit [DecidableEq T] [DecidableEq L] in
+private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
+    (table : List (String × CTy T L)) (h : table.lookup f = some ty) :
+    (table.map (fun (name,t) => (name,t,Content.whole (LT := L) (K.part old (.field name))))).lookup f =
+      some (ty,.whole (K.part old (.field f))) := by
+  induction table with
+  | nil => simp at h
+  | cons field rest ih =>
+    obtain ⟨name,t⟩ := field
+    by_cases eq : name = f
+    · subst name
+      simp at h
+      simp [h]
+    · have ne : f ≠ name := Ne.symm eq
+      have test : (f == name) = false := beq_eq_false_iff_ne.mpr ne
+      simpa [List.lookup_cons,test] using ih (by simpa [List.lookup_cons,test] using h)
+
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
 theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
@@ -294,13 +338,7 @@ theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
     (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.flow.holds = [])
     (accepted : Build.Yields (select K (sourceRules K) w s p (.field x f)) v) :
     OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
-  simp only [select] at accepted
-  obtain ⟨⟨owner,access,snapshot⟩,found,accepted⟩ := Build.stage_accept accepted
-  have same : Build.Yields (whole (sourceRules K) w s p x) (rootTy,m,value) := by
-    simp [whole,root]
-    rfl
-  cases Work.Outcome.accept.inj (found.symm.trans same)
-  simp only [fields,fieldTy] at accepted
+  simp only [select,root,openFields,fields,Option.map_some,lookupOpened K value f table fieldTy] at accepted
   change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
   obtain ⟨answers,site,got⟩ := RuleSite.accepted_site accepted
   have registered : (typesStruct : Rule (SourceInput T L) (SourceAnswer T L)) ∈ sourceRules K := by
@@ -340,21 +378,31 @@ inductive CleanupValid (K : Logic T L) (p : String) :
       name ∉ live → CleanupValid K p live cs rest tail →
       CleanupValid K p live (.drop ⟨.loc x,[]⟩ c::cs) rest
         (unitCall c.target name [.val (.move (.loc chosen))] [] [] tail)
+  | dropField : Build.Yields (dropFieldPlace K p x (f::fs) c.before) (chosen,field) →
+      name ∉ live → CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.drop ⟨.loc x,f::fs⟩ c::cs) rest
+        (unitCall c.target name [.val (.move (projected chosen field))] [] [] tail)
   | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
       CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : CleanupValid K p live cs (.ret (.const v) []) body →
-      BodyValid K h p live (.ret (.const v) cs) body
-  | direct : Build.Yields (operand p o) o → BodyValid K h p live (.ret o []) (.ret o [])
-  | saved : Build.Yields (operand p o) o → name ∉ live →
-      CleanupValid K p (name::live) cs (.ret (savedOperand name o) []) rest →
-      BodyValid K h p live (.ret o cs) (.var name h.result.core (.assign (.loc name) (.use o) rest))
+  | ret : Build.Checked (returnProofs K search p h flow) proofs →
+      CleanupValid K p live cs (.ret (.const v) proofs) body →
+      BodyValid K h p live (.ret (.const v) cs flow) body
+  | direct : Build.Checked (returnProofs K search p h flow) proofs →
+      Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
+  | saved : Build.Checked (returnProofs K search p h flow) proofs →
+      Build.Yields (operand p o) o → name ∉ live →
+      CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
+      BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))
   | bind : Build.Yields (operand p o) o → x ∉ live →
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
+  | prepare : BodyValid K h p (constructionNames steps ++ live) next rest →
+      Build.Checked (consumeAt K search p rest steps) body →
+      BodyValid K h p live (.prepare steps next) body
   | unpack : BodyValid K h p live next rest →
       BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)
   | call : Build.Yields (operand p o) o → name ∉ live →
@@ -430,7 +478,17 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
       | stat => cases accepted
       | loc x =>
         cases fields with
-        | cons => cases accepted
+        | cons projection fields =>
+          simp only [closeAt] at accepted
+          obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
+          obtain ⟨⟨place,fld⟩,picked,h⟩ := Build.stage_accept h
+          obtain ⟨op,oper,h⟩ := Build.stage_accept h
+          cases operand_same oper
+          let name := freshSlot (live ++ selected.before.names) "$tmp"
+          change Work.Outcome.accept (unitCall selected.target name
+            [.val (.move (projected place fld))] [] [] tail) = Work.Outcome.accept out at h
+          cases h
+          exact .dropField picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
         | nil =>
           simp only [closeAt] at accepted
           obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
@@ -481,8 +539,9 @@ private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T 
 
 inductive Straight : Plan T L → Prop
   | done : Straight .done
-  | ret : Straight (.ret o cs)
+  | ret : Straight (.ret o cs flow)
   | bind : Straight next → Straight (.bind x ty o next)
+  | prepare : Straight next → Straight (.prepare steps next)
   | unpack : Straight next → Straight (.unpack x next)
   | call : Straight next → Straight (.call c o next)
   | bindCall : Straight next → Straight (.bindCall x ty c o next)
@@ -495,6 +554,7 @@ private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : St
   split
   · exact straight
   · exact .unpack straight
+  · exact .prepare straight
 
 private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.BodyValid K rules w p names flow tree plan) : Straight plan := by
@@ -513,7 +573,7 @@ theorem straight_source [DecidableEq L] {K : Logic T L} {plan : Plan T L}
 
 def terminalWithoutIndexed : Plan T L → Prop
   | .ret .. | .result .. => True
-  | .bind _ _ _ rest | .bindCall _ _ _ _ rest | .call _ _ rest | .unpack _ rest =>
+  | .bind _ _ _ rest | .bindCall _ _ _ _ rest | .call _ _ rest | .unpack _ rest | .prepare _ rest =>
     terminalWithoutIndexed rest
   | _ => False
 
@@ -534,8 +594,8 @@ theorem terminal_body [DecidableEq L] {K : Logic T L}
   | bind picked _ _ ih =>
     cases scope with
     | bind _ rest => exact terminalWrap _ (ih rest)
-    | bindCall =>
-      simp [Atom.rename,select,Build.Yields,Build.blocked,Work.result,Work.replay] at picked
+    | bindCall rest =>
+      exact terminalWrap _ (ih rest)
   | call _ _ ih => cases scope with | call rest => exact ih rest
   | bindCall _ _ _ _ ih =>
     cases scope with
@@ -552,36 +612,37 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
     change Work.Outcome.accept (.ret (.const .unit) []) = Work.Outcome.accept out at result
     cases result
     exact .done
-  | @ret o cs =>
-    have ran := accepted.1
-    simp only [lowerWith] at ran
+  | @ret o cs flow =>
+    simp only [lowerWith] at accepted
+    obtain ⟨proofs,verified,continued⟩ := Build.stage_checked accepted
+    have ran := continued.1
     obtain ⟨op,picked,ran⟩ := Build.stage_accept ran
     cases operand_same picked
     cases cs with
     | nil =>
-      change Work.Outcome.accept (.ret o []) = Work.Outcome.accept out at ran
+      change Work.Outcome.accept (.ret o proofs) = Work.Outcome.accept out at ran
       cases ran
-      exact .direct picked
+      exact .direct verified picked
     | cons c rest =>
       cases o with
       | const v =>
-        change Build.Yields (Build.stage (Build.act _ (Stmt.ret (.const v) []))
+        change Build.Yields (Build.stage (Build.act _ (Stmt.ret (.const v) proofs))
           (fun ret => closeAt K p ret live (c::rest))) out at ran
         obtain ⟨tail,ret,clean⟩ := Build.stage_accept ran
-        change Work.Outcome.accept (.ret (.const v) []) = Work.Outcome.accept tail at ret
+        change Work.Outcome.accept (.ret (.const v) proofs) = Work.Outcome.accept tail at ret
         cases ret
-        exact .ret (cleanup_valid K p _ clean)
-      | param | fnAddr => cases picked
+        exact .ret verified (cleanup_valid K p _ clean)
+      | param | fnAddr | staticAddr => cases picked
       | move place | copy place =>
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ran
         obtain ⟨saved,selection,ran⟩ := Build.stage_accept ran
         cases operand_same selection
         obtain ⟨tail,ret,ran⟩ := Build.stage_accept ran
-        change Work.Outcome.accept (.ret _ []) = Work.Outcome.accept tail at ret
+        change Work.Outcome.accept (.ret _ proofs) = Work.Outcome.accept tail at ret
         cases ret
         obtain ⟨body,cleanup,done⟩ := Build.stage_accept ran
         cases done
-        exact .saved picked (freshSlot_fresh _ _) (cleanup_valid K p _ cleanup)
+        exact .saved verified picked (freshSlot_fresh _ _) (cleanup_valid K p _ cleanup)
   | @bind next x ty o _ ih =>
     simp only [lowerWith] at accepted
     obtain ⟨name,named,h⟩ := Build.stage_checked accepted
@@ -591,6 +652,10 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
     obtain ⟨body,rest,done⟩ := Build.stage_checked h
     cases done.1
     exact .bind picked.1 (acceptedBind named.1) (ih rest)
+  | prepare _ ih =>
+    simp only [lowerWith] at accepted
+    obtain ⟨body,rest,done⟩ := Build.stage_checked accepted
+    exact .prepare (ih rest) done
   | @unpack next x _ ih =>
     simp only [lowerWith] at accepted
     obtain ⟨body,rest,done⟩ := Build.stage_checked accepted

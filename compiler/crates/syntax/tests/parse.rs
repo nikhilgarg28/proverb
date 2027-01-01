@@ -308,7 +308,7 @@ fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
         "unfold!(next(n))",
         "let h = unfold!(next(n)); h",
         "helper(unfold!(next(n)))",
-        "rewrite next(n) => n + 1 by unfold!(next(n)); _",
+        "let h: @(unfold!(next(n)) === n + 1) = _; h",
     ] {
         let text = format!("logic fn law(n: Nat) -> @(next(n) === n + 1) {{ {body} }}");
         let parsed = parse(&text);
@@ -848,6 +848,11 @@ fn direct_capture_headers() {
         ("[x, mut y, &z, &mut self] |p: u32| p", Some(4)),
         ("[] || 0", Some(0)),
         ("[x,] |v| [v] || v", Some(2)),
+        (
+            "[r, &Alive<k>, &mut a::B, @(i < 4 && j > 2), (A, B)] |x| x",
+            Some(5),
+        ),
+        ("[[u8; 4]] |x| x", Some(1)),
         ("[x] | y", None),
         ("([x]) | y | z", None),
         ("[x; 3][0]", None),

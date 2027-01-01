@@ -9,7 +9,7 @@ use crate::from_typed::arrays::array_length;
 use crate::from_typed::search::{CtorValue, compares, decided, prop, split_fact};
 use crate::from_typed::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_at, equation, field, has_loose,
-    head_const, is_nat, konst, negation, tm,
+    head_const, is_const, is_nat, konst, negation, tm,
 };
 use crate::from_typed::{decisions, powers};
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -183,7 +183,7 @@ impl Table {
             let (truth, never) = (konst(st, "True"), konst(st, "False"));
             let at = |_: &mut Store, j, _| if j == x.ctor { truth } else { never };
             let term = self.term(left);
-            if let Some(body) = x.by_cases(st, at, None)
+            if let Some(body) = x.by_cases(cx.k, st, at, None)
                 && let Some(at) = self.type_of(cx, st, term)
             {
                 let is = self.name(st, Later::Equal(left, right));
@@ -194,7 +194,7 @@ impl Table {
             }
             return;
         }
-        let Some((types, _)) = x.telescope(st, x.ctor) else {
+        let Some((types, _)) = x.telescope(st, x.ctor, false) else {
             return;
         };
         let first = self.of(left).parts.len() - types.len();
@@ -261,6 +261,7 @@ impl Table {
                         self.computes(cx, st, n, Along::new(ty, term, length, proof));
                     }
                 }
+                Some("List.get") if self.of(n).reduct.is_none() => self.element(cx, st, n),
                 Some(head) if decides(head) => self.decider(cx, st, n),
                 _ if self.of(n).reduct.is_none() => {
                     if let Some(e) = powers::power(cx.k, st, cx.l, term) {
@@ -269,6 +270,31 @@ impl Table {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Joins `n`, an element of a list, with the value that the kernel finds
+    /// there: after a call that wrote `a[2]`, that is the variable that the
+    /// facts of the call name.
+    fn element(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
+        let term = self.term(n);
+        let Some(value) = cx.k.whnf(st, cx.l, &term) else {
+            return;
+        };
+        // an element that the kernel does not find
+        let (head, _) = mk::spine(st, value);
+        if value == term
+            || matches!(st.tm_view(head), View::Cases { .. })
+            || mk::as_const(st, head).is_some_and(|h| h.ends_with(".rec") || h == "List.get")
+        {
+            return;
+        }
+        let value = self.plain(st, value);
+        let (from, to, why) = (n, self.node(cx, st, value), Why::Same);
+        if from != to {
+            self.joins.push(Link { from, to, why });
+            self.nodes[n as usize].reduct = Some(to);
+            self.undo.push(Undo::Reduct(n));
         }
     }
 
@@ -315,7 +341,7 @@ impl Table {
             Op::Field(_) | Op::Cases(_) | Op::Model(_) => 0,
             Op::App => match mk::as_const(st, self.term(node.parts[0]))? {
                 "PSigma.fst" | "PSigma.snd" => 3,
-                name => scrutinee(cx.k, name)? + 1,
+                name => scrutinee(cx.k, name, node.parts.len() - 1)? + 1,
             },
             _ => return None,
         };
@@ -396,6 +422,20 @@ impl Table {
             }
             Op::Cases(_) | Op::Model(_) => {
                 let known = of(self);
+                // of an element of a list, what this is of the element's
+                // value, which is a node of its own
+                let part = self.of(n).parts[0];
+                if known.is_none() && head_const(st, self.term(part)) == Some("List.get") {
+                    if self.of(part).reduct.is_none() {
+                        self.element(cx, st, part);
+                    }
+                    if let Some(value) = self.of(part).reduct {
+                        let value = self.term(value);
+                        let at_value = made(st, op, &[value]);
+                        self.node(cx, st, at_value);
+                        return None;
+                    }
+                }
                 let t = known.unwrap_or_else(|| self.term(self.of(n).parts[0]));
                 let at_value = made(st, op, &[t]);
                 let result = known.and_then(|_| case(cx, st, at_value));
@@ -420,7 +460,7 @@ impl Table {
                 if is_value(cx.k, st, term) {
                     return None;
                 }
-                let scrutinee = scrutinee(cx.k, name);
+                let scrutinee = scrutinee(cx.k, name, args.len());
                 let mut known = false;
                 for i in 0..args.len() {
                     let part = self.of(n).parts[i + 1];
@@ -576,7 +616,10 @@ impl Table {
                 let proof = tm!(st, [fun from [no [f {0}]]]);
                 self.fail(st, p, proof);
             }
-            ((false, _), _, (true, _)) => {
+            // Lifting a known conclusion to a constant function would
+            // turn False into the denial of every proposition. Let under
+            // check whether the new premise can close that proof instead.
+            ((false, _), _, (true, _)) if !is_const(st, to, "False") => {
                 let y = self.holds(st, q).unwrap();
                 let proof = mk::lam(st, from, y);
                 self.hold(st, n, proof);

@@ -1,0 +1,121 @@
+# Runs one command from the mini's job queue on an x86-64 runner: a commit that
+# the queue's client pushed to a temporary branch, a command and nothing else.
+# It gets no secrets, can only read the repository and saves no cache. What it
+# printed, how it ended and what it changed come back as an artifact.
+#
+# The repository is public, so the commit, the output and the changes are too.
+name: job
+run-name: job ${{ inputs.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: The job's number in the queue
+        required: true
+      commit:
+        description: The snapshot to run on
+        required: true
+      command:
+        description: The command and its arguments, as a JSON list
+        required: true
+      directory:
+        description: Where to run it, from the repository's root
+        default: "."
+      env:
+        description: Variables to set, as a JSON object
+        default: "{}"
+      minutes:
+        description: The command's time limit
+        default: "60"
+      runner:
+        description: The label of the machine to run on
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+      - name: Install Lean
+        # Also for a shell command or a script that calls Lake.
+        if: contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean')
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
+            sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run the command
+        # The inputs reach the program as variables, never as part of a script.
+        env:
+          JOB_COMMAND: ${{ inputs.command }}
+          JOB_DIRECTORY: ${{ inputs.directory }}
+          JOB_ENV: ${{ inputs.env }}
+          JOB_MINUTES: ${{ inputs.minutes }}
+          JOB_COMMIT: ${{ inputs.commit }}
+        run: |
+          mkdir "$RUNNER_TEMP/result"
+          # Test programs that abort must not be core-dumped.
+          sudo sysctl -q -w kernel.core_pattern=core
+          ulimit -c 0
+          python3 - <<'PY'
+          import json, os, signal, subprocess, sys, time
+
+          result = os.path.join(os.environ["RUNNER_TEMP"], "result")
+          argv = json.loads(os.environ["JOB_COMMAND"])
+          env = {**os.environ, **json.loads(os.environ["JOB_ENV"]), "JOB_INSIDE": "1"}
+          started = time.time()
+          with open(os.path.join(result, "output.log"), "wb") as log:
+              child = subprocess.Popen(
+                  argv,
+                  cwd=os.path.join(".", os.environ["JOB_DIRECTORY"]),
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  start_new_session=True,
+              )
+              timed_out = []
+
+              def stop(*_):
+                  timed_out.append(True)
+                  os.killpg(child.pid, signal.SIGKILL)
+
+              signal.signal(signal.SIGALRM, stop)
+              signal.alarm(int(os.environ["JOB_MINUTES"]) * 60)
+              for line in child.stdout:
+                  log.write(line)
+                  sys.stdout.buffer.write(line)
+                  sys.stdout.flush()
+              code = child.wait()
+              signal.alarm(0)
+          with open(os.path.join(result, "result.json"), "w") as out:
+              json.dump(
+                  {
+                      "exit": code,
+                      "timed_out": bool(timed_out),
+                      "seconds": round(time.time() - started),
+                  },
+                  out,
+              )
+          PY
+          GIT_INDEX_FILE="$RUNNER_TEMP/patch-index" git read-tree "$JOB_COMMIT"
+          GIT_INDEX_FILE="$RUNNER_TEMP/patch-index" git add --all
+          GIT_INDEX_FILE="$RUNNER_TEMP/patch-index" \
+            git diff --cached --binary --no-renames "$JOB_COMMIT" > "$RUNNER_TEMP/result/changes.patch"
+          cat "$RUNNER_TEMP/result/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: job-${{ inputs.id }}
+          path: ${{ runner.temp }}/result
+          retention-days: 1

@@ -5,7 +5,7 @@
 use std::boxed::Box;
 
 #[derive(!Discard)]
-struct Dir<T> { tag: T, first: Option<Box<Entry<(T, T)>, Malloc>> }
+struct Dir<T> { tag: T, first: Option<Box<Entry<u32>, Malloc>> }
 
 #[derive(!Discard)]
 struct Entry<T> { tag: T, dir: Option<Box<Dir<T>, Malloc>> }

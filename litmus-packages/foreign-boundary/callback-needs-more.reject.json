@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`small` needs `&Abort`, and `extern fn(&u32)` does not list it"
+    "contains": "`small` needs `&Abort`, and a pointer of type `extern fn(&u32)` needs nothing"
   }
 }

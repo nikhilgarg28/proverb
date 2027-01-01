@@ -690,21 +690,24 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 /// trait at `args`, its `Self` first. The receiver of an associated type's
 /// bound is the member with no arguments for its own parameters, since the
 /// bound holds at every one; here it is at `own` (`gen.assoc`).
-fn bound_at(
+pub(crate) fn bound_at(
     store: &mut crate::ty::Types<'_>,
     b: &TraitApplication,
     args: &[Ty],
     own: crate::ty::List,
 ) -> TraitApplication {
-    let receiver = match store.kind(b.receiver) {
+    // `own` stands in the scope that asks, so the trait's `args` are put in
+    // first: they must not replace a parameter that `own` names.
+    let receiver = store.subst(b.receiver, args);
+    let receiver = match store.kind(receiver) {
         Kind::Associated(owner, token, parts, _) if store.len(own) > 0 => {
             store.mk(Kind::Associated(owner, token, parts, own))
         }
-        _ => b.receiver,
+        _ => receiver,
     };
     TraitApplication {
         interface: b.interface,
-        receiver: store.subst(receiver, args),
+        receiver,
         arguments: b.arguments.iter().map(|&t| store.subst(t, args)).collect(),
     }
 }
@@ -734,6 +737,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
+        // a bound of an associated type that fixes something is in
+        // `requirements` itself
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
@@ -786,7 +791,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
         let own = Some(crate::items::ImplId(i as u32));
-        for e in &tr.equalities {
+        for e in tr.equalities.iter().chain(&tr.associated_equalities) {
             let projection = store.subst(e.projection, &head);
             let value = store.subst(e.value, &head);
             let fixed = |store: &mut crate::ty::Types<'_>, t: Ty| {
@@ -1598,7 +1603,14 @@ pub(crate) fn instance_evidence(
                 receiver: store.subst(b.receiver, args),
                 arguments: b.arguments.iter().map(|t| store.subst(*t, args)).collect(),
             };
-            out.push(solver.evidence(store, &goal));
+            // De Bruijn variables name a binder of the enclosing Any, outside
+            // this function's assumptions. Retain the required application.
+            // Elaboration must find its path in that specific binder's bounds.
+            let met = solver.evidence(store, &goal).or_else(|| {
+                matches!(store.kind(goal.receiver), Kind::BoundVar(..))
+                    .then_some(crate::check::CallImpl::Bound(goal))
+            });
+            out.push(met);
         }
     }
     out

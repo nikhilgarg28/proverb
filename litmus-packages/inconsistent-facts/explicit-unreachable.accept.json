@@ -1,0 +1,13 @@
+{
+  "question": "Can a contradiction provide False for explicit elimination in a written arm?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.unreachable.logic"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::logical::{False};\n\nlogic fn unrelated(p: Prop, q: Prop, yes: @(p), no: @(!p)) -> @(q) {\n    unreachable(_)\n}\n\nlogic fn explicit_fact(q: Prop, h: @(False)) -> @(q) {\n    unreachable(h)\n}\n\nfn explicit_arm(d: bool) -> u32 {\n    if d {\n        if d { 0 } else { unreachable(_) }\n    } else {\n        1\n    }\n}\n"
+  }
+}

@@ -52,14 +52,47 @@ impl Fcx<'_, '_> {
         }
     }
 
+    /// The types that need no check here: an implementation's own, which its
+    /// header is asked about.
+    fn checked_types(&self) -> Vec<Ty> {
+        self.f.owner.and(self.f.self_ty).into_iter().collect()
+    }
+
     pub(super) fn signature_arguments(&mut self) {
-        let mut visited = Vec::new();
+        let mut visited = self.checked_types();
         for i in 0..self.f.params.len() {
             let p = &self.f.params[i];
             self.type_application(p.ty, p.span, &mut visited);
         }
         if let Some(span) = self.f.ret_span {
             self.type_application(self.f.ret, span, &mut visited);
+        }
+    }
+
+    /// Keep the type `ty`, which the body writes or makes a value of at
+    /// `span`, for [`Self::body_applications`]. Logic takes a type for its
+    /// model, which every value has, whatever its class.
+    pub(super) fn applies(&mut self, ty: Ty, span: Span) {
+        if self.logic || self.f.logic {
+            return;
+        }
+        if !matches!(self.tys.kind(ty), Kind::Adt(_, l) if self.tys.len(l) == 0) {
+            self.applied.push((ty, span));
+        }
+    }
+
+    /// The types that the body writes and makes values of, now that their
+    /// arguments are known: each argument must meet the bounds of the
+    /// parameter that it is given for (`core.check.instance`).
+    pub(super) fn body_applications(&mut self) {
+        let mut visited = self.checked_types();
+        for (ty, span) in std::mem::take(&mut self.applied) {
+            let ty = self.final_type(ty);
+            let mut open = Vec::new();
+            self.open_parts(ty, &mut open);
+            if open.is_empty() {
+                self.type_application(ty, span, &mut visited);
+            }
         }
     }
 
@@ -88,10 +121,16 @@ impl Fcx<'_, '_> {
         for i in 0..self.tys.len(list) {
             self.type_application(self.tys.at(list, i), span, visited);
         }
-        let Kind::Adt(id, _) = kind else { return };
         if self.diags.len() != before {
             return;
         }
+        let id = match kind {
+            Kind::Adt(id, _) => id,
+            Kind::Std(Std::Static, _) => {
+                return self.static_target(ty, self.tys.at(list, 0), span);
+            }
+            _ => return,
+        };
         crate::record::record(crate::record::Dep::Item(id));
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
@@ -104,9 +143,7 @@ impl Fcx<'_, '_> {
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
-        if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
-        {
+        if data.generics.len() != self.tys.len(list) {
             return;
         }
         let actual = self.tys.list(list).to_vec();
@@ -138,9 +175,7 @@ impl Fcx<'_, '_> {
             return;
         };
         let (argument, requirement) = match failure {
-            Failure::Copy(i) => (actual[i], "Copy".to_owned()),
-            Failure::Discard(i) => (actual[i], "Discard".to_owned()),
-            Failure::Send(i) => (actual[i], "Send".to_owned()),
+            Failure::Class(i, class) => (actual[i], class.name().to_owned()),
             Failure::Bound(i) => (
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
@@ -161,7 +196,7 @@ impl Fcx<'_, '_> {
             }
         };
         let lacks = match failure {
-            Failure::Send(_) => self.why_local(argument),
+            Failure::Class(_, crate::queries::Class::Send) => self.why_local(argument),
             _ => None,
         };
         let shown = self.show(argument);
@@ -176,6 +211,42 @@ impl Fcx<'_, '_> {
             format!("`{applied}` requires `{shown}: {requirement}`"),
         );
         self.report(d.noted(lacks));
+    }
+
+    /// The value that a `Static<T>` leads to is written out when the program
+    /// is compiled: `T` is `Literal` (`types.static`).
+    fn static_target(&mut self, ty: Ty, target: Ty, span: Span) {
+        let Ok(Some(_)) = crate::queries::associated_value_classes(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            (self.f.file, &self.f.generics, &self.f.bounds),
+            target,
+            crate::queries::Asked {
+                literal: true,
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        let (shown, applied) = (self.show(target), self.show(ty));
+        let mut d = Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("`{shown}` is not `Literal`"),
+            span,
+            format!("`{applied}` requires `{shown}: Literal`"),
+        )
+        .note("a `Static` leads to a value that is written out when the program is compiled");
+        match self.tys.kind(target) {
+            Kind::Param(_) => d = d.help(format!("write the bound `{shown}: Literal`")),
+            Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.literal) => {
+                d = d.help(format!(
+                    "write `#[derive(Literal)]` on the declaration of `{shown}`, if each of its parts can be written out"
+                ));
+            }
+            _ => {}
+        }
+        self.report(d);
     }
 
     /// Each logical argument of a struct or enum type has the type its

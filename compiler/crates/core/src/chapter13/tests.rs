@@ -16,13 +16,87 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1786;
+const CORPUS_SIZE: usize = 1939;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+#[test]
+fn structural_class_depth() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let param: TyParam = from_json(
+        &mut st,
+        serde_json::json!({
+            "name": "T", "bounds": [], "maybeLinear": true
+        }),
+    );
+    let program = Program::default();
+    let kernel = Kernel::new(&mut st, &program).scoped(vec![param]);
+    for (innermost, expected) in [(Ty::Bool, true), (Ty::Param { name: "T".into() }, false)] {
+        let nested = (0..100).fold(innermost, |inner, _| Ty::Tuple {
+            elems: vec![
+                Ty::Bool,
+                Ty::Array {
+                    elem: Box::new(inner),
+                    len: Len::Lit { n: 1 },
+                },
+            ]
+            .into(),
+            proofs: vec![].into(),
+        });
+        assert_eq!(kernel.copy(&mut st, &nested), expected);
+        assert_eq!(kernel.plain(&mut st, &nested), expected);
+        assert_eq!(kernel.discard(&mut st, 64, &nested), expected);
+    }
+}
+
 /// A fixture's JSON, not the prelude and not a fixture's text.
+/// Three routes to the same supertrait must leave the first path to its
+/// ancestors available for a dictionary projection.
+#[test]
+fn inherited_bounds_follow_the_first_complete_path() {
+    use super::{Bound, Ty, kernel::Impls};
+    let mut store = super::new_store();
+    let mut program = Program::default();
+    for (name, supers) in [
+        ("Root", vec!["Left", "Middle", "Right"]),
+        ("Left", vec!["Shared"]),
+        ("Middle", vec!["Shared"]),
+        ("Right", vec!["Shared"]),
+        ("Shared", vec!["Parent"]),
+        ("Parent", vec!["Base"]),
+        ("Base", vec![]),
+    ] {
+        program.traits.push(from_json(&mut store, serde_json::json!({
+            "name": name, "supers": supers,
+            "interface": {"lam": {"domain": {"sort": {"u": 1}}, "body": {"const": {"name": "Bool", "levels": []}}}}
+        })));
+    }
+    let impls = Impls::new(&program, &[]);
+    let receiver = Ty::Param { name: "T".into() };
+    let bound = Bound::new("Root");
+    let closure = impls.closure_at(&mut store, &receiver, &bound);
+    let names: Vec<_> = closure.iter().map(|b| b.r#trait.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"
+        ]
+    );
+    let path = |name: &str, store: &mut Store| {
+        impls.path_to(
+            store,
+            &receiver,
+            std::slice::from_ref(&bound),
+            &mut |_, b| b.r#trait == name,
+        )
+    };
+    assert_eq!(path("Base", &mut store), Some((0, vec![0, 0, 0, 0])));
+    assert_eq!(path("Missing", &mut store), None);
+}
+
 fn is_fixture(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e == "json")
         && path.file_name().is_some_and(|n| n != "prelude.json")
@@ -30,7 +104,7 @@ fn is_fixture(path: &std::path::Path) -> bool {
 
 fn read(path: &std::path::Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    terms::from_json(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// Every program the model exports reads into these types and writes back
@@ -553,7 +627,7 @@ fn enum_cases_reduce_on_a_variant() {
             }),
             body: Arc::new(nat.clone()),
         }),
-        u: 1,
+        u: 1.into(),
         arms: vec![
             num("0"),
             Tm::Lam {
@@ -593,14 +667,14 @@ fn enum_cases_reduce_on_a_variant() {
     let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
     let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
     let o = Tm::Var { x: "o".into() };
-    let proof = |u, some| Tm::Cases {
+    let proof = |u: u32, some| Tm::Cases {
         s: Arc::new(shape.clone()),
         t: Arc::new(o.clone()),
         r: Arc::new(Tm::Lam {
             domain: Arc::new(ty.clone()),
             body: Arc::new(at(Tm::Bound { i: 0 })),
         }),
-        u,
+        u: u.into(),
         arms: vec![
             witness(variant("None", vec![])),
             Tm::Lam {
@@ -644,6 +718,7 @@ fn models_of_struct_and_enum_values_reduce() {
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()).into(),
@@ -665,6 +740,7 @@ fn models_of_struct_and_enum_values_reduce() {
     });
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Pair.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -678,6 +754,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // an array field.
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Grid.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -1468,7 +1545,7 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "facts": [],
+            "x": "held", "args": [], "binds": ["key"],
             "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({
@@ -2114,6 +2191,160 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
 }
 
 #[test]
+fn growing_supertrait_cycles_are_rejected_by_name() {
+    use super::{Bound, TraitDecl, Ty};
+
+    // Also enter a mutual cycle through a trait outside it. Checking its
+    // dictionary must terminate without blaming it for the cycle.
+    for edges in [
+        &[("Grow", "Grow")][..],
+        &[("Entry", "Grow"), ("Grow", "Other"), ("Other", "Grow")],
+    ] {
+        let mut st = super::new_store();
+        let mut p = Program::default();
+        for &(name, parent) in edges {
+            let mut decl: TraitDecl = from_json(
+                &mut st,
+                serde_json::json!({"name": name, "params": ["T"], "interface": var_json("iface")}),
+            );
+            let arg = Ty::Param { name: "T".into() };
+            let arg = if name == "Grow" {
+                Ty::Ptr {
+                    target: Box::new(arg),
+                }
+            } else {
+                arg
+            };
+            decl.supers.push(Bound {
+                args: vec![arg].into(),
+                ..Bound::new(parent)
+            });
+            if name == "Entry" {
+                decl.super_dicts.push(decl.supers[0].clone());
+            }
+            p.traits.push(decl);
+        }
+        let e = super::check::check_program(&mut st, &p).unwrap_err();
+        assert_eq!(e.rule, super::error::Rule::CheckTrait);
+        assert_eq!(e.decl, "Grow");
+        assert_eq!(e.detail, "Grow is its own supertrait");
+
+        // The name-only query visits each trait once.
+        let impls = super::kernel::Impls::new(&p, &[]);
+        let names = impls.bound_closure(edges[0].0);
+        assert!(
+            names
+                .iter()
+                .map(|n| n.as_str())
+                .eq(edges.iter().map(|e| e.0))
+        );
+    }
+}
+
+/// S<A: G<bool>> before G acquires its cyclic supertraits.
+fn bounded_struct(st: &mut Store) -> Program {
+    use serde_json::json;
+    let mut p = Program::default();
+    // A depth limit based on the number of traits still permits a large tree.
+    for i in 0..10 {
+        p.traits.push(from_json(
+            st,
+            json!({
+                "name": format!("L{i}"), "interface": var_json("iface")
+            }),
+        ));
+    }
+    p.traits.push(from_json(
+        st,
+        json!({
+            "name": "G", "params": ["T"], "interface": var_json("iface")
+        }),
+    ));
+    p.structs.push(from_json(
+        st,
+        json!({
+            "name": "S", "plain": true, "indices": [], "fields": [["x", "bool"]],
+            "typeParams": [{"name": "A", "bounds": [{"trait": "G", "args": ["bool"]}]}]
+        }),
+    ));
+    p
+}
+
+fn grow_supertraits(st: &mut Store, p: &mut Program) {
+    use serde_json::json;
+    let t = json!({"param": {"name": "T"}});
+    let ptr = json!({"ptr": {"target": t}});
+    let g = p.traits.find_mut(|t| t.name == "G").unwrap();
+    g.supers = from_json(
+        st,
+        json!([
+            {"trait": "G", "args": [ptr]},
+            {"trait": "G", "args": [{"ptr": {"target": ptr}}]},
+            {"trait": "G", "args": [{"slice": {"elem": t}}]}
+        ]),
+    );
+}
+
+fn assert_g_cycle(e: super::error::CoreError) {
+    assert_eq!(e.rule, super::error::Rule::CheckTrait);
+    assert_eq!(e.decl, "G");
+    assert_eq!(e.detail, "G is its own supertrait");
+}
+
+#[test]
+fn branching_cycle_before_struct_bounds() {
+    let mut st = super::new_store();
+    let mut p = bounded_struct(&mut st);
+    grow_supertraits(&mut st, &mut p);
+    assert_g_cycle(super::check::check_program(&mut st, &p).unwrap_err());
+}
+
+fn with_bounded_snapshot(st: &mut Store) -> Program {
+    let p = bounded_struct(st).complete_after(st, super::prelude());
+    assert!(p.snaps.iter().any(|s| s.name == "S"));
+    p
+}
+
+#[test]
+fn branching_cycle_before_snapshot_diagnostics() {
+    let mut st = super::new_store();
+    let mut p = with_bounded_snapshot(&mut st);
+    grow_supertraits(&mut st, &mut p);
+    assert_g_cycle(super::check::check_program(&mut st, &p).unwrap_err());
+}
+
+#[test]
+fn branching_cycle_in_a_live_trait_edit() {
+    use serde_json::json;
+    let mut st = super::new_store();
+    let library = super::kernel::LibraryKernel::admit(&mut st, super::prelude()).unwrap();
+    let mut live = super::check::FillingSession::new(NewestFact, Some(&library));
+    let mut p = with_bounded_snapshot(&mut st);
+    // A shared client function enables the live replacement path.
+    p.fns.push(from_json(
+        &mut st,
+        json!(["run", {
+            "cAbi": false, "dropDef": false, "erased": false, "generic": [],
+            "gives": [], "needs": [], "params": [], "result": "result",
+            "results": 0, "typeParams": [], "ret": {"owned": {"ty": "bool"}}
+        }]),
+    ));
+    p.bodies.push(from_json(
+        &mut st,
+        json!(["run", {"ret": {
+            "gives": [], "o": {"const": {"c": {"bool": {"value": true}}}}
+        }}]),
+    ));
+    p.share_clients();
+    live.check_and_fill(&mut st, &mut p, 1).unwrap();
+    let mut bad = p.clone();
+    grow_supertraits(&mut st, &mut bad);
+    assert_g_cycle(live.check_and_fill(&mut st, &mut bad, 1).unwrap_err());
+    live.check_and_fill(&mut st, &mut p, 1).unwrap();
+    assert!(live.sparse());
+}
+
+#[test]
 fn moving_a_trait_remaps_the_supertrait_dictionary() {
     use super::ids::Moved;
     use super::terms::mk;
@@ -2173,6 +2404,32 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     };
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
+}
+
+#[test]
+fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
+    use serde_json::{Value, json};
+
+    let mut store = super::new_store();
+    let mut head = |binder: &str, receiver: Value, argument: Value| -> super::Impl {
+        from_json(
+            &mut store,
+            json!({
+                "trait": "Relation",
+                "witness": var_json("w"),
+                "typeParams": [{"name": binder, "bounds": []}],
+                "ty": receiver,
+                "args": [argument],
+            }),
+        )
+    };
+    let left = head("T'", json!({"param": {"name": "T'"}}), json!("bool"));
+    let right = head("T", json!("char"), json!({"param": {"name": "T"}}));
+
+    let k = super::kernel::Kernel::new(&mut store, super::prelude());
+    let mut overlap = |i, j| super::overlap::impls_overlap(&k, &mut store, i, j);
+    assert!(overlap(&left, &right));
+    assert!(overlap(&right, &left));
 }
 
 /// The program emitted by TypeLevelTests.lean. The argument disappears
@@ -2277,8 +2534,10 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         name: "Pair".into(),
         params,
         variants: vec![("mk".into(), mk::record_shape(&mut st, "mk", &fields))],
+        group: vec![],
         is_struct: true,
         recursive: false,
+        level: 1,
     };
     let made = d.inductive(&mut st, p.types(), None).unwrap();
     assert_eq!(made.inductive.level_params, 3);

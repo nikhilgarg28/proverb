@@ -76,7 +76,7 @@ predate numbered RFCs without changing their status.
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 | [123-proposed-closure-lists](123-proposed-closure-lists.md) | Closures list everything they use, by name or by type (RFC 0123, accepted, not built) |
 | [127-proposed-types-in-groups](127-proposed-types-in-groups.md) | Types that contain each other, and logic fns that call each other (RFC 0127, accepted, not built) |
-| [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
+| [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, built) |
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121, 0130, 0171 and 0172, accepted, not built) |
 | [49-proposed-drop-contracts](49-proposed-drop-contracts.md) | What `drop` borrows and gives, `Merged` for two parts that need one permission, and the `drop` of `Vec` and `Box` (RFC 0049, accepted, built but for some drops) |
 | [128-proposed-static-mut](128-proposed-static-mut.md) | `static mut` for every type: `StaticMut`, `StaticCell`, `MemBlock::UNINIT`, a `MemBlock`'s bytes (RFC 0128, accepted, being built) |
@@ -96,10 +96,21 @@ predate numbered RFCs without changing their status.
 | [115-proposed-foreign-boundary](115-proposed-foreign-boundary.md) | What may pass between Proverb and code in another language, `import c`, and what is trusted (RFC 0115, accepted, being built) |
 | [175-proposed-memory-of-a-waiting-fiber](175-proposed-memory-of-a-waiting-fiber.md) | How a function that may wait is compiled, and what a waiting fiber keeps (RFC 0175, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
-| [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |
+| [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built; its rules for the core changed by RFCs 0210, 0211 and 0213, accepted) |
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
 | [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
+| [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
+| [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, accepted, not implemented) |
+| [215-proposed-kept-values](215-proposed-kept-values.md) | A value that a scope keeps from its start to its end (RFC 0215, accepted, not built) |
+| [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
+| [222-proposed-repeated-variants](222-proposed-repeated-variants.md) | Arrays of one variant without fields, for types that are not `Copy` (RFC 0222, accepted, being built) |
+| [217-proposed-cells](217-proposed-cells.md) | Cells, values that change behind `&`, and the types stored in place on top of them (RFC 0217, accepted, not built) |
+| [227-proposed-references](227-proposed-references.md) | One kind of reference, with lifetimes as in Rust, and where borrows end (RFC 0227, accepted, being built) |
+| [229-proposed-deref-as-in-rust](229-proposed-deref-as-in-rust.md) | Following a type to its value as Rust does: `*x`, and `&b` at an argument (RFC 0229, accepted, being built) |
+| [228-proposed-rust-crates](228-proposed-rust-crates.md) | Rust crates in a Proverb program (RFC 0228, accepted, being built) |
+| [232-proposed-more-rust-functions](232-proposed-more-rust-functions.md) | 128-bit integers, arrays and `!` for Rust functions (RFC 0232, accepted) |
+| [234-proposed-generic-rust](234-proposed-generic-rust.md) | Generic Rust functions and types (RFC 0234, accepted) |
 
 ## Conventions
 

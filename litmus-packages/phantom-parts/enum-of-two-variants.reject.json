@@ -1,0 +1,15 @@
+{
+ "question": "Is an enum of two variants refused as `Phantom`, although neither has a field?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nenum Place {\n    Here,\n    Away,\n}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "runtime type"
+ }
+}

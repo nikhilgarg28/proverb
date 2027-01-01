@@ -23,12 +23,12 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   from `//` to the end of its line.
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
-- Keywords: `as asm break const continue else enum exists extern false fn
-  for forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted try type unfold union use
+- Keywords: `as asm break const continue else enum exists extern false fn for
+  forall if impl in let logic loop match move mut prop prove pub return
+  self Self static struct trait true trusted try type unfold union use
   using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
-  `import`, `interface`.
+  `import`, `interface`, `rewrite`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
   loops, `by` before a proof, `take` before a name, `derive` before `impl`, `open` before `logic`,
   and the module and visibility words below.
@@ -119,7 +119,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
             | `const` path-type                         -- a C pointer to constant data
-            | `extern`? `fn` `(` list(type) `)` (`->` type)?
+            | `extern`? `fn` `(` list(type) `)` (`->` type)?   -- then `needs`, `gives`, unless after a result
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
@@ -158,17 +158,11 @@ binding a value from naming its proof.
 block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
 bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
-
-`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
-expression, `_`, `compute` or `linear`. A `by` after the right side is the
-rewrite's, even when the right side ends in a `prove!`, a quantifier or a
-closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
 `loop`, `for`, `using .. { }`, `try`, `asm`, a block) needs no `;` as a statement.
@@ -368,6 +362,8 @@ import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+
+    fn each(items: &[u32], f: extern fn(&u32) needs(&Abort)) needs(&Abort);
 }
 
 import c "list.h" {
@@ -569,9 +565,6 @@ fn reasoning() {
     let t = Now() @ proof;
     prove!(true) by compute;
     prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
-    rewrite a => b by p;
-    rewrite a => b by (prove!(a === b) by p);
-    rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);

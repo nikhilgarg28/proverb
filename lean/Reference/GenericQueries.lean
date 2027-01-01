@@ -10,9 +10,12 @@ private def traitName (key : String) := "source trait " ++ key
 private def dataName (key : String) := "source data " ++ key
 private def atomName (key : String) := "source primitive " ++ key
 private def tupleName (n : Nat) := s!"source tuple {n}"
+/-- binder `k` of function `key`'s `Some` result (`gen.some.opaque`) -/
+private def opaqueName (key : String) (k : Nat) := s!"source opaque {key} {k}"
 /-- Marks an entry in the parameters of a function pointer type. -/
 private def entryName (gives : Bool) := s!"source entry {gives}"
 private def arrayName := "source array"
+private def staticName := "source static"
 private def numberName (n : Nat) := s!"source number {n}"
 private def parameter (traitScope : Bool) (i : Nat) : String :=
   if traitScope && i == 0 then "Self" else s!"p{if traitScope then i-1 else i}"
@@ -24,14 +27,21 @@ inductive Dependency where
   | entry (gives : Bool)
   | atom (name : String)
   | array
+  | static
   | number (n : Nat)
   | arrow
+  /-- an opaque type: a struct with no fields, of its bound's classes -/
+  | opaque (key : String) (k : Nat)
   deriving BEq, Inhabited
 
 structure BuildState where
   program : Proverb.Program := {}
   pending : List Dependency := []
   seen : List Dependency := []
+  /-- the opaque types met, each at its arguments, whose bounds the query
+  assumes (`gen.some.opaque`) -/
+  opaques : List Ty := []
+  recording : Bool := true
   /-- which generic arguments of a declaration are logical values -/
   logicalAt : String → List Bool := fun _ => []
   deriving Inhabited
@@ -84,6 +94,9 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .array t n =>
     require .array
     return .apply arrayName [← encode traitScope t, ← encode traitScope n] []
+  | .static t =>
+    require .static
+    return .apply staticName [← encode traitScope t] []
   | .number n => require (.number n); return .named (numberName n)
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
@@ -110,6 +123,11 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .assoc key member (receiver::args) =>
     require (.trait key)
     return .assoc (traitName key) (← encode traitScope receiver) (← args.mapM (encode traitScope)) [] member []
+  | t@(.opaqueTy key k args) =>
+    require (.opaque key k)
+    if (← get).recording && !(← get).opaques.contains t then
+      modify fun s => {s with opaques := s.opaques ++ [t]}
+    return .apply (opaqueName key k) (← args.mapM (encode traitScope)) []
   | _ => throw "source query contains an unresolved or unrepresented type"
 
 private def application (traitScope : Bool) (a : TraitApplication) : Build Proverb.TraitApplication := do
@@ -155,7 +173,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     let some path := f.child b "PathType" | throw "unrepresented bound"
     let some tok := (segments f path).1.back? | throw "unnamed bound"
     let isClass := match tf.names[tok]? with
-      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send"].contains name ||
+      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send","Literal"].contains name ||
         (logical && name == "Logical" && !f.has b "Question" && !f.has b "Bang")
       | _ => false
     if isClass then
@@ -202,6 +220,11 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
       | _ => pure ()
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
+
+/-- Whether a `where` clause asks a class of another type than a parameter.
+No query answers for such a declaration, as nothing records the condition. -/
+def whereUnrepresented (w : World) (sc : TyScope) (decl : Nat) : Bool :=
+  (whereBounds w sc decl).run (start w) matches .error _
 
 /-- Which classes an associated type asks for. -/
 def associatedClass (w : World) (fi n : Nat) : Asked := Id.run do
@@ -454,7 +477,7 @@ private def readData (w : World) (key : String) : Build Unit := do
   -- a permission is over its type arguments (`types.owner`)
   let over : Proverb.Over := if hasClass w a.file a.node "Phantom" then .arguments else .nothing
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
-    oneThread := w.lang.get? "one_thread" == some key,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
+    oneThread := w.lang.get? "one_thread" == some key || a.tied,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
 private partial def finish (w : World) : Build Unit := do
   let s ← get
@@ -475,12 +498,25 @@ private partial def finish (w : World) : Build Unit := do
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {
           name := arrayName,fields := [("0",.param (parameter false 0))],copy := true,plain := true}}]}}
+    | .static =>
+      -- a handle is `Copy`, whatever it leads to (`types.static`)
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
+        parameters := [{name := parameter false 0,discard := false}],
+        definition := {name := staticName,fields := [],copy := true}}]}}
     | .arrow =>
       -- Logical functions retain the domain and codomain for matching.
       -- Their representation has no runtime fields or class requirements.
       let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := "source arrow",fields := [],copy := true}}]}}
+    -- its classes are its bound's (`gen.some.type`)
+    | .opaque key k =>
+      let some i := w.fnOf[key]? | throw "unknown source opaque type"
+      let sig := w.fns[i]!
+      let some o := sig.opaques[k]? | throw "unknown source opaque type"
+      let ps ← parameters w sig.file sig.generics
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {oneThread := o.maybeLocal,parameters := ps,definition := {name := opaqueName key k,fields := [],copy := o.copy,linear := o.maybeLinear}}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -509,9 +545,30 @@ def requiresItself (p : Proverb.Program) : Bool := Id.run do
     if seen.contains t.name then return true
   return false
 
+/-- The bounds of each opaque type the query met, at its arguments: what
+the query may assume of it (`gen.some.opaque`). The bound is written at the
+function's own parameters; the opaque types it meets there are not the
+query's. -/
+private def scopeOpaques (w : World) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
+  let mut out := []
+  let mut next := 0
+  while next < (← get).opaques.length do
+    let t := (← get).opaques[next]!
+    next := next + 1
+    let .opaqueTy key k args := t | continue
+    let some i := w.fnOf[key]? | throw "unknown source opaque type"
+    let some o := w.fns[i]!.opaques[k]? | throw "unknown source opaque type"
+    let a := args.toArray
+    modify fun s => {s with recording := false}
+    for b in o.bounds do
+      out := out ++ [← application traitScope
+        {b with receiver := b.receiver.subst a, arguments := b.arguments.map (·.subst a)}]
+    modify fun s => {s with recording := true}
+  return out
+
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
-    (required : Array TraitApplication := #[]) (omitDeclared := false) :
+    (required : Array TraitApplication := #[]) (omitDeclared := false) (definedClasses := true) :
     Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
@@ -523,6 +580,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
+    let requirements := requirements ++ (← scopeOpaques w traitScope)
     unless omitDeclared do discard <| genericBounds w scope traitScope
     let (ps,_) ← binders w scope.file scope.generics traitScope
     finish w
@@ -536,7 +594,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   let some rejected := w.invalidAssociated | throw "implementation forms have not been checked"
   if state.program.traits.any (fun t => rejected.any (traitName · == t.name)) then
     throw "an associated type defined against its rule"
-  Proverb.Generics.checkDeclarations state.program
+  Proverb.Generics.checkDeclarations state.program definedClasses
   return (state.program,s,args,goals)
 
 partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
@@ -578,7 +636,16 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     if n == arrayName then
       let [a,b] := args | throw "wrong source array arity"
       return .array a b
+    if n == staticName then
+      let [a] := args | throw "wrong source static arity"
+      return .static a
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
+    if n.startsWith "source opaque " then
+      match ((n.drop "source opaque ".length).toString.splitOn " ") with
+      | [key, k] => match k.toNat? with
+        | some k => return .opaqueTy key k args
+        | none => throw "unknown source opaque type"
+      | _ => throw "unknown source opaque type"
     if n.startsWith "source tuple " then
       let some arity := (n.drop "source tuple ".length).toString.toNat? | throw "unknown source tuple"
       if arity != args.length then throw "wrong source tuple arity"
@@ -748,11 +815,39 @@ inductive RequirementFailure where
   | bound (index : Nat)
   deriving BEq, Inhabited, Repr
 
+/-- Whether the values of a type can be written out in full
+(`types.class.literal`), where `params` says it of the type parameters in
+scope; `none` where that is not known here. -/
+partial def literalType (w : World) (params : Array Bool) : Ty → Option Bool
+  | .int _ | .float _ | .bool | .char | .str | .static _ => some true
+  | .tuple parts => all parts
+  | .array elem _ | .slice elem => literalType w params elem
+  | .adt key args => do
+    let a ← w.adts[key]?
+    if !hasClass w a.file a.node "Literal" then return false
+    all ((a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)).map
+      (·.subst args.toArray))
+  | .param i => params[i]?
+  | .assoc .. | .unknown | .error | .var _ => none
+  | _ => some false
+where
+  all (parts : List Ty) : Option Bool :=
+    parts.foldlM (fun ok t => (literalType w params t).map (ok && ·)) true
+
+/-- Which of a declaration's parameters are bounded by `Literal`. -/
+def literalParams (w : World) (sc : TyScope) : Array Bool :=
+  let tf := w.files[sc.file]!
+  sc.generics.map fun g => g.boundNodes.any fun b =>
+    (((tf.src.child b "PathType").bind fun p => (segments tf.src p).1.back?).bind
+      (tf.names[·]?)).any fun
+      | .builtin _ "Literal" | .planned _ "Literal" => true
+      | _ => false
+
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
-def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (arguments : List (Ty × Asked)) (required : Array TraitApplication) :
-    Except String (Option RequirementFailure) := do
+partial def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (arguments : List (Ty × Asked)) (required : Array TraitApplication)
+    (definedClasses := true) : Except String (Option RequirementFailure) := do
   if arguments.isEmpty && required.isEmpty then return none
   let inputs := arguments.map (·.1)
   -- A class query with no assumptions has no trait environment to import.
@@ -761,7 +856,7 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
     | .param _ | .int _ | .float _ | .char | .bool => true
     | _ => false)
   let check (omitDeclared : Bool) : Except String (Option RequirementFailure) := do
-    let (program,s,types,goals) ← build w inputs scope declared required omitDeclared
+    let (program,s,types,goals) ← build w inputs scope declared required omitDeclared definedClasses
     for ((t,(_,asked)),i) in (types.zip arguments).zipIdx do
       if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
       if asked.copy || asked.discard then
@@ -774,7 +869,16 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
       if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
     return none
   let result := check intrinsicClassesOnly
-  if result.isOk || intrinsicClassesOnly || declared.isEmpty then return ← result
+  if result.isOk then return ← result
+  -- The declaration in error may be one that holds this very argument
+  -- (`struct Tree { inside: Dir<Tree> }`). An argument lacks its class
+  -- whatever else is wrong.
+  if definedClasses then
+    match checkRequirements w scope declared arguments #[] false with
+    | .ok (some (.typeArgument _)) | .ok (some (.bound _)) => pure ()
+    | .ok (some lacking) => return some lacking
+    | _ => pure ()
+  if intrinsicClassesOnly || declared.isEmpty then return ← result
   -- Weakening preserves a successful derivation. A missing proof in the
   -- smaller scope cannot establish failure in the original scope.
   if let .ok none := check true then return none
@@ -810,17 +914,22 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
-  -- a logical argument (`k` of `Alive<k>`) is not a type whose classes
-  -- this check reads, at a call or in a written type
-  if calleeScope.generics.any (·.kind == .logical) then
-    throw "logical parameters are not represented in this source query"
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run (start w)
   let ps ← parameters w calleeScope.file calleeScope.generics
   let ps := match ps, calleeScope.generics[0]? with
     | p :: rest, some g => (if traitScope then {p with discard := selfDiscard w calleeScope.file g} else p) :: rest
     | ps, _ => ps
-  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
+  -- a logical argument (`k` of `Alive<k>`) is not a type with a class
+  let arguments := (actual.toList.zip ps).zip calleeScope.generics.toList
+    |>.filter (·.2.kind != .logical)
+    |>.map fun ((t,p),_) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
+  for (literal,i) in (literalParams w calleeScope).toList.zipIdx do
+    if !literal then continue
+    match literalType w (literalParams w scope) (actual[i]?.getD .unknown) with
+    | some true => pure ()
+    | some false => return some (.bound i)
+    | none => throw "whether a type is Literal is not known"
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
@@ -887,6 +996,9 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
     selfTy := callee.owner,traitContext := callee.traitContext}
   let traitScope := callee.traitOwner.isSome
   discard <| (whereBounds w {calleeScope with generics := callee.generics} callee.node).run (start w)
+  -- a call of such a function is not compared yet
+  if calleeScope.generics.any (·.kind == .logical) then
+    throw "logical parameters are not represented in this source query"
   applicationRequirements w scope declared calleeScope traitScope callee.bounds (actual.extract 0 arity)
 
 /-- Check the supplied arguments independently of the nominal's field representation.

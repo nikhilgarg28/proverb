@@ -15,13 +15,19 @@ pub fn check_data(catalog: &Catalog, d: &DataDecl) -> Result<()> {
         bounds: d.bounds.clone(),
     };
     let mut env = Environment::new(catalog, &scope);
-    for b in &d.bounds {
-        env.application_well_formed(b)?;
-    }
-    for t in &d.fields {
-        env.well_formed(t)?;
-    }
-    Ok(())
+    d.bounds
+        .iter()
+        .try_for_each(|b| env.application_well_formed(b))
+}
+
+/// Check what a struct or enum holds, where its bounds are checked already.
+pub fn check_fields(catalog: &Catalog, d: &DataDecl) -> Result<()> {
+    let scope = Scope {
+        parameters: d.parameters.clone(),
+        bounds: d.bounds.clone(),
+    };
+    let mut env = Environment::new(catalog, &scope);
+    d.fields.iter().try_for_each(|t| env.well_formed(t))
 }
 
 pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
@@ -34,9 +40,10 @@ pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
     let scope = Scope {
         parameters: std::iter::once(TypeParameter {
             name: Param::Own,
-            copy: false,
-            discard: false,
-            send: t.send,
+            asked: Asked {
+                send: t.send,
+                ..Asked::default()
+            },
         })
         .chain(t.parameters.iter().cloned())
         .collect(),
@@ -84,17 +91,8 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
         }
         let value = &definition.value;
         env.well_formed(value)?;
-        if a.copy || a.discard {
-            let c = env.classes(value)?;
-            if a.copy && !c.copy {
-                return Err("Copy is required of an associated type".into());
-            }
-            if a.discard && !c.discard {
-                return Err("Discard is required of an associated type".into());
-            }
-        }
-        if a.send && !env.send(value)? {
-            return Err("Send is required of an associated type".into());
+        if env.missing_class(a.asked, value)?.is_some() {
+            return Err("an associated type lacks a class that is required of it".into());
         }
         let own: List<_> = definition.indices.iter().copied().map(Term::Var).collect();
         let projection = Ty::Assoc(

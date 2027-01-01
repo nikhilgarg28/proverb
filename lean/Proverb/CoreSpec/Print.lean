@@ -139,6 +139,7 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .static t => "static " ++ ty t
   | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
@@ -158,7 +159,9 @@ partial def ty : CTy KTm KTy → String
   | .any bs ls body =>
       let tys := bs.mapIdx fun i (bounds, marks) =>
         let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+          ++ bounds.map fun (I, args, fixed) =>
+            let shown := args.map ty ++ fixed.map fun (n,t) => n ++ " = " ++ ty t
+            if shown.isEmpty then I else I ++ "<" ++ commas shown ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with
@@ -179,6 +182,7 @@ partial def datum : Datum → String
   | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
   | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
@@ -196,6 +200,7 @@ partial def operand : Operand KTm KTy → String
   | .const c => const c
   | .param n => n
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .staticAddr p => "&static " ++ place p
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -294,7 +299,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
-  | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .select p v t h s =>
+    line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
       term t ++ " as " ++ h ++ ";") s
@@ -318,8 +324,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
-  | .enter v f x k facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
+  | .enter v f x args bs s =>
+      line ("enter " ++ v ++ " := " ++ target f ++ "(" ++ commas (("&" ++ x) :: args.map arg) ++ ") -> (" ++ commas bs ++ ");") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -369,7 +375,7 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .staticGet => "static_get"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"

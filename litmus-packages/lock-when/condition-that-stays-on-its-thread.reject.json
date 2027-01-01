@@ -1,0 +1,17 @@
+{
+  "question": "May a condition capture what can't leave its thread?",
+  "spec": [
+    "std.lock.when"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::Cell;\nuse std::lifetime::{Alive, Lifetime, Ref};\nuse std::logical::ModelOf;\nuse std::sync::{Condition, Mutex};\nuse std::task::Cancelled;\n\npub struct Above { seen: Cell<u32> }\n\nimpl Condition<u32> for Above {\n    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<u32>) -> Prop { v > 3 }\n\n    fn holds(&self, v: &u32) -> (r: bool)\n        gives(@(r === true <==> Self::answer(self, v)))\n    {\n        self.seen.set(v);\n        v > 3\n    }\n}\n\nfn wait<k: Lifetime>(a: Ref<k, Mutex<u32>>) -> Result<(), Cancelled> needs(&Alive<k>, &mut Suspend) {\n    let w = a.lock_when(Above { seen: Cell::new(0) });\n    using w as n {\n        let _n = n?;\n        Ok(())\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

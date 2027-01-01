@@ -354,6 +354,7 @@ impl Emit<'_> {
             .map(|(i, (a, _))| match a {
                 a if self.copied(a).is_some() => format!("pv_arg{i}"),
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
             })
             .collect::<Vec<_>>()
@@ -368,8 +369,9 @@ impl Emit<'_> {
     /// through that pointer is taken to change nothing. They read a copy
     /// `t = *in; *out = f(t)` correctly, and it costs no instructions.
     fn copied<'a>(&self, a: &'a Arg) -> Option<(TypeId, &'a Place)> {
-        let Arg::Value(Operand::Read(p)) = a else {
-            return None;
+        let p = match a {
+            Arg::Value(Operand::Read(p)) | Arg::Moved(p) => p,
+            _ => return None,
         };
         let ty = self.p.place_ty(self.f, p);
         let structure = matches!(
@@ -635,7 +637,7 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
                 self.operand(o)
@@ -647,6 +649,16 @@ impl Emit<'_> {
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
+            Stmt::Wait(at, old) => self.line(format!(
+                "pv_wait({}, {});",
+                self.operand(at),
+                self.operand(old)
+            )),
+            Stmt::Wake { at, all } => self.line(format!(
+                "pv_wake({}, {});",
+                self.operand(at),
+                u8::from(*all)
+            )),
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",

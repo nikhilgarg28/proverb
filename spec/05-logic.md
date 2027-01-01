@@ -3,6 +3,9 @@
 Logical code describes and proves things about runtime code. It is checked
 and then erased.
 
+[Chapter 120](120-proposed-without-rewrite.md) removes this chapter's four
+`logic.rewrite` rules, further down, and stands in their place.
+
 ## Foundations
 
 r[logic.theory]
@@ -464,21 +467,34 @@ to the matched model can identify that arm, as for `replace`. Search
 does not enumerate the constructors of an unknown enum or struct value.
 The programmer supplies the match or a
 fact that states the common conclusion.
-An equation between two values of an enum or struct model, after evaluation,
-is read by their constructors: between different constructors it is a
-contradiction, which proves any goal; between one constructor it gives each
-field's equation, and the fields' equations prove it. Each case is searched
-like the hole itself. Reading a fact this way never opens a definition.
+An equation between two values of an enum or struct model, after
+evaluation, is read by their constructors. Between different
+constructors it establishes a contradiction. Between values of one
+constructor it gives the equation of each corresponding pair of
+fields, except a field whose type depends on another field.
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
 An equation `x === y` whose sides have type `Snap<T>` also gives the
 equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
-equation of models does not make one of snapshots known, for any `T`.
+equation of models does not make one of snapshots known. Only a goal that
+equates two bounded integers or two `char`s is proved from their values
+(`types.logical.snapshot.int`).
 An equation `x === y` between two values of one struct also gives
 `x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
 `x`, of `y`, or of a value that such equations link to them. A field that
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
+
+Facts that contradict each other prove the goal `False` and no other
+goal. A fact of type proposition `False` in scope has the same effect.
+This is decided by the facts in scope where the hole stands, before the
+hole takes a case or introduces a premise. If a proof strategy opens
+named functions, the facts are read with those functions opened.
+A contradiction that needs the assumption of a case or premise
+introduced by search closes that case. The rule
+applies to explicit and implicit holes. [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,

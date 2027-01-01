@@ -73,6 +73,10 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// The types whose sizes ([`ExprKind::Size`]) the tree names, in the
+    /// order of their first use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sized: Vec<PathId>,
     /// For each instance in `tys` of a struct or enum whose type parameters
     /// have trait bounds, what meets each bound, in the order of the
     /// parameters and then of the bounds on each, where this declaration
@@ -190,6 +194,9 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// A function parameter requiring closed type arguments (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
     /// The parameter of std's `Foreign`, which may stand for a foreign object
     /// (`foreign.object.foreign`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -201,7 +208,7 @@ pub struct TyParam {
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
@@ -269,7 +276,9 @@ pub struct Give {
 
 /// An entry that the block, `if`, `match` or `using` at `form` hands on
 /// (`fn.contract.tail`): the local `local`, in scope where the form stands,
-/// takes what each path through the form gives.
+/// takes what each path through the form gives. A proof is taken at the end
+/// of a form with branches, and `from` has one local for each branch that
+/// reaches it: a call's, or that of a form that the branch ends in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PassedOn {
     pub form: NodeId,
@@ -314,6 +323,9 @@ pub const PROJECTIONS: [&str; 3] = [
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
+    /// A Some binder with ?Discard is an obligation at the source level.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_linear: bool,
     pub name: String,
     pub ty: TyId,
     pub mutable: bool,
@@ -331,7 +343,37 @@ pub enum Decidable {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpaqueUse {
+    /// Public logical proposition, before erasing the caller's witnesses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposition: Option<TermId>,
+    /// Positions of type arguments mentioning a hidden parameter. A call
+    /// returning unit can still establish facts about these arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<(usize, TyId)>,
+    /// The same for the arguments of the implementation that a call of a
+    /// trait member selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implementation: Vec<(usize, TyId)>,
+    /// The call reaches a trait member through a public bound of a hidden
+    /// type. Its contract is the trait's, not the private implementation's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub through_bound: bool,
+    /// The source type, with a distinct parameter for each hidden type.
+    /// The accompanying substitutions are used only when specializing proofs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<(TyId, Vec<(String, TyId)>)>,
+    pub by_move: bool,
+    /// Product paths which must be consumed, even for plain representations.
+    pub linear: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FnDecl {
+    /// Source ownership of opaque values, keyed by binding or expression.
+    /// The lowered TyId alone describes only the representation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opaque: Vec<(NodeId, OpaqueUse)>,
     pub type_params: Vec<TyParam>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -633,7 +675,8 @@ pub struct ImplDecl {
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
-    /// The values of the associated types with indices.
+    /// The values of the associated types with indices, and of those that
+    /// have proofs, whose propositions name locals of their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
 }
@@ -662,7 +705,7 @@ impl Expr {
     /// call or aggregate. Even a place can invoke an indexer or accessor.
     pub fn may_emit(&self) -> bool {
         match &self.kind {
-            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Lit(_) | ExprKind::FnItem(_) | ExprKind::Handle(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
                 !matches!(place.kind, ExprKind::Local(_))
             }
@@ -768,6 +811,19 @@ pub enum ImplRef {
         elems: Vec<TyId>,
         impls: Vec<ImplRef>,
     },
+}
+
+/// What the compiler declares on a type about the size of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SizeMember {
+    /// `T::measure(s)`, of a type with no type parameters.
+    Size,
+    /// `T::measure_by(s, f1, ..)`, given the size of each type argument.
+    By,
+    /// The equation at a variant, by its position, or at the fields of a
+    /// struct.
+    Equation(u32),
 }
 
 /// The `drop` that ends a value of type `ty`, and what its contract asks
@@ -913,6 +969,14 @@ pub enum ExprKind {
     Lit(Lit),
     Local(LocalId),
     Static(PathId),
+    /// A handle to a value of the compiled program (`types.static.form`):
+    /// to the static this names, or to the constant that it writes out. The
+    /// value of a handle to a slice is an array.
+    Handle(Box<Expr>),
+    /// The place in the compiled program of the constant that this writes
+    /// out, where a part of it is read or it is lent (`const.use`). It is
+    /// never written.
+    Constant(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..
@@ -974,12 +1038,12 @@ pub enum ExprKind {
         mode: Mode,
         place: Box<Expr>,
     },
-    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
-    /// With `merged`, the two sides of a `Merged` (`perm.merged`). A place
-    /// can be a `PlaceTuple` itself.
+    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024). Each part is a place, a
+    /// proof about the places (RFC 0136), or again such a tuple. With
+    /// `merged`, the two sides of a `Merged` (`perm.merged`).
     PlaceTuple {
         mode: Mode,
-        places: Vec<Expr>,
+        parts: Vec<Expr>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         merged: bool,
     },
@@ -1004,6 +1068,15 @@ pub enum ExprKind {
         fields: Vec<Expr>,
     },
     Closure(Box<Closure>),
+    /// `Any<..>(value)` (`gen.any.construct`): a trait value of the
+    /// expression's type, with one witness per binder, and `value` of the
+    /// body's type at the witnesses.
+    AnyMk {
+        witnesses: Vec<TyId>,
+        /// Evidence in binder order, then bound order.
+        impls: Vec<ImplRef>,
+        value: Box<Expr>,
+    },
 
     /// An operator on primitive operands (`ops.split`): the operation the
     /// compiler provides, named by the operator rather than by a path.
@@ -1201,7 +1274,12 @@ pub enum ExprKind {
     /// language item `scope`); a tuple of them is entered part by part,
     /// left to right, and exited right to left (`gen.scope.tuple`). `P`
     /// binds what is inside: the one head's, or the tuple of each head's.
+    /// Every place is held first. Then each of `periods` begins, and the
+    /// heads are entered; on each way out the periods end, and then the
+    /// heads are exited (`ops.using.period.one`).
     Using {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        periods: Vec<UsingPeriod>,
         heads: Vec<UsingHead>,
         pat: Option<Pat>,
         body: Block,
@@ -1340,6 +1418,14 @@ pub enum ExprKind {
     Builtin {
         name: String,
         args: Vec<Expr>,
+    },
+    /// A size declaration of the type `of` (`types.logical.size`,
+    /// `types.snapshot.size`), at arguments or, where none are written, as a
+    /// function.
+    Size {
+        member: SizeMember,
+        of: TyId,
+        args: Option<Vec<Expr>>,
     },
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
@@ -1487,6 +1573,14 @@ pub enum PatKind {
     Or(Vec<Pat>),
     /// Through a reference, written or by default binding modes.
     Deref(Box<Pat>),
+    /// `Any::<S..>(p)` (`gen.any.destructure`): takes a trait value apart.
+    /// Each binder of the pattern's trait value type becomes the type
+    /// parameter `params[i]` for the rest of the scope, and `sub` matches
+    /// the payload, of the body's type with the binders replaced by them.
+    Any {
+        params: Vec<String>,
+        sub: Box<Pat>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1502,15 +1596,22 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
-    /// are terms of one type, or two propositions; `proof` proves
-    /// `from === to`, or `from <==> to` for propositions, and `None` is a
-    /// hole. It holds from here to the end of the enclosing block.
-    Rewrite {
-        from: Box<Expr>,
-        to: Box<Expr>,
-        proof: Option<Box<Expr>>,
-    },
+}
+
+/// The time that scopes of one `using` head share: a key of a type that
+/// implements `std::lifetime::Period` (`ops.using.period`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingPeriod {
+    /// The first head entered during it.
+    pub node: NodeId,
+    /// The key's type, and what makes it a `Period`.
+    pub ty: TyId,
+    pub period: ImplRef,
+    /// What is held until it ends: `<P as Period>::Held<k>` at the key.
+    pub held: TyId,
+    /// The locals that are the key and what is held.
+    pub key: LocalId,
+    pub pin: LocalId,
 }
 
 /// One place a `using` block enters (`ExprKind::Using`).
@@ -1525,6 +1626,11 @@ pub struct UsingHead {
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
     pub exclusive: bool,
+    /// Which of the block's `periods` the scope is entered during, as
+    /// `std::lifetime::During` or `DuringMut`: `held`, `key` and `pin` are
+    /// that period's. None for a `Scope`, which has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<u32>,
     /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
     /// at its key (`ops.using.head`).
     pub inside: TyId,
@@ -1592,6 +1698,8 @@ pub enum Ty {
     },
     Slice(TyId),
     Ptr(TyId),
+    /// The address of a value in the compiled program (`types.static`).
+    Static(TyId),
     /// A struct, enum, union or `perm` (its declaration says which): its
     /// indices are terms, outside type identity.
     Adt {
@@ -1655,6 +1763,37 @@ pub enum Ty {
     /// `T` of `sym<T, a: T, b: T>(h: @(a === b))`. Elaboration finds it
     /// from the types of the proofs, and stops where they do not fix it.
     Infer,
+    /// `Any<|S: B, ..| -> Body>`, a trait value type (`gen.any.type`): one
+    /// type binder per entry of `binders`, and `body`, which writes a
+    /// binder as `Bound`.
+    Any {
+        binders: Vec<AnyBinder>,
+        body: TyId,
+    },
+    /// Binder `index` of the trait value type `depth` trait value types
+    /// out from the innermost one around it (0 is that one).
+    Bound {
+        depth: u32,
+        index: u32,
+    },
+}
+
+/// A type binder of a trait value type: its bound's traits, each with the
+/// binder as receiver and its arguments after it, in trait declaration
+/// order, and its classes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnyBinder {
+    /// `?Send`: the hidden type may be local to this thread.
+    #[serde(default)]
+    pub maybe_local: bool,
+    pub bounds: Vec<TraitRef>,
+    /// `?Discard`: the hidden type may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// `Copy`: the hidden type's values are copied.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1741,6 +1880,7 @@ mod tests {
             drops: vec![],
             undropped: vec![],
             kind: DeclKind::Fn(FnDecl {
+                opaque: vec![],
                 passed_on: vec![],
                 wheres: vec![],
                 type_params: vec![],
@@ -1766,6 +1906,7 @@ mod tests {
                     tail: None,
                 }),
             }),
+            sized: vec![],
         };
         let text = serde_json::to_string(&decl).unwrap();
         let back: TypedDecl = serde_json::from_str(&text).unwrap();

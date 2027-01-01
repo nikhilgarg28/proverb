@@ -626,8 +626,9 @@ pub enum Operand {
     /// The address by which foreign code calls the function, a
     /// [`Type::ForeignFn`]. Its linkage is not internal.
     ForeignFn(usize),
-    /// The address of a static, as a byte pointer. Only the value of another
-    /// static has it. A function borrows the static instead.
+    /// The address of a static: a pointer to its type, or a byte pointer in a
+    /// member table. Only the value of another static has it. A function
+    /// borrows the static instead.
     Address(usize),
     Read(Place),
     U32(u32),
@@ -651,6 +652,10 @@ pub enum Operand {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
     Value(Operand),
+    /// A by-value argument whose operand was a `move` of a whole place: the
+    /// operand is `Read(p)`. A backend may lend the place itself to the
+    /// callee; every other by-value argument is a `Value`.
+    Moved(Place),
     Shared(Place),
     Mutable(Place),
 }
@@ -793,6 +798,11 @@ pub enum Stmt {
     /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
+    /// Where a local's lifetime starts: only for a local that also has an
+    /// [`End`](Stmt::End) in the function. The LLVM backend tells it so that
+    /// slots of locals never live together may share one place; other
+    /// backends ignore it.
+    Start(LocalId),
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
@@ -837,6 +847,15 @@ pub enum Stmt {
     },
     /// A fence of an order other than `relaxed`.
     Fence(Order),
+    /// Stop the thread until another one wakes it, if the word at the pointer
+    /// holds this `u32`. It may also go on without a cause.
+    Wait(Operand, Operand),
+    /// Wake one of the threads that wait at the pointer, or all of them. The
+    /// pointer is not read through.
+    Wake {
+        at: Operand,
+        all: bool,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -892,7 +911,7 @@ macro_rules! globals {
                 for arg in args {
                     match arg {
                         Arg::Value(o) => operand(o, visit)?,
-                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                        Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
                     }
                 }
                 Ok(())
@@ -942,8 +961,12 @@ macro_rules! globals {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o)
+                | Stmt::Wake { at: o, .. } => {
                     operand(o, &mut visit)?;
+                }
+                Stmt::Wait(a, b) => {
+                    for o in [a, b] { operand(o, &mut visit)?; }
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
@@ -958,7 +981,7 @@ macro_rules! globals {
                     for o in [expected, new] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Start(_) | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -975,6 +998,8 @@ impl Stmt {
     /// statements it contains, nor indices and places).
     pub fn for_each_operand<'a>(&'a self, mut visit: impl FnMut(&'a Operand)) {
         fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
+            // A `Moved` place is a `Read` of its place, which carries no
+            // implicit type of its own.
             args.iter().filter_map(|a| match a {
                 Arg::Value(o) => Some(o),
                 _ => None,
@@ -1027,7 +1052,11 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Wake { at: o, .. } => visit(o),
+            Stmt::Wait(at, old) => {
+                visit(at);
+                visit(old);
+            }
             Stmt::Atomic { value, .. } => value.iter().for_each(visit),
             Stmt::CompareExchange { expected, new, .. } => {
                 visit(expected);
@@ -1042,6 +1071,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Fence(_) => {}
         }
@@ -1070,6 +1100,12 @@ impl Program {
                 )
             })
         })
+    }
+
+    /// Whether a function waits to be woken, or wakes others.
+    pub fn uses_waits(&self) -> bool {
+        let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+        (self.functions.iter()).any(|f| f.statements.iter().any(waits))
     }
 
     /// Whether a function starts threads or waits for them.

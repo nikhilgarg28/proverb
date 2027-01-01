@@ -1,0 +1,12 @@
+//~ question: Is what is known of one element's field refused for the same field of the element beside it?
+//~ spec: logic.capture, logic.index.list
+
+struct Point { x: u32, y: u32 }
+struct Row { points: [Point; 2], last: (u32, Point) }
+
+fn f(r: [Row; 3], i: usize) -> u32
+    needs(@(i < 3), @(r[i].points[1].x === 5))
+{
+    let _g: @(r[i].points[0].x === 5) = _; //~ error[P0312]: no fact in scope proves what this needs
+    0
+}

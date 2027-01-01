@@ -1,0 +1,18 @@
+{
+  "question": "Is a bound read that has a shift by more than 128?",
+  "spec": [
+    "layout.spare.read",
+    "core.check.spare"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct Bits<const N: u32> { v: u64, ok: @(v < (1 << N) - (1 << N) + 5) }\n\nlogic fn huge() -> @(layout_size<Option<Bits<4_000_000_000>>>() === 8) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

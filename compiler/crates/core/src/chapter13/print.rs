@@ -151,7 +151,7 @@ fn t_raw(t: &TTm) -> String {
             "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
-            if *u == 1 {
+            if *u == 1.into() {
                 String::new()
             } else {
                 format!(" in Sort {u}")
@@ -301,6 +301,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
+        Ty::Static { target } => format!("static {}", ty(st, target)),
         Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
         Ty::Const { arg } => const_arg(arg),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
@@ -350,13 +351,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 .into_iter()
                 .filter(|m| m.0)
                 .map(|m| m.1.to_string())
-                .chain(bounds.iter().map(|(i, args)| {
-                    if args.is_empty() {
-                        i.to_string()
-                    } else {
-                        format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                    }
-                }))
+                .chain(bounds.iter().map(|b| bound(st, &b.clone().bound())))
                 .collect();
                 let name = super::any_binder(0, i);
                 if bs.is_empty() {
@@ -396,7 +391,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-fn datum(d: &Datum) -> String {
+pub fn datum(d: &Datum) -> String {
     let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
     match d {
         Datum::Const { c } => constant(c),
@@ -405,6 +400,7 @@ fn datum(d: &Datum) -> String {
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Address { x } => format!("&static {x}"),
     }
 }
 
@@ -456,6 +452,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
         Operand::Param { n } => n.clone(),
+        Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
         Operand::FnAddr {
             g, types, indices, ..
         } => format!(
@@ -762,8 +759,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
-            Stmt::Select { p, v, proof, rest } => (
-                format!("select {} as {v} using {};", place(st, p), term(st, proof)),
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => (
+                format!(
+                    "select {} as {v} using {} as {h};",
+                    place(st, p),
+                    term(st, proof)
+                ),
                 rest,
             ),
             Stmt::SelectVal {
@@ -911,18 +918,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 v,
                 f,
                 x,
-                key,
-                facts,
+                args,
+                binds: bs,
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}({}) -> ({});",
                     target(st, f),
-                    std::iter::once(key)
-                        .chain(facts)
-                        .cloned()
+                    std::iter::once(format!("&{x}"))
+                        .chain(args.iter().map(|a| arg(st, a)))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    bs.join(", "),
                 ),
                 rest,
             ),
@@ -1083,6 +1090,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
             MemOp::PtrCast => "ptr_cast",
+            MemOp::StaticGet => "static_get",
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",

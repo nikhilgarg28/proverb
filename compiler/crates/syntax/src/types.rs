@@ -147,7 +147,7 @@ impl P<'_> {
                 TupleType
             }
             Fn | Extern => {
-                let foreign = self.eat(Extern);
+                self.eat(Extern);
                 self.expect(Fn, "`fn`");
                 if self.at(LParen) {
                     self.list_here(
@@ -163,7 +163,7 @@ impl P<'_> {
                     self.result_ty();
                 }
                 // after a result the contract is the outer signature's
-                if !foreign && !self.in_result {
+                if !self.in_result {
                     let mut left = vec!["needs", "gives"];
                     while let Some(i) = left.iter().position(|word| self.at_contract(word)) {
                         left.remove(i);

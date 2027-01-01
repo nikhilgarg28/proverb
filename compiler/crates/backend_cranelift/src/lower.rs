@@ -4,7 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::native_layout::most_elements;
-use proverb_codegen::{Binding, Result};
+use proverb_codegen::{Binding, Result, wait};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -985,6 +985,7 @@ impl Lower<'_, '_> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (value, ty) = self.place(p);
                     Value { ty, value }
@@ -1016,7 +1017,7 @@ impl Lower<'_, '_> {
                 };
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
                     self.store(ptr, elem);
                     let mut filled = 1;
@@ -1252,6 +1253,7 @@ impl Lower<'_, '_> {
                     .iter()
                     .map(|a| match a {
                         Arg::Value(o) => self.operand(o),
+                        Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                         Arg::Shared(p) | Arg::Mutable(p) => {
                             let (value, ty) = self.place(p);
                             Value { ty, value }
@@ -1424,6 +1426,24 @@ impl Lower<'_, '_> {
             self.store(to, Value { ty, value });
         }
     }
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).value;
+        let old = old.map(|old| {
+            let old = self.operand(old).value;
+            self.b.ins().uextend(types::I64, old)
+        });
+        let call = wait::call(self.shared.convention, step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => at,
+                wait::Arg::Old => old.expect("a wait names the value"),
+                wait::Arg::Number(n) => self.b.ins().iconst(types::I64, i64::from(*n)),
+            })
+            .collect();
+        let shared = self.shared;
+        self.raw_call(&shared.waits[call.function], &args);
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
@@ -1432,6 +1452,8 @@ impl Lower<'_, '_> {
                 let p = self.operand(o).value;
                 self.raw_call(free, &[p]);
             }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, at, Some(old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all: *all }, at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let state = self.slot_stack();
@@ -1680,7 +1702,7 @@ impl Lower<'_, '_> {
                 self.abort(4);
                 return Ok(false);
             }
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => {
                 let value = self.operand(o);
                 self.require(value.value, 3);
@@ -1745,18 +1767,21 @@ impl Lower<'_, '_> {
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(args[0].value, word);
                 let one = self.b.ins().iconst(types::I64, 1);
                 let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
                 let n = self.b.ins().select(zero, one, args[1].value);
-                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
                 let (sum, over) = self.b.ins().uadd_overflow(n, mask);
                 let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[align, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {

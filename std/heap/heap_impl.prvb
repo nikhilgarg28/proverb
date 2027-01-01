@@ -161,7 +161,7 @@ impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
         self.claim.state.side
     }
 
-    fn open(self) -> (o: OpenCell<T, a, f>) gives(@(o.slot === self.slot())) {
+    fn open(self) -> (o: OpenCell<T, a, f>) gives(@(o.slot === snap!(self).slot())) {
         let slot = Grant::slot(snap!(self));
         let side = Grant::side(snap!(self));
         let Grant { claim } = self;
@@ -183,7 +183,7 @@ impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
 }
 
 impl<T: ?Discard + ?Send, a: Loc, f: Frac> OpenCell<T, a, f> {
-    fn close(self) -> (g: Grant<T, a, f>) gives(@(g.slot() === self.slot)) {
+    fn close(self) -> (g: Grant<T, a, f>) gives(@(snap!(g).slot() === self.slot)) {
         let OpenCell { slot, side, claim: h } = self;
         let state = cell_state<T>(slot, side);
         let claim = corp::claim<
@@ -405,8 +405,8 @@ impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
     }
 
     fn get(&self, p: Ptr<T>) -> (e: &T)
-        needs(@(p.loc() === a), @(matches!(self.slot(), Slot::Init(_))))
-        gives(@(self.slot() === Slot::Init(snap!(e))))
+        needs(@(p.loc() === a), @(matches!(snap!(self).slot(), Slot::Init(_))))
+        gives(@(snap!(self).slot() === Slot::Init(snap!(e))))
     {
         let v = contents<T>(Grant::slot(snap!(self)), _);
         let here: @(Grant::slot(snap!(self)) === Slot::Init(v)) =
@@ -455,9 +455,9 @@ impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
 
 impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
     fn get_mut(&mut self, p: Ptr<T>) -> (e: &mut T)
-        needs(@(p.loc() === a), @(matches!(self.slot(), Slot::Init(_))))
+        needs(@(p.loc() === a), @(matches!(snap!(self).slot(), Slot::Init(_))))
         gives(
-            @(self.slot() === Slot::Init(snap!(e))),
+            @(snap!(self).slot() === Slot::Init(snap!(e))),
             @(snap!(final!(self)).slot() === Slot::Init(snap!(final!(e)))),
         )
     {
@@ -523,7 +523,7 @@ impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
             },
         >,
     )
-        needs(same: @(self.slot() === slot))
+        needs(same: @(snap!(self).slot() === slot))
     {
         let before = Grant::slot(snap!(self));
         let cell_open = self.open();
@@ -553,7 +553,7 @@ impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
             },
         >,
     ) -> (g: Self)
-        gives(@(g.slot() === slot))
+        gives(@(snap!(g).slot() === slot))
     {
         let out: OpenCell<T, a, FULL> = OpenCell { slot, side: Side { first: true }, claim: h };
         out.close()
@@ -563,11 +563,11 @@ impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
     // reuse its exact claim without dismantling the run it belongs to.
     fn retype_empty<U: ?Discard + ?Send>(self: Grant<T, a, FULL>) -> (out: Grant<U, a, FULL>)
         needs(
-            @(self.slot() === Slot::Uninit),
+            @(snap!(self).slot() === Slot::Uninit),
             @(layout_size<T>() === layout_size<U>()),
             @(layout_align<T>() === layout_align<U>()),
         )
-        gives(@(out.slot() === Slot::Uninit))
+        gives(@(snap!(out).slot() === Slot::Uninit))
     {
         let old = snap!(self);
         let cell_open = self.open();
@@ -621,14 +621,14 @@ fn convert_at<
 )
     needs(
         @(p.loc() === a),
-        at: @(g.slot() === Slot::Init(old)),
+        at: @(snap!(g).slot() === Slot::Init(old)),
         valid: @(U::accepts(T::encoded(old))),
         @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()),
     )
     gives(
         @(q.loc() === a),
-        @(out.slot() === Slot::Init(new)),
+        @(snap!(out).slot() === Slot::Init(new)),
         @(U::encoded(new) === T::encoded(old)),
     )
 {
@@ -680,8 +680,8 @@ fn convert_known<
 fn init<T: ?Discard + ?Send, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (
     h: Grant<T, a, FULL>,
 )
-    needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
-    gives(@(h.slot() === Slot::Init(snap!(x))))
+    needs(@(p.loc() === a), @(snap!(g).slot() === Slot::Uninit))
+    gives(@(snap!(h).slot() === Slot::Init(snap!(x))))
 {
     let g0 = snap!(g);
     let g_open = g.open();
@@ -750,8 +750,8 @@ fn take<T: ?Discard + ?Send, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (
     x: T,
     h: Grant<T, a, FULL>,
 )
-    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
-    gives(@(g.slot() === Slot::Init(snap!(x))), @(h.slot() === Slot::Uninit))
+    needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
+    gives(@(snap!(g).slot() === Slot::Init(snap!(x))), @(snap!(h).slot() === Slot::Uninit))
 {
     let g0 = snap!(g);
     let g_open = g.open();
@@ -822,15 +822,18 @@ fn recarve<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
     rest: Spent<a, n>,
 ) -> (out: Grant<U, a, FULL>, next: Spent<a, n>)
     needs(
-        @(g.slot() === Slot::Uninit),
-        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        @(snap!(g).slot() === Slot::Uninit),
+        @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
         @(layout_size<T>() === n && layout_size<U>() === n),
-        @(layout_align<U>() <= rest.align()),
+        @(layout_align<U>() <= snap!(rest).align()),
     )
     gives(
-        @(out.slot() === Slot::Uninit),
-        @(next.size() === layout_size<U>() && next.count() === 1),
-        @(next.block_align() === rest.block_align() && next.align() === rest.align()),
+        @(snap!(out).slot() === Slot::Uninit),
+        @(snap!(next).size() === layout_size<U>() && snap!(next).count() === 1),
+        @(
+            snap!(next).block_align() === snap!(rest).block_align()
+                && snap!(next).align() === snap!(rest).align()
+        ),
     )
 {
     let old = snap!(rest);
@@ -839,11 +842,11 @@ fn recarve<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
     let whole: @(Bytes::block_align(raw) === Spent::block_align(old)) = _;
     let aligned: @(Bytes::align(raw) === Spent::align(old)) = _;
     let (out, next) = bytes.into_grant<U>();
-    let kept_whole: @(next.block_align() === Bytes::block_align(raw)) = _;
-    let kept: @(next.align() === Bytes::align(raw)) = _;
-    let same_whole: @(next.block_align() === Spent::block_align(old)) =
+    let kept_whole: @(snap!(next).block_align() === Bytes::block_align(raw)) = _;
+    let kept: @(snap!(next).align() === Bytes::align(raw)) = _;
+    let same_whole: @(snap!(next).block_align() === Spent::block_align(old)) =
         logical::trans(kept_whole, whole);
-    let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
+    let same_align: @(snap!(next).align() === Spent::align(old)) = logical::trans(kept, aligned);
     (out, next)
 }
 
@@ -1201,7 +1204,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
 
     fn of_loan<k: Asset<Loans>, i: Nat, al: Nat>(entry: Lent<k, i, a, n, al>) -> (ticket: Self)
         needs(some: @(n > 0), power: @(is_pow2(al)))
-        gives(@(ticket.issuer() === Issuer::Ledger(k) && ticket.align() === al))
+        gives(@(snap!(ticket).issuer() === Issuer::Ledger(k) && snap!(ticket).align() === al))
     {
         let (root, _p, fresh) = fresh_empty(al, SYS);
         let (born, whole, start) = adopt<HeapStake, Heap>(
@@ -1242,8 +1245,8 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
 
     #[attr(Erase)]
     fn into_loan<k: Asset<Loans>>(self) -> (i: Nat, al: Nat, entry: Lent<k, i, a, n, al>)
-        needs(@(self.issuer() === Issuer::Ledger(k)))
-        gives(@(al === self.align()))
+        needs(@(snap!(self).issuer() === Issuer::Ledger(k)))
+        gives(@(al === snap!(self).align()))
     {
         let t = snap!(self);
         let shape = Receipt::parts(t);
@@ -1284,7 +1287,12 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
     }
 
     fn renamed<b: Loc, m: Nat>(self, here: @(a === b), size: @(n === m)) -> (ticket: Receipt<b, m>)
-        gives(@(ticket.issuer() === self.issuer() && ticket.align() === self.align()))
+        gives(
+            @(
+                snap!(ticket).issuer() === snap!(self).issuer()
+                    && snap!(ticket).align() === snap!(self).align()
+            ),
+        )
     {
         let was = Receipt::parts(snap!(self));
         let Receipt { w, start, born, token, entry, says } = self;
@@ -1705,8 +1713,14 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(
             @(b === a.byte(k) && m === n - k),
             @(m + k === n),
-            @(l.block_align() === self.block_align() && r.block_align() === self.block_align()),
-            @(l.align() === self.align() && r.align() === self.align_at(k)),
+            @(
+                snap!(l).block_align() === snap!(self).block_align()
+                    && snap!(r).block_align() === snap!(self).block_align()
+            ),
+            @(
+                snap!(l).align() === snap!(self).align()
+                    && snap!(r).align() === snap!(self).align_at(k)
+            ),
         )
     {
         let s0 = snap!(self);
@@ -1793,11 +1807,16 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
         needs(
-            @(b === a.byte(n) && l.block_align() === r.block_align()),
+            @(b === a.byte(n) && snap!(l).block_align() === snap!(r).block_align()),
             @(n > 0 && m > 0),
             total: @(k === n + m),
         )
-        gives(@(j.block_align() === l.block_align() && j.align() === l.align()))
+        gives(
+            @(
+                snap!(j).block_align() === snap!(l).block_align()
+                    && snap!(j).align() === snap!(l).align()
+            ),
+        )
     {
         let l0 = snap!(l);
         let mine = Bytes::parts(l0);
@@ -1878,10 +1897,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         needs(
             at: @(x.at === a),
             len: @(x.len === n),
-            align: @(x.align === self.block_align()),
+            align: @(x.align === snap!(self).block_align()),
             some: @(n > 0),
         )
-        gives(@(is_pow2(x.align) && first_align(x) === self.align()))
+        gives(@(is_pow2(x.align) && first_align(x) === snap!(self).align()))
     {
         let s0 = snap!(self);
         let shape = Bytes::parts(s0);
@@ -1924,7 +1943,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         >,
     ) -> (b: Self)
         needs(at: @(x.at === a), len: @(x.len === n), some: @(n > 0), power: @(is_pow2(x.align)))
-        gives(@(b.block_align() === x.align && b.align() === first_align(x)))
+        gives(@(snap!(b).block_align() === x.align && snap!(b).align() === first_align(x)))
     {
         let al: Nat = span_align(x);
         let al_is: @(x.align === al) = logical::sym(span_align_is(x));
@@ -1962,36 +1981,44 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     // One cell is a run of one.
     fn into_grant<T: ?Discard + ?Send>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
-        needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
+        needs(@(layout_size<T>() === n && layout_align<T>() <= snap!(self).align()))
         gives(
-            @(g.slot() === Slot::Uninit),
-            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
-            @(rest.size() === layout_size<T>() && rest.count() === 1),
+            @(snap!(g).slot() === Slot::Uninit),
+            @(
+                snap!(rest).block_align() === snap!(self).block_align()
+                    && snap!(rest).align() === snap!(self).align()
+            ),
+            @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
         )
     {
         let one: @(1 * layout_size<T>() === n) = _;
         let (run, rest) = self.into_grants<T>(1);
         let r0 = snap!(run);
         let g = single(run);
-        let slots: @(List::Cons(g.slot(), List::Nil) === Grants::slots(r0)) = _;
+        let slots: @(List::Cons(snap!(g).slot(), List::Nil) === Grants::slots(r0)) = _;
         let free: @(every_is(Grants::slots(r0), snap!(Slot::Uninit))) = _;
-        let empty: @(g.slot() === Slot::Uninit) =
+        let empty: @(snap!(g).slot() === Slot::Uninit) =
             sole_slot<T>(Grant::slot(snap!(g)), Grants::slots(r0), slots, free);
         (g, rest)
     }
 
     fn from_grant<T: ?Discard + ?Send>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(
-            @(g.slot() === Slot::Uninit),
-            @(rest.size() === layout_size<T>() && rest.count() === 1),
+            @(snap!(g).slot() === Slot::Uninit),
+            @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
         )
-        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()))
+        gives(
+            @(
+                snap!(b).block_align() === snap!(rest).block_align()
+                    && snap!(b).align() === snap!(rest).align()
+            ),
+        )
     {
         let empty: @(Grant::slot(snap!(g)) === Slot::Uninit) = _;
         let s0 = Grant::slot(snap!(g));
         let run = range(g);
         let slots: @(Grants::slots(snap!(run)) === List::Cons(s0, List::Nil)) = _;
-        let free: @(every_is(run.slots(), snap!(Slot::Uninit))) =
+        let free: @(every_is(snap!(run).slots(), snap!(Slot::Uninit))) =
             sole_empty<T>(s0, Grants::slots(snap!(run)), slots, empty);
         Bytes::from_grants<T, 1>(run, rest)
     }
@@ -2002,11 +2029,14 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         g: Grants<T, a, total, FULL>,
         rest: Spent<a, n>,
     )
-        needs(@(total * layout_size<T>() === n && layout_align<T>() <= self.align()))
+        needs(@(total * layout_size<T>() === n && layout_align<T>() <= snap!(self).align()))
         gives(
-            @(rest.size() === layout_size<T>() && rest.count() === total),
-            @(every_is(g.slots(), snap!(Slot::Uninit))),
-            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
+            @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === total),
+            @(every_is(snap!(g).slots(), snap!(Slot::Uninit))),
+            @(
+                snap!(rest).block_align() === snap!(self).block_align()
+                    && snap!(rest).align() === snap!(self).align()
+            ),
         )
     {
         let s0 = snap!(self);
@@ -2045,16 +2075,16 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let (cells, left) = Holding::split(run_of<T>(a, slots), under, cut);
         let rest = Spent { al, power, sz: layout_size<T>(), cnt: total, fits, claim: left };
         let o = Spent::parts(snap!(rest));
-        let c: @(rest.size() === layout_size<T>() && rest.count() === total) =
+        let c: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === total) =
             Spent::carve(snap!(rest));
-        let k1: @(rest.block_align() === Bytes::block_align(s0)) = _;
-        let k2: @(rest.align() === Bytes::align(s0)) = _;
+        let k1: @(snap!(rest).block_align() === Bytes::block_align(s0)) = _;
+        let k2: @(snap!(rest).align() === Bytes::align(s0)) = _;
         let sides = logical::repeat(total, Side { first: true });
         let side_spec = logical::repeat_spec(total, Side { first: true });
         let marks: @(len(sides) === total) = _;
         let g = Grants::of_run(slots, sides, cells) # (length, marks);
-        let made: @(g.slots() === slots) = _;
-        let free: @(every_is(g.slots(), snap!(Slot::Uninit))) = prove!(_)
+        let made: @(snap!(g).slots() === slots) = _;
+        let free: @(every_is(snap!(g).slots(), snap!(Slot::Uninit))) = prove!(_)
             by |g: Goal| g.substitute().check();
         (g, rest)
     }
@@ -2065,10 +2095,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         rest: Spent<a, n>,
     ) -> (b: Bytes<a, n>)
         needs(
-            @(rest.size() === layout_size<T>() && rest.count() === total),
-            @(every_is(g.slots(), snap!(Slot::Uninit))),
+            @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === total),
+            @(every_is(snap!(g).slots(), snap!(Slot::Uninit))),
         )
-        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()))
+        gives(
+            @(
+                snap!(b).block_align() === snap!(rest).block_align()
+                    && snap!(b).align() === snap!(rest).align()
+            ),
+        )
     {
         let r0 = snap!(rest);
         let g0 = snap!(g);
@@ -2136,8 +2171,8 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         };
         let o = Bytes::parts(snap!(b));
         let p = Spent::parts(r0);
-        let m1: @(b.block_align() === Spent::block_align(r0)) = _;
-        let m2: @(b.align() === Spent::align(r0)) = _;
+        let m1: @(snap!(b).block_align() === Spent::block_align(r0)) = _;
+        let m2: @(snap!(b).align() === Spent::align(r0)) = _;
         b
     }
 }
@@ -2413,7 +2448,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         _
     }
 
-    fn counted(&self) -> @(len(self.slots()) === n) {
+    fn counted(&self) -> @(len(snap!(self).slots()) === n) {
         let inv =
             corp::valid<
                 HeapStake,
@@ -2429,7 +2464,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         size
     }
 
-    fn paired(&self) -> @(len(self.sides()) === n) {
+    fn paired(&self) -> @(len(snap!(self).sides()) === n) {
         let inv =
             corp::valid<
                 HeapStake,
@@ -2455,10 +2490,10 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
             },
         >,
     )
-        needs(@(self.slots() === slots), @(self.sides() === sides))
+        needs(@(snap!(self).slots() === slots), @(snap!(self).sides() === sides))
     {
-        let same: @(self.slots() === slots) = _;
-        let marks: @(self.sides() === sides) = _;
+        let same: @(snap!(self).slots() === slots) = _;
+        let marks: @(snap!(self).sides() === sides) = _;
         let Grants { claim } = self;
         let stake: @(Run::stake(claim.state, (a, n, f)) === run_part<T>(a, slots, sides, f)) =
             run_stake_is<T>(claim.state, a, n, f, slots, sides, same, marks);
@@ -2489,7 +2524,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         >,
     ) -> (g: Self)
         needs(count: @(len(slots) === n), marks: @(len(sides) === n))
-        gives(@(g.slots() === slots))
+        gives(@(snap!(g).slots() === slots))
     {
         let state = run_state<T>(slots, sides);
         let good = run_state_sized<T>(a, n, f, slots, sides, count, marks);
@@ -3188,7 +3223,10 @@ fn split_at<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>,
     gives(
         @(b === a.elem<T>(k) && m === n - k),
         @(m + k === n),
-        @(l.slots() === logical::take(g.slots(), k) && r.slots() === skip(g.slots(), k)),
+        @(
+            snap!(l).slots() === logical::take(snap!(g).slots(), k)
+                && snap!(r).slots() === skip(snap!(g).slots(), k)
+        ),
     )
 {
     let g0 = snap!(g);
@@ -3250,7 +3288,7 @@ fn join<T: ?Discard + ?Send, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     r: Grants<T, b, m, f>,
 ) -> (k: Nat, g: Grants<T, a, k, f>)
     needs(@(b === a.elem<T>(n)))
-    gives(@(k === n + m && g.slots() === append(l.slots(), r.slots())))
+    gives(@(k === n + m && snap!(g).slots() === append(snap!(l).slots(), snap!(r).slots())))
 {
     let l0 = snap!(l);
     let r0 = snap!(r);
@@ -3286,7 +3324,7 @@ fn join<T: ?Discard + ?Send, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
 }
 
 fn single<T: ?Discard + ?Send, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
-    gives(@(List::Cons(c.slot(), List::Nil) === g.slots()))
+    gives(@(List::Cons(snap!(c).slot(), List::Nil) === snap!(g).slots()))
 {
     let g0 = snap!(g);
     let slots = Grants::slots(g0);
@@ -3322,14 +3360,14 @@ fn single<T: ?Discard + ?Send, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Gr
         );
     let out: OpenCell<T, a, f> = OpenCell { slot: x, side, claim: cell };
     let c = out.close();
-    let cx: @(c.slot() === x) = _;
-    let shown: @(List::Cons(c.slot(), List::Nil) === g0.slots()) = prove!(_)
+    let cx: @(snap!(c).slot() === x) = _;
+    let shown: @(List::Cons(snap!(c).slot(), List::Nil) === g0.slots()) = prove!(_)
         by |g: Goal| g.substitute().check();
     c
 }
 
 fn range<T: ?Discard + ?Send, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
-    gives(@(g.slots() === List::Cons(c.slot(), List::Nil)))
+    gives(@(snap!(g).slots() === List::Cons(snap!(c).slot(), List::Nil)))
 {
     let c0 = snap!(c);
     let c_open = c.open();
@@ -3350,8 +3388,8 @@ fn range<T: ?Discard + ?Send, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<
         run,
     )
         # (count, side_count);
-    let made: @(g.slots() === List::Cons(slot, List::Nil)) = _;
-    let shown: @(g.slots() === List::Cons(c0.slot(), List::Nil)) = {
+    let made: @(snap!(g).slots() === List::Cons(slot, List::Nil)) = _;
+    let shown: @(snap!(g).slots() === List::Cons(c0.slot(), List::Nil)) = {
         let step: @(c0.slot() === slot) = logical::sym(link);
         prove!(_) by |g: Goal| g.substitute().check()
     };
@@ -3471,7 +3509,7 @@ fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
     >,
     start: @(a.addr().off === 0),
 ) -> (ticket: Receipt<a, n>)
-    gives(@(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al))
+    gives(@(snap!(ticket).issuer() === Issuer::Direct(from) && snap!(ticket).align() === al))
 {
     let (ledger, number, entry) =
         loans::unclaimed<
@@ -3519,8 +3557,8 @@ fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) -> 
 )
     needs(power: @(is_pow2(al)))
     gives(
-        @(b.align() === al && b.block_align() === al),
-        @(ticket.align() === al && ticket.issuer() === Issuer::Direct(from)),
+        @(snap!(b).align() === al && snap!(b).block_align() === al),
+        @(snap!(ticket).align() === al && snap!(ticket).issuer() === Issuer::Direct(from)),
     )
 {
     let (born, whole, start) = adopt<HeapStake, Heap>(a, n, al, from, hborn(a.addr().blk, n, al), f)
@@ -3557,8 +3595,11 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     al: Nat,
     f: Fresh<a, n, al, by>,
 )
-    needs(@(ticket.align() === b.block_align()), named: @(ticket.issuer() === Issuer::Direct(by)))
-    gives(@(al === ticket.align()))
+    needs(
+        @(snap!(ticket).align() === snap!(b).block_align()),
+        named: @(snap!(ticket).issuer() === Issuer::Direct(by)),
+    )
+    gives(@(al === snap!(ticket).align()))
 {
     let t = snap!(ticket);
     let b0 = snap!(b);
@@ -3634,8 +3675,8 @@ impl Heap {
     )
         needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
-            @(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
-            @(b.align() === al && b.block_align() === al),
+            @(snap!(ticket).issuer() === Issuer::Direct(from) && snap!(ticket).align() === al),
+            @(snap!(b).align() === al && snap!(b).block_align() === al),
         )
     {
         let (b, ticket) = take_in(f);
@@ -3647,9 +3688,9 @@ impl Heap {
         ticket: Receipt<a, n>,
     ) -> Fresh<a, n, al, from>
         needs(
-            @(n > 0 && ticket.issuer() === Issuer::Direct(from)),
-            @(ticket.align() === b.block_align()),
-            aligned: @(al === ticket.align()),
+            @(n > 0 && snap!(ticket).issuer() === Issuer::Direct(from)),
+            @(snap!(ticket).align() === snap!(b).block_align()),
+            aligned: @(al === snap!(ticket).align()),
         )
     {
         let (found, f) =
@@ -3679,7 +3720,10 @@ logic fn as_alignment_eq(n: Nat) -> @(as_alignment(n) === n) {
 
 fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(ticket.align() === b.block_align()), @(p.loc() === a && b.align() === align))
+    gives(
+        @(snap!(ticket).align() === snap!(b).block_align()),
+        @(p.loc() === a && snap!(b).align() === align),
+    )
 {
     let al: Nat = as_alignment(align);
     let eq = as_alignment_eq(align);
@@ -3689,7 +3733,7 @@ fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt
 }
 
 fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
-    needs(@(n === 0), @(ticket.align() === b.block_align()))
+    needs(@(n === 0), @(snap!(ticket).align() === snap!(b).block_align()))
 {
     let t = snap!(ticket);
     let shape = Receipt::parts(t);
@@ -3722,7 +3766,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             },
         >,
     )
-        gives(@(b.block_align() === self.block_align()))
+        gives(@(snap!(b).block_align() === snap!(self).block_align()))
     {
         let was = Bytes::parts(snap!(self));
         let Bytes { al, power, claim: cover } = self;
@@ -3770,7 +3814,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             },
         >,
     ) -> (b: Self)
-        gives(@(b.block_align() === self.block_align()))
+        gives(@(snap!(b).block_align() === snap!(self).block_align()))
     {
         let was = Bytes::parts(snap!(self));
         let Bytes { al, power, claim: cover } = self;
@@ -3866,7 +3910,7 @@ fn recount<T: ?Discard + ?Send, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, 
     out: Grants<T, a, n, f>,
 )
     needs(@(k === n))
-    gives(@(out.slots() === g.slots()))
+    gives(@(snap!(out).slots() === snap!(g).slots()))
 {
     let g0 = snap!(g);
     let slots = Grants::slots(g0);
@@ -4409,10 +4453,15 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
 ) -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
     needs(
         @(src.loc() === a && dst.loc() === b && count === n),
-        @(all_init(from.slots())),
-        @(every_is(to.slots(), snap!(Slot::Uninit))),
+        @(all_init(snap!(from).slots())),
+        @(every_is(snap!(to).slots(), snap!(Slot::Uninit))),
     )
-    gives(@(every_is(emptied.slots(), snap!(Slot::Uninit)) && filled.slots() === from.slots()))
+    gives(
+        @(
+            every_is(snap!(emptied).slots(), snap!(Slot::Uninit))
+                && snap!(filled).slots() === snap!(from).slots()
+        ),
+    )
 {
     // Only the index and the two pointers survive erasure. Each iteration
     // transfers one value, including its permissions, through take and init.
@@ -4423,12 +4472,12 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
     // The still-live suffix and the transferred prefix account for
     // the original values exactly once. No runtime slot tag is read.
     let mut progress: @(
-        i <= count && every_is(logical::take(source.slots(), i), snap!(Slot::Uninit))
+        i <= count && every_is(logical::take(snap!(source).slots(), i), snap!(Slot::Uninit))
             && (
-                all_init(skip(source.slots(), i))
-                    && every_is(skip(target.slots(), i), snap!(Slot::Uninit))
+                all_init(skip(snap!(source).slots(), i))
+                    && every_is(skip(snap!(target).slots(), i), snap!(Slot::Uninit))
             )
-            && append(logical::take(target.slots(), i), skip(source.slots(), i))
+            && append(logical::take(snap!(target).slots(), i), skip(snap!(source).slots(), i))
                 === original.slots()
     ) =
         move_start<T>(
@@ -4496,7 +4545,7 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
         let blank = snap!(hole);
         let input = single(one);
         let output = single(hole);
-        let src_parts: @(live.slots() === List::Cons(input.slot(), right.slots())) =
+        let src_parts: @(live.slots() === List::Cons(snap!(input).slot(), snap!(right).slots())) =
             head_split(
                 Grants::slots(live),
                 Grants::slots(first),
@@ -4506,7 +4555,7 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
                 _,
                 _,
             );
-        let dst_parts: @(free.slots() === List::Cons(output.slot(), tail.slots())) =
+        let dst_parts: @(free.slots() === List::Cons(snap!(output).slot(), snap!(tail).slots())) =
             head_split(
                 Grants::slots(free),
                 Grants::slots(blank),
@@ -4516,7 +4565,9 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
                 _,
                 _,
             );
-        let ready: @(matches!(input.slot(), Slot::Init(_)) && all_init(right.slots())) =
+        let ready: @(
+            matches!(snap!(input).slot(), Slot::Init(_)) && all_init(snap!(right).slots())
+        ) =
             live_head<T>(
                 Grants::slots(live),
                 Grant::slot(snap!(input)),
@@ -4525,7 +4576,8 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
                 src_live,
             );
         let vacant: @(
-            output.slot() === Slot::Uninit && every_is(tail.slots(), snap!(Slot::Uninit))
+            snap!(output).slot() === Slot::Uninit
+                && every_is(snap!(tail).slots(), snap!(Slot::Uninit))
         ) =
             free_head(
                 Grants::slots(free),
@@ -4603,7 +4655,7 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
         source = recount(src_run, n);
         target = recount(dst_run, n);
         let rebuilt: @(
-            source.slots() === append(l.slots(), List::Cons(snap!(Slot::Uninit), r.slots()))
+            snap!(source).slots() === append(l.slots(), List::Cons(snap!(Slot::Uninit), r.slots()))
         ) =
             joined_one(
                 Grants::slots(l),
@@ -4618,7 +4670,9 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
                 _,
                 _,
             );
-        let transferred: @(target.slots() === append(d.slots(), List::Cons(x.slot(), t.slots()))) =
+        let transferred: @(
+            snap!(target).slots() === append(d.slots(), List::Cons(x.slot(), t.slots()))
+        ) =
             joined_one(
                 Grants::slots(d),
                 Grant::slot(x),
@@ -4659,10 +4713,11 @@ fn move_cells<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat>(
             order,
         );
     }
-    let size_src: @(len(source.slots()) === n) = source.counted();
-    let size_dst: @(len(target.slots()) === n) = target.counted();
+    let size_src: @(len(snap!(source).slots()) === n) = source.counted();
+    let size_dst: @(len(snap!(target).slots()) === n) = target.counted();
     let complete: @(
-        every_is(source.slots(), snap!(Slot::Uninit)) && target.slots() === original.slots()
+        every_is(snap!(source).slots(), snap!(Slot::Uninit))
+            && snap!(target).slots() === original.slots()
     ) =
         move_end(
             Grants::slots(snap!(source)),
@@ -4795,8 +4850,8 @@ fn open_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: N
     gives(
         @(b === a.elem<T>(k) && d === b.elem<T>(1)),
         @(k + (1 + m) === n),
-        @(left.slots() === logical::take(g.slots(), k)),
-        @(skip(g.slots(), k) === List::Cons(one.slot(), right.slots())),
+        @(snap!(left).slots() === logical::take(snap!(g).slots(), k)),
+        @(skip(snap!(g).slots(), k) === List::Cons(snap!(one).slot(), snap!(right).slots())),
     )
 {
     let original = snap!(g);
@@ -4807,7 +4862,7 @@ fn open_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: N
     let unit = snap!(first);
     let one = single(first);
     let before: @(back.slots() === skip(original.slots(), k)) = _;
-    let parts: @(back.slots() === List::Cons(one.slot(), right.slots())) =
+    let parts: @(back.slots() === List::Cons(snap!(one).slot(), snap!(right).slots())) =
         head_split(
             Grants::slots(back),
             Grants::slots(unit),
@@ -4817,7 +4872,9 @@ fn open_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: N
             _,
             _,
         );
-    let shape: @(skip(original.slots(), k) === List::Cons(one.slot(), right.slots())) =
+    let shape: @(
+        skip(original.slots(), k) === List::Cons(snap!(one).slot(), snap!(right).slots())
+    ) =
         logical::trans(sym(before), parts);
     (b, d, m, left, one, right)
 }
@@ -4830,8 +4887,8 @@ fn close_cell<T: ?Discard + ?Send, a: Loc, k: Nat, b: Loc, d: Loc, m: Nat>(
 ) -> (out: Grants<T, a, n, FULL>)
     needs(@(b === a.elem<T>(k) && d === b.elem<T>(1)), @(k + (1 + m) === n))
     gives(
-        @(logical::take(out.slots(), k) === left.slots()),
-        @(skip(out.slots(), k) === List::Cons(one.slot(), right.slots())),
+        @(logical::take(snap!(out).slots(), k) === snap!(left).slots()),
+        @(skip(snap!(out).slots(), k) === List::Cons(snap!(one).slot(), snap!(right).slots())),
     )
 {
     let l = snap!(left);
@@ -4919,15 +4976,18 @@ fn init_next<T: ?Discard + ?Send, a: Loc, n: Nat>(
 ) -> (out: Grants<T, a, n, FULL>)
     needs(
         @(p.loc() === a && k === i && k < n),
-        @(all_init(logical::take(g.slots(), k))),
-        @(every_is(skip(g.slots(), k), snap!(Slot::Uninit))),
+        @(all_init(logical::take(snap!(g).slots(), k))),
+        @(every_is(skip(snap!(g).slots(), k), snap!(Slot::Uninit))),
     )
     gives(
-        @(all_init(logical::take(out.slots(), k + 1))),
-        @(every_is(skip(out.slots(), k + 1), snap!(Slot::Uninit))),
+        @(all_init(logical::take(snap!(out).slots(), k + 1))),
+        @(every_is(skip(snap!(out).slots(), k + 1), snap!(Slot::Uninit))),
         @(
-            logical::take(out.slots(), k + 1)
-                === append(logical::take(g.slots(), k), List::Cons(filled<T>(snap!(x)), List::Nil))
+            logical::take(snap!(out).slots(), k + 1)
+                === append(
+                    logical::take(snap!(g).slots(), k),
+                    List::Cons(filled<T>(snap!(x)), List::Nil),
+                )
         ),
     )
 {
@@ -4954,7 +5014,7 @@ fn init_next<T: ?Discard + ?Send, a: Loc, n: Nat>(
     let cell = snap!(one);
     let put: @(cell.slot() === Slot::Init(v)) = _;
     let out = close_cell(left, one, right, n);
-    let kept_left: @(logical::take(out.slots(), k) === l.slots()) = _;
+    let kept_left: @(logical::take(snap!(out).slots(), k) === l.slots()) = _;
     let shape =
         cuts_of(
             Grants::slots(l),
@@ -5020,16 +5080,16 @@ fn take_last<T: ?Discard + ?Send, a: Loc, n: Nat>(
 ) -> (x: T, out: Grants<T, a, n, FULL>)
     needs(
         @(p.loc() === a && k === i && k < n),
-        @(all_init(logical::take(g.slots(), k + 1))),
-        @(every_is(skip(g.slots(), k + 1), snap!(Slot::Uninit))),
+        @(all_init(logical::take(snap!(g).slots(), k + 1))),
+        @(every_is(skip(snap!(g).slots(), k + 1), snap!(Slot::Uninit))),
     )
     gives(
-        @(all_init(logical::take(out.slots(), k))),
-        @(every_is(skip(out.slots(), k), snap!(Slot::Uninit))),
+        @(all_init(logical::take(snap!(out).slots(), k))),
+        @(every_is(skip(snap!(out).slots(), k), snap!(Slot::Uninit))),
         @(
-            logical::take(g.slots(), k + 1)
+            logical::take(snap!(g).slots(), k + 1)
                 === append(
-                    logical::take(out.slots(), k),
+                    logical::take(snap!(out).slots(), k),
                     List::Cons(filled<T>(snap!(x)), List::Nil),
                 )
         ),
@@ -5078,7 +5138,7 @@ fn take_last<T: ?Discard + ?Send, a: Loc, n: Nat>(
     let (x, one) = take(ptr, one);
     let empty = snap!(one);
     let out = close_cell(left, one, right, n);
-    let front: @(logical::take(out.slots(), k) === l.slots()) = _;
+    let front: @(logical::take(snap!(out).slots(), k) === l.slots()) = _;
     let full =
         live_as_prefix<T>(logical::take(Grants::slots(snap!(out)), k), Grants::slots(l), front, _);
     let clear =
@@ -5173,14 +5233,14 @@ fn relocate<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat, m: Nat>(
     needs(
         @(src.loc() === a && dst.loc() === b && count === k),
         @(k <= n && k <= m),
-        @(all_init(logical::take(from.slots(), k))),
-        @(every_is(skip(from.slots(), k), snap!(Slot::Uninit))),
-        @(every_is(to.slots(), snap!(Slot::Uninit))),
+        @(all_init(logical::take(snap!(from).slots(), k))),
+        @(every_is(skip(snap!(from).slots(), k), snap!(Slot::Uninit))),
+        @(every_is(snap!(to).slots(), snap!(Slot::Uninit))),
     )
     gives(
-        @(every_is(empty.slots(), snap!(Slot::Uninit))),
-        @(logical::take(filled.slots(), k) === logical::take(from.slots(), k)),
-        @(every_is(skip(filled.slots(), k), snap!(Slot::Uninit))),
+        @(every_is(snap!(empty).slots(), snap!(Slot::Uninit))),
+        @(logical::take(snap!(filled).slots(), k) === logical::take(snap!(from).slots(), k)),
+        @(every_is(skip(snap!(filled).slots(), k), snap!(Slot::Uninit))),
     )
 {
     let original = snap!(from);
@@ -5233,7 +5293,7 @@ fn relocate<T: ?Discard + ?Send, a: Loc, b: Loc, n: Nat, m: Nat>(
     let erased =
         free_as(Grants::slots(snap!(empty)), Grants::slots(x), snap!(Slot::Uninit), _, clear);
     let joined: @(y.slots() === append(moved.slots(), t.slots())) = _;
-    let equal: @(filled.slots() === y.slots()) = _;
+    let equal: @(snap!(filled).slots() === y.slots()) = _;
     let kept =
         moved_prefix<T>(
             Grants::slots(original),
@@ -5443,10 +5503,10 @@ logic fn part_reads<T: ?Discard + ?Send>(
 impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     fn get(&self, p: Ptr<T>, i: usize) -> (e: &T)
         needs(
-            @(p.loc() === a && i < len(self.slots())),
-            @(matches!(get(self.slots(), i), Slot::Init(_))),
+            @(p.loc() === a && i < len(snap!(self).slots())),
+            @(matches!(get(snap!(self).slots(), i), Slot::Init(_))),
         )
-        gives(@(get(self.slots(), i) === Slot::Init(snap!(e))))
+        gives(@(get(snap!(self).slots(), i) === Slot::Init(snap!(e))))
     {
         let slots = Grants::slots(snap!(self));
         let bound: @(i < len(slots)) = _;
@@ -5505,12 +5565,15 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
 impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
     fn get_mut(&mut self, p: Ptr<T>, i: usize) -> (e: &mut T)
         needs(
-            @(p.loc() === a && i < len(self.slots())),
-            @(matches!(get(self.slots(), i), Slot::Init(_))),
+            @(p.loc() === a && i < len(snap!(self).slots())),
+            @(matches!(get(snap!(self).slots(), i), Slot::Init(_))),
         )
         gives(
-            @(get(self.slots(), i) === Slot::Init(snap!(e))),
-            @(snap!(final!(self)).slots() === set(self.slots(), i, Slot::Init(snap!(final!(e))))),
+            @(get(snap!(self).slots(), i) === Slot::Init(snap!(e))),
+            @(
+                snap!(final!(self)).slots()
+                    === set(snap!(self).slots(), i, Slot::Init(snap!(final!(e))))
+            ),
         )
     {
         let slots = Grants::slots(snap!(self));
@@ -5596,7 +5659,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
             },
         >,
     )
-        needs(@(self.slots() === slots))
+        needs(@(snap!(self).slots() === slots))
     {
         let sides = Grants::sides(snap!(self));
         let claim = self.open_run(slots, sides);
@@ -5625,7 +5688,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
         >,
     ) -> (g: Self)
         needs(@(len(slots) === n))
-        gives(@(g.slots() === slots))
+        gives(@(snap!(g).slots() === slots))
     {
         let sides = logical::repeat(n, Side { first: true });
         let spec = logical::repeat_spec(n, Side { first: true });
@@ -6709,7 +6772,7 @@ logic fn rec_clash(
     none: @(v === Option::None),
     some: @(v === Option::Some(r)),
 ) -> @(true === false) {
-    prove!(_) by |g: Goal| g.search(names!(present))
+    unreachable(prove!(_) by |g: Goal| g.search(names!(present)))
 }
 
 logic fn no_width(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === false) {
@@ -13130,7 +13193,10 @@ fn system_alloc(size: usize, align: usize) -> Option<
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align),
+        h: @(
+            n === size && snap!(raw.ticket).issuer() === Malloc::id()
+                && snap!(raw.bytes).align() >= align
+        ),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)))
@@ -13142,7 +13208,7 @@ fn system_alloc(size: usize, align: usize) -> Option<
             let (bytes, ticket) = take_in(fresh) # (power);
             let named: @(origin === SYS) = _;
             let source: @(Malloc::id() === Issuer::Direct(SYS)) = Malloc::id_is();
-            let issued: @(ticket.issuer() === Malloc::id()) = {
+            let issued: @(snap!(ticket).issuer() === Malloc::id()) = {
                 let receipt = snap!(ticket);
                 let direct: @(receipt.issuer() === Issuer::Direct(SYS)) =
                     logical::subst(named, |x: AllocId| receipt.issuer() === Issuer::Direct(x), _);
@@ -13151,17 +13217,19 @@ fn system_alloc(size: usize, align: usize) -> Option<
             let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
             let size_eq: @(n === size) = _;
             let al_eq: @(al === align) = _;
-            let owner: @(raw.ticket.issuer() === Malloc::id()) = _;
-            let ok: @(raw.bytes.align() >= align) = _;
+            let owner: @(snap!(raw.ticket).issuer() === Malloc::id()) = _;
+            let ok: @(snap!(raw.bytes).align() >= align) = _;
             let proof: @(
-                n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align
+                n === size && snap!(raw.ticket).issuer() === Malloc::id()
+                    && snap!(raw.bytes).align() >= align
             ) = _;
             let got: (
                 a: Loc,
                 n: Nat,
                 raw: Raw<a, n>,
                 h: @(
-                    n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align
+                    n === size && snap!(raw.ticket).issuer() === Malloc::id()
+                        && snap!(raw.bytes).align() >= align
                 ),
             ) = (a, n, raw, proof);
             Some(got)
@@ -13170,7 +13238,7 @@ fn system_alloc(size: usize, align: usize) -> Option<
 }
 
 fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
-    needs(@(n > 0 && raw.ticket.issuer() === Malloc::id()))
+    needs(@(n > 0 && snap!(raw.ticket).issuer() === Malloc::id()))
 {
     let r0 = snap!(raw);
     let source: @(Malloc::id() === Issuer::Direct(SYS)) = Malloc::id_is();
@@ -13524,7 +13592,7 @@ fn halves<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>) -> (
     l: Grant<T, a, HALF>,
     r: Grant<T, a, HALF>,
 )
-    gives(@(l.slot() === g.slot()), @(r.slot() === g.slot()))
+    gives(@(snap!(l).slot() === snap!(g).slot()), @(snap!(r).slot() === snap!(g).slot()))
 {
     let before = Grant::slot(snap!(g));
     let g_open = g.open();
@@ -13552,10 +13620,10 @@ fn halves<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>) -> (
     let gl = left.close();
     let gr = right.close();
     let link: @(slot === before) = _;
-    let sl: @(gl.slot() === slot) = _;
-    let sr: @(gr.slot() === slot) = _;
-    let l1: @(gl.slot() === before) = logical::trans(sl, link);
-    let r1: @(gr.slot() === before) = logical::trans(sr, link);
+    let sl: @(snap!(gl).slot() === slot) = _;
+    let sr: @(snap!(gr).slot() === slot) = _;
+    let l1: @(snap!(gl).slot() === before) = logical::trans(sl, link);
+    let r1: @(snap!(gr).slot() === before) = logical::trans(sr, link);
     (gl, gr)
 }
 
@@ -13582,8 +13650,8 @@ logic fn joining_halves<T: ?Discard + ?Send>(
 fn whole<T: ?Discard + ?Send, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (
     g: Grant<T, a, FULL>,
 )
-    needs(same: @(l.slot() === r.slot()))
-    gives(@(g.slot() === l.slot()))
+    needs(same: @(snap!(l).slot() === snap!(r).slot()))
+    gives(@(snap!(g).slot() === snap!(l).slot()))
 {
     let before = Grant::slot(snap!(l));
     let after = Grant::slot(snap!(r));
@@ -13604,8 +13672,8 @@ fn whole<T: ?Discard + ?Send, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>
     let claim = Holding::exchange(h, cell_of<T>(a, slot), change);
     let out: OpenCell<T, a, FULL> = OpenCell { slot, side: Side { first: true }, claim };
     let g = out.close();
-    let shown: @(g.slot() === slot) = _;
-    let kept: @(g.slot() === before) = logical::trans(shown, ll);
+    let shown: @(snap!(g).slot() === slot) = _;
+    let kept: @(snap!(g).slot() === before) = logical::trans(shown, ll);
     g
 }
 

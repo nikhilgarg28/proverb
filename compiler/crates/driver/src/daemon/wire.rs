@@ -4,6 +4,7 @@ use crate::exit::{ExitCode, Outcome};
 use crate::jit::Program;
 #[cfg(jit)]
 use jitter::isolate::Whole;
+use rustix::io::Errno;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -24,6 +25,7 @@ use std::{
         },
     },
     path::PathBuf,
+    time::Duration,
 };
 
 #[cfg(jit)]
@@ -202,7 +204,16 @@ impl Reply {
                 let names: Vec<u8> = names
                     .flat_map(|name| [name.as_bytes(), b"\0"].concat())
                     .collect();
-                to.write_all(&names)
+                to.write_all(&names)?;
+                // macOS can lose a descriptor that is closed here before it
+                // arrived. The command closes its end when it has them.
+                #[cfg(target_os = "macos")]
+                {
+                    to.shutdown(std::net::Shutdown::Write)?;
+                    wait_at_most(to, Some(Duration::from_secs(1)))?;
+                    let _ = to.read(&mut [0]);
+                }
+                Ok(())
             }
         }
     }
@@ -246,6 +257,17 @@ impl Reply {
             }
             Some(_) => return Err(invalid()),
         })
+    }
+}
+
+/// Limit how long a read waits. macOS refuses that when the other end is closed
+/// already. What came before can still be read, and then nothing waits.
+pub(super) fn wait_at_most(from: &UnixStream, limit: Option<Duration>) -> io::Result<()> {
+    match from.set_read_timeout(limit) {
+        Err(e) if cfg!(target_os = "macos") && Errno::from_io_error(&e) == Some(Errno::INVAL) => {
+            Ok(())
+        }
+        done => done,
     }
 }
 
@@ -304,6 +326,20 @@ mod tests {
         drop(daemon);
         assert_eq!(received(), Some(format!("{run:?}")));
         assert_eq!(received(), None);
+    }
+
+    #[test]
+    fn an_answer_arrives_from_a_daemon_that_is_gone() {
+        let (command, daemon) = UnixStream::pair().unwrap();
+        Reply::Begun.send(&daemon).unwrap();
+        let end = Reply::Ended(ExitCode::from(2).into());
+        end.send(&daemon).unwrap();
+        drop(daemon);
+        for sent in [Reply::Begun, end] {
+            wait_at_most(&command, None).unwrap();
+            let got = Reply::receive(&command).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{:?}", Some(sent)));
+        }
     }
 
     #[cfg(jit)]

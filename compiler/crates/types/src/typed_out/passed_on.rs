@@ -7,29 +7,78 @@ pub(super) struct Passing {
     pub(super) ty: t::TyId,
     /// The call on the first path that gives it, and its position there.
     call: (u32, usize),
-    /// The local each path's call gives it to.
-    from: Vec<t::LocalId>,
+    from: Vec<Source>,
+    /// The form with branches it left last. A proof is one again after
+    /// each, about that form's value.
+    merged: Option<u32>,
+}
+
+impl Passing {
+    /// Where a form around this one takes the entry from, for a branch that
+    /// gives it.
+    fn sources(self, proof: bool) -> Vec<Source> {
+        match self.merged {
+            Some(form) if proof => vec![Source::Form(form, self.from)],
+            _ => self.from,
+        }
+    }
+}
+
+/// Where a path takes an entry from.
+enum Source {
+    /// The local that the path's last call gives it to.
+    Call(t::LocalId),
+    /// A proof that a form with branches at the path's end hands on.
+    Form(u32, Vec<Source>),
 }
 
 impl<'a> Emit<'a> {
-    /// The entries other than proofs that `e` leaves in scope where it
-    /// stands. A form's are taken from it, for the form around it.
+    /// The entries that `e` leaves in scope where it stands. A form's are
+    /// taken from it, for the form around it. Of proofs, only those that a
+    /// `let` names come to anything.
     pub(super) fn passed_from(&mut self, e: &t::Expr) -> Vec<Passing> {
         let given = match &e.kind {
             t::ExprKind::Call { callee, .. } => &callee.outputs,
             t::ExprKind::CallPtr { outputs, .. } => outputs,
             _ => return self.passing.remove(&e.node.0).unwrap_or_default(),
         };
-        let outputs = given.iter().filter(|(_, g)| {
-            !g.at_release && !matches!(self.tys[g.ty.0 as usize], t::Ty::Proof(_))
-        });
+        let outputs = given.iter().filter(|(_, g)| !g.at_release);
         outputs
             .map(|(position, g)| Passing {
                 ty: g.ty,
                 call: (e.node.0, *position),
-                from: vec![g.local],
+                from: vec![Source::Call(g.local)],
+                merged: None,
             })
             .collect()
+    }
+
+    /// Whether the call `n` ends a branch of a form of which a `let` names
+    /// a proof.
+    pub(super) fn ends_a_named_form(&self, n: Node<'a>) -> bool {
+        self.body.passed_names.iter().any(|p| {
+            let mut ends = false;
+            if self.names_proof(p) {
+                crate::check::each_last(self.node(p.form), &mut |e| {
+                    ends |= crate::check::outermost_call(e).index() == n.index();
+                });
+            }
+            ends
+        })
+    }
+
+    fn names_proof(&self, p: &crate::check::PassedName) -> bool {
+        let local = self.body.locals.get(&p.token);
+        local.is_some_and(|l| matches!(self.view.kind(l.ty), Kind::Proof))
+    }
+
+    /// The positions of the proofs among the entries that `sig` gives.
+    pub(super) fn given_proofs(&self, sig: &'a FnSig) -> impl Iterator<Item = usize> + use<'a> {
+        let file = &self.resolved.world.file(sig.file).parsed;
+        crate::items::contract_entries(file.tree.node(sig.node), K::Gives)
+            .enumerate()
+            .filter(|(_, entry)| entry.child(K::ProofType).is_some())
+            .map(|(position, _)| position)
     }
 
     /// The block `n` of a form that hands on what its last expression gives.
@@ -40,10 +89,15 @@ impl<'a> Emit<'a> {
         let block = self.block(n)?;
         if let Some(tail) = &block.tail {
             let mut list = self.passed_from(tail);
-            list.retain(|p| self.outlives(p.ty, first));
+            // the checker refuses the name of a proof that ends here
+            list.retain(|p| self.passes_proof(p) || self.outlives(p.ty, first));
             self.pass_on(n.index(), list);
         }
         Ok(block)
+    }
+
+    fn passes_proof(&self, p: &Passing) -> bool {
+        matches!(self.tys[p.ty.0 as usize], t::Ty::Proof(_))
     }
 
     pub(super) fn pass_on(&mut self, form: u32, list: Vec<Passing>) {
@@ -83,24 +137,46 @@ impl<'a> Emit<'a> {
             }
             _ => return,
         }
-        let mut lists = lists.into_iter();
-        let Some(mut all) = lists.next() else {
-            return;
-        };
-        for list in lists {
-            let same = all.len() == list.len()
-                && all
-                    .iter()
-                    .zip(&list)
-                    .all(|(a, b)| self.same_entry(a.ty, b.ty));
-            if !same {
-                return;
-            }
-            for (a, b) in all.iter_mut().zip(list) {
-                a.from.extend(b.from);
-            }
+        // proofs and the others are looked at apart
+        let mut all = vec![];
+        for proofs in [true, false] {
+            let part = lists.iter_mut().map(|list| {
+                let (part, rest) = (std::mem::take(list).into_iter())
+                    .partition(|p| matches!(self.tys[p.ty.0 as usize], t::Ty::Proof(_)) == proofs);
+                *list = rest;
+                part
+            });
+            all.extend(self.given_alike(form, part.collect(), proofs));
         }
         self.pass_on(form, all);
+    }
+
+    /// What each of the `lists` gives, if that is the same for all. What
+    /// the `proofs` prove is compared in elaboration, which knows it.
+    fn given_alike(&self, form: u32, lists: Vec<Vec<Passing>>, proofs: bool) -> Vec<Passing> {
+        let mut lists = lists.into_iter();
+        let Some(all) = lists.next() else {
+            return vec![];
+        };
+        let mut all: Vec<Passing> = (all.into_iter())
+            .map(|p| Passing {
+                ty: p.ty,
+                call: p.call,
+                from: p.sources(proofs),
+                merged: Some(form),
+            })
+            .collect();
+        for list in lists {
+            let same = all.len() == list.len()
+                && (all.iter().zip(&list)).all(|(a, b)| proofs || self.same_entry(a.ty, b.ty));
+            if !same {
+                return vec![];
+            }
+            for (a, b) in all.iter_mut().zip(list) {
+                a.from.extend(b.sources(proofs));
+            }
+        }
+        all
     }
 
     /// Declare the locals for what the `let` around `form` names.
@@ -118,7 +194,9 @@ impl<'a> Emit<'a> {
         for p in self.passing.remove(&form).unwrap_or_default() {
             let name = names.iter().find(|n| (n.call, n.position) == p.call);
             let name = name.map(|n| n.token);
-            self.declare_passed(form, p, name);
+            if name.is_some() || !self.passes_proof(&p) {
+                self.declare_passed(form, p, name);
+            }
         }
         for n in names {
             if !self.local_index.contains_key(&n.token) {
@@ -144,17 +222,38 @@ impl<'a> Emit<'a> {
                 self.declare(at, "_", p.ty, false)
             }
         };
+        self.take_from(form, local, p.ty, p.from);
+    }
+
+    /// `local`, of type `ty`, takes at `form` what each of `from` gives.
+    fn take_from(&mut self, form: u32, local: t::LocalId, ty: t::TyId, from: Vec<Source>) {
+        let mut locals = Vec::with_capacity(from.len());
+        for source in from {
+            locals.push(match source {
+                Source::Call(local) => local,
+                Source::Form(inner, from) => {
+                    let at = self.node(inner);
+                    let local = self.declare(at, "_", ty, false);
+                    self.take_from(inner, local, ty, from);
+                    local
+                }
+            });
+        }
         self.passed_on.push(t::PassedOn {
             form: t::NodeId(form),
             local,
-            from: p.from,
+            from: locals,
         });
     }
 
     /// Every entry handed on in the body, those without a name declared now.
     pub(super) fn take_passed_on(&mut self) -> Vec<t::PassedOn> {
         for (form, list) in std::mem::take(&mut self.passing) {
-            for p in list {
+            for p in list
+                .into_iter()
+                .filter(|p| !self.passes_proof(p))
+                .collect::<Vec<_>>()
+            {
                 self.declare_passed(form, p, None);
             }
         }

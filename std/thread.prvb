@@ -59,6 +59,25 @@ impl Spawn {
     pub fn duplicate(&mut self) -> Self;
 }
 
+// The right to wait for something that may itself wait for the waiter
+// (`perm.root.deadlock`). In a program that never takes it, no thread stops
+// for good because others that it waits for wait for it.
+#[attr(Lang { item: "root.deadlock" })]
+#[derive(Phantom)]
+pub struct Deadlock {
+    _seal: (),
+}
+
+impl Fungible for Deadlock {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Deadlock {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    pub fn duplicate(&mut self) -> Self;
+}
+
 // What a thread runs, once. It is given the thread's own `Current` and its
 // right to wait.
 pub trait Job {

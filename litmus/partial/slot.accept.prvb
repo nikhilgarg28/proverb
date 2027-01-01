@@ -1,0 +1,13 @@
+//~ question: Can a slot that was written be read and taken?
+//~ spec: partial.slot
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> u32 {
+    let mut s: Slot<u32> = Slot::Uninit;
+    s.write(42);
+    let n = s.get();
+    prove!(n === 42);
+    s.take()
+}

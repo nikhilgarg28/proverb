@@ -73,6 +73,8 @@ pub enum Rule {
     CheckEnterPinned,
     #[serde(rename = "core.check.fn-address")]
     CheckFnAddress,
+    #[serde(rename = "core.check.static-addr")]
+    CheckStaticAddr,
     #[serde(rename = "core.check.hold")]
     CheckHold,
     #[serde(rename = "core.check.instance")]
@@ -203,6 +205,7 @@ impl Rule {
             Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
             Rule::CheckHoldExit => "core.check.hold.exit",
             Rule::CheckJoin => "core.check.join",
@@ -299,6 +302,7 @@ pub enum Cause {
     SealedOpen,
     OverlappingResults,
     HeldResult,
+    HeldPayload,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),
@@ -309,6 +313,8 @@ pub enum Cause {
     /// Function pointer types that differ only in the proofs that a call
     /// takes and gives.
     PointerProofs,
+    /// A proof named after a form with branches that they do not give alike.
+    BranchProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

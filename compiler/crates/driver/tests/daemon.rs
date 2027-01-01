@@ -209,7 +209,12 @@ fn a_command_ends_its_streams_and_leaves_its_test_worker() {
         success(&w.run(&["test", "--jit"]));
         assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
         let id = w.daemon().unwrap().as_raw_pid();
-        fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap()
+        if cfg!(target_os = "linux") {
+            return fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap();
+        }
+        let id = id.to_string();
+        let found = Command::new("pgrep").args(["-P", &id]).output().unwrap();
+        String::from_utf8(found.stdout).unwrap()
     };
     let workers = test();
     assert_eq!(workers.split_whitespace().count(), 1, "{workers}");
@@ -225,19 +230,27 @@ fn a_program_runs_as_the_command_and_not_in_the_daemon() {
         ("--jit", "/memfd:jitter-"),
         ("--aot", executable.to_str().unwrap()),
     ] {
-        let mut command = w.start(&["run", code]);
-        if cfg!(target_os = "linux") {
-            let maps = format!("/proc/{}/maps", command.id());
-            eventually(|| {
-                fs::read_to_string(&maps)
-                    .ok()?
-                    .contains(mapped)
-                    .then_some(())
-            });
-            // The daemon is free meanwhile.
-            success(&w.run(&["check"]));
-            assert!(!w.status().contains("busy"), "{}", w.status());
+        // Only there does a program run from memory.
+        if code == "--jit" && !cfg!(jit) {
+            continue;
         }
+        let mut command = w.start(&["run", code]);
+        let id = command.id().to_string();
+        eventually(|| {
+            let runs = if cfg!(target_os = "linux") {
+                let maps = fs::read_to_string(format!("/proc/{id}/maps")).ok()?;
+                maps.contains(mapped)
+            } else {
+                // Waiting for the daemon takes less than a tenth of a second.
+                let used = Command::new("ps").args(["-o", "time=", "-p", &id]).output();
+                let used = used.unwrap().stdout;
+                !used.trim_ascii().starts_with(b"0:00.0")
+            };
+            runs.then_some(())
+        });
+        // The daemon is free meanwhile.
+        success(&w.run(&["check"]));
+        assert!(!w.status().contains("busy"), "{}", w.status());
         command.kill().unwrap();
         command.wait().unwrap();
     }
@@ -388,9 +401,63 @@ fn a_command_goes_on_from_what_the_others_did() {
     nothing(&again);
 }
 
+/// An edit that puts an implementation back leaves the daemon with it last.
+/// The error it reports is still that of the function written first.
+#[test]
+fn an_edit_that_breaks_a_proof_is_reported() {
+    let program = |result: &str| {
+        format!(
+            "struct Pair {{ x: u32, y: u32 }}\n\
+             logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }}\n\
+             logic fn witness(a: Nat, b: Nat, h: @(a <= b)) -> @({result}) {{ h }}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let w = Workspace::new(&program("a <= b"));
+    success(&w.run(&["check"]));
+    w.0.write("src/main.prvb", program("b <= a"));
+    let daemon = w.daemon();
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && said(&out).contains("P0312"),
+        "{}",
+        said(&out)
+    );
+    // a daemon that crashed is replaced, and the next one reports the same
+    assert_eq!(w.daemon(), daemon, "{}", said(&out));
+}
+
+#[test]
+fn the_first_error_in_the_source_is_reported_after_an_edit() {
+    // one body that the search cannot prove in each of the two
+    const IMPL: &str = "impl Get for Cell { fn get(&self) -> u32 { self.n + 9u32 } }\n";
+    let program = |implementation: &str| {
+        format!(
+            "struct Cell {{ n: u32 }}\n\
+             trait Get {{ fn get(&self) -> u32; }}\n\
+             {implementation}\
+             fn three() -> u32 {{ 3u32 }}\n\
+             fn sum() -> u32 {{ 15u32 + three() }}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let w = Workspace::new(&program(IMPL));
+    let first = said(&w.run(&["check"]));
+    assert!(first.contains("main.prvb:3:44"), "{first}");
+    w.0.write("src/main.prvb", program(""));
+    let without = said(&w.run(&["check"]));
+    assert!(without.contains("main.prvb:4:19"), "{without}");
+    w.0.write("src/main.prvb", program(IMPL));
+    // the fresh check that it is compared with names the same one
+    let compared = said(&w.run(&["check", "--verify-incremental"]));
+    assert!(compared.contains("main.prvb:3:44"), "{compared}");
+    let again = said(&w.run(&["check"]));
+    assert!(again.contains("main.prvb:3:44"), "{again}");
+}
+
 /// A command finds everything done that a save made necessary, and nobody saw
 /// any of it before.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_saved_source_is_checked_before_the_next_command() {
     let program = |one: &str| {
@@ -423,9 +490,35 @@ fn a_saved_source_is_checked_before_the_next_command() {
             command.env("PROVERB_DAEMON_WATCH", "1");
             command
         };
-        let prepared = |times: u32| {
-            let done = format!("checked ahead {times} times");
-            eventually(|| w.status().trim_end().ends_with(&done).then_some(()));
+        // How often it checked ahead, once it is done with that.
+        let checks = || {
+            eventually(|| {
+                let status = w.status();
+                let (_, times) = (status.trim_end().rsplit_once("checked ahead ")).unwrap_or((
+                    "",
+                    if status.contains("busy") {
+                        ""
+                    } else {
+                        "0 times"
+                    },
+                ));
+                times.strip_suffix(" times")?.parse::<u32>().ok()
+            })
+        };
+        // A busy Mac can tell twice of one save, and another check follows.
+        let prepared = |save: &dyn Fn()| {
+            let before = checks();
+            save();
+            let mut now = eventually(|| Some(checks()).filter(|now| *now > before));
+            while cfg!(target_os = "macos") {
+                thread::sleep(Duration::from_millis(100));
+                let last = std::mem::replace(&mut now, checks());
+                assert!(now <= before + 2, "{before} checks, then {now}");
+                if now == last {
+                    return;
+                }
+            }
+            assert_eq!(now, before + 1);
         };
         let first = watched(args).output().unwrap();
         assert!(!said(&first).contains("error"), "{}", said(&first));
@@ -438,14 +531,13 @@ fn a_saved_source_is_checked_before_the_next_command() {
         );
 
         // A test that hangs would show that it ran.
-        w.0.write("src/main.prvb", program("5u32"));
-        prepared(1);
-        w.0.write("src/main.prvb", program("3u32"));
-        prepared(2);
+        prepared(&|| w.0.write("src/main.prvb", program("5u32")));
+        prepared(&|| w.0.write("src/main.prvb", program("3u32")));
         // Editors often move a new file there.
-        w.0.write("src/new", part("2u32.wrapping_add(0u32)"));
-        fs::rename(w.0.0.join("src/new"), w.0.0.join("src/part.prvb")).unwrap();
-        prepared(3);
+        prepared(&|| {
+            w.0.write("src/new", part("2u32.wrapping_add(0u32)"));
+            fs::rename(w.0.0.join("src/new"), w.0.0.join("src/part.prvb")).unwrap();
+        });
         assert_eq!(artifact().ok(), built);
         let (out, again) = if args[0] == "test" {
             (watched(args).output().unwrap(), vec![])
@@ -456,8 +548,7 @@ fn a_saved_source_is_checked_before_the_next_command() {
         let undone = again.iter().map(|[_, again]| again).sum::<u64>();
         assert_eq!(undone, 0, "{args:?} {again:?}");
 
-        w.0.write("src/main.prvb", program("true"));
-        prepared(4);
+        prepared(&|| w.0.write("src/main.prvb", program("true")));
         let wrong = watched(args).output().unwrap();
         assert_eq!(wrong.status.code(), Some(1));
         assert!(said(&wrong).contains("P02"), "{}", said(&wrong));
@@ -467,7 +558,7 @@ fn a_saved_source_is_checked_before_the_next_command() {
 
 /// A run after an edit links what changed again, and what an earlier program
 /// had is still there.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(jit)]
 #[test]
 fn a_program_in_memory_goes_on_from_the_last_one() {
     const FIRST: [&str; 5] = ["2u32", "30u32", "5u32", "7u32", "(x: u32)"];

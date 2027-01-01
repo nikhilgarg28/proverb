@@ -121,7 +121,7 @@ pub enum TmTree {
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
-        u: u32,
+        u: crate::proof_kernel::Level,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
@@ -257,6 +257,12 @@ pub enum Ty {
     Ptr {
         target: Box<Ty>,
     },
+    /// The address of a value of type `target` that is in the compiled
+    /// program, which may be `str` or a slice. Its snapshot is the value's
+    /// (`types.static`).
+    Static {
+        target: Box<Ty>,
+    },
     Array {
         elem: Box<Ty>,
         len: Len,
@@ -338,7 +344,7 @@ pub enum Ty {
 }
 
 /// A type binder of a trait value type: its bounds and its marks.
-pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
+pub type AnyBinder = (List<AnyBound>, BinderMarks);
 
 /// The classes a type binder of a trait value type does not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -442,6 +448,15 @@ impl Form {
         }
     }
 
+    /// Calls `f` with each type in it.
+    pub fn each<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter().for_each(|g| g.each(f)),
+        }
+    }
+
     /// Whether `p` holds of some type in it.
     pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
         match self {
@@ -457,6 +472,38 @@ impl Ty {
     pub fn logical(ty: LogicalTy) -> Ty {
         let form = Form::Plain;
         Ty::Logical { ty, form }
+    }
+}
+
+/// A trait, its arguments after Self, and associated types in declaration
+/// order. Keep the two-element JSON form for bounds without equalities.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnyBound(
+    pub Name,
+    pub List<Ty>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")] pub List<(Name, Ty)>,
+);
+
+impl AnyBound {
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.1.iter().chain(self.2.iter().map(|(_, t)| t))
+    }
+
+    pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Self {
+        Self(
+            self.0,
+            self.1.iter().map(&mut f).collect(),
+            self.2.iter().map(|(n, t)| (*n, f(t))).collect(),
+        )
+    }
+
+    pub fn bound(self) -> Bound {
+        Bound {
+            r#trait: self.0,
+            args: self.1,
+            indices: List::new(),
+            bindings: self.2,
+        }
     }
 }
 
@@ -627,6 +674,11 @@ pub enum Datum {
         m: String,
         x: Box<Datum>,
     },
+    /// The address of the static `x`, declared before the static this is in.
+    /// At the type `static [T]`, of an array as a slice of all its elements.
+    Address {
+        x: String,
+    },
 }
 
 impl Datum {
@@ -635,6 +687,18 @@ impl Datum {
             c: Const::Str {
                 value: value.into(),
             },
+        }
+    }
+
+    /// The statics whose addresses the data holds.
+    pub fn addresses(&self) -> Vec<&str> {
+        match self {
+            Datum::Const { .. } => vec![],
+            Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
+                xs.iter().flat_map(Datum::addresses).collect()
+            }
+            Datum::Repeated { x } | Datum::Within { x, .. } => x.addresses(),
+            Datum::Address { x } => vec![x],
         }
     }
 
@@ -708,6 +772,11 @@ pub enum Operand {
         /// (`core.check.evidence`).
         #[serde(default)]
         evidence: List<Ev>,
+    },
+    /// `&static p`, the address of a place in a static that is not a
+    /// `static mut` (`core.check.static-addr`).
+    StaticAddr {
+        p: Place,
     },
 }
 
@@ -1289,10 +1358,14 @@ pub enum Stmt {
         h: String,
         arms: Vec<(String, Stmt)>,
     },
+    /// `select p as V using t as h; s`: `t` fixes that the union at `p` is
+    /// `V`, and `h` names its payload as an arm of a `case` on the tag of a
+    /// place does.
     Select {
         p: Place,
         v: String,
         proof: Tm,
+        h: String,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
@@ -1397,14 +1470,15 @@ pub enum Stmt {
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`.
+    /// `enter v := f(&x, args..) -> (binds..); s` (`core.check.enter`): the
+    /// call of a scope trait's `enter` for the hold `x`. `binds` name its
+    /// logical results: its key, if it gives one, and then its facts.
     Enter {
         v: String,
         f: Target,
         x: String,
-        key: String,
-        facts: Vec<String>,
+        args: Vec<Arg>,
+        binds: Vec<String>,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
@@ -1829,6 +1903,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+    /// that `h` is the address of. No permission is needed to read it.
+    StaticGet,
 }
 
 impl MemOp {
@@ -2486,6 +2563,13 @@ pub struct Program {
     /// through an exclusive hold (`core.check.enter`), if the program has it.
     #[serde(default)]
     pub scope_trait_mut: Option<String>,
+    /// The traits that are `std`'s language items `during` and
+    /// `during_mut`: scopes entered for a key that already exists
+    /// (`core.check.enter.key`), if the program has them.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait: Option<String>,
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait_mut: Option<String>,
     /// The struct that is `std`'s language item `one_thread`: a type that
     /// reaches it has no `Send` (`types.class.send`).
     #[serde(default)]
@@ -2649,6 +2733,12 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+            during_trait: self
+                .during_trait
+                .filter(|i| base.during_trait.as_ref() != Some(i)),
+            during_trait_mut: self
+                .during_trait_mut
+                .filter(|i| base.during_trait_mut.as_ref() != Some(i)),
             one_thread: self
                 .one_thread
                 .filter(|i| base.one_thread.as_ref() != Some(i)),
@@ -2694,6 +2784,8 @@ impl Program {
             open,
             scope_trait: _,
             scope_trait_mut: _,
+            during_trait: _,
+            during_trait_mut: _,
             one_thread: _,
         } = self;
         inductives.share_clients();
@@ -2723,6 +2815,8 @@ impl Program {
                     && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && keeps(&self.during_trait, &base.during_trait)
+                && keeps(&self.during_trait_mut, &base.during_trait_mut)
                 && keeps(&self.one_thread, &base.one_thread)
                 && self.inductives.starts_with(&base.inductives)
                 && self.definitions.starts_with(&base.definitions)
@@ -2779,6 +2873,10 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
+            during_trait: self.during_trait.or_else(|| prelude.during_trait.clone()),
+            during_trait_mut: self
+                .during_trait_mut
+                .or_else(|| prelude.during_trait_mut.clone()),
             one_thread: self.one_thread.or_else(|| prelude.one_thread.clone()),
         }
     }
@@ -2967,11 +3065,13 @@ pub mod erase;
 pub mod error;
 pub mod exact;
 pub mod fill;
+pub mod followed;
 mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
+mod idle;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
@@ -2982,6 +3082,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 mod naming;
+mod overlap;
 pub mod print;
 mod retyped;
 mod send;

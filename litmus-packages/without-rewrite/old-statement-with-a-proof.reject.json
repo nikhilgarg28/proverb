@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`rewrite` is no longer a statement: use `g.substitute()`"
+    "contains": "`rewrite` is no longer a statement: use `g.substitute()`",
+    "stage": "syntax"
   }
 }

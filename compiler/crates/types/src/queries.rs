@@ -12,6 +12,7 @@ use crate::items::{
 };
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
+pub(crate) use model::{Asked, Class};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
@@ -67,6 +68,8 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     needs: Vec<ItemId>,
+    opaques: Vec<(Ty, bool)>,
+    binders: Vec<crate::ty::List>,
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
@@ -79,9 +82,11 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
         let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy || counts,
-            discard: !p.maybe_linear,
-            send: !p.maybe_local,
+            asked: Asked {
+                copy: p.copy || counts,
+                literal: p.literal || counts,
+                ..asked(p)
+            },
         });
     }
     Ok(parameters)
@@ -94,11 +99,53 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             sigs,
             store,
             needs: vec![],
+            opaques: vec![],
+            binders: vec![],
         }
+    }
+    /// Make each opaque result available only through its declared
+    /// bounds, instantiated at the caller's arguments (gen.some.opaque).
+    fn scope_opaques(&mut self, scope: &mut Scope) -> Result<()> {
+        let mut next = 0;
+        while let Some(&(ty, trait_scope)) = self.opaques.get(next) {
+            next += 1;
+            let Kind::Opaque(f, k, args) = self.store.read_kind(ty) else {
+                unreachable!()
+            };
+            let sig = &self.sigs.fns[f.0 as usize];
+            let binder = &sig.opaques[k as usize];
+            let param = model::Param::Opaque(ty);
+            scope.parameters.push(model::TypeParameter {
+                name: param,
+                asked: Asked {
+                    copy: binder.copy,
+                    discard: !binder.maybe_linear,
+                    send: !binder.maybe_local,
+                    literal: false,
+                },
+            });
+            let mut sub = substitute::Substitution::default();
+            for (i, g) in sig.generics.iter().enumerate() {
+                let arg = self.store.read_at(args, i);
+                let key = parameter(sig.trait_owner.is_some(), i as u32);
+                if g.kind == GenericKind::Logical {
+                    sub.indices.insert(key, self.index_term(arg, trait_scope));
+                } else {
+                    sub.types.insert(key, self.encode(arg, trait_scope)?);
+                }
+            }
+            for b in &binder.bounds {
+                let mut bound = b.clone();
+                bound.receiver = ty;
+                let a = self.application(&bound, sig.trait_owner.is_some())?;
+                scope.bounds.push(sub.application(&a));
+            }
+        }
+        Ok(())
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
         self.function_where_bounds(scope)?;
-        self.given_bounds(scope.file, &scope.generics)?;
+        self.generic_bounds_at(scope.file, &scope.generics, true, |_| false)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
             bounds: Vec::new(),
@@ -183,11 +230,51 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Prop
             | Kind::Proof
             | Kind::Numeral(_)) => model::Ty::Atom(kind),
+            kind @ Kind::Any(binders, body) => {
+                self.binders.push(binders);
+                let payload = self.encode(body, trait_scope);
+                self.binders.pop();
+                match payload {
+                    Ok(body) => {
+                        model::Ty::Apply(model::Data::Any(kind), [body].into(), List::new())
+                    }
+                    // An unsupported payload must not prevent matching a
+                    // wrapper for an unrelated trait query.
+                    Err(_) => model::Ty::Atom(kind),
+                }
+            }
+            Kind::BoundVar(depth, i) => {
+                let list = *self
+                    .binders
+                    .iter()
+                    .rev()
+                    .nth(depth as usize)
+                    .ok_or("unbound Any parameter")?;
+                if i as usize >= self.store.read_len(list) {
+                    return Err("invalid Any binder".into());
+                }
+                let Kind::Hidden(_, flags) =
+                    self.store.read_kind(self.store.read_at(list, i as usize))
+                else {
+                    return Err("invalid Any binder".into());
+                };
+                model::Ty::Apply(
+                    model::Data::Bound(depth, i, flags),
+                    List::new(),
+                    List::new(),
+                )
+            }
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
                 [self.encode(a, trait_scope)?, self.encode(b, trait_scope)?].into(),
                 List::new(),
             ),
+            Kind::Opaque(..) => {
+                if !self.opaques.iter().any(|(u, _)| *u == t) {
+                    self.opaques.push((t, trait_scope));
+                }
+                model::Ty::Param(model::Param::Opaque(t))
+            }
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
@@ -258,9 +345,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     indices,
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Arc::new(
-                self.encode(self.store.read_at(l, 0), trait_scope)?,
-            )),
+            Kind::Std(s @ (Std::Ptr | Std::Static), l) if self.store.read_len(l) == 1 => {
+                let target = Arc::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
+                match s {
+                    Std::Static => model::Ty::Static(target),
+                    _ => model::Ty::Ptr(target),
+                }
+            }
             Kind::Array(t, n) => model::Ty::Array(
                 Arc::new(self.encode(t, trait_scope)?),
                 Arc::new(self.encode(n, trait_scope)?),
@@ -369,13 +460,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
-        self.written_bound_at(file, node, || false)
+        self.written_bound_at(file, node, false, || false)
     }
 
     fn written_bound_at(
         &self,
         file: FileId,
         node: u32,
+        closed: bool,
         logical_evidence: impl FnOnce() -> bool,
     ) -> Result<()> {
         let bound = self.reader.node(file, node);
@@ -391,7 +483,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
+        // Closed is checked separately at function calls (closed_arguments).
+        // It supplies no dictionary and must not mask the other bounds.
+        let closed = closed
+            && matches!(std_name(def), Some(("Closed", _, _)))
+            && bound.child(K::Question).is_none()
+            && bound.child(K::Bang).is_none();
+        if logical
+            || closed
+            || matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            )
+        {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -416,30 +520,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        self.generic_bounds_at(file, ps, |_| false)
-    }
-    /// The same for parameters in scope, whose bounds are given. `Closed`
-    /// meets no other requirement, so it may be left out here.
-    fn given_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        for p in ps.iter().filter(|p| p.kind != GenericKind::Logical) {
-            for &n in &p.bound_nodes {
-                if !(p.closed && self.is_closed(file, n)) {
-                    self.written_bound_at(file, n, || false)?;
-                }
-            }
-        }
-        Ok(())
-    }
-    /// Whether this bound is `Closed`, plainly written.
-    fn is_closed(&self, file: FileId, node: u32) -> bool {
-        let bound = self.reader.node(file, node);
-        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
-            matches!(
-                std_name(self.reader.def(file, n.index())),
-                Some(("Closed", _, _))
-            )
-        });
-        class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
+        self.generic_bounds_at(file, ps, false, |_| false)
     }
 
     /// The written bounds of `ps`, where `logical` says that the parameter
@@ -448,6 +529,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         &self,
         file: FileId,
         ps: &[Generic],
+        function: bool,
         logical: impl Fn(usize) -> bool,
     ) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
@@ -455,7 +537,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, || logical(i))?;
+                self.written_bound_at(file, n, function && p.closed, || logical(i))?;
             }
         }
         Ok(())
@@ -600,9 +682,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 token: a.token,
                 indices,
                 // a logical value is copied and dropped freely
-                copy: a.copy || a.logical,
-                discard: a.discard || a.logical,
-                send: a.send,
+                asked: Asked {
+                    copy: a.copy || a.logical,
+                    discard: a.discard || a.logical,
+                    send: a.send,
+                    literal: false,
+                },
                 bounds,
             });
         }
@@ -790,7 +875,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             // Validate the marker's spelling even when this declaration
             // already supplies the logical evidence.
-            self.written_bound_at(class_file, b.index(), || a.logical)?;
+            self.written_bound_at(class_file, b.index(), false, || a.logical)?;
             if a.logical && matches!(std_name(def), Some(("Logical", _, true))) {
                 continue;
             }
@@ -801,13 +886,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
+            if !matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            ) {
                 return Err("unrepresented data class requirement".into());
             }
         }
         // `T: Logical` is asked of each argument where the type is written,
         // and adds nothing to the data's other classes.
-        self.generic_bounds_at(a.file, &a.generics, |_| true)?;
+        self.generic_bounds_at(a.file, &a.generics, false, |_| true)?;
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
@@ -848,6 +936,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             fields,
             copy: a.copy,
             discard: !a.not_discard,
+            literal: a.literal,
             drops: self.own_drop(id)?,
             merged: a.merged,
             union: a.kind == AdtKind::Union,
@@ -857,6 +946,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn finish(&self) -> Result<&'a Catalog> {
         let catalog = &self.sigs.solver;
         catalog.require(self.reader, self.sigs, &self.needs)?;
+        Ok(catalog)
+    }
+    /// The same without a check of what types hold and implementations
+    /// define: for a query whose answer is an error of one of those.
+    fn finish_unchecked(&self) -> Result<&'a Catalog> {
+        let catalog = &self.sigs.solver;
+        catalog.require_unchecked(self.reader, self.sigs, &self.needs)?;
         Ok(catalog)
     }
 }
@@ -890,6 +986,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
     let kind = match t {
         model::Ty::Atom(kind) => *kind,
         model::Ty::Param(p) => Kind::Param(match (trait_scope, *p) {
+            (_, model::Param::Opaque(t)) => return Ok(t),
             (true, model::Param::Own) => 0,
             (true, model::Param::At(n)) => n + 1,
             (false, model::Param::At(n)) => n,
@@ -939,6 +1036,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 (model::Data::Arrow, &[a, b]) => Kind::Arrow(a, b),
                 (model::Data::Arrow, _) => return Err("wrong source arrow arity".into()),
                 (model::Data::Item(id), _) => Kind::Adt(*id, store.mk_list(&ts)),
+                (model::Data::Any(kind), _) => *kind,
+                (model::Data::Bound(depth, i, _), _) => Kind::BoundVar(*depth, *i),
                 (model::Data::Tuple, _) => Kind::Tuple(store.mk_list(&ts)),
             }
         }
@@ -1052,7 +1151,8 @@ fn normal_form(
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope, bounds)?;
+    let mut context = b.function_scope(scope, bounds)?;
+    b.scope_opaques(&mut context)?;
     let result = Environment::new(b.finish()?, &context).normalize(&input)?;
     decode(store, sigs, &result, trait_scope)
 }
@@ -1145,7 +1245,8 @@ fn standard_projections<const N: usize>(
     let trait_scope = scope.trait_owner.is_some();
     let mut builder = Builder::new(reader, sigs, &*store);
     let encoded = builder.encode(receiver, trait_scope)?;
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
+    builder.scope_opaques(&mut context)?;
     builder.needs.push(id);
     let mut env = Environment::new(builder.finish()?, &context);
     let goal = model::TraitApplication {
@@ -1220,37 +1321,73 @@ pub(crate) fn iteration_item(
 pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
+    /// the node the key is named by: the scope's own, or, of scopes of one
+    /// head that share a `Period`, the first one's (`ops.using.period.one`)
+    pub at: u32,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
-    /// what is held while inside, `<S as Scope>::Held<k>`
+    /// what is held while inside, `<S as Scope>::Held<k>`, or the
+    /// `Held<k>` of the key's `Period`
     pub held: Ty,
     /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
     /// (`ops.using.exclusive`)
     pub exclusive: bool,
+    /// entered for a key that exists already: the scope trait is `During`
+    /// or `DuringMut` (`ops.using.period`)
+    pub during: bool,
     /// what makes the receiver a scope; `None` when its arguments were not
     /// found by matching
     pub evidence: Option<crate::check::CallImpl>,
+    /// what makes the key's type a `Period`, of a scope entered during one
+    pub period: Option<crate::check::CallImpl>,
+}
+
+/// Which of std's four scope traits a place is entered by.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeKind {
+    /// Entered during a `Period`, for a key that already exists.
+    pub during: bool,
+    /// Entered by `&mut`.
+    pub exclusive: bool,
+}
+
+impl ScopeKind {
+    /// The language item of the trait.
+    pub(crate) fn item(self) -> &'static str {
+        match (self.during, self.exclusive) {
+            (false, false) => "scope",
+            (false, true) => "scope_mut",
+            (true, false) => "during",
+            (true, true) => "during_mut",
+        }
+    }
 }
 
 impl ScopeEntry {
     /// The same entry, `f` applied to its types; `None` if one does not
     /// map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        let mut found = |e: &Option<crate::check::CallImpl>| match e {
+            Some(e) => e.map_types(f).map(Some),
+            None => Some(None),
+        };
+        let (evidence, period) = (found(&self.evidence)?, found(&self.period)?);
         Some(Self {
             key: f(self.key)?,
+            at: self.at,
             inside: f(self.inside)?,
             held: f(self.held)?,
             exclusive: self.exclusive,
-            evidence: match &self.evidence {
-                Some(e) => Some(e.map_types(f)?),
-                None => None,
-            },
+            during: self.during,
+            evidence,
+            period,
         })
     }
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
-/// or `None` when it is not one. The key of the block `using` is an opaque
+/// or `None` when it is not one. `named` says which node names a key of
+/// the type it is given. The key of the block `using` is an opaque
 /// logical index, the block's own, when the key's type is an opaque logical
 /// type; otherwise the projection's index terms, which are outside its
 /// identity, stay open.
@@ -1260,41 +1397,64 @@ pub(crate) fn scope_entry(
     store: &mut impl Store,
     scope: &FnSig,
     receiver: Ty,
-    using: u32,
-    exclusive: bool,
+    kind: ScopeKind,
+    named: impl FnOnce(Ty) -> u32,
 ) -> Result<Option<ScopeEntry>> {
-    let lang = if exclusive { "scope_mut" } else { "scope" };
-    let entry = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+    let lang = kind.item();
+    // Whether the key's type is an opaque logical one.
+    let mut opaque = None;
+    let key = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
         let key = project("Key", vec![])?;
-        let term = match &key {
-            model::Ty::Apply(model::Data::Item(id), types, indices)
-                if types.is_empty()
-                    && indices.is_empty()
-                    && crate::items::opaque_type(reader, *id) =>
-            {
-                model::Term::Scope(using, *id)
-            }
-            _ => model::Term::Var(model::Param::Key(using)),
-        };
-        let inside = project("Inside", vec![term.clone()])?;
-        let held = project("Held", vec![term])?;
-        Ok([key, inside, held])
+        if let model::Ty::Apply(model::Data::Item(id), types, indices) = &key
+            && types.is_empty()
+            && indices.is_empty()
+            && crate::items::opaque_type(reader, *id)
+        {
+            opaque = Some(*id);
+        }
+        Ok([key])
     })?;
-    Ok(entry.map(|[key, inside, held]| ScopeEntry {
+    let Some([key]) = key else {
+        return Ok(None);
+    };
+    let at = named(key);
+    let term = match opaque {
+        Some(id) => model::Term::Scope(at, id),
+        None => model::Term::Var(model::Param::Key(at)),
+    };
+    let mut of = |receiver, lang, member: &str| {
+        standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+            Ok([project(member, vec![term.clone()])?])
+        })
+    };
+    // During a `Period` it is the period's part that is held.
+    let holder = if kind.during {
+        (key, "period")
+    } else {
+        (receiver, lang)
+    };
+    let (Some([inside]), Some([held])) = (
+        of(receiver, lang, "Inside")?,
+        of(holder.0, holder.1, "Held")?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(ScopeEntry {
         key,
+        at,
         inside,
         held,
-        exclusive,
+        exclusive: kind.exclusive,
+        during: kind.during,
         evidence: None,
+        period: None,
     }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RequirementFailure {
     TypeArgument(usize),
-    Copy(usize),
-    Discard(usize),
-    Send(usize),
+    Class(usize, Class),
     Bound(usize),
     /// finding what meets the bound goes on too long
     Endless(usize),
@@ -1488,8 +1648,9 @@ pub(crate) fn qualified_evidence(
         }
     }
     let mut builder = Builder::new(reader, sigs, store);
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
     let application = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.scope_opaques(&mut context)?;
     if context.bounds.contains(&application) {
         return Ok(true);
     }
@@ -1662,13 +1823,13 @@ pub(crate) fn parameter_requirements(
         });
     let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
         let mut b = Builder::new(reader, sigs, store);
-        b.generic_bounds_at(file, generics, |i| {
+        b.generic_bounds_at(file, generics, true, |i| {
             actual
                 .get(i)
                 .is_some_and(|&ty| known_logical(sigs, store, ty))
         })?;
         let trait_scope = scope.trait_owner.is_some();
-        let context = if direct {
+        let mut context = if direct {
             b.parameter_scope(scope)?
         } else {
             b.function_scope(scope, bounds)?
@@ -1685,22 +1846,31 @@ pub(crate) fn parameter_requirements(
         } else {
             b.bounds(required, trait_scope)?
         };
-        let mut env = Environment::new(b.finish()?, &context);
+        b.scope_opaques(&mut context)?;
+        let catalog = match b.finish() {
+            Ok(catalog) => catalog,
+            // The declaration in error may be one that holds this very
+            // application (`struct Tree { inside: Dir<Tree> }`). An argument
+            // lacks its class whatever else is wrong.
+            Err(error) => {
+                let mut env = Environment::new(b.finish_unchecked()?, &context);
+                for (i, t, p) in &args {
+                    if let Some(class) = env.missing_class(asked(p), t)?
+                        && !env.too_large()
+                    {
+                        return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let mut env = Environment::new(catalog, &context);
         for (i, t, p) in &args {
             if env.well_formed(t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
             }
-            if p.copy || !p.maybe_linear {
-                let c = env.classes(t)?;
-                if p.copy && !c.copy {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-                }
-                if !p.maybe_linear && !c.discard {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-                }
-            }
-            if !p.maybe_local && !env.send(t)? {
-                return Ok(CallEvidence::Missing(RequirementFailure::Send(*i)));
+            if let Some(class) = env.missing_class(asked(p), t)? {
+                return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
             }
         }
         if direct {
@@ -1781,34 +1951,89 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
-/// A class a type is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Class {
-    Copy,
-    Discard,
-    Send,
+/// The classes that a declaration's parameter asks of its argument.
+fn asked(p: &Generic) -> Asked {
+    Asked {
+        copy: p.copy,
+        discard: !p.maybe_linear,
+        send: !p.maybe_local,
+        literal: p.literal,
+    }
 }
 
-/// Which of them it is asked for.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Asked {
-    pub copy: bool,
-    pub discard: bool,
-    pub send: bool,
-}
-
-/// The first of the asked classes that `t` is not known to have.
-fn missing_class(env: &mut Environment<'_>, t: &model::Ty, asked: Asked) -> Result<Option<Class>> {
-    if asked.copy || asked.discard {
-        let c = env.classes(t)?;
-        if asked.copy && !c.copy {
-            return Ok(Some(Class::Copy));
-        }
-        if asked.discard && !c.discard {
-            return Ok(Some(Class::Discard));
+/// Whether an argument of a type among `types`, which the function `f`
+/// writes, has a class only by a condition that the core doesn't record: one
+/// on a type that is no parameter (`where L<T>: Discard`), or one of a
+/// trait's member without a default on `Self` or the trait's parameters.
+pub(crate) fn needs_unrecorded_class(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    f: &FnSig,
+    types: impl IntoIterator<Item = Ty>,
+) -> bool {
+    let node = reader.node(f.file, f.node);
+    let mut generics = f.generics.clone();
+    let mut unrecorded = Builder::new(reader, sigs, store)
+        .function_where_bounds(f)
+        .is_err();
+    if f.owner.is_none()
+        && node.child(K::Block).is_none()
+        && let Some(of) = f.trait_owner.and_then(|id| sigs.traits.get(&id))
+    {
+        // the trait's own marks
+        let own = std::iter::once(crate::items::self_generic(of.local));
+        for (g, own) in generics
+            .iter_mut()
+            .zip(own.chain(of.generics.iter().cloned()))
+        {
+            unrecorded |= asked(g) != asked(&own);
+            (g.copy, g.maybe_linear, g.maybe_local) = (own.copy, own.maybe_linear, own.maybe_local);
         }
     }
-    Ok((asked.send && !env.send(t)?).then_some(Class::Send))
+    if !unrecorded {
+        return false;
+    }
+    let lacks = |ty, asked| {
+        let found = associated_value_classes(
+            reader,
+            sigs,
+            store,
+            (f.file, &generics, &f.bounds),
+            ty,
+            asked,
+        );
+        matches!(found, Ok(Some(_)))
+    };
+    let (mut todo, mut seen) = (types.into_iter().collect::<Vec<_>>(), Vec::new());
+    while let Some(ty) = todo.pop() {
+        if seen.contains(&ty) {
+            continue;
+        }
+        seen.push(ty);
+        let list = match store.kind(ty) {
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                todo.push(t);
+                continue;
+            }
+            Kind::FnPtr(l, result, _) => {
+                todo.push(result);
+                l
+            }
+            _ => continue,
+        };
+        let arguments = (0..store.len(list)).map(|i| store.at(list, i));
+        todo.extend(arguments.clone());
+        if let Kind::Adt(id, _) = store.kind(ty)
+            && let Some(data) = sigs.adts.get(&id)
+            && (data.generics.iter().zip(arguments))
+                .any(|(g, t)| g.kind == GenericKind::Type && lacks(t, asked(g)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The class an implementation's associated value `ty` lacks of those its
@@ -1829,8 +2054,22 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    let mut env = Environment::new(b.finish()?, &context);
-    missing_class(&mut env, &t, asked)
+    let checked = b
+        .finish()
+        .and_then(|catalog| Environment::new(catalog, &context).missing_class(asked, &t));
+    // The value may lead back to this implementation (`struct Node { next:
+    // Option<Box<<Tree as Syntax>::Child, A>> }` as its `Child`), which is
+    // valid only if the value has its classes.
+    checked.or_else(|_| {
+        let mut env = Environment::new(b.finish_unchecked()?, &context);
+        let missing = env.missing_class(asked, &t)?;
+        // that it leads back at ever larger types is an error of its own
+        // (`gen.recursion`), and says nothing of its classes
+        if env.too_large() {
+            return Err("the value leads to ever larger types".into());
+        }
+        Ok(missing)
+    })
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
@@ -1861,16 +2100,8 @@ pub(crate) fn default_requirements(
     if env.well_formed(&t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    let asked = Asked {
-        copy: p.copy,
-        discard: !p.maybe_linear,
-        send: !p.maybe_local,
-    };
-    match missing_class(&mut env, &t, asked)? {
-        Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
-        Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
-        Some(Class::Send) => return Ok(Some(RequirementFailure::Send(index))),
-        None => {}
+    if let Some(class) = env.missing_class(asked(p), &t)? {
+        return Ok(Some(RequirementFailure::Class(index, class)));
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(goal).is_err() {

@@ -81,6 +81,24 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
             else (if fs.get? field == some empty then fs.erase field else fs)
           kvs.insert ctor (.obj fs)
         | _ => kvs
+    -- Lean triples nest pairs. The wire form keeps two entries for
+    -- bounds without equations, adding a third only when needed.
+    let bound : Lean.Json → Lean.Json := fun j =>
+      match put, j with
+      | true, .arr #[n, args] => .arr #[n, .arr #[args, .arr #[]]]
+      | true, .arr #[n, args, eqs] => .arr #[n, .arr #[args, eqs]]
+      | false, .arr #[n, .arr #[args, .arr #[]]] => .arr #[n, args]
+      | false, .arr #[n, .arr #[args, eqs]] => .arr #[n, args, eqs]
+      | _, _ => j
+    let binder : Lean.Json → Lean.Json := fun j =>
+      match j with
+      | .arr #[.arr bs, m] => .arr #[.arr (bs.map bound), m]
+      | _ => j
+    let kvs := match kvs.get? "any" with
+      | some (.obj fs) => match fs.get? "binders" with
+        | some (.arr bs) => kvs.insert "any" (.obj (fs.insert "binders" (.arr (bs.map binder))))
+        | _ => kvs
+      | _ => kvs
     .obj kvs
   | j => j
 
@@ -268,7 +286,7 @@ partial def KTm.toJson : KTm → Json
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
   | .cases s t R u arms =>
     tagged "cases" ([("s", s.toJson), ("t", t.toJson), ("r", R.toJson)] ++
-      (if u == 1 then [] else [("u", Json.num u)]) ++
+      (if u == 1 then [] else [("u", toJson u)]) ++
       [("arms", Json.arr (arms.toList.map KTm.toJson).toArray)])
   | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
@@ -313,7 +331,7 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "cases" =>
     let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
-    let u := (v.getObjValAs? Nat "u").toOption.getD 1
+    let u := (v.getObjValAs? ProofKernel.Univ "u").toOption.getD 1
     return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") u (.ofList arms)
   | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
@@ -489,6 +507,8 @@ structure Exported where
   reserved : List String := []
   scopeTrait : Option String := none
   scopeTraitMut : Option String := none
+  duringTrait? : Option String := none
+  duringTraitMut? : Option String := none
   oneThread : Option String := none
   deriving ToJson, FromJson
 
@@ -497,14 +517,18 @@ def Program.exported (P : Program) : Exported :=
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
-    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut, oneThread := P.oneThread }
+    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut
+    duringTrait? := P.duringTrait?, duringTraitMut? := P.duringTraitMut?
+    oneThread := P.oneThread }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
-    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut, oneThread := E.oneThread }
+    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut
+    duringTrait? := E.duringTrait?, duringTraitMut? := E.duringTraitMut?
+    oneThread := E.oneThread }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -532,6 +556,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     reserved := ← rest "reserved" E.reserved prelude.reserved
     scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait
     scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut
+    duringTrait? := if E.duringTrait? == prelude.duringTrait? then none else E.duringTrait?
+    duringTraitMut? := if E.duringTraitMut? == prelude.duringTraitMut? then none else E.duringTraitMut?
     oneThread := if E.oneThread == prelude.oneThread then none else E.oneThread }
 
 /-- A program's own declarations after the prelude's. -/
@@ -552,6 +578,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     -- each scope item is declared once, in the prelude or the program
     scopeTrait := E.scopeTrait <|> prelude.scopeTrait
     scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut
+    duringTrait? := E.duringTrait? <|> prelude.duringTrait?
+    duringTraitMut? := E.duringTraitMut? <|> prelude.duringTraitMut?
     oneThread := E.oneThread <|> prelude.oneThread }
 
 /-- The program's own declarations written as JSON text, read back, and

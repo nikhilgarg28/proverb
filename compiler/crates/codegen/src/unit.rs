@@ -869,6 +869,7 @@ fn eligible_body(
                         for a in args {
                             match a {
                                 Arg::Value(o) => operand(o)?,
+                                Arg::Moved(p) => operand(&Operand::Read(p.clone()))?,
                                 Arg::Shared(_) => {}
                                 Arg::Mutable(place) => local(place)?,
                             }
@@ -944,12 +945,18 @@ fn eligible_body(
             | Stmt::Return(o)
             | Stmt::Assert(o)
             | Stmt::Free(o)
+            | Stmt::Wake { at: o, .. }
             | Stmt::Store(_, o) => operand(o)?,
+            Stmt::Wait(at, old) => {
+                operand(at)?;
+                operand(old)?;
+            }
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Abort
             | Stmt::Fence(_)

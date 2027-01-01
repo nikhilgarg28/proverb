@@ -4,7 +4,7 @@
 
 use std::boxed::Box;
 
-trait Syntax { type Child; }
+trait Syntax { type Child: ?Discard; }
 struct Tree {}
 impl Syntax for Tree { type Child = Statement; }
 

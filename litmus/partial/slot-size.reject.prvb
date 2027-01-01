@@ -1,0 +1,9 @@
+//~ question: Is an `Option` known to be as large as its payload, for any type?
+//~ spec: partial.slot.layout
+//~ rfc: 0216
+
+use std::mem::layout_size;
+
+fn f<T>() {
+    prove!(layout_size<Option<T>>() === layout_size<T>()); //~ error[P0312]: an `Option` can have a tag
+}

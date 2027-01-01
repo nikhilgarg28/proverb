@@ -28,7 +28,7 @@ use node::{Node, Op};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub mod levels;
 mod node;
@@ -401,10 +401,24 @@ impl<T: ?Sized + Hash + Eq> Interned<T> {
 
 /// The nodes that a store adds: their words, and their ids by what they are.
 /// The first is at the place that the caller gives as `base`.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Nodes {
     words: Vec<u32>,
-    index: HashTable<u32>,
+    /// Empty of a value only in a store just read from a file, until it is
+    /// first asked for ([`Store::index`]).
+    index: OnceLock<HashTable<u32>>,
+    /// How many nodes the file that the store was read from held.
+    read: usize,
+}
+
+impl Default for Nodes {
+    fn default() -> Self {
+        Nodes {
+            words: Vec::new(),
+            index: OnceLock::from(HashTable::new()),
+            read: 0,
+        }
+    }
 }
 
 impl Nodes {
@@ -416,19 +430,45 @@ impl Nodes {
     /// Adds the node of `id`, whose hash is `hash` and which is not among
     /// them.
     fn note(&mut self, base: u32, id: Id, hash: u64) {
-        let words = &self.words;
+        self.index(base);
+        let index = self.index.get_mut().expect("just made");
+        Self::insert(&self.words, index, base, id, hash);
+    }
+    fn insert(words: &[u32], index: &mut HashTable<u32>, base: u32, id: Id, hash: u64) {
         let hash_at = |&id: &u32| {
             let at = 2 * (Id(id).payload() - base) as usize;
             Node::first(&words[at..])
                 .expect("a node of the store")
                 .hash()
         };
-        self.index.insert_unique(hash, id.0, hash_at);
+        index.insert_unique(hash, id.0, hash_at);
     }
     /// The id of the term that `node` is, whose hash is `hash`.
     fn find(&self, base: u32, hash: u64, node: Node<'_>) -> Option<u32> {
+        self.find_in(self.index(base), base, hash, node)
+    }
+    fn find_in(&self, index: &HashTable<u32>, base: u32, hash: u64, node: Node<'_>) -> Option<u32> {
         let is = |&id: &u32| node.is(self.from(base, Id(id).payload()));
-        self.index.find(hash, is).copied()
+        index.find(hash, is).copied()
+    }
+    /// The ids by what they are. For the nodes of a file they are entered
+    /// here, once, by whoever asks first. Of two that are the same term the
+    /// second is left out, which [`Store::index`] reports.
+    fn index(&self, base: u32) -> &HashTable<u32> {
+        self.index.get_or_init(|| {
+            let mut index = HashTable::with_capacity(self.read);
+            let mut at = 0;
+            while at < self.words.len() {
+                let node = Node::first(&self.words[at..]).expect("a node of the store");
+                let hash = node.hash();
+                if self.find_in(&index, base, hash, node).is_none() {
+                    let id = Id::new(node.tag() & tag::KIND, base + at as u32 / 2);
+                    Self::insert(&self.words, &mut index, base, id, hash);
+                }
+                at += node.len();
+            }
+            index
+        })
     }
 }
 
@@ -651,7 +691,9 @@ impl Store {
     fn append(&mut self, over: Store) {
         let base = self.below.counts;
         self.nodes.words.extend_from_slice(&over.nodes.words);
-        for id in over.nodes.index.into_iter().map(Id) {
+        over.nodes.index(over.below.counts.places);
+        let ids = over.nodes.index.into_inner().expect("just made");
+        for id in ids.into_iter().map(Id) {
             let node = Node::first(self.nodes.from(base.places, id.payload()));
             let hash = node.expect("a node of `over`").hash();
             self.nodes.note(base.places, id, hash);
@@ -686,7 +728,9 @@ impl Store {
     /// How many nodes the store holds, those below it included.
     pub fn len(&self) -> usize {
         let sealed = self.below.sealed.iter().map(|s| &**s);
-        (sealed.chain([self]).map(|s| s.nodes.index.len())).sum()
+        (sealed.chain([self]))
+            .map(|s| s.nodes.index(s.below.counts.places).len())
+            .sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -946,7 +990,10 @@ impl Store {
     /// The id of the node written from `start` on, which nothing is noted of
     /// yet. It is taken back if the store has it already.
     fn finish(&mut self, start: usize) -> Id {
-        let (Nodes { words, index }, base) = (&mut self.nodes, self.below.counts.places);
+        let base = self.below.counts.places;
+        self.nodes.index(base);
+        let Nodes { words, index, .. } = &mut self.nodes;
+        let index = index.get_mut().expect("just made");
         if words.len() % 2 == 1 {
             words.push(0);
         }

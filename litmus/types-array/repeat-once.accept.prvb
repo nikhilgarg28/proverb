@@ -1,0 +1,9 @@
+//~ question: Can a value whose type is not `Copy` be the one element of an array of length 1?
+//~ spec: types.array.repeat
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+fn one(x: Name) -> [Name; 1] {
+    [x; 1]
+}

@@ -72,6 +72,21 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     }
 }
 
+/// Run every case, several at a time, and then fail with the names of those
+/// that failed. Each failure has already printed its own message.
+fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let done = proverb_resolve::in_parallel(names.len(), 0, |i| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i))).ok()
+    });
+    let failed: Vec<&String> = names
+        .iter()
+        .zip(&done)
+        .filter_map(|(name, result)| result.is_none().then_some(name))
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+    done.into_iter().flatten().collect()
+}
+
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
@@ -82,8 +97,12 @@ fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
     let mut library = None;
-    for case in sorted(&here().join("tests/ui")) {
-        let sources: Vec<PackageSource> = sorted(&case)
+    let cases = sorted(&here().join("tests/ui"));
+    let names: Vec<String> = cases.iter().map(|c| c.display().to_string()).collect();
+    // Check several packages at a time, and compare them in order.
+    let checks = every(&names, |i| {
+        let case = &cases[i];
+        let sources: Vec<PackageSource> = sorted(case)
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
@@ -94,17 +113,26 @@ fn packages_check_as_recorded() {
             .collect();
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
-        let checked = check_with_locals(&resolved, 0);
-        for f in checked.files.iter() {
-            seen.extend(f.diags.iter().map(|d| d.code));
-        }
+        let checked = check_with_locals(&resolved, 1);
+        let codes: Vec<_> = checked
+            .files
+            .iter()
+            .flat_map(|f| f.diags.iter().map(|d| d.code))
+            .collect();
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
+        let dump = case
+            .join("types.txt")
+            .exists()
+            .then(|| checked.dump(&resolved));
+        (codes, errors, dump)
+    });
+    for (case, (codes, errors, dump)) in cases.iter().zip(checks) {
+        seen.extend(codes);
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
-        if types.exists() {
+        if let Some(dump) = dump {
             // Every UI package includes the same library locals. Compare
             // them for every case but keep only one copy on disk.
-            let dump = checked.dump(&resolved);
             let start = dump
                 .split_inclusive('\n')
                 .take_while(|line| {
@@ -382,12 +410,22 @@ fn damaged_programs_are_checked() {
         }
     }
     // a package for each, many at a time beside one standard library
-    for batch in damaged.chunks(200) {
-        let resolved = resolve(packages_of(batch));
+    let batches: Vec<&[String]> = damaged.chunks(200).collect();
+    let names: Vec<String> = (0..batches.len())
+        .map(|i| {
+            format!(
+                "damaged programs {} to {}",
+                i * 200,
+                i * 200 + batches[i].len()
+            )
+        })
+        .collect();
+    every(&names, |i| {
+        let resolved = resolve(packages_of(batches[i]));
         let checked = beside_std(&resolved, 1, false);
         let _ = checked.render(&resolved);
         let _ = checked.dump(&resolved);
-    }
+    });
 }
 
 /// A package of one file for each text.
@@ -797,6 +835,37 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
     });
 }
 
+/// A standard function whose result is a `Some` hides a type its body
+/// gives (`gen.some.result`); a caller sees it although the library's other
+/// bodies are left unchecked.
+#[test]
+fn a_standard_some_result_is_found_beside_the_checked_library() {
+    let mut std = proverb_resolve::standard();
+    let any = std
+        .files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("any.prvb"))
+        .expect("the library has a module for trait values");
+    any.1 = (any.1.to_string() + "\npub fn hidden_one() -> Some<|S: Copy| -> S> { 1u32 }\n").into();
+    let user = PackageSource::from_example(
+        "use std::any::hidden_one; fn main() { let _x = hidden_one(); }",
+    );
+    let mut sources = vec![std];
+    sources.extend(user);
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = beside_std(&resolved, 1, true);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert_eq!(trees.len(), 1);
+    let main = trees[0].1.as_ref().expect("the library result must lower");
+    assert!(
+        main.tys
+            .iter()
+            .any(|ty| matches!(ty, proverb_typed::Ty::Int(_)))
+    );
+}
+
 #[test]
 fn exporting_on_the_body_worker_matches_the_batch_walk() {
     let (std, types) = prefix();
@@ -858,6 +927,32 @@ fn private_items_keep_distinct_paths_across_file_and_worker_order() {
     assert_eq!(unique.len(), 4, "{original:?}");
     let reordered = format!("// file: other.prvb\nstruct Other {{}}\n{b}{a}");
     assert_eq!(paths(&reordered, 4), original);
+}
+
+/// A type's own `measure` hides the compiler's only where it may be named
+/// (`types.snapshot.size`).
+#[test]
+fn a_private_measure_of_another_module_is_not_in_the_way() {
+    let program = |vis| {
+        format!(
+            "// file: shop/shelf.prvb
+            pub struct Shelf {{ pub width: u32 }}
+            impl Shelf {{ {vis} fn measure(&self) -> u32 {{ self.width }} }}
+            // file: main.prvb
+            use std::logical::Snap;
+            use shop::Shelf;
+            logic fn number(s: Snap<Shelf>) -> Nat {{ Shelf::measure(s) }}
+            fn main() {{}}"
+        )
+        .replace("            // file", "// file")
+    };
+    let errors = |vis| {
+        let resolved = resolve(PackageSource::from_example(&program(vis)));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        check_with_locals(&resolved, 1).errors()
+    };
+    assert_eq!(errors(""), 0);
+    assert_ne!(errors("pub"), 0);
 }
 
 #[test]
@@ -1212,6 +1307,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
     let (std, types) = prefix();
     let mut cache = Memory(Default::default(), Some(Default::default()));
     // Adding a declaration in a.prvb changes R's number in b.prvb.
+    // It also shifts the function that identifies an opaque result.
     // Changing Word then changes only an answer read by b.prvb.
     let mut prior = None;
     for (extra, word, hits) in [
@@ -1237,7 +1333,10 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
                 ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
-                    "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
+                    "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }
+                     fn hidden() -> Some<|S: Copy| -> S> { 1u32 }
+                     fn caller() -> Some<|T: Copy| -> T> { hidden() }"
+                        .into(),
                 ),
             ],
         }];
@@ -2039,16 +2138,18 @@ fn a_stored_body_follows_an_edit_above_it() {
         assert_eq!(checked.errors(), 0, "{}", checked.render(resolved));
         (checked, reuse.bodies.reused)
     };
-    for (name, text) in cases {
+    let names: Vec<String> = cases.iter().map(|(name, _)| name.clone()).collect();
+    every(&names, |i| {
+        let (name, text) = &cases[i];
         let cache = Memory::default();
-        check(&program(&text), &cache);
+        check(&program(text), &cache);
         let moved = program(&format!("fn added_above() {{}}\n{text}"));
         let (stored, reused) = check(&moved, &cache);
         assert!(reused > 0, "{name}");
         let (fresh, _) = check(&moved, &Memory::default());
         let trees = |checked| proverb_types::typed_out::emit_all(&moved, checked);
         assert!(trees(&stored) == trees(&fresh), "{name}");
-    }
+    });
 }
 
 #[test]
@@ -2472,7 +2573,7 @@ fn mutable_access_requires_the_whole_grant() {
 use foundation::mem::{Loc, FULL, HALF};
 use std::heap::{Grant, Slot};
 fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
-    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+    needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
     let mut e = g.get_mut(p);
     e = 42u32;
@@ -2590,7 +2691,7 @@ impl<T> Produce for Token<T> {
 use std::logical::ModelOf;
 logic fn logical_snapshot<T: Logical + Copy>(v: T) -> Snap<T> { v }
 logic fn full<T>(v: Snap<T>) -> Snap<T> { v }
-logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
+logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { snap!(v) }
 "#;
     let (resolved, checked) = after_prefix(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -2642,9 +2743,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
     for (path, text) in files {
         if path.ends_with("lifetime/api.prvb") {
             let text: &str = text;
-            let start = text
-                .find("trusted \"End consumes the capability before the place")
-                .unwrap();
+            let start = text.find("trusted \"End consumes the capability").unwrap();
             let end = start + text[start..].find(';').unwrap();
             declaration = text[start..=end].to_string();
         } else if path.ends_with("lifetime/body.prvb") {
@@ -2654,7 +2753,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
     }
     let rendered = resolve(packages).render();
     assert!(
-        rendered.contains("`end_shared` is complete in the spec"),
+        rendered.contains("`end` is complete in the spec"),
         "{rendered}"
     );
 }
@@ -2807,4 +2906,350 @@ fn a_write_to_an_immutable_element_is_reported_once() {
         assert!(rendered.contains("error[P0210]"), "{source}: {rendered}");
         assert!(rendered.contains(error), "{source}: {rendered}");
     }
+}
+
+#[test]
+fn some_results_lower_after_the_caller_is_checked() {
+    use proverb_types::typed_out::emit_all;
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "pub fn caller() -> Some<|R: Copy| -> R> { choose(1u32) }
+         pub fn choose<A: Copy>(a: A) -> Some<|S: Copy| -> S> { a }
+         pub fn use_it() { let _a = caller(); }",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
+    let expected = emit_all(&resolved, &batch);
+    assert_eq!(expected.len(), 3);
+    let caller = expected
+        .iter()
+        .map(|(_, tree)| tree.as_ref().unwrap())
+        .find(|tree| tree.path_of(tree.path).ends_with("::caller"))
+        .expect("the caller must be emitted");
+    let proverb_typed::DeclKind::Fn(f) = &caller.kind else {
+        panic!("expected a function")
+    };
+    assert!(matches!(caller.ty(f.ret), proverb_typed::Ty::Int(_)));
+    for workers in [1, 4] {
+        let (checked, _) = proverb_types::check_for_export(types, &resolved, workers, target, None);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert_eq!(emit_all(&resolved, &checked), expected);
+    }
+}
+
+#[test]
+fn some_identity_tracks_the_function_and_its_arguments() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "fn a() -> Some<|S: Copy| -> S> { b() }
+         fn b() -> Some<|S: Copy| -> S> { a() }
+         fn c<T: Copy>(x: T) -> Some<|S: Copy| -> S> { x }
+         fn d() -> Some<|S: Copy| -> S> { 1u32 }
+         fn e() -> Some<|S: Copy| -> S> { 1u32 }
+         fn different() { let mut x = d(); x = e(); }
+         fn instantiations() { let mut x = c(0u32); x = c(1u64); }
+         fn same() { let mut x = c(0u32); x = c(1u32); }",
+    ));
+    let rendered = checked.render(&resolved);
+    assert_eq!(checked.errors(), 4, "{rendered}");
+    for message in [
+        "a -> b -> a",
+        "b -> a -> b",
+        "expected `S of d`, found `S of e`",
+        "expected `S of c<u32>`, found `S of c<u64>`",
+    ] {
+        assert!(rendered.contains(message), "{rendered}");
+    }
+}
+
+#[test]
+fn some_caller_tracks_an_edit_to_the_hidden_type() {
+    use proverb_types::typed_out::emit_all;
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    let target = proverb_target::Target::host();
+    for (step, word) in ["u32", "u32", "u64", "u64", "u32"].into_iter().enumerate() {
+        let sources = PackageSource::from_example(&format!(
+            "fn caller() -> Some<|T: Copy| -> T> {{ hidden() }}
+             fn hidden() -> Some<|S: Copy| -> S> {{ 1{word} }}
+             pub fn use_it() {{ let _a = caller(); }}"
+        ));
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+        assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
+        let (checked, reuse) =
+            proverb_types::check_for_export(types, &resolved, 4, target, Some((&cache, false)));
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert_eq!(
+            emit_all(&resolved, &checked),
+            emit_all(&resolved, &batch),
+            "{word}"
+        );
+        // The bodies determine the concrete representation, but the
+        // signatures are identical throughout these same-width edits.
+        assert_eq!(
+            reuse.resident.as_ref().unwrap().signature_hits,
+            usize::from(step != 0),
+            "step {step}, hidden type {word}"
+        );
+        cache.1 = reuse.resident;
+    }
+}
+
+/// Each borrowed match opens fresh types, even for the same place
+/// (`gen.any.destructure.fresh`). Reusing one opening is fine.
+#[test]
+fn borrowing_the_same_trait_value_twice_gives_independent_types() {
+    let source = r#"
+use std::mem::Ptr;
+pub trait Show { fn show(&self) -> u32; }
+pub struct Holder<T> { t: Ptr<T> }
+pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+
+pub fn same<T: Show>(_a: &Holder<T>, _b: &Holder<T>) -> u32 { 42 }
+
+pub fn twice(v: &AnyShow) -> u32 {
+    match &v {
+        Any::<S>(h) => match &v {
+            Any::<T>(g) => same(&h, &g)
+        }
+    }
+}
+"#;
+    for (program, errors) in [
+        (source.replace("same(&h, &g)", "same(&h, &h)"), 0),
+        (source.to_owned(), 1),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&program));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let output = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{output}");
+        if errors == 1 {
+            assert!(
+                output.contains("error[P0200]: expected `Holder<S>`, found `Holder<T>`"),
+                "{output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_relocates_trait_value_witnesses_and_evidence() {
+    use proverb_types::{CallImpl, Kind, View};
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    let mut previous = None;
+    for extra in ["", "trait Other {} struct Extra {} impl Other for Extra {}"] {
+        let source = format!(
+            "use std::mem::Ptr;
+             {extra}
+             pub trait Show {{}}
+             pub struct Point {{}}
+             impl Show for Point {{}}
+             pub struct Holder<T> {{ t: Ptr<T> }}
+             pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+             pub fn hide(x: Holder<Point>) -> AnyShow {{ Any(x) }}"
+        );
+        let sources = PackageSource::from_example(&source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_with_cache(
+            &resolved,
+            1,
+            proverb_target::Target::host(),
+            &cache,
+            true,
+            Some(types),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        let (sig, body) = checked
+            .sigs
+            .fns
+            .iter()
+            .zip(&checked.bodies)
+            .find(|(sig, _)| sig.name == "hide")
+            .unwrap();
+        let body = body.as_ref().unwrap();
+        let [built] = body.constructions.as_slice() else {
+            panic!("expected one construction: {:?}", body.constructions);
+        };
+        let file = resolved.world.file(sig.file);
+        assert_eq!(file.parsed.tree.node(built.node).text(&file.text), "Any(x)");
+        let view = View {
+            global: &checked.sigs.interner,
+            local: &body.local,
+        };
+        let [witness] = built.witnesses[..] else {
+            panic!()
+        };
+        let Kind::Adt(point, _) = view.kind(witness) else {
+            panic!()
+        };
+        assert_eq!(resolved.world.item(point).name, "Point");
+        let [CallImpl::Impl { id, .. }] = built.impls[..] else {
+            panic!()
+        };
+        assert!(body.implementations.contains(&id));
+        let implementation = &checked.sigs.impls[id.0 as usize];
+        assert_eq!(implementation.interface.as_ref().unwrap().1, "Show");
+        assert!(matches!(view.kind(implementation.self_ty), Kind::Adt(p, _) if p == point));
+        use proverb_typed as t;
+        use proverb_types::typed_out;
+        let tree = typed_out::emit_all(&resolved, &checked)
+            .into_iter()
+            .filter(|(f, _)| *f == sig.file.0)
+            .map(|(_, tree)| tree.unwrap())
+            .find(|d| d.path_of(d.path).ends_with("::hide"))
+            .expect("a tree for hide");
+        let t::DeclKind::Fn(f) = &tree.kind else {
+            panic!()
+        };
+        let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+        let t::ExprKind::AnyMk {
+            witnesses, impls, ..
+        } = &tail.kind
+        else {
+            panic!("expected a trait value construction")
+        };
+        let [w] = witnesses[..] else { panic!() };
+        let t::Ty::Adt { path, .. } = tree.ty(w) else {
+            panic!()
+        };
+        assert!(tree.path_of(*path).ends_with("::Point"));
+        let [t::ImplRef::Impl { path, .. }] = impls[..] else {
+            panic!()
+        };
+        assert_eq!(
+            tree.path_of(path),
+            typed_out::impl_path(&resolved, &checked.sigs, id)
+        );
+        if let Some((node, old_point, old_id)) = previous {
+            assert!(reuse.bodies.reused >= 1);
+            assert_ne!(node, built.node);
+            assert_ne!(old_point, point);
+            assert_ne!(old_id, id);
+        }
+        previous = Some((built.node, point, id));
+    }
+}
+
+#[test]
+fn failed_trait_value_construction_keeps_only_the_valid_calls_evidence() {
+    let source = r#"
+use std::mem::Ptr;
+pub trait Show {}
+pub struct Point {}
+impl Show for Point {}
+pub struct Quiet {}
+pub struct Holder<T> { t: Ptr<T> }
+pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+pub fn hide(x: Holder<Point>, y: Holder<Quiet>) -> (AnyShow, AnyShow) {
+    (AnyShow(x), AnyShow(y))
+}
+"#;
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(source);
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        true,
+        proverb_target::Target::host(),
+    );
+    let output = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{output}");
+    assert!(
+        output.contains("error[P0225]: `Quiet` does not implement `Show`"),
+        "{output}"
+    );
+    let (sig, body) = checked
+        .sigs
+        .fns
+        .iter()
+        .zip(&checked.bodies)
+        .find(|(sig, _)| sig.name == "hide")
+        .unwrap();
+    let body = body.as_ref().unwrap();
+    let [built] = body.constructions.as_slice() else {
+        panic!(
+            "expected only the valid construction: {:?}",
+            body.constructions
+        );
+    };
+    let file = resolved.world.file(sig.file);
+    assert_eq!(
+        file.parsed.tree.node(built.node).text(&file.text),
+        "AnyShow(x)"
+    );
+    assert_eq!(built.impls.len(), 1);
+}
+
+#[test]
+fn rehidden_witnesses_retain_open_keys_and_array_lengths() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        r#"
+use std::lifetime::{Lifetime, Ref};
+use std::mem::Ptr;
+trait Show { fn show(&self) -> u32; }
+struct Holder<T> { t: Ptr<T> }
+type Shown = Any<|S: Show| -> Holder<S>>;
+type Tagged<k: Lifetime> = Any<|S: Show| -> (Holder<S>, Ref<k, u32>)>;
+fn keep<k: Lifetime>(x: Tagged<k>) -> Tagged<k> {
+    let Any::<S>(p) = x;
+    Any(p)
+}
+fn lose<k: Lifetime>(x: Tagged<k>) -> Shown {
+    let Any::<S>(p) = x;
+    Any(p.0)
+}
+impl<const N: usize> Show for [u8; N] {
+    fn show(&self) -> u32 { 0 }
+}
+fn concrete(x: Holder<[u8; 3]>) -> Shown { Any(x) }
+fn variable<const N: usize>(x: Holder<[u8; N]>) -> Shown { Any(x) }
+fn lose_direct<k: Lifetime>(x: Any<|S: Show| -> (Holder<S>, Ref<k, u32>)>) -> Shown {
+    let Any::<S>(p) = x;
+    Any(p.0)
+}
+"#,
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let rendered = checked.render(&resolved);
+    assert_eq!(checked.errors(), 3, "{rendered}");
+    assert_eq!(rendered.matches("may hold `k`").count(), 2, "{rendered}");
+    assert!(rendered.contains("is not `Closed`"), "{rendered}");
+}
+
+#[test]
+fn some_inside_any_keeps_the_callers_open_parameters() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        r#"
+use std::marker::Phantom;
+trait Format { fn decode(bits: u32) -> u32; }
+#[derive(Phantom)]
+struct Marker<F> {}
+type Message = Any<|F: Format| -> Marker<F>>;
+fn tag<T: Format>(x: Marker<T>) -> Some<|S: Format| -> Marker<S>> { x }
+fn direct<T: Format>(x: Marker<T>) -> Message { Any(tag(x)) }
+fn indirect<T: Format>(x: Marker<T>) -> Message {
+    let m: Some<|S: Format| -> Marker<S>> = tag(x);
+    Any(m)
+}
+fn closed<T: Format + Closed>(x: Marker<T>) -> Message { Any(tag(x)) }
+"#,
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let rendered = checked.render(&resolved);
+    assert_eq!(checked.errors(), 2, "{rendered}");
+    assert_eq!(rendered.matches("is not `Closed`").count(), 2, "{rendered}");
 }

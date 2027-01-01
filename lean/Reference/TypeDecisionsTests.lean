@@ -281,7 +281,26 @@ def checkFinalInResult : IO Unit := do
     let errors := (files.toList.flatMap fun file => file.errors.toList.map Prod.fst).filter (· == "P0202")
     assertThat s!"final in a result, {what}, errors={errors}" (errors == expected)
 
+/-- Direct trait const slots participate in the same declaration check
+as const slots nested inside ordinary type arguments. -/
+-- spec: gen.impl.const
+def checkTraitConstSlots : IO Unit := do
+  let bind (name : String) := node "ConstParam" [tok "Ident" name, ty "usize"]
+  let tr := node "TraitItem" [tok "Ident" "Tag", node "Generics" [bind "A", bind "B"], node "ItemList" []]
+  for (a, b, bad) in [(lit "4", path "M", true), (path "N", path "N", true),
+      (path "N", path "M", false)] do
+    let traitPath := node "PathType" [node "PathSeg" [tok "Ident" "Tag", node "GenericArgs" [a,b]]]
+    let f := sourceFile [tr, node "ImplItem" [node "Generics" [bind "N", bind "M"],
+      traitPath, tok "For" "for", ty "u16", node "ItemList" []]]
+    let impl := (f.src.nodes 0)[1]!
+    let gs := genericsIn f.src impl
+    let w := build #[named (named f "N" (.loc gs[0]!.decl "generic")) "M" (.loc gs[1]!.decl "generic")]
+    let traitSite := (f.src.child impl "PathType").get!
+    assertThat "all written trait const arguments share the impl's parameter history"
+      ((constHeadErrors w).toList == (if bad then [(0,traitSite)] else []))
+
 def run : IO Unit := do
+  checkTraitConstSlots
   checkModelAtExit
   checkFinalInResult
   checkDeclaredEvidence

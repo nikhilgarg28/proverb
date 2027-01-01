@@ -591,7 +591,7 @@ pub fn chapter13_revision<'b>(
     {
         if cfg!(debug_assertions) {
             assert_replaced(
-                st, resolved, checked, std_env, base, threads, live, host, &output,
+                st, resolved, checked, std_env, library, threads, live, host, &output,
             );
         }
         let (program, origins) = output.map_err(elaboration_stop)?;
@@ -635,13 +635,17 @@ type Revised = Result<
 
 /// Compare a program in which functions were replaced with one elaborated
 /// as a whole. A session chose the order of its rows, never what each is.
+///
+/// A whole elaboration admits the definitions, and an edit leaves a
+/// changed one to Core, which runs later: where only the whole one refuses,
+/// Core must refuse the edited program too.
 #[allow(clippy::too_many_arguments)]
 fn assert_replaced(
     st: &mut Store,
     resolved: &Resolved,
     checked: crate::from_typed::Exported,
     std_env: &Env,
-    library: &c::Program,
+    base: c::kernel::Base<'_>,
     threads: usize,
     live: &mut crate::from_typed::ElaborationCache,
     host: &mut crate::entry::Host<'_>,
@@ -653,6 +657,7 @@ fn assert_replaced(
         unreachable!("every declaration was exported");
     };
     let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
+    let library = base.program;
     let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
         (Ok((mut program, origins, _)), Ok(edited)) => {
@@ -660,6 +665,15 @@ fn assert_replaced(
             live.assert_revision(&env, library, program, origins, edited);
         }
         (Err(_), Err(_)) => {}
+        (Err(_), Ok((edited, _)))
+            if c::check::check_and_fill(
+                st,
+                &mut edited.clone(),
+                &crate::from_typed::FactSearch,
+                base.kernel,
+                threads,
+            )
+            .is_err() => {}
         (whole, _) => panic!("an edit left another verdict: {:?}", whole.err()),
     }
 }
@@ -993,7 +1007,7 @@ mod tests {
 
     #[test]
     fn named_procedures_and_implicit_proof_goals() {
-        for (text, valid) in [
+        let cases = [
             (
                 "#[derive(Logical, Copy)] enum Piece { Empty }
               logic fn unique(a: Piece, b: Piece) -> @(a === b) {
@@ -1084,35 +1098,19 @@ mod tests {
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(a === b) by compute }",
-                true,
-            ),
-            (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(1 === 2) by compute }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { let known: @(identity(n) === n) = prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, c: Nat, h: @(a === b), k: @(b === c)) -> @(a === c) { rewrite a => b by h; rewrite b => c by k; prove!(a === c) by compute }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { let known: @(identity(n) === n) = prove!(identity(n) === unfold!(identity(n))); _ }; h }",
                 true,
             ),
             (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
-                false,
-            ),
-            (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; h }",
+                "logic fn same(n: Nat) -> @(n === n) { let h: @(n === n) = prove!(n === n) by compute; h }",
                 true,
             ),
             (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(n === n) by compute); prove!(n === n) by compute }",
-                true,
-            ),
-            (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 2) by compute); prove!(n === n) by compute }",
-                false,
-            ),
-            (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 1) by compute); prove!(n === n) by compute }",
+                "logic fn same(n: Nat) -> @(n === n) { let h: @(n === n) = prove!(1 === 2) by compute; h }",
                 false,
             ),
             ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),
@@ -1138,34 +1136,43 @@ mod tests {
                 "logic fn hidden(n: Nat) -> Prop { n === n } logic fn use_it(n: Nat) -> @(hidden(n)) { prove!(hidden(n)) by compute }",
                 false,
             ),
-        ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
-            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect(text);
-            let st = &mut c::new_store();
-            // Brackets resolve through the actual std Index and IndexMut bodies.
-            let std = std_trees(&resolved, &checked, 1).expect(text);
-            let env = Env::of(st, 64, &std).source(&own).with(st, &own);
-            let result = elaborate_program_with_origins(st, &env, &own);
-            match result {
-                Ok((p, _)) => {
-                    let mut program = p.after(c::prelude());
-                    let verified = crate::from_typed::fill_holes(st, &mut program);
-                    assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+        ];
+        // Every case runs, several at a time, and each failure is reported.
+        let failed = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            let (text, valid) = cases[i];
+            std::panic::catch_unwind(|| {
+                let resolved =
+                    proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+                let checked = proverb_types::check_with_locals(&resolved, 1);
+                assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+                assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+                let own = own_trees(&resolved, &checked).expect(text);
+                let st = &mut c::new_store();
+                // Brackets resolve through the actual std Index and IndexMut bodies.
+                let std = std_trees(&resolved, &checked, 1).expect(text);
+                let env = Env::of(st, 64, &std).source(&own).with(st, &own);
+                let result = elaborate_program_with_origins(st, &env, &own);
+                match result {
+                    Ok((p, _)) => {
+                        let mut program = p.after(c::prelude());
+                        let verified = crate::from_typed::fill_holes(st, &mut program);
+                        assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+                    }
+                    Err(e) => {
+                        assert!(!valid, "{text}: {e:?}");
+                        assert_eq!(
+                            e.diagnostic.as_ref().map(|d| d.code),
+                            Some(312),
+                            "{text}: {e:?}"
+                        );
+                    }
                 }
-                Err(e) => {
-                    assert!(!valid, "{text}: {e:?}");
-                    assert_eq!(
-                        e.diagnostic.as_ref().map(|d| d.code),
-                        Some(312),
-                        "{text}: {e:?}"
-                    );
-                }
-            }
-        }
+            })
+            .is_err()
+            .then_some(text)
+        });
+        let failed: Vec<_> = failed.into_iter().flatten().collect();
+        assert!(failed.is_empty(), "failed: {failed:#?}");
     }
 
     #[test]
