@@ -1,7 +1,8 @@
 # Blanket implementations by header
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [RFC 0244, accepted 2027-01-01](../design/decisions/rfc-0244-accepted.md)
 - **Blocks:** Acceptance of RFC 0244
 - **Rules:** `gen.impl.no-blanket`, `gen.impl.coherence`, `mod.coherence`, `core.check.impl.founded`, `core.check.evidence`, `core.check.trait`, `core.ty.assoc`, `gen.any.no-impl`
 
@@ -19,7 +20,7 @@ for now. A receiver swap can complete a loop with an ordinary impl
 that shrinks the receiver and grows its arguments. RFC 0234’s concrete
 Rust instances remain available.
 
-## Consequences of the proposal
+## Consequences
 
 A blanket applies uniformly to an abstract parameter or associated type.
 Core checks named evidence for `T: B` from `T: A` and
@@ -43,3 +44,10 @@ Acceptance of the draft and the choices above remains with Nikhil.
 Nikhil answered “Okay with 2 yes” on deferring receiver swaps and,
 after hearing the rationale for S21, “Okay let's keep the restriction for now”.
 The draft as a whole remains open.
+
+### 2027-01-01, project chat via Claude
+
+Nikhil accepted the whole RFC, “Yep I accept blanket impl rfc”.
+Plain trait bounds on a blanket implementation may only be on the
+implemented parameter. Even if `A` has no requirements, the bound
+`X: A` in `impl<T: A, X: A> B<X> for T {}` is refused.

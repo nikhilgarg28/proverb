@@ -1,11 +1,11 @@
 # 244. Blanket implementations
 
-**Draft [RFC 0244](../design/rfcs/0244-blanket-impls.md).** These are
-proposed revisions under the existing identifiers.
+Nikhil accepted [RFC 0244](../design/rfcs/0244-blanket-impls.md) on 2027-01-01.
+The following rules retain their existing identifiers.
 
 ## Headers
 
-**`gen.impl.no-blanket`** (replacement, including chapter 51). A trait
+**`gen.impl.no-blanket`**. A trait
 implementation may have a type parameter alone as its receiver after alias
 expansion. The orphan test rules out a foreign trait for such a receiver.
 Within the defining crate, write this blanket implementation in the
@@ -18,8 +18,7 @@ still requires its own declared type. `Copy`, `Discard`, `Send`, `Closed`
 and `Logical` remain classes with their own checks. The compiler
 alone supplies Rust's `Type`.
 
-**`gen.impl.coherence`** and **`mod.coherence`** (replace the blanket
-restriction). Include blanket implementations in the same overlap test
+**`gen.impl.coherence`** and **`mod.coherence`**. Include blanket implementations in the same overlap test
 as every other implementation, across the selected crate graph, before
 checking bodies and independently in Core. Compare the receiver and all
 ordinary type arguments together with fresh parameters for each header.
@@ -43,7 +42,7 @@ scope for dot calls without an import. Each trait has an ordinary blanket
 implementation for `T: ?Discard + ?Send`. Both still use the trusted
 place operations of chapter 10.
 
-**`gen.any.no-impl`** (replace the derived trait exception). A trait value
+**`gen.any.no-impl`**. A trait value
 itself may receive a blanket implementation when its premises hold for
 the whole value. Its hidden witnesses provide no premises for that test.
 An implementation still cannot name a trait value type. The restrictions
@@ -52,7 +51,10 @@ on repacking a destructured witness remain in force.
 ## Search
 
 **`core.check.impl.founded`** and **`core.check.impl.founded.assoc`**
-(additions to chapter 44). Keep every step already below the head.
+extend [chapter 44](44-proposed-impl-termination.md). Keep every step
+already below the head. In a blanket implementation for `T`, plain trait
+bounds may only be on `T`. A bound on a different parameter is refused
+even if the required trait has no implementations.
 For a blanket only, a plain bound or a projection in an associated
 definition (including an instantiated default) may also keep the very
 same receiver parameter and change the arguments arbitrarily. Keep the
@@ -78,8 +80,7 @@ associated requirements carrying laws, logical definitions and constants.
 
 ## Evidence
 
-**`core.check.evidence`** and **`core.check.trait`** (revise chapters
-13 and 89). A named implementation may also prove a requirement at a
+**`core.check.evidence`** and **`core.check.trait`**. A named implementation may also prove a requirement at a
 type parameter or its abstract associated type if its declared receiver
 is a bare parameter. Check the same full substitution, including classes,
 indices, bindings and evidence of every premise, as for a concrete
@@ -90,7 +91,7 @@ A failed premise never selects another head. This applies equally to
 supertraits, member calls, defaults and laws. No declaration may discharge
 its own supertrait requirement through itself.
 
-**`core.ty.assoc`** (revise chapter 89). A projection at such an abstract
+**`core.ty.assoc`**. A projection at such an abstract
 receiver can carry named implementation evidence. Check that evidence
 before reducing to the substituted definition. A projection justified
 only by a bound stays abstract except for known equalities. A dictionary

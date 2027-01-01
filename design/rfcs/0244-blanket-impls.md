@@ -1,6 +1,6 @@
 # RFC 0244: Blanket implementations by header
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/blanket-impls.md
 - **Supersedes:** none
 
@@ -25,7 +25,7 @@ implements `Iterator` today.
 
 ## Design
 
-[Proposed text](../../spec/244-proposed-blanket-impls.md) retains the
+[Chapter 244](../../spec/244-proposed-blanket-impls.md) retains the
 existing rule identifiers. Unify the complete headers with separate
 binders and an occurs check. Associated outputs never select. A projection
 cannot occur in a head, except that RFC 0072's structural model is a
@@ -124,16 +124,17 @@ Check that property on diamonds and substitutions in the model.
 The trusted change is in Core's validation, substitution and normalization
 of this evidence, including the termination check. Elaboration still
 chooses and supplies it. No new axiom, trusted function or unchecked
-dictionary is proposed.
+dictionary is added.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `core.check.evidence` | `litmus-packages/blanket/abstract-item.accept.json`, `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/concrete-bound.accept.json`, `litmus-packages/blanket/item-missing.reject.json`, `litmus-packages/blanket/missing.reject.json` |
+| `core.check.evidence` | `litmus-packages/blanket/evaluated.accept.json`, `litmus-packages/blanket/abstract-item.accept.json`, `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/concrete-bound.accept.json`, `litmus-packages/blanket/item-missing.reject.json`, `litmus-packages/blanket/missing.reject.json` |
+| `life.lend` | `litmus/life-lend/shared-lending-runs.accept.prvb`, `litmus/life-lend/shared-scope-key.reject.prvb` |
 | `mod.method.clash` | `litmus/blanket/bound-method.accept.prvb`, `litmus-packages/blanket/ambiguous.reject.json`, `litmus-packages/blanket/method.accept.json` |
 | `core.ty.assoc` | `litmus-packages/blanket/bound-output.accept.json`, `litmus-packages/blanket/opaque-output.reject.json`, `litmus-packages/blanket/projection.accept.json`, `litmus-packages/blanket/wrong-output.reject.json` |
-| `core.check.trait` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super-missing.reject.json`, `litmus-packages/blanket/super.accept.json` |
+| `core.check.trait` | `litmus-packages/blanket/evaluated.accept.json`, `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super-missing.reject.json`, `litmus-packages/blanket/super.accept.json` |
 | `gen.impl.no-blanket` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/discard.reject.json`, `litmus-packages/blanket/linear.accept.json`, `litmus-packages/blanket/model.reject.json`, `litmus-packages/blanket/module.accept.json`, `litmus-packages/blanket/sibling.reject.json` |
 | `gen.impl.coherence` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/const-overlap.reject.json`, `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/diagonal-hit.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/outputs.reject.json` |
 | `core.check.impl.founded` | `litmus-packages/blanket/chain.accept.json`, `litmus-packages/blanket/cycle.reject.json`, `litmus-packages/blanket/growth.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/ordinary-return.reject.json`, `litmus-packages/blanket/other-parameter.reject.json`, `litmus-packages/blanket/projection-head.reject.json`, `litmus-packages/blanket/self-cycle.reject.json`, `litmus-packages/blanket/strict-return.accept.json`, `litmus-packages/blanket/swap.reject.json` |
@@ -143,6 +144,17 @@ dictionary is proposed.
 | `logic.fn.total` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-body.reject.json`, `litmus-packages/blanket/law-associated.reject.json` |
 | `core.check.trait.acyclic` | `litmus-packages/blanket/grounded.accept.json`, `litmus-packages/blanket/law-cycle.reject.json`, `litmus-packages/blanket/model-cycle.reject.json` |
 | `gen.any.no-impl` | `litmus-packages/blanket/hidden.reject.json`, `litmus-packages/blanket/packed.accept.json`, `litmus-packages/blanket/opened.accept.json` |
+
+## Reworded rules
+
+The revision tables following these rules in chapters 49 and 51
+describe the blanket restriction under `gen.impl.no-blanket`. The
+rules on containers and module completeness keep their meaning.
+
+| Rule |
+|---|
+| `mem.containers.drop` |
+| `mod.spec.complete` |
 
 ## Interactions
 
@@ -176,12 +188,13 @@ RFC 0044 describes the Paterson conditions. Claude's Rust source tally
 found 127 of 205 headers alone or disjoint. Its receiver filter kept
 109 of those, before checking sizes or cycles.
 
+## Decision
+
+Nikhil [accepted RFC 0244](../decisions/rfc-0244-accepted.md) on 2027-01-01.
+Keep the implementation in its trait’s module. Plain trait bounds may
+only be on the implemented parameter, even when a bound on another
+parameter could never lead back to the original goal.
+
 ## Unresolved questions
 
-Nikhil [settled placement and receiver swaps](../../issues/blanket-impls.md) for now. Acceptance of the whole draft remains open.
-The examples are design fixtures. Check Lean litmus and random mutants,
-then compare focused kernel verdicts and source results, including
-missing premises and incorrect outputs. Measure full checks and warm
-insertion, header, body and unrelated edits against main at several
-sizes. Compare with fresh results and enforce work budgets with a
-changed dependency as a negative control.
+None.
