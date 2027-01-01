@@ -2,9 +2,11 @@
 //~ spec: logic.method.lookup
 //~ rfc: 0246
 
+use std::logical::ModelOf;
+
 struct Meter { v: u32 }
-trait Summary { logic fn read(self) -> Prop; }
-impl Summary for Meter { logic fn read(self) -> Prop { true === true } }
+trait Summary { logic fn read(self: ModelOf<Self>) -> Prop; }
+impl Summary for Meter { logic fn read(self: ModelOf<Self>) -> Prop { true === true } }
 impl Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }
 
 fn check(x: &Meter)

@@ -21,7 +21,8 @@ that type. A logical value keeps its type.
 r[logic.method.lookup]
 For a runtime place `x: T`, look up a dot call in the order below.
 Only accessible, in-scope logic methods are candidates. A model receiver
-is `self` or `self: ModelOf<Self>`. A snapshot receiver is `self: Snap<Self>`.
+is written `self: ModelOf<Self>`, or simply `self` where
+`logic.fn.signature` permits it. A snapshot receiver is `self: Snap<Self>`.
 Search inherent and trait methods on `T`, using the declared bounds for
 a type parameter. Filter by receiver form before resolving precedence
 and ambiguity (`mod.method.outside`, `mod.method.clash`). Search the last
@@ -51,8 +52,13 @@ In both cases `model!(x).m()` selects the model receiver on `T` and
 `snap!(x).m()` selects the snapshot receiver on `T`.
 
 An already logical value supplies itself. A value of type `Snap<T>`,
-including a snapshot receiver, uses the snapshot row. Inside a logic fn
-with bare `self` or `self: ModelOf<Self>`, `self` is already the model.
-`self.m()` searches model receivers on `Self`, then methods of its model. It cannot capture a
-snapshot of the original runtime value. If the only `m` takes
-`Snap<Self>` distinct from the model, the call is rejected.
+including a snapshot receiver, uses the snapshot row. Bare `self` on a
+logical type is a value of that type.
+
+**Open choice G, draft recommendation G1.** For `self: ModelOf<Self>`,
+`self.m()` searches model receivers on `Self` first, then methods of its
+model, as in the explicit model row. No runtime place remains to capture.
+If the only `m` on `Self` takes a snapshot and the model has an `m`,
+`self.m()` calls the model's method. If neither search succeeds, reject
+the call. An ordinary parameter of the model type has only that type's
+methods.

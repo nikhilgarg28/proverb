@@ -8,8 +8,9 @@
 
 For `x: T`, let `x.m()` call a logic method on `T` even when it takes a
 snapshot. Capture what that method declares. Ordinary arguments stay
-explicit. This revises [RFC 0218](0218-a-name-in-logic-is-its-model.md)
-and reverses [C2](../../issues/capture-in-logic.md). Acceptance would
+explicit. Write the receiver type unless `Self` is known to be logical.
+This revises [RFC 0080 D22](0080-permissions-as-structs.md) on bare `self`
+and [RFC 0218](0218-a-name-in-logic-is-its-model.md), reversing [C2](../../issues/capture-in-logic.md). Acceptance would
 authorize the build below.
 
 ## Motivation
@@ -35,6 +36,24 @@ one form. Only an empty search permits fallback. In the example,
 `model!(x).read()` still calls View's method. The [six forms](../../spec/218-proposed-capture.md#method-calls)
 apply the same order at entry and exit.
 
+**Declarations (F).** On a runtime type, write `self: ModelOf<Self>` or
+`self: Snap<Self>`. Bare `self` stays on logical types. A trait must have
+`Logical` as a direct or inherited supertrait to allow it, as in
+`trait Read: Logical`. A generic impl needs a header that establishes
+the implementing type is logical. The proposed diagnostic is
+
+```text
+error[P0269]: write the receiver type of this logic fn
+help: write `self: ModelOf<Self>` for the model or `self: Snap<Self>` for the snapshot
+```
+
+**Inside a model method (open G).** A written model receiver cannot
+capture the original snapshot. G1 uses the explicit model row. When
+Meter has only a snapshot `read`, `self.read()` calls View's method.
+If Meter has a model receiver named `read`, G1 finds that first.
+Today an explicit receiver searches View alone and can miss Meter's
+method. `Meter::read(self)` can name a model method directly.
+
 **Cost.** A reader must again look at the declaration to know whether
 `x.read()` observes a model or a snapshot. RFC 0218 sought to avoid that
 cost. A dot call already requires finding a method on the receiver's
@@ -43,7 +62,14 @@ argument does not select a method on its own type, so `take(x)` still passes the
 
 ### Migration
 
-**Required.** No edits in std. A compiler trace found no call changing
+**Required in the build PR.** Write model receivers on seven methods.
+In foundation these are `Ptr::{loc, block_addr, addr}`,
+`Option<Ptr<T>>::addr` and `Tagged::{ptr, tag}`. In std it is
+`Foreign::value`. No example declaration needs rewriting. The 34 methods
+on logical types keep bare `self`. No trait in these sources needs edits.
+Update the examples in diagnostics P0258 and P0269 with the build.
+
+**Calls.** A compiler trace found no call changing
 target in std, foundation or the examples it reached. Outside the
 repository, write `model!(x).read()` to retain the old model fallback
 where a plain call would silently change meaning.
@@ -58,24 +84,37 @@ P0224 at an `assert` missing `Abort`. These checks did not trace dispatch.
 D1 brings this to 700 by including four calls to `slot` and `slots` on
 `final!(self)` in the heap declarations and implementations.
 
-**Decided example.** `litmus/logic-capture/receiver-not-switched.reject.prvb`
-would become accepted under A1. Preserve it pending Nikhil's decision.
-Changing it requires `expectation-change`.
+**Decided examples.** Keep these intact until acceptance. Changing them
+requires `expectation-change`.
+
+- `litmus/logic-capture/receiver-not-switched.reject.prvb` becomes accepted under A1.
+- `litmus/ops-union/union-known-variant.accept.prvb` needs a written receiver on `Slot::is_full`.
+- `litmus-packages/module-specs/member-lookup-through-implementation-import.reject.json` needs written receivers on `Rank::rank` and its `u32` implementation to keep the scope error isolated.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `logic.method.lookup` | `litmus/logic-capture/type-before-view.accept.prvb`, `litmus/logic-capture/inherent-snapshot-first.accept.prvb`, `litmus/logic-capture/two-forms.accept.prvb`, `litmus/logic-capture/two-forms.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb` |
+| `logic.method.lookup` | `litmus/logic-capture/model-self-over-snapshot.accept.prvb`, `litmus/logic-capture/model-self-over-model.accept.prvb`, `litmus/logic-capture/type-before-view.accept.prvb`, `litmus/logic-capture/inherent-snapshot-first.accept.prvb`, `litmus/logic-capture/two-forms.accept.prvb`, `litmus/logic-capture/two-forms.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb` |
 | `logic.capture.written` | `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb`, `litmus/logic-capture/type-before-view.accept.prvb` |
 | `logic.capture` | `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb` |
-| `logic.fn.signature` | `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb` |
+| `logic.fn.signature` | `litmus/logic-capture/runtime-receiver.accept.prvb`, `litmus/logic-capture/runtime-receiver.reject.prvb`, `litmus/logic-capture/trait-receiver.accept.prvb`, `litmus/logic-capture/trait-receiver.reject.prvb`, `litmus/logic-capture/logical-trait-receiver.accept.prvb`, `litmus/logic-capture/logical-receiver.accept.prvb`, `litmus/logic-capture/logical-receiver.reject.prvb`, `litmus/logic-capture/receiver-and-argument.accept.prvb`, `litmus/logic-capture/receiver-and-argument.reject.prvb` |
+
+## Reworded rules
+
+Only the example signatures for `Tagged`, `Foreign` and `Address` change.
+
+| Rule |
+|---|
+| `ptr.tag` |
+| `foreign.own` |
+| `core.asm.addr` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Bounds supply methods in generic code. Signatures stay the same. |
+| Types and interfaces | Bounds supply methods in generic code. Written receiver types expose the chosen capture. |
 | Blanket implementations ([draft RFC 0244](https://github.com/nikhilgarg28/proverb/pull/1322)) | On every covered type, an in-scope trait's blanket snapshot method participates in the first search and blocks a same-named model method. |
 | Contracts, logic and proofs | The selected call can change the proposition. Already logical `self` supplies only the value it holds. |
 | Ownership and permissions | Captures yield no permissions. |
@@ -105,9 +144,8 @@ Passing the same owned value to a function expecting a reference takes
 
 ## Unresolved questions
 
-Nikhil chose A1 and B1. [C through E](../../issues/logic-method-order.md)
-remain open and block acceptance. The draft recommends C1, D1 and E1.
-After acceptance, update the
-Lean reference first, then the compiler. Compare the affected programs,
+Nikhil chose A1, B1 and F. [C, D, E and G](../../issues/logic-method-order.md)
+remain open and block acceptance. The draft recommends C1, D1, E1 and G1.
+After acceptance, update the Lean reference first, then the compiler. Compare the affected programs,
 check the selected methods and diagnostics, and repeat the std audit.
 The current compiler was probed. The proposed behavior is unbuilt.

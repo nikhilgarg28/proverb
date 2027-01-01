@@ -89,10 +89,18 @@ would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
 
 r[logic.fn.signature]
-**Draft RFC 0246.** A logic fn's parameters and results have logical types only. Its receiver
-is typed: bare `self` stands for `self: ModelOf<Self>`, and `self:
-Snap<Self>` asks for the snapshot; `&self`, `&mut self` and any other
-reference parameter are rejected. A dot call in logic captures its runtime
+**Draft RFC 0246.** A logic fn's parameters and results have logical
+types only. Write `self: ModelOf<Self>` for a model receiver or
+`self: Snap<Self>` for a snapshot receiver. Bare `self` is permitted only
+when the declaration establishes that `Self` is logical. It then has
+type `Self`, which is its own model. A trait establishes this by naming
+`Logical` as a direct or inherited supertrait (`gen.trait.super`). For
+an impl, use the type in its header and its declared bounds, including
+on a type parameter. The same test applies to a derived impl. Neither a
+method's own bounds nor the set of current implementations qualifies a
+trait. Reject bare `self` elsewhere and offer both written receiver types.
+References, including `&self` and `&mut self`, are rejected.
+A dot call in logic captures its runtime
 receiver as specified by `logic.method.lookup`. Arguments pass what is
 written (`logic.capture.written`), so a call to a snapshot method can
 be written `x.same(snap!(y))` or `T::same(snap!(x), snap!(y))`.

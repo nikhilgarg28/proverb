@@ -18,10 +18,6 @@ trait Read { logic fn read(self: Snap<Self>) -> Nat; }
 impl Read for Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }
 impl View { logic fn read(self) -> Prop { true === true } }
 
-impl Meter {
-    logic fn summary(self) -> Prop { self.read() }
-}
-
 fn check(x: &mut Meter)
     needs(@(x.read() === 1), @(model!(x).read()), @(snap!(x).read() === 1))
     gives(@(final!(x).read() === snap!(final!(x)).read()),
