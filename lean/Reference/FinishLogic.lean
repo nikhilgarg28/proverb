@@ -344,10 +344,12 @@ def logicFor (w : World) : Logic Term SortOf where
   hasType ctx t A := inferIn w ctx t = some A
   snap t := .snap (snapTy t)
   eqAt _ x y := some (.equal x y)
-  subst σ A := match A with
-    | .equal a b =>
-      let sub := fun t => (Term.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x))) t).getD t
-      .equal (sub a) (sub b)
+  subst σ A :=
+    let sub := fun t => (Term.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x))) t).getD t
+    match A with
+    | .equal a b => .equal (sub a) (sub b)
+    | .lt a b => .lt (sub a).index (sub b).index
+    | .ne a b => .ne (sub a).index (sub b).index
     | other => other
   substTm _ t := t
   mentionsFinal _ := false

@@ -1,0 +1,89 @@
+import Lean.Elab.Command
+import Reference.ContractCall
+
+namespace Reference.Shared.Contract.Tests
+open Proverb.CoreSpec Sample
+
+def u32 : CTy Term SortOf := .int 32 false false
+def positive (x : Term) : SortOf := .lt (.numeral 0) x
+
+-- fn keep(x: u32) -> (r: u32) needs(h: @(x > 0))
+--     gives(eq: @(r === x), pos: @(r > 0)) { x }
+def keep : FnSig Term SortOf :=
+  { params := [("x",.val,u32)], ret := .owned u32, result := "r"
+    needs := [⟨"h",positive (.var "x")⟩]
+    gives := [("eq",.equal (.var "r") (.var "x")),("pos",positive (.var "r"))] }
+
+def caller : FnSig Term SortOf :=
+  { params := [("n",.val,u32)], ret := .owned u32
+    needs := [⟨"p",positive (.var "n")⟩] }
+
+def env : Decls Term SortOf :=
+  {declarations logic {} with sig := fun f es => match f,es with
+    | .fn "keep",[] => some keep
+    | _,_ => none}
+
+def start := entryState logic caller
+def arg : Operand Term SortOf := .copy (.loc "n")
+def p : Proof Term := .written (.var "p")
+
+def testCall (input : Slots (Proof Term)) (out : Slots String := .named [("pos","known")])
+    (a := arg) (s := search) :=
+  call logic env (oracle {}) s start {} "c" "keep" [a] input out
+
+def fails {α} (result : Outcome α) (reason : Stop) : Bool :=
+  match result with
+  | .error actual => decide (actual = reason)
+  | .ok _ => false
+
+def check : Except String Unit := do
+  let body := Stmt.ret (.copy (.loc "x")) [.term (.reflexivity (.var "x")),.term (.var "h")]
+  if let .error e := checkFn logic env (oracle {}) keep body then throw s!"callee: {e}"
+  for input in [Slots.positional [p], .named [("h",p)], .positional [.hole], .omitted] do
+    let .ok c := testCall input | throw "positive call rejected"
+    let .call _ _ [.term (.var "p")] ["$post.c.0","known"] _ := c.code
+      | throw "expected explicit p and ordered result bindings"
+    unless c.after.logic.lookup "known" == some (positive c.result) &&
+        c.after.logic.lookup "$post.c.0" == some (.equal c.result (.var "n")) do
+      throw "postconditions must name the fresh result and original argument"
+    let .ok (.var "known") := discharge (oracle {}) search c.after (positive c.result) .hole
+      | throw "postcondition unavailable after call"
+    let program := Stmt.var "y" u32 (.assign (.loc "y") c.code (.ret (.copy (.loc "y")) []))
+    if let .error e := checkFn logic env (oracle {}) caller program then throw s!"caller: {e}"
+  unless fails (testCall (.positional [])) (.rejected "fn.contract.explicit") &&
+      fails (testCall (.named [("wrong",p)])) (.rejected "fn.contract.explicit.named") &&
+      fails (testCall (.named [("h",p),("h",p)])) (.rejected "fn.contract.explicit.named") do
+    throw "invalid input list accepted"
+  unless fails (testCall .omitted (.positional ["a","a"])) (.rejected "core.check.call") &&
+      fails (testCall .omitted (.named [("eq","n")])) (.rejected "core.check.call") do
+    throw "nonfresh result binder"
+  let .ok renamed := testCall .omitted (.named [("pos","a"),("eq","b")])
+    | throw "reordered named results"
+  unless renamed.after.logic.lookup "b" == some (.equal renamed.result (.var "n")) do
+    throw "result order depends on spelling"
+  -- A write replaces the current capture, not the entry assumption.
+  let changed := start.setContent "n" (.whole (.value (.int 0 32 false false)))
+  unless fails (call logic env (oracle {}) search changed {} "d" "keep" [arg]
+      (.positional [p]) .omitted) (.rejected "fn.contract.discharge") do
+    throw "accepted a stale proof"
+  unless (discharge (oracle {}) search changed (positive (.var "n")) p).isOk do
+    throw "lost a proof about the original capture"
+  unless fails (testCall (.positional [.written (.var "bad")])) (.rejected "fn.contract.discharge") do
+    throw "accepted unknown proof"
+  let literal : Operand Term SortOf := .const (.int 4 32 false false)
+  unless fails (testCall (.positional [p]) .omitted literal) (.rejected "fn.contract.discharge") do
+    throw "written evidence silently replaced by compute"
+  unless (testCall .omitted .omitted literal).isOk do throw "constant substitution"
+  let unavailable := {search with fact := fun _ _ => none, compute := fun _ => none}
+  unless fails (testCall .omitted .omitted literal unavailable) (.gap "logic.hole.linear") do
+    throw "missing arithmetic procedure mistaken for a rejection"
+  let bogus := {unavailable with linear := fun _ _ => some (.var "p")}
+  unless fails (testCall .omitted .omitted literal bogus) (.gap "invalid proof candidate") do
+    throw "trusted the procedure"
+  let supplied := {unavailable with linear := fun _ _ => some (.boundProof 0 4)}
+  unless (testCall .omitted .omitted literal supplied).isOk do throw "valid arithmetic term rejected"
+
+run_cmd do
+  if let .error e := check then throwError e
+
+end Reference.Shared.Contract.Tests
