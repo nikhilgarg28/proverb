@@ -2417,6 +2417,12 @@ def releaseCases : List TraitCase :=
   let ends : S := reads (release "h" jump)
   let case (name : String) (body : S) (expect : String) (sig : Sig := plainSig) : TraitCase :=
     { name := s!"a hold and a join: {name}", sig, body, expect }
+  -- `fn main() -> bool { let c = <c>; let b = true; .. p }`: `p` is written
+  -- through the hold where `c` is true
+  let run (c : Bool) : TraitCase :=
+    case s!"run on the path that {if c then "writes" else "doesn't write"} through an exclusive one" (sig := { ret := .owned .bool })
+      (.var "c" .bool (set (loc "c") (.const (.bool c)) (.var "b" .bool (set (loc "b") (.const (.bool true))
+        (start true (fork [("r", "rv"), ("p", "pv")] (over (loc "h") no ends) ends (.ret (.copy p) []))))))) "ok"
   [ case "released on every path, and the place written after"
       (start false (fork only ends ends (over p no back))) "ok",
     case "released on no path, and after the join"
@@ -2457,6 +2463,7 @@ def releaseCases : List TraitCase :=
     case "an exclusive one written before the statement, its old content claimed of the listed place"
       (start true (over (loc "h") no (fork [("r", "rv"), ("p", "pv")] ends ends
         (.ret (.copy p) [.term (refl boolTy (v "b"))])))) "core.check.join" (sig := keepSig),
+    run true, run false,
     case "an exclusive one not written, its place's content still known"
       (start true (fork only ends ends (.ret (.copy p) [.term (refl boolTy (v "b"))]))) "ok" (sig := keepSig),
     -- a loop's head and exit are as before
