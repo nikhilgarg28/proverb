@@ -95,7 +95,9 @@ A daemon belongs to one compiler and one set of `PROVERB_*` variables. A
 command from another compiler, or with other settings, replaces it. It leaves
 after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
 of seconds. With 0 it leaves after each command, as tests and measurements
-want it, and the command ends when its results are on disk.
+want it, and the command ends once the daemon is gone. Any other daemon is an
+orphan when it ends. In a container, an init such as the one of
+`docker run --init` has to reap it.
 
 On Linux and macOS it also leaves after a command that left it with more than half of
 the machine's memory, or of what its container may use.
