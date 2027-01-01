@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "use std::lifetime::{Lending};\n\npub fn ok(t: &(Lending<Vec<u32>>, Lending<Vec<u32>>)) -> usize {\n    using t as (a, b) { a.len() + b.len() }\n}\n"
+    "app/src/lib.prvb": "use std::lifetime::{Lending};\n\npub fn ok(t: &(Lending<Vec<u32>>, Lending<Vec<u32>>)) -> usize {\n    using *t as (a, b) { a.len() + b.len() }\n}\n"
   }
 }

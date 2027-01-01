@@ -4,13 +4,13 @@ use std::ops::{Index, IndexMut};
 use std::slice::index_bound;
 
 fn write(s: &mut [u32], i: usize) needs(&(), @(i < s.len())) {
-    index_bound(&s, i);
-    <[u32] as IndexMut<usize>>::index_mut(&mut s, i) = 42;
+    index_bound(s, i);
+    *<[u32] as IndexMut<usize>>::index_mut(s, i) = 42;
 }
 
 fn read(s: &[u32], i: usize) -> u32 needs(&(), @(i < s.len())) {
-    index_bound(&s, i);
-    <[u32] as Index<usize>>::index(&s, i)
+    index_bound(s, i);
+    *<[u32] as Index<usize>>::index(s, i)
 }
 
 fn main() -> u32 {
@@ -18,7 +18,7 @@ fn main() -> u32 {
     write(&mut a[..], 1);
     let s = &a[..];
     if 1usize < s.len() {
-        read(&s, 1)
+        read(s, 1)
     } else {
         0
     }

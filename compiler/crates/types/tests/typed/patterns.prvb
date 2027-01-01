@@ -36,8 +36,8 @@ fn ends(a: [u32; 4]) -> u32 {
 fn head(s: &[u32]) -> u32 {
     match s {
         [] => 0,
-        [x] => x,
-        [x, rest @ ..] => match rest { [] => x, [y, ..] => x + y },
+        [x] => *x,
+        [x, rest @ ..] => match rest { [] => *x, [y, ..] => *x + *y },
     }
 }
 

@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 2027;
+const CORPUS_SIZE: usize = 2098;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1028,6 +1028,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        byte_extent: false,
         phantom: false,
         maybe_foreign: false,
     });
@@ -2016,6 +2017,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         ),
     ] {
         let scoped = k.scoped(vec![TyParam {
+            byte_extent: false,
             any_level: false,
             phantom: false,
             name: "T".into(),
@@ -2101,6 +2103,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         ..decl(interface, "key", vec![at("Base", vec![].into())])
     });
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
+        byte_extent: false,
         any_level: false,
         phantom: false,
         maybe_foreign: false,
@@ -2435,6 +2438,109 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
 }
 
 #[test]
+fn changing_cell_records_is_erased_and_consumes_only_permissions() {
+    use super::{FnResult, FnSig, Intrinsic, MemOp, Mode, Ty};
+    use serde_json::json;
+
+    let mut st = super::new_store();
+    let token = json!({"tuple": {"elems": []}});
+    let mut sig: FnSig = from_json(
+        &mut st,
+        json!({
+            "typeParams": [{"name":"T", "bounds":[]}, {"name":"U", "bounds":[]}],
+            "generic": [], "params": [["g", ["val", token]]], "needs": [],
+            "ret": {"owned": {"ty": token}}, "result": "result", "gives": [],
+            "cAbi": false, "dropDef": false, "erased": true,
+        }),
+    );
+    let ok = |op, s: &FnSig| {
+        super::check::intrinsic_ok(
+            Intrinsic::Mem { op },
+            s,
+            &mut |t| t == &Ty::unit(),
+            None,
+            &|_| None,
+        )
+    };
+    assert!(ok(MemOp::CoerceCells, &sig));
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.erased = false;
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.erased = true;
+    sig.params.push(("rest".into(), (Mode::Val, Ty::unit())));
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::unit()].into(),
+            proofs: vec![].into(),
+        },
+    };
+    assert!(ok(MemOp::Recast, &sig));
+    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.params[0].1.0 = Mode::Shr;
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1 = (Mode::Val, Ty::Bool);
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.params[0].1.1 = Ty::unit();
+    sig.ret = FnResult::Owned {
+        ty: Ty::Tuple {
+            elems: vec![Ty::unit(), Ty::Bool].into(),
+            proofs: vec![].into(),
+        },
+    };
+    assert!(!ok(MemOp::Recast, &sig));
+}
+
+#[test]
+fn snapshot_replay_checks_the_same_equations_for_stored_and_written_terms() {
+    use super::{kernel::Kernel, snaps};
+    let mut st = super::new_store();
+    let mut p = Program::default();
+    let nat = serde_json::json!({"logical": {"ty": {"ty": {"type": nat_json()}}}});
+    p.structs.push(from_json(
+        &mut st,
+        serde_json::json!({"name": "Pair", "typeParams": [], "indices": [], "plain": true,
+            "fields": [["a", nat], ["b", nat]]}),
+    ));
+    let p = snaps::with_snapshots(&mut st, &p, &Program::default());
+    assert_eq!(p.snaps.len(), 1);
+    let a = p
+        .definitions
+        .position(&snaps::get_name("Pair", "a"))
+        .unwrap();
+    let b = p
+        .definitions
+        .position(&snaps::get_name("Pair", "b"))
+        .unwrap();
+    assert!(p.definitions[a].value.is_stored());
+    let mut written = p.clone();
+    written.definitions[a].value = (*p.definitions[a].value).clone().into();
+    written.definitions[b].value = (*p.definitions[b].value).clone().into();
+    written.inductives[0].ctors[0].r#type = (*p.inductives[0].ctors[0].r#type).clone().into();
+    let mut checks = |program: &Program| {
+        let k = Kernel::of_types(program);
+        snaps::checked(&k, &mut st, program, 0..program.snaps.len()).is_ok()
+    };
+    for original in [p, written] {
+        assert!(checks(&original));
+        let mut changed = original.clone();
+        changed.definitions[a].value = original.definitions[b].value.clone();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.definitions[a].opaque_body = true;
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives[0].ctors[0].r#type = original.inductives[0].r#type.clone();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives[0].ctors.clear();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives.push(original.inductives[0].clone());
+        assert!(!checks(&changed));
+    }
+}
+
+#[test]
 fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
     use serde_json::{Value, json};
 
@@ -2486,11 +2592,17 @@ fn marked_parameters_bind_independent_snapshot_and_model_levels() {
     use super::terms::mk;
     let mut json: serde_json::Value =
         serde_json::from_str(include_str!("ghost-argument.json")).unwrap();
-    json["definitions"] = serde_json::json!([{
-        "name":"Layout",
-        "type":{"pi":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"sort":{"level":1}}}},
-        "value":{"lam":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"constant":{"name":"Nat","levels":[]}}}}
-    }]);
+    // The context of a parameter names its layout and the bytes that
+    // memory stores for it, which the prelude declares.
+    let prelude = read(&corpus().join("prelude.json"));
+    for kind in ["inductives", "definitions"] {
+        let own = json[kind].as_array_mut().unwrap();
+        for d in prelude[kind].as_array().unwrap() {
+            if own.iter().all(|o| o["name"] != d["name"]) {
+                own.push(d.clone());
+            }
+        }
+    }
     let mut st = super::new_store();
     let p: Program = from_json(&mut st, json);
     let q = p.fns[0].1.type_params[0].clone();

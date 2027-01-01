@@ -98,7 +98,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
                 Value::writes(self.cell.state, a, old, at);
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
+        let out = &mut *borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
             |v: Snap<T>| holding<T>(v), |s: Snap<Value<T>>, v: Snap<T>| s.now === v) # (ok, holding_all<T>());
         out //~ error[P0312]: cannot prove
     }

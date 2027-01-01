@@ -39,7 +39,7 @@ fn sum(xs: &[u32]) -> (r: u32) needs(@(xs.len() === 2)) {
 
 fn change(b: &mut Box<[u32; 4], Malloc>, i: usize) needs(@(i + 2 <= 4)) {
     b[i..i + 2][1] = 5;
-    b.*[i..][0] ^= 1;
+    (**b)[i..][0] ^= 1;
 }
 
 fn picked(b: &Box<[u32; 4], Malloc>, i: usize) -> u32 needs(@(i + 2 <= 4)) {
@@ -55,11 +55,11 @@ fn flip(b: &mut Box<[u32; 4], Malloc>) {
 }
 
 fn bump(n: &mut Box<Box<u32, Malloc>, Malloc>) {
-    n.*.* = n.*.*.wrapping_add(1);
+    (***n) = (*(**n)).wrapping_add(1);
 }
 
 fn replace(b: &mut Box<Pair, Malloc>) {
-    b.* = Pair { a: Guard { n: 7 }, b: b.b };
+    **b = Pair { a: Guard { n: 7 }, b: b.b };
     b.a = Guard { n: b.a.n.wrapping_add(1) };
 }
 
@@ -72,7 +72,7 @@ fn main() -> u32 needs(Heap, Abort) {
 
     let four: Box<u32, Malloc> = Box::new(4u32).or_abort();
     let mut n: Box<Box<u32, Malloc>, Malloc> = Box::new(four).or_abort();
-    n.*.* = 5;
+    (**n) = 5;
     bump(&mut n);
     let also_six = n.into_inner().into_inner();
 

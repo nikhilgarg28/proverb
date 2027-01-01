@@ -1,0 +1,26 @@
+//~ question: Which bytes of an enum does the run-time test look at?
+//~ spec: transmute.try, bytes.value
+//~ rfc: 0111
+
+//~ run: read([0, 2]) => 0
+//~ run: read([1, 1]) => 11
+//~ run: read([1, 2]) => 101
+//~ run: read([7, 1]) => 102
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C, u8)]
+#[derive(Copy, TryFromBytes)]
+enum E {
+    Empty,
+    Flag(bool),
+}
+
+fn read(b: [u8; 2]) -> u32 {
+    match b.try_transmute<E>() {
+        Ok(E::Empty) => 0, // the byte of the payload is not looked at
+        Ok(E::Flag(on)) => if on { 11 } else { 10 },
+        Err(e) => if e[0] == 1 && e[1] == 2 { 101 } else if e[0] == 7 && e[1] == 1 { 102 } else { 103 }, // the bytes, unchanged
+    }
+}
+
+fn main() {}

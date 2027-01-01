@@ -1,0 +1,18 @@
+{
+  "question": "Does knowing a target snapshot grant construction authority?",
+  "spec": [
+    "reprchange.authority"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/gate.prvb": "#[repr(transparent)]\npub struct Id { pub n: u32, seal: () }\n",
+    "app/src/main.prvb": "use foundation::mem::reinterpret;\nuse crate::gate::Id;\n\nmod gate;\n\nfn make(n: u32, y: Snap<Id>) -> Id\n    needs(@(snap!(n) === y.n))\n{\n    reinterpret(n, y)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "constructor is private",
+    "code": "P0312"
+  }
+}

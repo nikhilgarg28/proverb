@@ -9,7 +9,7 @@ fn row<const N: usize>(cell: u64) -> Row<N> {
 }
 
 fn count(n: &mut u32) -> u32 {
-    n = n.wrapping_add(1);
+    *n = n.wrapping_add(1);
     7
 }
 

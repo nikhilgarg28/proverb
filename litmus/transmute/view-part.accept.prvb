@@ -1,0 +1,22 @@
+//~ question: Is a header at the front of a run of bytes viewed after the front is cut out?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    kind: [u8; 2],
+    len: [u8; 2],
+}
+
+fn second(s: &[u8]) -> u8
+    needs(@(4 <= s.len()))
+{
+    let (front, _) = &s.split_at(4);
+    let h = &front.view<Header>();
+    h.kind[1]
+}
+
+fn main() {}

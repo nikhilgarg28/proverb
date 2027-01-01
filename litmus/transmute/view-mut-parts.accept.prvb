@@ -1,0 +1,19 @@
+//~ question: Do two writes through parts of one view both stay?
+//~ spec: transmute.view, transmute.view.mut
+//~ rfc: 0111
+
+//~ run: both() => 0
+use foundation::mem::IntoBytes;
+
+fn both() -> u32 {
+    let mut a = [0u32];
+    {
+        let (front, back) = &mut a.view_mut<[u8]>().split_at_mut(1);
+        front[0] = 1;
+        back[0] = 2;
+    }
+    let b = &a.view<[u8]>();
+    if b[0] == 1 && b[1] == 2 && b[2] == 0 && b[3] == 0 { 0 } else { 1 }
+}
+
+fn main() {}

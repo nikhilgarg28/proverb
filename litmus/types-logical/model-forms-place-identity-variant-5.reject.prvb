@@ -26,13 +26,13 @@ fn history(mut n: u32) -> (r: u32) gives(@(model!(r) === 42)) {
 fn ordinary(n: u32) -> (r: u32) needs(@(model!(n) < 43)) gives(@(model!(r) === model!(n))) { n }
 fn turn_on(flag: &mut bool) -> (old: bool)
     gives(@(old === model!(flag)), @(model!(final!(flag)) === true)) {
-    let old = flag;
-    flag = true;
+    let old = *flag;
+    *flag = true;
     old
 }
 struct Config { flag: bool }
 fn enable(x: &mut Config) gives(@(model!(x).flag === true)) { //~ error[P0312]: no fact in scope proves what this needs
-    x = Config { flag: true };
+    *x = Config { flag: true };
 }
 fn main() -> u32 {
     let mut config = Config { flag: false };
