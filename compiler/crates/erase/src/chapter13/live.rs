@@ -818,7 +818,10 @@ impl Snapshot {
             let key = &entry.input.key;
             let own = matches!(
                 **key,
-                InstanceKey::Function { .. } | InstanceKey::Shared(_) | InstanceKey::Entry { .. }
+                InstanceKey::Function { .. }
+                    | InstanceKey::Shared(_)
+                    | InstanceKey::Entry { .. }
+                    | InstanceKey::CResult { .. }
             );
             if !own || !gone(key) {
                 return true;

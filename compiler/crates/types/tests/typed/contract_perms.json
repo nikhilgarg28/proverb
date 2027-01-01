@@ -3,7 +3,7 @@
   "paths": [
     "contract_perms::Asserted"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 33,
   "tys": [],
@@ -29,7 +29,7 @@
     "contract_perms::Assurance",
     "foundation::perm::Fungible"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 9,
   "tys": [],
@@ -65,11 +65,11 @@
     "contract_perms::impl#d8fc1da97853b03da2991324a54bc1e9bb8402ad0b2c6a33084c9ea051f20fd5",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
-    "std::perm::Abort",
+    "foundation::perm::Abort",
     "foundation::perm::Fungible",
-    "std::perm::impl#be3eca486a968cc36f34abe49c1dcadc99c65db5d1ff16e944d48917d2e79931"
+    "foundation::perm::impl#1e0914634eefb0d953a226fcae9d9f4c233069c1098c5a9450ef2c42e855a5d1"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 41,
   "tys": [
@@ -130,7 +130,7 @@
     "contract_perms::guarded",
     "contract_perms::Assurance"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 61,
   "tys": [
@@ -236,12 +236,12 @@
   "path": 0,
   "paths": [
     "contract_perms::caller",
-    "std::perm::Abort",
+    "foundation::perm::Abort",
     "contract_perms::guarded",
     "contract_perms::Asserted",
     "contract_perms::impl#d8fc1da97853b03da2991324a54bc1e9bb8402ad0b2c6a33084c9ea051f20fd5"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 109,
   "tys": [
@@ -372,7 +372,7 @@
   "paths": [
     "contract_perms::halve"
   ],
-  "file": 86,
+  "file": 87,
   "module": "contract_perms",
   "node": 156,
   "tys": [
