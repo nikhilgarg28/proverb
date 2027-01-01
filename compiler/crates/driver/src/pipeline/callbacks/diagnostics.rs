@@ -7,7 +7,9 @@ use proverb_resolve::{
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, FnId, FnSig, Mode as TypeMode, closure_interface, codes, takes_closure};
+use proverb_types::{
+    Body, FnId, FnSig, Mode as TypeMode, Ty, closure_interface, codes, takes_closure,
+};
 
 /// What is wrong with the callbacks of the functions that a round is about.
 pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
@@ -75,9 +77,10 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                     .callback_inputs
                     .iter()
                     .find(|(_, lit, _)| *lit == c.index());
-                if let Some((position, ..)) = position {
-                    diags.extend(needs(round, target, *position, c, source));
+                if let Some((position, _, inputs)) = position {
+                    diags.extend(needs(round, body, target, (*position, inputs), c, source));
                     diags.extend(unread(round, f, body, target, *position, c));
+                    diags.extend(names(round, f, target, *position, c));
                 }
                 let stored = super::parameters::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
@@ -152,11 +155,129 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
             })
         });
         literals.sort_by_key(|(n, _)| n.index());
+        // Only a call says which method a closure implements.
+        let called = |n: u32| {
+            let inputs = body.calls.values().flat_map(|c| &c.callback_inputs);
+            inputs.into_iter().any(|(_, literal, _)| *literal == n)
+        };
+        for n in owner.subtree().filter(|n| n.kind() == K::ClosureExpr) {
+            if let Some(list) = n.child(K::Generics)
+                && !called(n.index())
+            {
+                diags.push(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "nothing says what the names in angle brackets stand for",
+                        list.span(),
+                        "these name the parameters of the method that a closure implements",
+                    )
+                    .help("Pass the closure where a parameter's bound says which trait it implements, or leave them out."),
+                );
+            }
+        }
         for (literal, stored) in literals {
             diags.extend(diagnose(resolved, types, f.file, body, literal, stored));
         }
     }
     diags
+}
+
+/// A closure's names for the parameters of its method that do not fit them
+/// (`fn.closure.generics`).
+fn names(
+    round: super::Round<'_>,
+    f: &FnSig,
+    target: &FnSig,
+    position: usize,
+    closure: Node<'_>,
+) -> Option<Diagnostic> {
+    let list = closure.child(K::Generics)?;
+    let sigs = &round.checked.sigs;
+    let formal = target.params[position].ty;
+    let bound = target.bounds.iter().find(|b| b.receiver == formal)?;
+    let interface = closure_interface(sigs, bound.interface)?;
+    let method = signature(sigs, interface.method);
+    let world = &round.resolved.world;
+    let text = &world.file(f.file).text;
+    let own = &method.generics[method.inherited_generics..];
+    let named = list
+        .children()
+        .filter(|p| matches!(p.kind(), K::GenericParam | K::ConstParam))
+        .collect::<Vec<_>>();
+    let closure_type = takes_closure(sigs, target, position);
+    let declared = |d: Diagnostic| {
+        let file = world.file(method.file);
+        let name = file.parsed.tree.node(method.node).child(K::Ident);
+        match name.filter(|_| !closure_type) {
+            Some(name) if method.file == f.file => {
+                d.also(name.span(), "what the closure implements")
+            }
+            Some(name) => d.related(&file.source(), name.span(), "what the closure implements"),
+            None => d,
+        }
+    };
+    if let Some(extra) = named.get(own.len()) {
+        let why = match own.len() {
+            _ if closure_type => "a closure type has no such parameters".to_string(),
+            0 => format!("`{}` has no parameter of its own", method.name),
+            1 => format!("`{}` has one parameter of its own", method.name),
+            n => format!("`{}` has {n} parameters of its own", method.name),
+        };
+        let name = extra.child(K::Ident)?;
+        return Some(declared(Diagnostic::new(
+            codes::WRONG_COUNT,
+            format!("`{}` stands for nothing", name.text(text)),
+            name.span(),
+            why,
+        )));
+    }
+    if let Some(missing) = own.get(named.len()) {
+        return Some(declared(
+            Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!("this closure leaves out `{}`", missing.name),
+                list.span(),
+                match own.len() {
+                    1 => format!("`{}` has one parameter of its own", method.name),
+                    n => format!("`{}` has {n} parameters of its own", method.name),
+                },
+            )
+            .help("Name all of them in order, or none."),
+        ));
+    }
+    let uses = &round.resolved.files[f.file.0 as usize].uses;
+    for (parameter, given) in own.iter().zip(named) {
+        let name = given.child(K::Ident)?;
+        let Some(item) = parameter.opaque_index else {
+            return Some(
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!(
+                        "a closure cannot name the parameter `{}` of `{}` yet",
+                        parameter.name, method.name
+                    ),
+                    name.span(),
+                    "this stands for a type or a constant",
+                )
+                .help("Implement the trait for a struct of your own."),
+            );
+        };
+        let Some(bounds) = given.child(K::Bounds) else {
+            continue;
+        };
+        let inside = bounds.index()..bounds.end_index();
+        let same = uses.within(inside).last().map(|u| u.def) == Some(Def::Item(item));
+        if !same || bounds.children().filter(|b| b.kind() == K::Bound).count() != 1 {
+            let expected = &world.item(item).name;
+            return Some(declared(Diagnostic::new(
+                codes::MISMATCH,
+                format!("`{}` has another bound", name.text(text)),
+                bounds.span(),
+                format!("`{}` states `{expected}` for it", method.name),
+            )));
+        }
+    }
+    None
 }
 
 /// The part of a closure's body that has no reading in the logic, where the
@@ -208,8 +329,9 @@ fn unread(
 /// cannot have supplied (`fn.closure.needs.type`, `fn.closure.needs.lent`).
 fn needs(
     round: super::Round<'_>,
+    body: &Body,
     target: &FnSig,
-    position: usize,
+    (position, inputs): (usize, &[Ty]),
     closure: Node<'_>,
     source: &proverb_syntax::SourceText,
 ) -> Vec<Diagnostic> {
@@ -245,11 +367,34 @@ fn needs(
     let method = &sigs.fns[declared.method.0 as usize];
     let view = proverb_types::View {
         global: &sigs.interner,
-        local: &sigs.interner,
+        local: &body.local,
     };
+    let own = method.generics.len() - method.inherited_generics;
+    let keys = super::needs::keys(closure, own);
     let (members, _) = super::needs::members(&view, interface, method);
+    let name = &round.resolved.world.item(interface).name;
+    let mut given = Vec::new();
     let refused = modes.filter_map(|(mode, entry)| {
-        let name = &round.resolved.world.item(interface).name;
+        // what the method itself is given
+        let written = entry.children().find(|n| n.kind().is_type_node())?;
+        let written = super::needs::mode_of(written)?.1;
+        let ty = body.exprs.get(&written.index());
+        let repeated =
+            ty.and_then(|&ty| super::needs::repeated(&view, method, inputs, &keys, mode, ty));
+        if let Some(of_method) = repeated {
+            let first = given.iter().find(|(e, _)| *e == of_method);
+            let twice = first.map(|&(_, first)| {
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("`{}` is listed twice", written.text(source)),
+                    entry.span(),
+                    format!("`{name}::{}` is given one", method.name),
+                )
+                .also(first, "the first")
+            });
+            given.push((of_method, entry.span()));
+            return twice;
+        }
         let what = match members.iter().filter(|m| m.mode == mode).count() {
             0 => "nothing",
             1 => return None,

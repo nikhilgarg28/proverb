@@ -3082,6 +3082,15 @@ fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
+/// Whether a value of one of `tys`, types of a body of `f`, must be used
+/// exactly once (`values.drop.discard`).
+pub fn any_linear(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> bool {
+    let mut store = ty::Types::with_local(view.global, view.local.clone());
+    (tys.iter()).any(|&t| {
+        dropping::ending(&mut store, sigs, &f.bounds, t) == Some(dropping::Ending::Linear)
+    })
+}
+
 /// What the class a struct or enum declares requires of its fields
 /// (`types.class.copy`, `types.class.discard.fields`).
 /// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is

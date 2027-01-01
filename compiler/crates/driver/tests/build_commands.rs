@@ -17043,6 +17043,91 @@ fn closures_are_also_read_as_logic() {
     );
 }
 
+/// A closure without parameters is the job of a thread (`thread.start`), and
+/// may name what its method is given (`fn.closure.generics`,
+/// `fn.closure.needs.method`).
+#[test]
+fn closures_are_the_jobs_of_threads() {
+    returns_42_everywhere(
+        "closures_as_jobs",
+        include_str!("../../elab/tests/closures-as-jobs.prvb"),
+    );
+}
+
+/// Names that fit no parameter of the method, and entries that it isn't given.
+#[test]
+fn wrong_names_and_entries_of_a_job_are_explained() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"jobs\"\n");
+    for (body, said) in [
+        ("spawn([n]<t, u> || n).or_abort()", "`u` stands for nothing"),
+        (
+            "spawn([n]<> || n).or_abort()",
+            "this closure leaves out `t`",
+        ),
+        (
+            "spawn([n]<t: Lifetime> || n).or_abort()",
+            "`t` has another bound",
+        ),
+        ("spawn([n]<t, t> || n).or_abort()", "`t` is declared twice"),
+        (
+            "let f = [n]<t> || n; f(); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "call([n]<t> || n); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "get([]<T> |x| x); spawn([n] || n).or_abort()",
+            "a closure cannot name the parameter `T` of `get` yet",
+        ),
+        (
+            "spawn([n] || needs(a: &Abort) { n }).or_abort()",
+            "no call supplies `a: &Abort`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &mut Current<t>) { n }).or_abort()",
+            "no call supplies `c: &mut Current<t>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<s>) { n }).or_abort()",
+            "no call supplies `c: &Current<s>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<t>, d: &Current<t>) { n }).or_abort()",
+            "`Current<t>` is listed twice",
+        ),
+        (
+            "spawn([n] || on<s>(n)).or_abort()",
+            "mentions `s`, which names something of this context",
+        ),
+        (
+            "spawn([&n] || n).or_abort()",
+            "cannot keep a closure with a borrowed capture of `n`",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::perm::Abort;\n\
+                 use std::thread::{{Current, Thread, ThreadId, spawn}};\n\
+                 trait Get {{ fn get<T>(&self, x: u32) -> u32; }}\n\
+                 fn get<F: Get>(f: F) -> u32 {{ f.get<u8>(1) }}\n\
+                 fn call(f: || -> u32) -> u32 {{ f() }}\n\
+                 fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) {{ n }}\n\
+                 fn start<s: ThreadId>(n: u32) -> Thread<u32> needs(&Spawn, &Abort, &Current<s>) {{\n\
+                 {body}\n}}\n\
+                 fn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
 /// The caller imports neither the trait nor the names in its signatures.
 #[test]
 fn a_closure_answers_a_trait_of_another_module() {
