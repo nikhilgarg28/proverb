@@ -194,7 +194,8 @@ inductive Const where
 parts. -/
 inductive Datum where
   | const (c : Const)
-  /-- A tuple's components or a struct's fields, in the type's order. -/
+  /-- A tuple's components or a struct's fields, in the type's order. In a
+  shared static, also the one content of a cell. -/
   | fields (xs : List Datum)
   /-- A variant of an enum or a union, with its payload. -/
   | variant (v : String) (xs : List Datum)
@@ -799,6 +800,10 @@ inductive MemOp where
   /-- `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
   that `h` is the address of. No permission is needed to read it. -/
   | staticGet
+  /-- `X() -> &T`, with what it needs (`static.shared`): the place of the
+  shared static `x`. Its contract says nothing, so two calls are not known to
+  give places with one value. -/
+  | sharedStatic (x : String)
   /-- A cell's content (`cell.primitive`): a value put into one, taken out
   again, and the address of the one that a place lent with `&` holds. The
   first two change no byte. What may be done at the address is for a right

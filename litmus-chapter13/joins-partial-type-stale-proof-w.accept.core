@@ -78,6 +78,7 @@ fn main(m: bool) -> (result: val bool) {
     r.p := term Eq.refl.{1} Bool Bool.true;
     clear r.a;
     join j() = {
+        bind r.p := r.p;
         join sink(arg: Eq.{1} Bool Bool.true Bool.true) = {
             return (true)
         } in

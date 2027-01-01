@@ -3053,6 +3053,7 @@ fn text_place(name: &str, value: &str) -> c::StaticDecl {
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
+        shared: false,
         init: c::Datum::str(value),
     }
 }
@@ -4066,6 +4067,7 @@ fn elaborate_with_reads(
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
+                shared: false,
                 init: tys.datum(st, init, &mut placed)?,
             };
             Ok(Elaborated::Static(decl, placed))
@@ -8817,6 +8819,7 @@ impl Types<'_> {
                 name: name.clone(),
                 ty,
                 mutable: false,
+                shared: false,
                 init,
             });
         }

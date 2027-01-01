@@ -732,4 +732,61 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
       · cases h
       · cases h
 
+/-! RFC 0240. Isolate the cross-edge premise from per-edge typing.
+The parent starts whole, so the original component is a projection. -/
+namespace Retention
+private def base : State String LTy :=
+  { locals := [("p", { ty := pair, content := .whole "p" })] }
+
+private def parts (t : String) (T : Ty := cell) : Content String LTy :=
+  .opened [("a",cell,.moved), ("c",T,.whole t)] false
+
+private def edge (label t : String) : String × State String LTy :=
+  (label, { locals := [("p", { ty := pair, content := parts t })] })
+
+private theorem oneLeaf (j : String) (es : Transfers String LTy) (t : String) (T : Ty) :
+    Retains toy decls base j es [("p", parts t T)] ↔
+      (cell = T → (∀ e ∈ es, e.1 = j →
+        (fieldAt toy decls e.2 "p" ["c"]).map Prod.snd = some (.whole "p.c")) → t = "p.c") := by
+  have leaves : ((parts t T).wholePaths .bool []).zip ((parts t T).wholeLeaves .bool) =
+      [((["c"],T),(t,T))] := by simp [parts, Content.wholePaths, Content.wholeLeaves, List.zip]
+  simp only [Retains, List.forall_mem_cons, leaves]
+  exact ⟨fun h => h.1.1, fun h => ⟨⟨h, by simp⟩, by simp⟩⟩
+
+example : ¬ Retains toy decls base "j" [edge "j" "p.c", edge "j" "p.c"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by simp only [List.forall_mem_cons]; exact ⟨fun _ => rfl, fun _ => rfl, by simp⟩)
+  contradiction
+
+example : ¬ Retains toy decls base "l.exit" [edge "l.exit" "p.c", edge "l" "new"]
+    [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by
+    simp only [List.forall_mem_cons]
+    exact ⟨fun _ => rfl, fun bad => False.elim ((by decide : "l" ≠ "l.exit") bad), by simp⟩)
+  contradiction
+
+example (other : String) : Retains toy decls base "j" [edge "j" "new", edge "j" other] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.head _) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c", edge "j" "new"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.tail _ (.head _)) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c"] [("p", parts "fresh" .bool)] := by
+  rw [oneLeaf]
+  intro bad
+  cases bad
+
+end Retention
+
 end Proverb.CoreSpec.Examples

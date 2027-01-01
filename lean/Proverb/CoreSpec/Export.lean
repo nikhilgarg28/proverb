@@ -413,6 +413,18 @@ instance (priority := high) : FromJson OwnModel where
 
 deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
+/-- `shared` is written only when it holds. -/
+instance (priority := high) : ToJson StaticDecl where
+  toJson s := match instToJsonStaticDecl.toJson s with
+    | .obj kvs => .obj (if s.shared then kvs else kvs.erase "shared")
+    | j => j
+
+instance (priority := high) : FromJson StaticDecl where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonStaticDecl.fromJson?
+        (.obj (if kvs.contains "shared" then kvs else kvs.insert "shared" (.bool false)))
+    | _ => instFromJsonStaticDecl.fromJson? j
+
 instance (priority := high) : ToJson Impl where
   toJson i := match instToJsonImpl.toJson i with
     | .obj kvs => .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)

@@ -1341,9 +1341,9 @@ def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
 
 /-- The type at a path of fields from a place of type `T`, each step to a field
 that there is. -/
-def fieldAt (T : CTy Tm LT) : List (RProj Tm) → Option (CTy Tm LT)
+def fieldTypeAt (T : CTy Tm LT) : List (RProj Tm) → Option (CTy Tm LT)
   | [] => some T
-  | .field f :: π => do fieldAt (← (← D.fieldsOf T).lookup f) π
+  | .field f :: π => do fieldTypeAt (← (← D.fieldsOf T).lookup f) π
   | _ => none
 
 /-- `t`, of type `T`, with the part at a path replaced by `v`, composed

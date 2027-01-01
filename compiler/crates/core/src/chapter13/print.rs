@@ -1201,6 +1201,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::CoerceRef => "coerce_ref",
             MemOp::CoerceMut => "coerce_mut",
             MemOp::StaticGet => "static_get",
+            MemOp::SharedStatic { x } => return format!("shared_static {x}"),
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
@@ -1460,7 +1461,11 @@ fn impl_decl(st: &Store, i: &Impl) -> String {
 fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
-        if s.mutable { "mut " } else { "" },
+        match (s.mutable, s.shared) {
+            (true, _) => "mut ",
+            (_, true) => "shared ",
+            _ => "",
+        },
         s.name,
         ty(st, &s.ty),
         datum(&s.init)

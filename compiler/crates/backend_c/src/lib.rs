@@ -693,8 +693,9 @@ fn generate(
         // returned pointer pairs when the store uses fortified memcpy
         // (source-runs/tuple-of-places). Character accesses are valid
         // for every effective type. The source is a disjoint local.
+        // With GCC or Clang a program of scalar stores alone never calls it.
         out.push_str(
-            "static inline void pv_store_bytes(void *dst, const void *src, size_t n) {\n\
+            "static inline PV_UNUSED void pv_store_bytes(void *dst, const void *src, size_t n) {\n\
               \x20 unsigned char *d = dst; const unsigned char *s = src;\n\
               \x20 for (size_t i = 0; i < n; ++i) d[i] = s[i];\n\
              }\n",
