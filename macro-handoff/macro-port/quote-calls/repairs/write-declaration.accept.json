@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of write-declaration.reject.json check?",
+  "spec": [
+    "macro.value.decl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn rename<S>(s: Struct<S>) -> Impl<S> {\n    \n    `impl S {}`\n}\n\n#[derive(rename)]\nstruct Pair { a: u32 }\n"
+  }
+}

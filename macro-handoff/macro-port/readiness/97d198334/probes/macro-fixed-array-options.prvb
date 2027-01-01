@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Expr};
+#[derive(Copy, Literal)]
+struct Values { pair: [u32; 2], more: Option<[u32; 2]> }
+const BASE: [u32; 2] = [3u32, 10u32];
+macro fn part(o: Values) -> Expr<u32> {
+    let x = o.pair[1usize];
+    let y = match o.more { Some(extra) => extra[0usize], None => 0u32 };
+    `$(x.wrapping_add(y))`
+}
+macro fn sum<S>(s: Struct<S>, o: Values) -> Impl<S> {
+    let mut n = o.pair[1usize];
+    for f in s.fields {
+        match f.attrs.get<Values>() {
+            Some(v) => { n = n.wrapping_add(v.pair[0usize]); },
+            None => {}
+        }
+    }
+    `impl S { fn answer() -> u32 { $n } }`
+}
+#[derive(sum(pair = BASE))]
+struct Row {
+    #[attr(Values { pair: [5u32; 2], more: None })] x: u32,
+}
+fn main() -> u32 {
+    Row::answer().wrapping_add(part!(pair = [8u32; 2], more = [20u32, 7u32]))
+}

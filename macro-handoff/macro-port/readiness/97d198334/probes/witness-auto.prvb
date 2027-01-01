@@ -1,0 +1,13 @@
+use std::macros::{Expr, ConstArray, Stmts, Var};
+trait Read { fn score(&self) -> u32; }
+impl Read for u32 { fn score(&self) -> u32 { self } }
+macro fn total(..args: ConstArray<Expr>) -> Expr<u32> {
+    let out: Var<u32> = Var::new("out");
+    let mut steps: Stmts = ``;
+    for a in args {
+        let b: Some<|T: Read| -> Expr<T>> = a.require();
+        steps += `$out = $out.wrapping_add($b.score());`;
+    }
+    `{let mut $out = 0u32; $steps $out}`
+}
+fn main() -> u32 { total!(43u32) }

@@ -1,0 +1,20 @@
+//~ exit 43
+
+struct Part { n: u32 }
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) { Part { n: self.n } }
+}
+
+#[derive(Model, Clone)]
+enum Tag { Empty, One(Part), Pair(Part, Part) }
+fn main() -> u32 {
+    let a = Tag::Pair(Part { n: 43u32 }, Part { n: 4u32 });
+    let empty: Tag = Tag::Empty;
+    let one = Tag::One(Part { n: 7u32 });
+    let no_value = match empty.clone() { Tag::Empty => true, _ => false };
+    let first = match one.clone() { Tag::One(p) => p.n, _ => 0u32 };
+    match a.clone() {
+        Tag::Pair(left, right) => if no_value && first == 7u32 && right.n == 4u32 { left.n } else { 0u32 },
+        _ => 0u32,
+    }
+}

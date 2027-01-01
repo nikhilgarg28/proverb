@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of template-returns.reject.json check?",
+  "spec": [
+    "macro.template.leave"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn capped(a: Expr<u32>) -> Expr<u32> {\n    `if $a > 100u32 { 0u32 } else { $a }`\n}\n"
+  }
+}

@@ -1,0 +1,18 @@
+fn by_eq<T: Eq>(a: &T, b: &T) -> bool {
+    a == b
+}
+
+fn main() -> u32 {
+    let empty: [u32; 0] = [];
+    let a = [2u32, 3, 4];
+    let b = [2u32, 3, 4];
+    let first = [1u32, 3, 4];
+    let middle = [2u32, 1, 4];
+    let last = [2u32, 3, 1];
+    if !by_eq(&empty, &empty) || a != b || a == first || a == middle || a == last {
+        return 7;
+    }
+    let x = [[true, false], [false, true]];
+    let y = [[true, false], [false, false]];
+    if by_eq(&x, &x) && !by_eq(&x, &y) { 43 } else { 8 }
+}

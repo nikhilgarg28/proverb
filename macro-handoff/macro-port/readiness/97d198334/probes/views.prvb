@@ -1,0 +1,16 @@
+use std::macros::{Struct, Impl, Type};
+fn forward(t: Type) -> Type { t }
+fn last<U,S>(s: Struct<S>) -> Type {
+    let mut result: Type = forward(s.ty);
+    for f in s.fields { result = forward(f.ty); }
+    result
+}
+macro fn attach<S>(s: Struct<S>) -> Impl<S> {
+    let t: Type = last<bool,S>(s);
+    `impl S { fn answer() -> u32 { 43u32 } }`
+}
+#[derive(attach)]
+struct Empty {}
+#[derive(attach)]
+struct Pair { a: u32, b: bool }
+fn main() -> u32 { if Empty::answer() == 43u32 { Pair::answer() } else { 0u32 } }

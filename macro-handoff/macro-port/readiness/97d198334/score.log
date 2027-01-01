@@ -1,0 +1,6 @@
+Compiler 97d198334094a472a2db1b7ffab46b4b0c89032a with the same standard library for all 535 programs.
+Original 31 of 77 positives accepted, 124 of 127 negatives rejected
+Updated 76 of 77 positives accepted, 124 of 127 negatives rejected
+124 of 127 repaired programs accepted
+{'verified rejection': 123, 'positive accepted': 76, 'unexpected acceptance': 3, 'blocked control': 1, 'positive failed': 1}
+123 reviewed negative cases, 1121 deliberately broken observations detected.

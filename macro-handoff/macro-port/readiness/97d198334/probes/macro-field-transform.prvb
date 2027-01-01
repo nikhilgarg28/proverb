@@ -1,0 +1,23 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Var, Inits, FieldOf};
+trait Change { fn change(&self) -> Self; }
+impl Change for u32 { fn change(&self) -> Self { self.wrapping_add(1u32) } }
+impl Change for bool { fn change(&self) -> Self { !self } }
+
+macro fn transform<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let mut inits: Inits = ``;
+    for field in s.fields {
+        let f: Some<|T: Change| -> FieldOf<S, T>> = field.require();
+        inits += `$field: $me.$f.change(),`;
+    }
+    `impl S { fn changed(&$me) -> Self { S { $inits } } }`
+}
+#[derive(transform)] struct P { x: u32, y: bool }
+#[derive(transform)] struct Empty {}
+fn main() -> u32 {
+    let p = P { x: 42u32, y: false };
+    let _q = Empty {}.changed();
+    let q = p.changed();
+    if q.y && !p.y { q.x } else { 1u32 }
+}

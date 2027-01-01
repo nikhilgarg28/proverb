@@ -1,0 +1,65 @@
+//~ exit 43
+use std::proof::search;
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl, Stmts, Var, FieldOf, Expr};
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+impl Faithful for u32 {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) { prove!(_) by search }
+}
+logic fn recover<T: Faithful>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) { T::separate(a, b, h) }
+open logic fn related<T: Faithful>(a: Snap<T>, b: Snap<T>) -> Prop {
+    <T as Model>::model(a) == <T as Model>::model(b)
+}
+derive Faithful using attach;
+macro fn attach<S: Eq + DerivedModel>(s: Struct<S>) -> Impl<S: Faithful> {
+    let a: Var<Snap<S>> = Var::new("a");
+    let b: Var<Snap<S>> = Var::new("b");
+    let mut steps: Stmts = ``;
+    let mut claim: Expr<Prop> = `true`;
+    let mut first = true;
+    for f in s.fields {
+        let x: Some<|T: Faithful + Eq + PartialEq| -> FieldOf<S, T>> = f.require();
+        let part: Expr<Prop> = `related($a.$x, $b.$x)`;
+        if first {
+            claim = part;
+            first = false;
+        } else {
+            claim = `$claim && $part`;
+        }
+        let step: Stmts = `let p = recover($a.$x, $b.$x, _);`;
+        steps = `$steps $step`;
+    }
+    `impl Faithful for S {
+        logic fn separate(left: Snap<Self>, right: Snap<Self>,
+            h: @(<S as Model>::model(left) == <S as Model>::model(right))
+        ) -> @(left === right) {
+            let $a = left;
+            let $b = right;
+            let fields: @($claim) = h;
+            $steps;
+            match left {
+                S { .. } => match right {
+                    S { .. } => _,
+                },
+            }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Faithful)]
+struct Rec { x: u32, y: u32 }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Faithful)]
+struct Group { first: Rec, middle: u32, last: Rec }
+logic fn client(a: Snap<Group>, b: Snap<Group>,
+    h: @(<Group as Model>::model(a) == <Group as Model>::model(b))
+) -> @(a === b) {
+    recover<Group>(a, b, h)
+}
+fn main() -> u32 { 43 }

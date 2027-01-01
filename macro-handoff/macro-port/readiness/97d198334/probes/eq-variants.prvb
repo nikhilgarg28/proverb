@@ -1,0 +1,8 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+enum Entry { One(u32), Missing }
+fn main() -> u32 {
+    let x = Entry::One(42u32);
+    let y = Entry::One(43u32);
+    if x == x && !(x == y) && !(x == Entry::Missing) { 43u32 } else { 0u32 }
+}

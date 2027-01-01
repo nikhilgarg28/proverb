@@ -1,0 +1,14 @@
+use std::macros::{Struct, Impl, concat};
+trait Describe { fn describe(&self) -> &str; }
+
+macro fn loud<S>(s: Struct<S>) -> Impl<S: Describe> {
+    `impl Describe for S { fn describe(&self) -> &str { $(concat(s.name, "!")) } }`
+}
+
+#[derive(loud)]
+struct P { x: u32 }
+
+fn f(p: &P) -> &str { p.describe() }
+
+fn bytes(s: &str) -> usize { s.len() }
+fn main() -> u32 { let p = P { x: 1u32 }; if bytes(&p.describe()) == 2usize { 43u32 } else { 0u32 } }

@@ -1,0 +1,15 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Address { id: u32, active: bool }
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+enum Packet<T> { Empty, Tag(T), Move(T, bool, u32) }
+fn main() -> u32 {
+    let a = Packet::Move(3u32, false, 4u32);
+    let b = Packet::Move(3u32, false, 4u32);
+    let c = Packet::Move(5u32, false, 4u32);
+    let d = Packet::Move(3u32, true, 4u32);
+    let e = Packet::Move(3u32, false, 5u32);
+    let f = Packet::Tag(3u32);
+    let g: Packet<u32> = Packet::Empty;
+    if a == b && !(a == c) && !(a == d) && !(a == e) && !(a == f) && !(f == a) && !(g == f) && g == g && f == f { 43u32 } else { 0u32 }
+}

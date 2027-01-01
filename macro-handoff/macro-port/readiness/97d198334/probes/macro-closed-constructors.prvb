@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Struct, Field, Fields, concat};
+
+fn counters<S>(s: Struct<S>) -> Fields {
+    let mut slots: Fields = ``;
+    for f in s.fields {
+        let slot: Field = `$(f.name): Option<u32>,`;
+        slots += slot;
+    }
+    slots
+}
+
+macro fn track<S>(s: Struct<S>) -> Struct {
+    let slots = counters(s);
+    `struct $(concat(s.name, "Snapshot")) { before: Option<S>, extra: Option<Option<u32>>, $slots }`
+}
+
+#[derive(track)]
+struct Pair { x: bool, y: u32 }
+
+fn main() -> u32 {
+    let p = PairSnapshot {
+        before: Some(Pair { x: false, y: 1u32 }),
+        x: Some(43u32), y: None, extra: Some(None)
+    };
+    match p.x { Some(v) => v, None => 0u32 }
+}

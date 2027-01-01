@@ -1,0 +1,23 @@
+use std::macros::{Struct, FieldOf, Impl, Var, Stmts, concat};
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }
+
+macro fn same<S>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let ok: Var<bool> = Var::new("ok");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require_with(concat("needs ", f.name));
+        body += `$ok = $ok && $me.$g.same(&$other.$g);`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body; $ok } }`
+}
+
+derive Same using same;
+
+struct Opaque { raw: u64 }
+
+#[derive(Same)]
+struct P { x: u32, tag: u32 }
+fn main() -> u32 { 43u32 }

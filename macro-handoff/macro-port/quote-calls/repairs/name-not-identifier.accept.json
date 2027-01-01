@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of name-not-identifier.reject.json check?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Items, concat};\nmacro fn dashed<S>(s: Struct<S>) -> Impl<S> {\n    let mut fs: Items = ``;\n    for f in s.fields { fs += `fn $(concat(\"get_\", f.name))(&self) {}`; }\n    `impl S { $fs }`\n}\n\n#[derive(dashed)]\nstruct P { x: u32 }\n"
+  }
+}

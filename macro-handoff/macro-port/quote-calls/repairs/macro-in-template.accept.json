@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of macro-in-template.reject.json check?",
+  "spec": [
+    "macro.fn.no-macro"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Fn;\nmacro fn maker() -> Fn { `fn inner() -> u32 { 1u32 }` }\n"
+  }
+}

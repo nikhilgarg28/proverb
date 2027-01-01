@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Struct, Items, concat};
+
+fn both(a: Struct, b: Struct) -> Items {
+    let first: Items = `$a`;
+    `$first $b`
+}
+
+macro fn views<S>(s: Struct<S>) -> Items {
+    let a: Struct = `struct $(concat(s.name, "A")) { data: S }`;
+    let b: Struct = `struct $(concat(s.name, "B")) { marker: bool }`;
+    both(a, b)
+}
+
+#[derive(views)]
+struct P { x: u32 }
+fn main() -> u32 {
+    let a = PA { data: P { x: 43u32 } };
+    if (PB { marker: true }).marker { a.data.x } else { 0u32 }
+}

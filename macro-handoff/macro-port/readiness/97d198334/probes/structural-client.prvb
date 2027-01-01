@@ -1,0 +1,81 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{Equiv, PartialEquiv, refute};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+struct Pair<A, B> { left: A, right: B }
+
+impl<A: Structural, B: Structural> Structural for Pair<A, B> {
+    logic fn identical(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) {
+        let fields: @(
+            <A as Model>::model(a.left) == <A as Model>::model(b.left) &&
+            <B as Model>::model(a.right) == <B as Model>::model(b.right)
+        ) = h;
+        let l: @(<A as Model>::model(a.left) == <A as Model>::model(b.left)) = _;
+        let r: @(<B as Model>::model(a.right) == <B as Model>::model(b.right)) = _;
+        let p = A::identical(a.left, b.left, l);
+        let q = B::identical(a.right, b.right, r);
+        match a {
+            Pair { .. } => match b {
+                Pair { .. } => _,
+            },
+        }
+    }
+}
+
+logic fn reuse<T: Structural>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) {
+    T::identical(a, b, h)
+}
+
+type Record = Pair<Option<Static<u32>>, Option<Static<char>>>;
+
+logic fn nested(a: Snap<Record>, b: Snap<Record>,
+    h: @(<Record as Model>::model(a) == <Record as Model>::model(b))
+) -> @(a === b) {
+    reuse<Record>(a, b, h)
+}
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+enum Choice<T> { Empty, Full(T) }
+impl<T: Structural> Structural for Choice<T> {
+    logic fn identical(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) {
+        match a {
+            Choice::Empty => match b {
+                Choice::Empty => _,
+                Choice::Full(_) => {
+                    let f: @(false) = _;
+                    let g: @(a === b) = unreachable(refute(f));
+                    g
+                },
+            },
+            Choice::Full(x) => match b {
+                Choice::Empty => {
+                    let f: @(false) = _;
+                    let g: @(a === b) = unreachable(refute(f));
+                    g
+                },
+                Choice::Full(y) => {
+                    let e: @(<T as Model>::model(x) == <T as Model>::model(y)) = _;
+                    let p = T::identical(x, y, e);
+                    _
+                },
+            },
+        }
+    }
+}
+logic fn combined(a: Snap<Choice<Record>>, b: Snap<Choice<Record>>,
+    h: @(<Choice<Record> as Model>::model(a) == <Choice<Record> as Model>::model(b))
+) -> @(a === b) {
+    reuse<Choice<Record>>(a, b, h)
+}
+fn main() -> u32 {
+    let a = Choice::Full(Pair { left: 1u32, right: 2u32 });
+    let b = Choice::Full(Pair { left: 2u32, right: 1u32 });
+    if a == a && a != b && a != Choice::Empty { 43 } else { 7 }
+}

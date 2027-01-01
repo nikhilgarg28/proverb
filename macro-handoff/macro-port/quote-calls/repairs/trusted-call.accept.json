@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of trusted-call.reject.json check?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nfn clock() -> u64 { 42u64 }\n\nmacro fn stamp() -> Expr<u64> { let t = clock(); `$t` }\n\nfn f() -> u64 { stamp!() }\n"
+  }
+}

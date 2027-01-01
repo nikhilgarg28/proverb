@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of fill-match-nonexhaustive-expression.reject.json check?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn level(n: u32) -> Expr<u32> { `$match n { 0 => { 1u32 }, _ => { 2u32 } }` }\n"
+  }
+}

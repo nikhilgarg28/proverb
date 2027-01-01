@@ -1,0 +1,23 @@
+//~ exit 43
+use std::logical::ModelOf;
+use std::macros::{Struct, Impl, Var};
+trait Unique: Model {
+    fn unique(&self) -> (r: bool)
+        gives(@(forall |a: ModelOf<Self>, b: ModelOf<Self>| a === b));
+}
+macro fn unique_impl<S: DerivedModel>(_s: Struct<S>) -> Impl<S: Unique> {
+    let me: Var<S> = Var::receiver();
+    `impl Unique for S {
+        fn unique(&$me) -> (r: bool)
+            gives(@(forall |a: ModelOf<S>, b: ModelOf<S>| a === b)) {
+            let law: @(forall |a: ModelOf<S>, b: ModelOf<S>| a === b) =
+                |a: ModelOf<S>, b: ModelOf<S>| match a {
+                    S { .. } => prove!(a === b)
+                };
+            true # (law)
+        }
+    }`
+}
+derive Unique using unique_impl;
+#[derive(Unique)] struct Unit {}
+fn main() -> u32 { if (Unit {}).unique() { 43u32 } else { 1u32 } }

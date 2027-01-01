@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of array-at-run-time.reject.json check?",
+  "spec": [
+    "macro.value.array"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::ConstArray;\nstruct State { names: [u32; 1] }\n"
+  }
+}

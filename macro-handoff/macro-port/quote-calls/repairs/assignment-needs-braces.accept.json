@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of assignment-needs-braces.reject.json check?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, ConstArray, Stmts};\nmacro fn run(..es: ConstArray<Expr<()>>) -> Expr<()> {\n    let mut ss: Stmts = ``;\n    for e in es { ss += `$e;`; }\n    `{ $ss }`\n}\n\nfn f() { let mut x = 0u32; run!({ x = 1u32; }); }\n"
+  }
+}

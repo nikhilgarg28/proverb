@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of members-collide.reject.json check?",
+  "spec": [
+    "macro.collision"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Items, concat};\nmacro fn accessors<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(concat(\"with_\", f.name))(&self) {}`; }\n    for f in s.fields { gs += `fn $(concat(\"also_\", f.name))(&self) {}`; }\n    `impl S { $gs }`\n}\n\n#[derive(accessors)]\nstruct P { a_b: u32, b: u32 }\n"
+  }
+}

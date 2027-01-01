@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of template-breaks-outward.reject.json check?",
+  "spec": [
+    "macro.template.leave"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn stop_if(c: Expr<bool>) -> Expr<()> {\n    `loop { if $c { break; } break; }`\n}\n"
+  }
+}

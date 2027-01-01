@@ -1,0 +1,15 @@
+{
+  "question": "May a field carry two values of one attribute type?",
+  "spec": [
+    "macro.attr"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(Copy, Literal)]\nstruct Rename { to: u32 }\n\nstruct User { #[attr(Rename { to: 1u32 })] #[attr(Rename { to: 2u32 })] user_id: u64 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "user_id already has a Rename"
+  }
+}

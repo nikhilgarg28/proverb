@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of options-with-code.reject.json check?",
+  "spec": [
+    "macro.use.params",
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Expr};\n#[derive(Copy, Literal)] struct Opts { inv: bool }\n\nmacro fn checked<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n"
+  }
+}

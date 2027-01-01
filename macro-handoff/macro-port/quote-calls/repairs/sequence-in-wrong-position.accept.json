@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of sequence-in-wrong-position.reject.json check?",
+  "spec": [
+    "macro.template.fragment",
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Stmts};\nmacro fn odd<S>(s: Struct<S>) -> Impl<S> {\n    let mut fs: Stmts = ``;\n    for f in s.fields { fs += `let _ = 0u32;`; }\n    `impl S { fn odd() { $fs } }`\n}\n\n#[derive(odd)]\nstruct P { x: u32 }\n"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of text-looks-up-member.reject.json check?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Stmts};\nmacro fn clear_all<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut clears: Stmts = ``;\n    for f in s.fields { clears += `let _old = &$me.$f;`; }\n    `impl S { fn peek_all(&$me) { $clears } }`\n}\n"
+  }
+}

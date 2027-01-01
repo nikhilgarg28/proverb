@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of splice-template-variable-with-dollar.reject.json check?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn worse(e: Expr<u32>) -> Expr<u32> { `{ let v = $e; v }` }\n"
+  }
+}

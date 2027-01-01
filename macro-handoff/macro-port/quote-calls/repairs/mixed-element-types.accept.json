@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of mixed-element-types.reject.json check?",
+  "spec": [
+    "macro.use.variadic",
+    "macro.use.call"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{ConstArray, Expr};\nmacro fn first<T>(..elems: ConstArray<Expr<T>>) -> Expr<Option<T>> {\n    match elems.get(0usize) {\n        Some(x) => `Some($x)`,\n        None => `None`,\n    }\n}\n\nfn f() -> Option<u8> { first!(1u8, 2u8) }\n"
+  }
+}

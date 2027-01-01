@@ -1,0 +1,15 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Type};
+fn keep(t: Type) -> Type { t }
+macro fn shape<S>(s: Struct<S>) -> Impl<S> {
+    let word: Type = `u32`;
+    let pair: Type = `(u32, bool)`;
+    let chosen: Type = if s.fields.is_empty() { keep(word) } else { keep(pair) };
+    let _again = keep(chosen);
+    `impl S { fn mark() -> u32 { 43u32 } }`
+}
+#[derive(shape)]
+struct P { x: u32 }
+#[derive(shape)]
+struct Q {}
+fn main() -> u32 { if Q::mark() == 43u32 { P::mark() } else { 1u32 } }

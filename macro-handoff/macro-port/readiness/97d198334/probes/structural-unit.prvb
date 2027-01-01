@@ -1,0 +1,6 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+enum Case { Snake, Camel }
+fn main() -> u32 { if Case::Snake == Case::Snake && !(Case::Snake == Case::Camel) { 43u32 } else { 0u32 } }

@@ -1,0 +1,17 @@
+use std::macros::{Struct, Impl, Elems};
+#[derive(Copy, Literal)]
+struct Rename { to: u32 }
+
+macro fn keys<S>(s: Struct<S>) -> Impl<S> {
+    let mut ks: Elems = ``;
+    for f in s.fields {
+        let k = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(0u32);
+        ks += `$k,`;
+    }
+    `impl S { fn keys() -> [u32; $(s.fields.len())] { [$ks] } }`
+}
+
+#[derive(keys)]
+struct User { #[attr(Rename { to: 1u32 })] user_id: u64, name: u32 }
+
+fn main() -> u32 { let keys = User::keys(); if keys[0] == 1u32 && keys[1] == 0u32 { 43u32 } else { 0u32 } }

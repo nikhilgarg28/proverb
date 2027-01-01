@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of function-logic.reject.json check?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nfn ident(x: u32) -> u32 { x }\nforward!(\"again\", ident);\n"
+  }
+}

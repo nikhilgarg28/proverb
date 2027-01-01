@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of template-in-ok.reject.json check?",
+  "spec": [
+    "macro.template",
+    "macro.error"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Error};\nmacro fn unit_impl<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    let item: Impl<S> = `impl S { fn unit() {} }`; Ok(item)\n}\n"
+  }
+}

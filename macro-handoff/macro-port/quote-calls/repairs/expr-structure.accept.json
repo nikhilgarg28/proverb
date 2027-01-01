@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of expr-structure.reject.json check?",
+  "spec": [
+    "macro.value.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn left(e: Expr<i64>) -> Expr<i64> { e }\n\nfn f() -> i64 { left!(1 + 2) }\n"
+  }
+}

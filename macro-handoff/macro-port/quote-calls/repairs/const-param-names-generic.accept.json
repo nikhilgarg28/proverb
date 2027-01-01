@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of const-param-names-generic.reject.json check?",
+  "spec": [
+    "macro.use.params"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn pick<S>(s: Struct<S>, d: u32) -> Impl<S> { `impl S {}` }\n"
+  }
+}

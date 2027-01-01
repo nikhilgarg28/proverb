@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of type-decides-member.reject.json check?",
+  "spec": [
+    "macro.value.type"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Type, Items, concat};\nmacro fn int_getters<S>(s: Struct<S>) -> Impl<S> {\n    let int: Type = `u32`;\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if true { gs += `fn $(concat(\"get_\", f.name))(&self) -> &$(f.ty) { &self.$f }`; }\n    }\n    `impl S { $gs }`\n}\n\n#[derive(int_getters)]\nstruct P { x: u32, name: bool }\n"
+  }
+}

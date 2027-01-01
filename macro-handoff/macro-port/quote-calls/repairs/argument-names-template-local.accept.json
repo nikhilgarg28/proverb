@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of argument-names-template-local.reject.json check?",
+  "spec": [
+    "macro.value.identity"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn with_tmp(e: Expr<i64>) -> Expr<i64> { `{ let tmp = 1; $e }` }\n\nfn f() -> i64 { with_tmp!(1i64) }\n"
+  }
+}

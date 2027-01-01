@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of type-param-computed.reject.json check?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::size_of;\nuse std::macros::{Struct, Items};\nmacro fn width<S>(s: Struct<S>) -> Items {\n    let n = 1usize;\n    `const W: usize = $n;`\n}\n"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is a macro type imported under another name rejected where a template's kind is read?",
+  "spec": [
+    "macro.template"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr as Code;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a template category is not renamed in an import"
+  }
+}

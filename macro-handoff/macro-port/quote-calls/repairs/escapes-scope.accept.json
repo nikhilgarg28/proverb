@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of escapes-scope.reject.json check?",
+  "spec": [
+    "macro.template.scope"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, Var};\nmacro fn leak(e: Expr<i64>) -> Expr<i64> {\n    let t: Var<i64> = Var::new(\"t\");\n    let inner: Expr<i64> = `{ let $t = $e; $t }`;\n    let kept: Expr<i64> = `$e`;\n    `$inner | $kept`\n}\nfn use_it(t: i64) -> i64 { leak!(t) }\n"
+  }
+}

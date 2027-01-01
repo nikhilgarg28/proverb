@@ -1,0 +1,6 @@
+//~ exit 43
+use std::macros::Expr;
+macro fn wrap(x: Expr<u32>) -> Expr<u32> {
+    `{ let o: Option<u32> = Some($x); o.map(|v| v.wrapping_add(1u32)).unwrap_or(0u32) }`
+}
+fn main() -> u32 { wrap!(42u32) }

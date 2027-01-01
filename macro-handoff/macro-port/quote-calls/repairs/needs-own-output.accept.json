@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of needs-own-output.reject.json check?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, concat};\nmacro fn selfish<S>(s: Struct<S>) -> Struct {\n    \n    `struct $(concat(s.name, \"Extra\")) {}`\n}\n\n#[derive(selfish)]\nstruct P { x: u32 }\n"
+  }
+}

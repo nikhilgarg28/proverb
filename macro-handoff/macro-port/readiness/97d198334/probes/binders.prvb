@@ -1,0 +1,30 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+trait Select {
+    fn select(&self, x: u32) -> u32;
+}
+derive Select using choose;
+
+macro fn choose<S>(s: Struct<S>) -> Impl<S: Select> {
+    let enabled = s.name == "First";
+    `impl Select for S {
+        fn select(&self, x: u32) -> u32 {
+            let _r = &self;
+            let saved = x;
+            let x = 3u32;
+            if $enabled { saved } else { x }
+        }
+    }`
+}
+
+#[derive(Select)]
+struct First {}
+#[derive(Select)]
+struct Second {}
+
+fn main() -> u32 {
+    let a = First {};
+    let b = Second {};
+    if a.select(40u32) == 40u32 && b.select(40u32) == 3u32 { 43u32 } else { 0u32 }
+}

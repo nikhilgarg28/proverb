@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Expr, Var, FieldOf};
+macro fn all<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut result: Expr<bool> = `true`;
+    for field in s.fields {
+        let x: Some<|T: PartialEq| -> FieldOf<S, T>> = field.require();
+        let part: Expr<bool> = `$me.$x.eq(&$other.$x)`;
+        result = `$result && $part`;
+    }
+    `impl S { fn agrees(&$me, $other: &Self) -> bool { $result } }`
+}
+#[derive(all)] struct Pair { x: u32, y: bool }
+fn main() -> u32 {
+    let a = Pair { x: 7u32, y: true };
+    let b = Pair { x: 7u32, y: false };
+    let c = Pair { x: 8u32, y: true };
+    if a.agrees(&a) && !a.agrees(&b) && !a.agrees(&c) { 43u32 } else { 9u32 }
+}

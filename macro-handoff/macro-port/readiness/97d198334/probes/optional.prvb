@@ -1,0 +1,26 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, concat};
+#[derive(Copy, Literal)]
+struct Opts { prefix: Option<bool>, upper: bool }
+
+macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
+    let p = o.prefix.unwrap_or(true);
+    let mut gs: Items = ``;
+    for f in s.fields { gs += `fn $(concat(if p { "get_" } else { "read_" }, f.name))(&self) -> &$(f.ty) { &self.$f }`; }
+    `impl S { $gs }`
+}
+
+#[derive(getters(upper = true))]
+struct P { x: u32 }
+
+fn f(p: &P) -> &u32 { p.get_x() }
+
+#[derive(getters(prefix = false, upper = true))]
+struct Q { x: u32 }
+
+fn main() -> u32 {
+    let p = P { x: 43u32 };
+    let q = Q { x: 7u32 };
+    let absent: Option<u32> = None;
+    if q.read_x() == 7u32 { absent.unwrap_or(f(&p)) } else { 1u32 }
+}

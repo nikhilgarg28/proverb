@@ -1,0 +1,49 @@
+logic fn same_nil() -> @(true <==> true) { _ }
+logic fn same_one(r: bool, p: Prop, k: @(r <==> p)) -> @(r <==> p) { k }
+logic fn same_step(r: bool, rest: bool, p: Prop, q: Prop, hp: @(r <==> p), hq: @(rest <==> q))
+    -> @((r && rest) <==> (p && q)) { _ }
+
+fn both(a: bool, b: bool) -> (r: bool) gives(@(r <==> (a && b))) { a && b }
+
+logic fn combine(a: bool, b: bool, r: bool, p: Prop, q: Prop,
+    k: @(r <==> (a && b)), h: @((a && b) <==> (p && q))) -> @(r <==> (p && q)) { _ }
+
+macro fn same<S: DerivedModel>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut calls: Stmts = ``;
+    let mut result: Expr<bool> = `true`;
+    let mut claim: Expr<Prop> = `true`;
+    let mut law: Expr = `same_nil()`;
+    let value: Var<bool> = Var::new("result");
+    let mut first = true;
+    for f in s.fields {
+        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
+        let r: Var<bool> = Var::new(concat("r_", f.name));
+        let k: Var<Any> = Var::new(concat("k_", f.name));
+        let fields_same: Expr<Prop> = `$me.$g == $other.$g`;
+        calls += `let $r # h = $me.$g.same(&$other.$g); let $k = h;`;
+        if first {
+            law = `same_one($r, $fields_same, $k)`;
+            result = `$r`;
+            claim = fields_same;
+            first = false;
+        } else {
+            let v: Var<bool> = Var::new(concat("v_", f.name));
+            let j: Var<Any> = Var::new(concat("j_", f.name));
+            calls += `let $v # t = both($result, $r); let $j = t;`;
+            law = `combine($result, $r, $v, $claim, $fields_same, $j,
+                same_step($result, $r, $claim, $fields_same, $law, $k))`;
+            result = `$v`;
+            claim = `$claim && $fields_same`;
+        }
+    }
+    `impl Same for S {
+        fn same(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            $calls;
+            let $value = $result;
+            let proof = prove!($value <==> unfold!($me == $other)) by $law;
+            $value # (proof)
+        }
+    }`
+}

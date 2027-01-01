@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of option-required.reject.json check?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\n#[derive(Copy, Literal)]\nstruct Opts { prefix: Option<bool>, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[derive(getters(prefix = true, upper = false))]\nstruct P { x: u32 }\n"
+  }
+}

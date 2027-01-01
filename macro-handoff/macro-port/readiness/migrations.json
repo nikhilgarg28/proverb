@@ -1,0 +1,202 @@
+{
+  "array-operations.accept.json": [
+    "23ffbc7bf8f8082d8c64e3e62b2552acbd551583790d37a12b9463f38c9300f8",
+    "83af454551522cb305c855746f9765040c5acf444aa0aa196d6122edfb10a60c"
+  ],
+  "attribute-twice.reject.json": [
+    "44b18623ed6140a924ec125d30cd9655f2fd93ba75de5d0344e5346953fc818a",
+    "4571fb0d92c244bdd78b5166f01d60b3bdaa01d00f194cdd221837a3d336de7d"
+  ],
+  "attribute-value.accept.json": [
+    "bc3d672b809f380cab9510f451aed5f0c99876df83829ab3f4d6664dfabc0bd5",
+    "80d82e3baee95cf2d945cd1550471037f417d2909af15a8327f4e536bf8deb56"
+  ],
+  "conditional-member.accept.json": [
+    "404cfa3dd6c8a82689b4a2a6613856e3158607931bdfca15209e518e46485e17",
+    "7c7a3f10e9052b44a6f1d831b14bd1208e6189770892f7f2b3c88686164bafa2"
+  ],
+  "derive-positional-argument.reject.json": [
+    "b65c8892d45c6e59ac776786683187fb86c0f522eb95942db998aba8ef0fb02c",
+    "034d5dcfcd7b0d0cb72e64020ab47cf4a8662d696f51e92576b8c24ee2077df7"
+  ],
+  "derived-model-not-required.reject.json": [
+    "85291fde3214acb1e0f3c752f24be03561acf2e29c26dd6a65498fe8f5ad3a66",
+    "e5c4759f15413962288fffed5af5e87d25ff5d52a80885e1127b7863473d0e6a"
+  ],
+  "derived-model-required.accept.json": [
+    "84d073222482a365348bde0176a4da2fa1a584578f2f1ecfa2fdc2024eeb5648",
+    "b471fbdb2541d913ed2a27a719c7bfe4c0eb30329be9ff5eb34cb8ecf378929f"
+  ],
+  "derived-model-written.reject.json": [
+    "9f2bc3eb6ef19b4727f10c173d3ebf4dedcf4b83c78a5aea1dc41710c9cdda57",
+    "d11c32c374eae4409a20971f94eb2c293aa38f5ab28bb95b6e8d4d19d4217e4b"
+  ],
+  "error-at-field.reject.json": [
+    "60ee94ab657fb19418bfd3c0c7340f39a14985d870c3ccfd27f881a29c467ed9",
+    "0b285208c19ae7b94452e949e835e6ca334f29aea9c49d80d93e5b90601bc689"
+  ],
+  "function-contract-broken.reject.json": [
+    "91889fdfbf0248a762f6670d1e1bbc818f6911f1249c0212619b19cb9afaca30",
+    "beac8db5569899b1698dd378c47db58956565989e974d201f38832cc8c2af367"
+  ],
+  "generated-type-chosen-derive.accept.json": [
+    "73ad8ddb8e2d728011faccb9e9263e72958a97537b1df67ae0d3dca29682543d",
+    "d465d83e707138b8c33980942b83e2d918a298bed74d7e2b6c3b3b3301c7e9ad"
+  ],
+  "literal-placed.accept.json": [
+    "06dacda6fe1d2525d3cfa6da7ae1b541a5ea26daf06f192739045709a71f9405",
+    "4efc00efcc85aa1262b421d7868efd30baa0405a1ee356b6e7eff69d89e4c78c"
+  ],
+  "literal-struct-spliced.accept.json": [
+    "fc85ec480938e61dcf7b2f49b05df0de9cd9631d884f6ad4a156a153b1788b1c",
+    "53ce91c1cb1c971a2e6147211f4d572009748c7cd4e3ab843a9365b8c0d18768"
+  ],
+  "member-without-requirement.reject.json": [
+    "32a8fdf4142bb23020af2dd71f57e3d678c120ac1ba888524def9fc70711f43f",
+    "f96595a27fe2013632851162b9f65b34d22b8a6647320b3a3692d6078f85a456"
+  ],
+  "names-from-attributes.accept.json": [
+    "a52fce58bf74414396d99b5057345a213a1894287dbf8e11f360c2570c096b35",
+    "c39082f49732b8ee4541096ceaa1584ff1668bb4a85684c7c27591a57cd8a61b"
+  ],
+  "option-constant.accept.json": [
+    "1b706fc050d4150ed92fa4d0aea065d1671baef98d9138cd5f51242a0afaba96",
+    "70ef1b2549fe156406bcbd8ebd661722dbc794bc814d73fc2a2cd377091b71a6"
+  ],
+  "option-left-out.accept.json": [
+    "33aa6797823e9de38e71928ff1d0cc02ee350b6d7f23a270a5f5ed2425257565",
+    "d9d4925283128f422e9c556d2346f24177834812960c027f94af13bc723ed4b9"
+  ],
+  "option-required.reject.json": [
+    "6f63f91c5fb4278391cccd13348559193b39615a3083444e99806eae5efc45c2",
+    "9ce44086946351c92fd6377bc3ca1519359fe51bfc4ed0a63263d464f935727d"
+  ],
+  "option-size-through-call.reject.json": [
+    "73074379ca643322941378ce4e42516c4b2d99bcfcbe1f9b14e7059f38717b84",
+    "8c6fc7ead9f18ec748f43d856e9e3cf4d15be03d19fe972c9c98b76b8d0a1d67"
+  ],
+  "option-with-size.reject.json": [
+    "ed867e95fc1fa3dde0ff8958a5b038a275cba09e4864ea1665a46b2cd7bcea29",
+    "804b252826ca85bed21f3fabd6f82c34f4bd18dc2da4143000de21f753c46d01"
+  ],
+  "options-after-variadic.accept.json": [
+    "d871aa5ab019cf9d7baca1fea8b090a8dc0cf5f952e1c2f69f2956a68752d00c",
+    "09483bb166ae63d8552075c9373da9932eea3e6a82908e13536512ab0429ef8a"
+  ],
+  "options.accept.json": [
+    "9da0f1d103644e45fa18fc5f92bebd0bf9b582b70f7abfc9a7bfcbb295155995",
+    "8460ce07a8750318da923cc294bff81316481f7294371546bd83eaf618fc866e"
+  ],
+  "order-of-items.accept.json": [
+    "afdd32d1d25039d50a7bd49017dd21be78deaecad618cd0aa119272bd44c3510",
+    "2c06b7dd3db101ccad0b45305d51f52c88592b1953baa49710174f057f3f3029"
+  ],
+  "positional-options.reject.json": [
+    "73649a8ce1096eb13e53367ca77610d24868e4531ad595a2beabcd2d19f414ad",
+    "4dc875a245d41662ef6deba725ebe16b3094eb692abea348a99e159504b66ec7"
+  ],
+  "proof-left-to-search.reject.json": [
+    "13d9c0c4db0699acc3b4d1f9b7847e0f9f4102836631b9f416f5056189869df0",
+    "b5aa48723abb55041499598c27098e0ee6265c448b4c7c232068e6e63f8aa5fd"
+  ],
+  "repairs/attribute-twice.accept.json": [
+    "6ca1b42456f35b66d4e31d4b1af2a9053f7b7e6b48e67e91f7b0f87114ca4cc4",
+    "82391ad3dd9ccea1a8804d4a0cd52091d9d3ff1f99cd28e054786afa56d755ff"
+  ],
+  "repairs/derive-positional-argument.accept.json": [
+    "7f3e9483d7cb6a1e15dc617fe911c3db09ae0677e9e26af996cea375c46d9c06",
+    "e9100ce45684945c48b695715ddf8afbf4147ef838eed315fdc5d2de90cc344e"
+  ],
+  "repairs/derived-model-not-required.accept.json": [
+    "1b50880ea26da1ed35f1d39ab0c5a4c40af41b592ef1fc0c75db65e9b7e23c2d",
+    "bacc2a05d88a57d42c0f341960b13a9cd4fe763701cc346dffc70d2c8c38516c"
+  ],
+  "repairs/derived-model-written.accept.json": [
+    "e9b39a15861cdc334e2156a6c62c4f5052b4dcb58cf543e854cacc0043eeaa3c",
+    "3b40254e3cb4e5b85b5f6edf2df099fe4b912e4f799865de3e6d4465f069c0e6"
+  ],
+  "repairs/error-at-field.accept.json": [
+    "5c1b58c756a76974d61153cbb593125df55449641bc5217a32c823f1e57c9c4c",
+    "70d52a39e69c4d7917c8b48d54ffae9dfdf1a6caacfc5d65a3a97346cf8834f7"
+  ],
+  "repairs/function-contract-broken.accept.json": [
+    "78edd7bcf0de7259526be4458ad42cc0523389b075a350d41e045f3a46e52052",
+    "a84d3ce89999c66f1f22ba2b1cb53db8b24de288515496abdd9e57d14780e58a"
+  ],
+  "repairs/member-without-requirement.accept.json": [
+    "f77bf0021eb550fdcd2d252eedb2b4e6c3c48082a6b439d300b59b202f6175f8",
+    "d5a8bfc57fe72ed4909cbefcbcf384a4d69439f808e6ae19d5715d9e503c1504"
+  ],
+  "repairs/option-required.accept.json": [
+    "eab6f8be14afd570c07b0b8db395765fd6ef4951d69c5a13a98ce8c875cf03b3",
+    "67bcfd6274a3dc76cb96ec0f4478a9ba01821edad2c2f1f988afa1a45fd9ba2d"
+  ],
+  "repairs/option-size-through-call.accept.json": [
+    "c8bf8fdf7d7ac6be9d31903386e460ab289f4476fbd674b6823445af0a2659d5",
+    "c5a26858f307e2a789e933f68bf8b5d9be9d9e1d954579ad02a2b5742c0dc58b"
+  ],
+  "repairs/option-with-size.accept.json": [
+    "bb5efd82ddd573ad0cc02d10d6c2d91c5d0d3fda7382c9ca214defa27ab0aa18",
+    "890d84f52f6e85299ee0c4a5b11845ba9eaa99d32d0abd080eb510f971e1d25b"
+  ],
+  "repairs/options-with-code.accept.json": [
+    "c3519064de16df69393a90132ced6d495fb9a9e3976b9f98b5001689a448c81b",
+    "aefa1296e65320a77ca3fd122619262b49283e18ac0e884a062fa91b141950cd"
+  ],
+  "repairs/positional-options.accept.json": [
+    "c75d8b29c9b082b3411a9fa9445776b0f5832978614ce8defb9fa0f249603e00",
+    "56b0cc0a5f52f7c88afb7ed8972fe66dd500f1b219f77413b704a8e7e2750ca9"
+  ],
+  "repairs/proof-left-to-search.accept.json": [
+    "4f912c101ec8263cd3139a5e651790effa4d8624d1cf2dca34d0d45227fecf93",
+    "8485fab67f78b214885939dbf26e37d13703578525c8d1ea8c00e027ed600f78"
+  ],
+  "repairs/requirement-message.accept.json": [
+    "e2f1819d6511dfbbdc72692c11d7dfe067977f2de7e38ef296d88ef6fe5bbd05",
+    "b7b3215e086f6e5b8cee60c4bb2a38a1ec7c9568886f0a815df49fe6c85729ee"
+  ],
+  "repairs/skipped-member-absent.accept.json": [
+    "c2835663378c3e38d535e2231956a5c5e5478d659e17cc2f5c72c1139e8ae7d6",
+    "e5aabac621ef0edd9415ead416d525fe7e51098f66102ff2f5bec438ca5330b8"
+  ],
+  "repairs/type-decides-member.accept.json": [
+    "4dac877a1cb2ca07ae49e19f7641ad2424ba56a4eb490d863e10229f1715564f",
+    "4dac877a1cb2ca07ae49e19f7641ad2424ba56a4eb490d863e10229f1715564f"
+  ],
+  "repairs/unknown-option.accept.json": [
+    "969b0d4b7a2ed74e121bcd220ecdd6a637305839022ba30beb897c8a29ccbe30",
+    "00a2fe84a5bf899d79f7eb50d599058cadae25cbec31e256b0b3cc1df6b97ce7"
+  ],
+  "requirement-message.reject.json": [
+    "f0c53b302aa9fc9093070760e6e082514c650fbe5a5372f5fc97e7d69aeb364a",
+    "d87951d309663538fc19aae11441d3cc1d064bbb7748f68fd734eac09c83b672"
+  ],
+  "requirements-in-a-cycle.accept.json": [
+    "14fd984464041fdc49d4ba651a29ffc9e82ab2b18bf6dd9528afe3a9b18f1af0",
+    "9da8de52e0c97ba1a6b10e80377303004b3eb699bf35d0e14f447d0f5a7b11a7"
+  ],
+  "same-package.accept.json": [
+    "22caa9a0358ca91181c1dd1b050e088d3a2b5cce6a68f893f019cbabc4d47c47",
+    "4041d2bb883164d3a6aed6efe7f245039bd84571a1f66e910ff43656acc65f84"
+  ],
+  "shorthand-is-identifier-only.accept.json": [
+    "a406c52961f7a8d2b9f2f7c5d1a57065fd5865297c4a1f0db266e71e3f576e0a",
+    "f1db5bb8dd147e93fa372167d29af1027f44b23967bfe4bd2a2a66aa7587606f"
+  ],
+  "skipped-member-absent.reject.json": [
+    "fbb0dd2e9b8f72d42ef267f5175d1de1df832521f28976b250c60191876f4d3f",
+    "98600cdbc85b3646e9bb05880ad492fede19289ac4b5e89df18406e03f2c6bc3"
+  ],
+  "type-decides-member.reject.json": [
+    "ee28ab37beacbefac6eebc05eb1309aa5ae96e292c631c76f88207a1f5966437",
+    "ac3f69f9288b4a319f1005a86df0d4746ff3e65ee85305ab3f172df8c948b60a"
+  ],
+  "unknown-option.reject.json": [
+    "f5932f228fdf5eb790bf7819fea7142ee0dce6dc1e87445cdd66ab84f7226462",
+    "e2b7c2f1f269b43293eb6a52be8269edb4a8868307cf89f0965e3bf1ee4c637e"
+  ],
+  "written-proof.accept.json": [
+    "4930e93cfda28137e4e34bf737e3b05b9839d463d60ccf3f87a8fef19c40df60",
+    "81afb4582b47073b2fa66d386031bfd5acf6dbb9b6feaea93a32a525edcc6a64"
+  ]
+}

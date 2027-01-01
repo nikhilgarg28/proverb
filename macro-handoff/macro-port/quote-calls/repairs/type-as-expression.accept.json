@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of type-as-expression.reject.json check?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn odd<S>(s: Struct<S>) -> Impl<S> { `impl S { fn f() -> u32 { 0u32 } }` }\n\n#[derive(odd)]\nstruct P { x: u32 }\n"
+  }
+}

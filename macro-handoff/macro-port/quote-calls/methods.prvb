@@ -1,0 +1,15 @@
+use std::macros::{Struct, Impl};
+trait Direct { fn fixed(&self) -> u32; }
+trait Computed { fn selected(&self) -> u32; }
+derive Direct using direct;
+derive Computed using computed;
+macro fn direct<S>(s: Struct<S>) -> Impl<S: Direct> {
+    `impl Direct for S { fn fixed(&self) -> u32 { 42u32 } }`
+}
+macro fn computed<S>(s: Struct<S>) -> Impl<S: Computed> {
+    let _keep = true;
+    `impl Computed for S { fn selected(&self) -> u32 { 11u32 } }`
+}
+#[derive(Direct, Computed)] struct A {}
+#[derive(Direct)] struct B { n: u32 }
+fn read(a: &A, b: &B) -> bool { a.fixed() == b.fixed() && a.selected() == 11u32 }

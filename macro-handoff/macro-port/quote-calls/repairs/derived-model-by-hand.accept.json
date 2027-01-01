@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of derived-model-by-hand.reject.json check?",
+  "spec": [
+    "macro.model.derived"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::{Model, Snap};\nstruct Meters { raw: u32 }\n\nimpl Model for Meters {\n    type M = Snap<u32>;\n    logic fn model(s: Snap<Self>) -> Snap<u32> { s.raw }\n}\n\n\n"
+  }
+}

@@ -1,0 +1,8 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Row<T: PartialEq> { a: T, b: u32 }
+fn main() -> u32 {
+    let x = Row { a: 42u32, b: 1u32 };
+    let y = Row { a: 43u32, b: 1u32 };
+    if x == x && !(x == y) { 43u32 } else { 0u32 }
+}

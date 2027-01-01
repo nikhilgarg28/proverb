@@ -1,0 +1,13 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+enum Tag<T> { First, Last(T), Third(T, bool) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+enum Group { Item(Tag<u32>), Other(Tag<bool>, bool) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Envelope { value: Group, other: Tag<u32> }
+logic fn client(a: Snap<Envelope>, b: Snap<Envelope>,
+    h: @(<Envelope as Model>::model(a) == <Envelope as Model>::model(b))
+) -> @(a === b) { Envelope::identical(a, b, h) }
+fn main() -> u32 { 43 }

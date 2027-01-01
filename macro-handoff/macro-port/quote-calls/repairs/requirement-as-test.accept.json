@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of requirement-as-test.reject.json check?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, FieldOf, Impl, Items, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn maybe<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();\n        if true { gs += `fn $(concat(\"same_\", f.name))(&self) {}`; }\n    }\n    `impl S { $gs }`\n}\n"
+  }
+}

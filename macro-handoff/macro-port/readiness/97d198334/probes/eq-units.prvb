@@ -1,0 +1,4 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+enum Tag { A, B, C, D }
+fn main() -> u32 { let a = Tag::A; let b = Tag::B; let c = Tag::C; let d = Tag::D; if a == a && !(a == b) && b == b && !(c == b) && d == d && !(c == d) {43u32} else {0u32} }

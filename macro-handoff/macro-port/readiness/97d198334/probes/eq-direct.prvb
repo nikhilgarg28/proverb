@@ -1,0 +1,9 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Pair<A, B> { x: A, y: B }
+fn main() -> u32 {
+    let a = Pair { x: 1u32, y: true };
+    let b = Pair { x: 1u32, y: false };
+    let c = Pair { x: 2u32, y: true };
+    if a == a && !(a == b) && !(a == c) { 43u32 } else { 0u32 }
+}

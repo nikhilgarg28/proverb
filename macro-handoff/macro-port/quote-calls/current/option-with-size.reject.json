@@ -1,0 +1,18 @@
+{
+  "question": "Is `size_of` in an option's value rejected?",
+  "spec": [
+    "macro.use.const"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::size_of;\nuse std::macros::{Struct, Impl};\n#[derive(Copy, Literal)]\nstruct Opts { slots: usize }\n\nstruct Header { a: u64, b: u64 }\n\nmacro fn table<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S { fn slots() -> usize { $(o.slots) } }` }\n\n#[derive(table(slots = size_of<Header>()))]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an argument of a macro does not use size_of"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

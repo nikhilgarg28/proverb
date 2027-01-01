@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of macro-on-field.reject.json check?",
+  "spec": [
+    "macro.use.attribute",
+    "macro.attr"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, concat};\nmacro fn builder<S>(s: Struct<S>) -> Struct { `struct $(concat(s.name, \"View\")) {}` }\nstruct P {  x: u32 }\n"
+  }
+}

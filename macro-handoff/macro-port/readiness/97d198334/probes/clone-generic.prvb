@@ -1,0 +1,30 @@
+//~ exit 43
+struct Part { number: u32 }
+
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Part { number: self.number }
+    }
+}
+
+#[derive(Clone)]
+struct Pair<T> { first: Option<T>, second: Option<T> }
+
+#[derive(Clone)]
+struct Record { pair: Pair<Part>, flag: bool }
+
+fn main() -> u32 {
+    let before = Record {
+        pair: Pair { first: None, second: Some(Part { number: 43u32 }) },
+        flag: true,
+    };
+    let after = before.clone();
+    if after.flag && before.pair.first.is_none() && after.pair.first.is_none() {
+        match after.pair.second {
+            Some(part) => part.number,
+            None => 2u32,
+        }
+    } else {
+        1u32
+    }
+}

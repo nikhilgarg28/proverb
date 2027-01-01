@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of fill-for-in-expression.reject.json check?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, ConstArray};\nmacro fn sum(..args: ConstArray<Expr<u32>>) -> Expr<u32> { `{ $for a in args { let _ = $a; } 0u32 }` }\n"
+  }
+}

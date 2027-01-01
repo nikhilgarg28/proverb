@@ -1,0 +1,16 @@
+use std::macros::{Struct, Impl};
+trait Describe { fn describe(&self) -> &str; }
+
+macro fn describe<S>(s: Struct<S>) -> Impl<S: Describe> {
+    `impl Describe for S { fn describe(&self) -> &str { $(s.name) } }`
+}
+
+derive Describe using describe;
+
+#[derive(Describe)]
+struct P { x: u32 }
+
+fn f(p: &P) -> &str { p.describe() }
+
+fn bytes(s: &str) -> usize { s.len() }
+fn main() -> u32 { let p = P { x: 1u32 }; if bytes(&p.describe()) == 1usize { 43u32 } else { 0u32 } }

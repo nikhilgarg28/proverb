@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of field-used-twice.reject.json check?",
+  "spec": [
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Elems};\nmacro fn doubled<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut pairs: Elems = ``;\n    for f in s.fields { pairs += `($me.$f,),`; }\n    `impl S { fn doubled($me) { let _all = ($pairs); } }`\n}\n"
+  }
+}

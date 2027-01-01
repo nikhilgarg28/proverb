@@ -1,0 +1,18 @@
+use std::logical::PartialEquiv;
+use std::macros::Expr;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Row { n: u32, flag: bool }
+fn identity(x: Expr<bool>) -> Expr<bool> { x }
+fn relay(x: Expr<bool>) -> Expr<bool> { identity(x) }
+macro fn direct(a: Expr<Row>, b: Expr<Row>) -> Expr<bool> { `$a == $b` }
+macro fn computed(a: Expr<Row>, b: Expr<Row>) -> Expr<bool> {
+    let result: Expr<bool> = `$a == $b`;
+    relay(result)
+}
+fn main() -> u32 {
+    let x = Row { n: 1u32, flag: true };
+    let y = Row { n: 1u32, flag: false };
+    if direct!(x, x) && !direct!(x, y) && computed!(x, x) && !computed!(x, y) {
+        43u32
+    } else { 0u32 }
+}

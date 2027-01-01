@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Expr, Arms};
+
+fn first(x: Expr<u32>) -> Arms {
+    `1u32 if false => 0u32, 1u32 => { let value = $x; value },`
+}
+
+macro fn lookup(e: Expr<u32>, value: Expr<u32>) -> Expr<u32> {
+    let mut choices: Arms = ``;
+    choices += first(value);
+    choices += `2u32 => 3u32,`;
+    `match $e { 0u32 => 0u32, $choices _ => 1u32 }`
+}
+
+fn main() -> u32 {
+    let value = 40u32;
+    lookup!(1u32, value).wrapping_add(lookup!(2u32, 1u32))
+}

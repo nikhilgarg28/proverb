@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of failed-use-adds-nothing.reject.json check?",
+  "spec": [
+    "macro.error.atomic",
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name, Error};\nmacro fn maybe(name: Name, f: Fn, fail: bool) -> Result<Fn, Error> {\n    let sibling: Fn = `fn $name $(f.signature) { $f($(f.arguments)) }`;\n    if fail { return Err(Error::at(f, \"generation refused\")); }\n    Ok(sibling)\n}\nfn one() -> u32 { 1u32 }\nmaybe!(\"other\", one, false);\nfn two() -> u32 { one() }\n"
+  }
+}

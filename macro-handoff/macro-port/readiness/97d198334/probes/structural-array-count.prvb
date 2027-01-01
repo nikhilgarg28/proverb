@@ -1,0 +1,14 @@
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+enum Case { Snake, Camel }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Opts { prefixes: [u32; 2], case: Option<Case> }
+
+macro fn named<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S { fn count() -> usize { $(o.prefixes.len()) } }` }
+
+#[derive(named(prefixes = [1u32, 2u32]))]
+struct P { x: u32 }
+fn main() -> u32 { if P::count() == 2usize { 43u32 } else { 0u32 } }

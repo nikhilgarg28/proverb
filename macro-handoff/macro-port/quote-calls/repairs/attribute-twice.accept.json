@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of attribute-twice.reject.json check?",
+  "spec": [
+    "macro.attr"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(Copy, Literal)]\nstruct Rename { to: u32 }\n\nstruct User { #[attr(Rename { to: 1u32 })]  user_id: u64 }\n"
+  }
+}

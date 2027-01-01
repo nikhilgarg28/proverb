@@ -1,0 +1,19 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, concat};
+#[derive(Copy, Literal)]
+struct Skip;
+
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    let mut gs: Items = ``;
+    for f in s.fields {
+        if !f.attrs.has<Skip>() { gs += `fn $(concat("get_", f.name))(&self) -> &$(f.ty) { &self.$f }`; }
+    }
+    `impl S { $gs }`
+}
+
+#[derive(getters)]
+struct P { x: u32, #[attr(Skip)] secret: u32 }
+
+fn f(p: &P) -> &u32 { p.get_x() }
+
+fn main() -> u32 { let p = P { x: 43u32, secret: 2u32 }; f(&p) }

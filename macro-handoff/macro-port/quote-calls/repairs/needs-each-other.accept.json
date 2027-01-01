@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of needs-each-other.reject.json check?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, concat};\nmacro fn first<S>(s: Struct<S>) -> Struct {\n    \n    `struct $(concat(s.name, \"First\")) {}`\n}\n\nmacro fn second<S>(s: Struct<S>) -> Struct {\n    `struct $(concat(s.name, \"Second\")) {}`\n}\n\n#[derive(first)]\nstruct A {}\n\n#[derive(second)]\nstruct B {}\n"
+  }
+}

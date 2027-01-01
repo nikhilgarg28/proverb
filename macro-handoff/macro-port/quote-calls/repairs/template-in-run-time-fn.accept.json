@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of template-in-run-time-fn.reject.json check?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn count() -> u32 { let e: u32 = 1u32; e }\n"
+  }
+}

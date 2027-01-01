@@ -1,0 +1,23 @@
+//~ exit 43
+use std::macros::{Expr, Var, ConstArray, Stmts};
+trait Show { fn show(&self) -> &str; }
+impl Show for u32 { fn show(&self) -> &str { "n" } }
+
+fn length(text: &str) -> usize { text.len() }
+impl Show for bool { fn show(&self) -> &str { "yes" } }
+
+macro fn join(..args: ConstArray<Expr>) -> Expr<usize> {
+    let out: Var<usize> = Var::new("out");
+    let mut parts: Stmts = ``;
+    for a in args {
+        let b: Some<|T: Show| -> Expr<T>> = a.require_with("join shows each argument");
+        parts += `let value = $b; $out = $out.wrapping_add(length(&Show::show(&value)));`;
+    }
+    `{ let mut $out = 0usize; $parts $out }`
+}
+
+fn main() -> u32 {
+    let first = join!(1u32, true);
+    let second = join!(false, true);
+    if first == 4usize && second == 6usize && join!() == 0usize { 43u32 } else { 0u32 }
+}

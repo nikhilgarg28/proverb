@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of pattern-argument.reject.json check?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn is_it(e: Expr<Option<u32>>, shape: Expr<Option<u32>>) -> Expr<bool> { `$e == $shape` }\n\nfn f(o: Option<u32>) -> bool { is_it!(o, Some(1u32)) }\n"
+  }
+}

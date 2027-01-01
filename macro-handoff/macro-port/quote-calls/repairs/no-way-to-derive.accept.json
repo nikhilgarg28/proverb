@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of no-way-to-derive.reject.json check?",
+  "spec": [
+    "macro.derive",
+    "gen.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Describe { fn describe(&self) -> &str; }\n\n\nstruct P { x: u32 }\n"
+  }
+}

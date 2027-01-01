@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of fill-plain-for-places-nothing.reject.json check?",
+  "spec": [
+    "macro.template",
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Items;\nuse std::macros::{Struct, Impl, concat};\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    for f in s.fields { let getter: Items = `fn $(concat(\"get_\", f.name))(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S {}`\n}\n"
+  }
+}

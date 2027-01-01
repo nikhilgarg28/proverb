@@ -1,0 +1,23 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, Name, concat};
+
+#[derive(Copy, Literal)]
+struct Rename { to: u32 }
+
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    let mut gs: Items = ``;
+    for f in s.fields {
+        let key = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(0u32);
+        let name = if key == 1u32 { Name::of("id") } else { f.name };
+        gs += `fn $(concat("get_", name))(&self) -> &$(f.ty) { &self.$f }`;
+    }
+    `impl S { $gs }`
+}
+
+#[derive(getters)]
+struct User { #[attr(Rename { to: 1u32 })] user_id: u32, score: u32 }
+
+fn main() -> u32 {
+    let u = User { user_id: 43u32, score: 4u32 };
+    if u.get_score() == 4u32 { u.get_id() } else { 1u32 }
+}

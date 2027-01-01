@@ -1,0 +1,15 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+fn select<T>(xs: ConstArray<Expr<T>>, i: usize) -> Expr<T> { xs[i] }
+macro fn pick(i: usize, ..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    select(xs.rev(), i)
+}
+macro fn first(..xs: ConstArray<u32>) -> Expr<u32> {
+    let kept = xs.filter(|n| n != 0u32);
+    let value = kept[0];
+    `$value`
+}
+fn main() -> u32 {
+    let x = 40u32;
+    pick!(0usize, 9u32, x) | first!(0u32, 3u32, 8u32)
+}

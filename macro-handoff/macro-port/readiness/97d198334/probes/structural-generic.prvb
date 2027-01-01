@@ -1,0 +1,16 @@
+//~ exit 43
+use std::cmp::Structural;
+use std::logical::{PartialEquiv, Equiv};
+logic fn recover<T: Structural>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) { T::identical(a, b, h) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Rec<T> { x: T, y: T }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Group { first: Rec<u32>, middle: u32, last: Rec<u32> }
+logic fn client(a: Snap<Group>, b: Snap<Group>,
+    h: @(<Group as Model>::model(a) == <Group as Model>::model(b))
+) -> @(a === b) {
+    recover<Group>(a, b, h)
+}
+fn main() -> u32 { 43 }

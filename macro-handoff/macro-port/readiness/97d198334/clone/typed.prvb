@@ -1,0 +1,43 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Expr, Var, Arms, Elems, Generics, Stmts};
+
+struct Part { n: u32 }
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) { Part { n: self.n } }
+}
+
+trait Duplicate: Model { fn duplicate(&self) -> (r: Self) gives(@(r === self)); }
+
+macro fn rebuild<S: DerivedModel>(e: Enum<S>) -> Impl<S: Duplicate> {
+    let me: Var<S> = Var::receiver();
+    let mut gens: Generics = ``;
+    for p in e.generics { gens += `$(pame): Clone,`; }
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        let mut args: Elems = ``;
+        let mut steps: Stmts = ``;
+        for x in b.fields {
+            let p: Some<|T: Clone| -> Expr<T>> = x.require();
+            let y: Var<u32> = Var::new("copy");
+            steps += `let $y # h = $p.clone();`;
+            args += `$y,`;
+        }
+        let out: Expr<S> = `$v($args)`;
+        arms += `$(b.pat) => { $steps; let result = $out; let law = prove!(result === $me); result # (law) },`;
+    }
+    `impl<$gens> Duplicate for S { fn duplicate(&$me) -> (r: Self) gives(@(r === $me)) { match &$me { $arms } } }`
+}
+#[derive(Model, rebuild)]
+enum Tag<T> { Empty, One(T), Pair(T, T) }
+fn main() -> u32 {
+    let a = Tag::Pair(43u32,4u32);
+    let empty: Tag<u32> = Tag::Empty;
+    let one = Tag::One(7u32);
+    let no_value = match empty.duplicate() { Tag::Empty => true, _ => false };
+    let first = match one.duplicate() { Tag::One(p) => p, _ => 0u32 };
+    match a.duplicate() {
+        Tag::Pair(left, right) => if no_value && first == 7u32 && right == 4u32 { left } else { 0u32 },
+        _ => 0u32,
+    }
+}

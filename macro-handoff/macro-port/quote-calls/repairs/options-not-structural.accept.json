@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of options-not-structural.reject.json check?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::logical::{PartialEquiv, Equiv};\nuse std::macros::{Struct, Impl};\n#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Opts { ratio: u32 }\n\nmacro fn scaled<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n"
+  }
+}

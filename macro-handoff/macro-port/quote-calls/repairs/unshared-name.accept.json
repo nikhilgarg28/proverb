@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of unshared-name.reject.json check?",
+  "spec": [
+    "macro.value.var",
+    "macro.value.identity"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Stmts};\nmacro fn eq_x<S>(s: Struct<S>) -> Impl<S> {\n    let mut body: Stmts = ``;\n    for f in s.fields { body += `let _theirs = 0u32;`; }\n    `impl S { fn eq_x(&self, other: &Self) -> bool { $body; true } }`\n}\n\n#[derive(eq_x)]\nstruct P { x: u32 }\n"
+  }
+}

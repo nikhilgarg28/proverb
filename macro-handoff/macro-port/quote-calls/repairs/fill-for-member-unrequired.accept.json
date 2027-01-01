@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of fill-for-member-unrequired.reject.json check?",
+  "spec": [
+    "macro.template.fill",
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn lens<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn total(&self) -> usize { let mut n = 0usize; $for f in s.fields { let _ = &self.$f; n = n.wrapping_add(1usize); } n } }`\n}\n"
+  }
+}

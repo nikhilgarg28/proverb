@@ -1,0 +1,40 @@
+//~ exit 43
+// Both impls need the other via Option and Ptr. The container methods
+// deliberately do no traversal. Neither recursive bound can be dropped.
+use std::macros::{Struct, FieldOf, Impl, Var, Stmts};
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }
+impl<T: ?Discard + Same> Same for Option<T> { fn same(&self, other: &Self) -> bool { true } }
+impl<T: ?Discard + Same> Same for Ptr<T> { fn same(&self, other: &Self) -> bool { true } }
+
+macro fn same<S: ?Discard>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let ok: Var<bool> = Var::new("ok");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        let g: Some<|T: ?Discard + Same| -> FieldOf<S, T>> = f.require();
+        body += `$ok = $ok && $me.$g.same(&$other.$g);`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body; $ok } }`
+}
+
+derive Same using same;
+
+#[derive(!Discard, Same)]
+struct A { id: u32, b: Option<Ptr<B>> }
+
+#[derive(!Discard, Same)]
+struct B { id: u32, a: Option<Ptr<A>> }
+fn main() -> u32 {
+    let a = A { id: 1u32, b: None };
+    let b = B { id: 2u32, a: None };
+    let c = A { id: 3u32, b: None };
+    let d = B { id: 4u32, a: None };
+    let ok = a.same(&a) && b.same(&b) && !a.same(&c) && !b.same(&d);
+    let A { id: _, b: _ } = a;
+    let B { id: _, a: _ } = b;
+    let A { id: _, b: _ } = c;
+    let B { id: _, a: _ } = d;
+    if ok { 43u32 } else { 7u32 }
+}

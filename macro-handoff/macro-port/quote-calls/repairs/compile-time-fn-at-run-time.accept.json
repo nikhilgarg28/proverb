@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of compile-time-fn-at-run-time.reject.json check?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fields, Name};\nfn slot(name: Name) -> Fields { Fields::new() }\n\nfn main() {  }\n"
+  }
+}

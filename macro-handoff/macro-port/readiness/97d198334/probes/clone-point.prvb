@@ -1,0 +1,9 @@
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 {
+    let p = Point { x: 42u32, y: 43u32 };
+    let q = p.clone();
+    if p == q { q.y } else { 1u32 }
+}

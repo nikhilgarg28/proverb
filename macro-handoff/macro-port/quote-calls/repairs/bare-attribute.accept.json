@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of bare-attribute.reject.json check?",
+  "spec": [
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nfn note(what: &str) {}\nmacro fn traced(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) {\n        note($(f.name));\n        $f($(f.arguments))\n    }`\n}\n\nfn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }\n\ntraced!(\"traced_add\", add);\n"
+  }
+}

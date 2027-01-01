@@ -1,0 +1,18 @@
+{
+  "question": "Is the macro's message added to an unmet requirement?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, Var, ConstArray, Stmts};\ntrait Show { fn show(&self) -> &str; }\nimpl Show for u32 { fn show(&self) -> &str { \"n\" } }\n\nmacro fn join(..args: ConstArray<Expr>) -> Expr<usize> {\n    let out: Var<usize> = Var::new(\"out\");\n    let mut parts: Stmts = ``;\n    for a in args {\n        let b: Some<|T: Show| -> Expr<T>> = a.require_with(\"join shows each argument\");\n        parts += `$out = $out.wrapping_add(Show::show(&$b).len());`;\n    }\n    `{ let mut $out = 0usize; $parts $out }`\n}\n\nfn f() -> usize { join!(1u32, true) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "join shows each argument"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

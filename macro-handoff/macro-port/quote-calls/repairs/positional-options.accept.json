@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of positional-options.reject.json check?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\n#[derive(Copy, Literal)]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits<S>(s: Struct<S>, l: Limits) -> Impl<S> { `impl S {}` }\n\n#[derive(limits(lo = 1u32, hi = 9u32))]\nstruct P { x: u32 }\n"
+  }
+}

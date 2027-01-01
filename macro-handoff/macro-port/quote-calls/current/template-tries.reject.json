@@ -1,0 +1,18 @@
+{
+  "question": "Is `?` written in a template rejected where the macro is declared?",
+  "spec": [
+    "macro.template.leave"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn opened(a: Expr<Option<u32>>) -> Expr<u32> {\n    `$a?`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`?` would leave the template"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

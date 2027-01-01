@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of generated-not-returned.reject.json check?",
+  "spec": [
+    "macro.value.generated"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, concat};\nmacro fn view<S>(s: Struct<S>) -> Impl<S> {\n    let unused: Struct = `struct $(concat(s.name, \"View\")) {}`;\n    `impl S {}`\n}\n\n#[derive(view)]\nstruct P { x: u32 }\n\nfn f(v: P) {}\n"
+  }
+}

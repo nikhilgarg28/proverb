@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of member-without-requirement.reject.json check?",
+  "spec": [
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Stmts};\nmacro fn total_len<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut adds: Stmts = ``;\n    for f in s.fields { adds += `let _ = &$me.$f;`; }\n    `impl S { fn total_len(&$me) -> usize { let mut total = 0usize; $adds; total } }`\n}\n"
+  }
+}

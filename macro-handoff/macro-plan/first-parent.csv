@@ -1,0 +1,94 @@
+pr,commit,read_for,subject,link
+167,17c84e8f027121dc93571b1f31ac18d50a3ee0f4,01,RFC 0016 (second draft): macros,https://github.com/nikhilgarg28/proverb/commit/17c84e8f027121dc93571b1f31ac18d50a3ee0f4
+167,f97b146dfc1f405a1eaa1f9648c1cc83b40824fe,01,"RFC 0016, RFC 0052: record the owner's answers of 2026-12-10",https://github.com/nikhilgarg28/proverb/commit/f97b146dfc1f405a1eaa1f9648c1cc83b40824fe
+167,a2a519f3165c85fa8090ed854d3d9c3f45f43719,01,Merge RFC 0052 review answers into the macros branch,https://github.com/nikhilgarg28/proverb/commit/a2a519f3165c85fa8090ed854d3d9c3f45f43719
+167,9601dfeb971fce41f2a0720ab3b09a37880627c4,01,RFC 0016: answer the adversarial review; status proposed,https://github.com/nikhilgarg28/proverb/commit/9601dfeb971fce41f2a0720ab3b09a37880627c4
+167,66dfa4beca03d2be97e94f6a5b42ac273d5a32df,01,RFC 0016: derives on generated types,https://github.com/nikhilgarg28/proverb/commit/66dfa4beca03d2be97e94f6a5b42ac273d5a32df
+167,b4250e5fff497f9843237645e53e4325ecc9bd6e,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/b4250e5fff497f9843237645e53e4325ecc9bd6e
+167,4e058b0169945bed8a4eb7579da7ed64bd91cfda,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/4e058b0169945bed8a4eb7579da7ed64bd91cfda
+167,ea2931cebcd2f3df6820147bfee3869711aa3043,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/ea2931cebcd2f3df6820147bfee3869711aa3043
+167,bd58e226383bac159630c19cb01e87ce6ae6095f,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/bd58e226383bac159630c19cb01e87ce6ae6095f
+167,bcf66427c74aaa7bec5bf4ef394c099e6c421261,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/bcf66427c74aaa7bec5bf4ef394c099e6c421261
+167,2cda92712b655b02f8421dece3f65af0bfa5daf1,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/2cda92712b655b02f8421dece3f65af0bfa5daf1
+167,644b6b8de9edb9d7667780dd0b291280dacfe557,01,Merge branch 'rfc-0052-static-data' into rfc-0016-macros-v2,https://github.com/nikhilgarg28/proverb/commit/644b6b8de9edb9d7667780dd0b291280dacfe557
+167,44f4e6057d709af17e028897556649f6993f11e8,01,RFC 0016: owner's answers on N7 to N11; DerivedModel,https://github.com/nikhilgarg28/proverb/commit/44f4e6057d709af17e028897556649f6993f11e8
+167,13e0ea3c2766674d275a2ae957565e50c5b0136b,01,RFC 0016: the hand-written DerivedModel case parses today,https://github.com/nikhilgarg28/proverb/commit/13e0ea3c2766674d275a2ae957565e50c5b0136b
+167,8fa910b9a7b1ca23d939a393502fcca19a3efae3,01,"RFC 0016: what the build of step 1 decided (template kind, leaving a template)",https://github.com/nikhilgarg28/proverb/commit/8fa910b9a7b1ca23d939a393502fcca19a3efae3
+167,450101a01ff0b99d071fa2e1b9537da233e9f49a,01,RFC 0016: what the bounds on a macro's evaluation count,https://github.com/nikhilgarg28/proverb/commit/450101a01ff0b99d071fa2e1b9537da233e9f49a
+167,5ce9c98837c3cce2c51aa3ed4f77ccf1cb58153e,01,"issues: the build of step 3, choices not yet confirmed",https://github.com/nikhilgarg28/proverb/commit/5ce9c98837c3cce2c51aa3ed4f77ccf1cb58153e
+167,84ef7a7fcc31ef70a6d251a923bd5f1b10a83e48,01,issues: template kinds stay as decided in B1,https://github.com/nikhilgarg28/proverb/commit/84ef7a7fcc31ef70a6d251a923bd5f1b10a83e48
+167,a4f21d91f7ddfb7e3341b538545d2f4820f2227d,01,issues: fewer written types on templates (later),https://github.com/nikhilgarg28/proverb/commit/a4f21d91f7ddfb7e3341b538545d2f4820f2227d
+167,eab7afcbf982cea625bbf6b2bcdf4036fd5142b4,01,"issues: B3 settled, a fallible macro names its template",https://github.com/nikhilgarg28/proverb/commit/eab7afcbf982cea625bbf6b2bcdf4036fd5142b4
+167,ab446000458aac753f808cdd9ef2e70d39bfd858,01,"issues: macro code may need Abort, nothing else",https://github.com/nikhilgarg28/proverb/commit/ab446000458aac753f808cdd9ef2e70d39bfd858
+167,7826d95dc66ed715de126ae363bbf4f10b92a4f6,01,RFC 0016: macro.use.const limits over the code an argument reaches,https://github.com/nikhilgarg28/proverb/commit/7826d95dc66ed715de126ae363bbf4f10b92a4f6
+167,ebbc6cf2ebac40924ff0fd250adc3bdea665ed07,01,issues: the macro-stopped code is P0907,https://github.com/nikhilgarg28/proverb/commit/ebbc6cf2ebac40924ff0fd250adc3bdea665ed07
+167,94cab570ee1139589668d5d3fdff0bb8c1229048,01,issues: owner's choices Q1-Q6 and B5-B10 for RFC 0016,https://github.com/nikhilgarg28/proverb/commit/94cab570ee1139589668d5d3fdff0bb8c1229048
+167,58ed3c1ce8c98085f9a6636237adbe82d51e593a,01,"RFC 0016: revise to the owner's choices after the study (Q1-Q6, B3, B5-B10)",https://github.com/nikhilgarg28/proverb/commit/58ed3c1ce8c98085f9a6636237adbe82d51e593a
+167,e51ff9033009337a689905e0e016dae73ed0eab3,01,RFC 0016: answer the fresh-session review of the revision,https://github.com/nikhilgarg28/proverb/commit/e51ff9033009337a689905e0e016dae73ed0eab3
+167,f114bce5a6aa72d3e89330843d846022b39a1c84,01,RFC 0016: a written Some parameter is a require target; cite RFC 0066,https://github.com/nikhilgarg28/proverb/commit/f114bce5a6aa72d3e89330843d846022b39a1c84
+167,8177c1f5af4f343d871ddb1124a4377d9a367db0,01,RFC 0016: cite RFC 0066 (Some) rules,https://github.com/nikhilgarg28/proverb/commit/8177c1f5af4f343d871ddb1124a4377d9a367db0
+167,35f6a8a25ea28d47e760c00869dac53b6c4de10b,01,"RFC 0016: concat gives a Name code type (owner, 12-12)",https://github.com/nikhilgarg28/proverb/commit/35f6a8a25ea28d47e760c00869dac53b6c4de10b
+167,18e17bf1ea0d8262b33edf6ee4ed57cf03250755,01,issues: owner confirms the Name readings,https://github.com/nikhilgarg28/proverb/commit/18e17bf1ea0d8262b33edf6ee4ed57cf03250755
+167,b574b497931780c343f7345f14dfb5bc84256772,01,"macros: a derive macro gives Impl<S: X> (owner, 12-13)",https://github.com/nikhilgarg28/proverb/commit/b574b497931780c343f7345f14dfb5bc84256772
+174,6df4cd8696d4469638328676d611ff15f69bb584,03,"syntax: macro fn, templates and splices (RFC 0016 step 1)",https://github.com/nikhilgarg28/proverb/commit/6df4cd8696d4469638328676d611ff15f69bb584
+174,42307aa53ae6a9f78fe5c2a5f6b78d3dbe35a17f,03,resolve: macro items in the namespace of functions; std::macros::Expr,https://github.com/nikhilgarg28/proverb/commit/42307aa53ae6a9f78fe5c2a5f6b78d3dbe35a17f
+174,fdecf4516aff4292e793f4650ea44c6865268441,03,types: a macro's template is checked once as a function body; a use is checked as a call,https://github.com/nikhilgarg28/proverb/commit/fdecf4516aff4292e793f4650ea44c6865268441
+174,f1a2f605b9a8c7828bbf192f568a3650e13e6ab1,03,typed: place a macro's typed template at each use; typed output hooks,https://github.com/nikhilgarg28/proverb/commit/f1a2f605b9a8c7828bbf192f568a3650e13e6ab1
+174,2e656faf185600404006054d7bfb5ea259026dff,03,"macros: tests, error pages P0270 to P0272, grammar",https://github.com/nikhilgarg28/proverb/commit/2e656faf185600404006054d7bfb5ea259026dff
+174,f6a75a7acb723d9b90c49172e09c93501a1c8f0b,03,syntax: review of the macro hooks,https://github.com/nikhilgarg28/proverb/commit/f6a75a7acb723d9b90c49172e09c93501a1c8f0b
+174,977126085a58f1658c4c0e4d734576db2f5f819a,reconcile,Merge branch 'claude/project-thread-q5jiel' of https://github.com/nikhilgarg28/proverb into macros-build,https://github.com/nikhilgarg28/proverb/commit/977126085a58f1658c4c0e4d734576db2f5f819a
+174,c432337bb4de4d2c4f72e8a45869b57d1ae7e213,03,"lean: reference lexer and grammar read macro fn, templates and splices",https://github.com/nikhilgarg28/proverb/commit/c432337bb4de4d2c4f72e8a45869b57d1ae7e213
+174,10e8193a253b349dfcd74f6a8f2ec9677ebf7583,03,"macros: Lean references for name lookup and types, generated parse forms, selector",https://github.com/nikhilgarg28/proverb/commit/10e8193a253b349dfcd74f6a8f2ec9677ebf7583
+174,901f4be7ac930ead0f5c93111f251fb5f372681d,03,"syntax: GRAMMAR.md, a template's kind is read from `Expr<..>` alone",https://github.com/nikhilgarg28/proverb/commit/901f4be7ac930ead0f5c93111f251fb5f372681d
+174,be1ef49828d7502a1c77736eb5d7af4cd5833903,03,"macros: Lean reference for placement, and the comparison with it",https://github.com/nikhilgarg28/proverb/commit/be1ef49828d7502a1c77736eb5d7af4cd5833903
+174,1c19889457612d76d21794c3e73c1426e9f7d7bc,reconcile,Merge branch 'claude/project-thread-q5jiel' of https://github.com/nikhilgarg28/proverb into macros-build,https://github.com/nikhilgarg28/proverb/commit/1c19889457612d76d21794c3e73c1426e9f7d7bc
+174,749099f8402ca8a5f269f77441092093ece9ebfc,03,macros: a template cannot hold `return` or `?` (P0273),https://github.com/nikhilgarg28/proverb/commit/749099f8402ca8a5f269f77441092093ece9ebfc
+174,f4eee8f2ba3f0916f95b5b67647c7f49c968bf0e,03,macros: a break or continue out of a template is P0273 too,https://github.com/nikhilgarg28/proverb/commit/f4eee8f2ba3f0916f95b5b67647c7f49c968bf0e
+174,ff009ee04d06c0cb8f7fe6893ac9d4d90d94803c,03,macros: a report about placed code shows the template it is,https://github.com/nikhilgarg28/proverb/commit/ff009ee04d06c0cb8f7fe6893ac9d4d90d94803c
+174,823643e8d962fa3362c699dde9ca9b6e6e7f1d77,04,"eval: run erased code on values that are trees, with its bounds",https://github.com/nikhilgarg28/proverb/commit/823643e8d962fa3362c699dde9ca9b6e6e7f1d77
+174,7ab5f24ad5086b532c9553516c3843764f9add3e,04,driver: run --chapter13 --evaluate runs main in the compiler's evaluator,https://github.com/nikhilgarg28/proverb/commit/7ab5f24ad5086b532c9553516c3843764f9add3e
+174,7d55f487f8a4b386bd498b375ac7cdb825b54357,04,"eval: functions the compiler supplies, and calls with values",https://github.com/nikhilgarg28/proverb/commit/7d55f487f8a4b386bd498b375ac7cdb825b54357
+174,94d42cda1b7298f829be72358922704725be3034,05,types: a macro's body is ordinary code; templates are values,https://github.com/nikhilgarg28/proverb/commit/94d42cda1b7298f829be72358922704725be3034
+174,4fef9c90135e5baac7bfc229bb6c31e3296e1f8c,05,typed: place what a macro yields; each template a declaration,https://github.com/nikhilgarg28/proverb/commit/4fef9c90135e5baac7bfc229bb6c31e3296e1f8c
+174,dff22ba5fe90c571c35cc800941c3545103df6d6,05,build: run the code of macros; place what it yields,https://github.com/nikhilgarg28/proverb/commit/dff22ba5fe90c571c35cc800941c3545103df6d6
+174,b13c5320e9dda5e8aa9ab63ae8628e3f6bccbdab,reconcile,Merge remote-tracking branch 'origin/claude/project-thread-q5jiel' into macros-build,https://github.com/nikhilgarg28/proverb/commit/b13c5320e9dda5e8aa9ab63ae8628e3f6bccbdab
+174,a8b9878e7fac9bcecd4c3ce45749c5488f6154b7,05,driver: say where the numbers of made values come from,https://github.com/nikhilgarg28/proverb/commit/a8b9878e7fac9bcecd4c3ce45749c5488f6154b7
+174,d100c498c956080037d128fe1b3e559853a4864a,04,elab: find what the macros' code reaches with a worklist,https://github.com/nikhilgarg28/proverb/commit/d100c498c956080037d128fe1b3e559853a4864a
+174,28b28e92e77ba9947b2e1a137b4358984b604d57,04,macros: needs(&Abort) in macro code; every failed use; check unused macros,https://github.com/nikhilgarg28/proverb/commit/28b28e92e77ba9947b2e1a137b4358984b604d57
+174,e36e79251fe812bb71d621076eef1437e1bcf9b9,04,eval: a repeated array costs at least a step per element,https://github.com/nikhilgarg28/proverb/commit/e36e79251fe812bb71d621076eef1437e1bcf9b9
+174,61bb352fcde01987626f58745196c25c51c743eb,reconcile,Merge q5jiel d541d712: macro code elaborated in std's stored view,https://github.com/nikhilgarg28/proverb/commit/61bb352fcde01987626f58745196c25c51c743eb
+174,36dabae5a79d2b50955722ae3b36bb25739805bf,05,diagnostics: the macro-stopped code is P0907 (P0906 is --verify-incremental's),https://github.com/nikhilgarg28/proverb/commit/36dabae5a79d2b50955722ae3b36bb25739805bf
+174,7c7a0526c25492179cd4a6b4e05fb430d354d639,reconcile,"Merge claude/dev-loop-q5jiel (dev-loop speedups, sysroot crate) into macros-build",https://github.com/nikhilgarg28/proverb/commit/7c7a0526c25492179cd4a6b4e05fb430d354d639
+174,7aecc93bd494618d2e17b005c44e68804c444219,reconcile,"Erase for the target's pointer width: layout, usize sizes, Lean model",https://github.com/nikhilgarg28/proverb/commit/7aecc93bd494618d2e17b005c44e68804c444219
+174,2dd111bd39e89573d6b1f66a5fa7c1e5d364b7fe,04,"Evaluate for the target's pointer width: usize of SizeOf/AlignOf, macro code for the package's target",https://github.com/nikhilgarg28/proverb/commit/2dd111bd39e89573d6b1f66a5fa7c1e5d364b7fe
+174,ce595c9f4dbda21ea210bcfc2119f266e3cd75e3,04,"Evaluator bytes: eight per scalar the live locals can hold, the same on every target",https://github.com/nikhilgarg28/proverb/commit/ce595c9f4dbda21ea210bcfc2119f266e3cd75e3
+174,acf5afb3cf04c202e33a00e8d4073ad34001fbae,reconcile,Merge the store switch and the shared admitted std into macros-build,https://github.com/nikhilgarg28/proverb/commit/acf5afb3cf04c202e33a00e8d4073ad34001fbae
+174,41d7ded12164603b5871181855ff3767258a68d0,reconcile,Share the standard library's program and view with each build,https://github.com/nikhilgarg28/proverb/commit/41d7ded12164603b5871181855ff3767258a68d0
+174,18606efdc5278769d7f1059f92bfac6f1c3947af,06,"Fillers in templates: parse, resolve and type $for/$if/$match (RFC 0016 macro.template.fill)",https://github.com/nikhilgarg28/proverb/commit/18606efdc5278769d7f1059f92bfac6f1c3947af
+174,4294a41c122e3770a0b0105beb298043ed10fc46,06,"Fillers run and are placed: $if and $match end to end, $for placed (RFC 0016 macro.template.fill)",https://github.com/nikhilgarg28/proverb/commit/4294a41c122e3770a0b0105beb298043ed10fc46
+174,50a5deec15968ec0ce7fb45dc2f608c98f88e7c4,06,P0277: list it with the codes type checking reports; its rejected example has no other error,https://github.com/nikhilgarg28/proverb/commit/50a5deec15968ec0ce7fb45dc2f608c98f88e7c4
+174,b7259c215f4db070b56a9b15b7477fc8eb453abc,05,Functions that build code: compile-time only by their signature (RFC 0016 macro.fn),https://github.com/nikhilgarg28/proverb/commit/b7259c215f4db070b56a9b15b7477fc8eb453abc
+174,1e580ca017be691a8ec9716c56dfcc45144698b8,05,macros: record type arguments in what a run yields (B8),https://github.com/nikhilgarg28/proverb/commit/1e580ca017be691a8ec9716c56dfcc45144698b8
+174,aef22c518f870887f8763135a66441f4b40a1613,05,"macros: P0279, a macro's code computing with a type parameter (B8)",https://github.com/nikhilgarg28/proverb/commit/aef22c518f870887f8763135a66441f4b40a1613
+174,f606b145e74d3015513717ec2099f9541d2aa6a3,reconcile,elab: string literals on the chapter 13 path,https://github.com/nikhilgarg28/proverb/commit/f606b145e74d3015513717ec2099f9541d2aa6a3
+174,8e1c1b5a9f9d692af8e66299f3f2c8795bb71ec3,06,macros: `$match` guards and exhaustiveness,https://github.com/nikhilgarg28/proverb/commit/8e1c1b5a9f9d692af8e66299f3f2c8795bb71ec3
+174,6d76a0e27d410c5b8a47435f23415a68029484f4,reconcile,Merge for loops (claude/for-loops f7983baae) into macros-build; $for runs,https://github.com/nikhilgarg28/proverb/commit/6d76a0e27d410c5b8a47435f23415a68029484f4
+174,299c54e24c19aa46223fa946b8d414accda0a05d,regenerate,cargo fmt,https://github.com/nikhilgarg28/proverb/commit/299c54e24c19aa46223fa946b8d414accda0a05d
+174,fd387c51889392eeefc4d35a1bb1fc93a9bb60cf,regenerate,Re-record the litmus mark the for-loops merge changed,https://github.com/nikhilgarg28/proverb/commit/fd387c51889392eeefc4d35a1bb1fc93a9bb60cf
+174,fb3c2216dda67e25ae65b2b892505fad3715fbae,reconcile,Merge remote-tracking branch 'origin/claude/some-compile-time' into macros-build,https://github.com/nikhilgarg28/proverb/commit/fb3c2216dda67e25ae65b2b892505fad3715fbae
+174,5f4c3db9c87f4f6757aa156d54e4463175c2be78,04,"chapter13_runs: an evaluator refusal of a shared form is its limit, not a disagreement",https://github.com/nikhilgarg28/proverb/commit/5f4c3db9c87f4f6757aa156d54e4463175c2be78
+207,dbbe55cb1eedccbfc40059cccee7daa028a7a44f,07,"Parse declaration templates: items, fields, type splices, `.$f`",https://github.com/nikhilgarg28/proverb/commit/dbbe55cb1eedccbfc40059cccee7daa028a7a44f
+207,14ca51bdf9ae1c730f4a9d6f7db12e8c22108725,07,std::macros declaration values; macro signatures may take them,https://github.com/nikhilgarg28/proverb/commit/14ca51bdf9ae1c730f4a9d6f7db12e8c22108725
+207,164ea08fb191329b67f32afc6af8bb1719f102bc,07,"Check declaration templates once, where the macro is declared",https://github.com/nikhilgarg28/proverb/commit/164ea08fb191329b67f32afc6af8bb1719f102bc
+207,8979794c626e533969479e8a3702d3c61eb55dfb,07,"Check the declaring closure before the rest of a package (RFC 0016 step 4, slice 2)",https://github.com/nikhilgarg28/proverb/commit/8979794c626e533969479e8a3702d3c61eb55dfb
+207,221fe4803cf2e2869a6cd3d26c846beafb97c245,07,"Generate the declarations of a derive's macro (RFC 0016 step 4, slice 3)",https://github.com/nikhilgarg28/proverb/commit/221fe4803cf2e2869a6cd3d26c846beafb97c245
+207,7f5820951d2bd89a2e5314b46a0bf75edf5a1b52,07,"Mirror generated declarations in the Lean reference (RFC 0016 step 4, slice 3)",https://github.com/nikhilgarg28/proverb/commit/7f5820951d2bd89a2e5314b46a0bf75edf5a1b52
+207,6fcd77e569fdfb8b162d65a8e43973315b329fcf,07,Know generated declarations by identities of their own (RFC 0016 step 4),https://github.com/nikhilgarg28/proverb/commit/6fcd77e569fdfb8b162d65a8e43973315b329fcf
+207,4bb5b355d47880332ca0604d5bf42cc8bd3a9fa3,07,Give a derive's macro its subject's fields (RFC 0016 step 4),https://github.com/nikhilgarg28/proverb/commit/4bb5b355d47880332ca0604d5bf42cc8bd3a9fa3
+207,b8867cf8a1377781ec9a92f7b58e98112667dead,07,"Reject a derive that generates a name its subject has (RFC 0016 step 4, slice 4)",https://github.com/nikhilgarg28/proverb/commit/b8867cf8a1377781ec9a92f7b58e98112667dead
+207,a20644f18145feb5c825348ed11c122413d8ec35,07,Splices in derive templates: field types and `self.$f`,https://github.com/nikhilgarg28/proverb/commit/a20644f18145feb5c825348ed11c122413d8ec35
+207,046bc8cb538a658f53ab0c8c404ebde5bcf1674d,08,Derive requirements: Field::require (macro.require),https://github.com/nikhilgarg28/proverb/commit/046bc8cb538a658f53ab0c8c404ebde5bcf1674d
+207,08a7e57b13ca861cd004f7372ab391265d68e0c2,08,require() through a function's `Some` result,https://github.com/nikhilgarg28/proverb/commit/08a7e57b13ca861cd004f7372ab391265d68e0c2
+207,f016785cedf3e399ec153670473b74081073b632,08,Derive macros that implement a trait: Impl<S: X> (macro.value.impl),https://github.com/nikhilgarg28/proverb/commit/f016785cedf3e399ec153670473b74081073b632
+207,65f2288b62275d3b25e08aa2ffe0906f0c290b57,08,Build `derive X using m;` (RFC 0016 slice 6b),https://github.com/nikhilgarg28/proverb/commit/65f2288b62275d3b25e08aa2ffe0906f0c290b57
+207,49e373121f2e33064af9b8302b80a4d8b38abcb1,08,Remap a macro's declared impl when signatures merge; skip derive programs in the place compare,https://github.com/nikhilgarg28/proverb/commit/49e373121f2e33064af9b8302b80a4d8b38abcb1

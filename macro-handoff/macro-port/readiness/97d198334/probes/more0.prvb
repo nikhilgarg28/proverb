@@ -1,0 +1,5 @@
+use std::macros::{ConstArray, Expr};
+macro fn nothing(..xs: ConstArray<Expr<u32>>) -> Expr<[u32; 0]> {
+    `[$for _x in xs { }]`
+}
+fn main() -> u32 { let _a = nothing!(1u32); let _b = nothing!(); 43u32 }

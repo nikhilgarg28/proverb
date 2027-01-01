@@ -1,0 +1,21 @@
+use std::macros::{Struct, Impl};
+#[derive(Copy, Literal)]
+struct Skip;
+
+macro fn counted<S>(s: Struct<S>) -> Impl<S> {
+    let kept = s.fields.filter(|f| !f.attrs.has<Skip>());
+    `impl S { fn kept() -> usize { $(kept.len()) } }`
+}
+
+#[derive(counted)]
+struct P { x: u32, #[attr(Skip)] y: u32, z: bool }
+
+fn f() -> usize { P::kept() }
+
+#[derive(counted)]
+struct Empty {}
+#[derive(counted)]
+struct All { #[attr(Skip)] a: u32 }
+fn main() -> u32 {
+    if f() == 2usize && Empty::kept() == 0usize && All::kept() == 0usize { 43u32 } else { 1u32 }
+}

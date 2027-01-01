@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, concat};
+#[derive(Copy, Literal)]
+struct Rename { enabled: bool, to: u32 }
+
+macro fn readers<S>(s: Struct<S>) -> Impl<S> {
+    let mut gs: Items = ``;
+    for f in s.fields {
+        let key = match f.attrs.get<Rename>() { Some(r) => r.enabled && r.to == 1u32, None => false };
+        gs += `fn $(concat(if key { "id_" } else { "get_" }, f.name))(&self) -> &$(f.ty) { &self.$f }`;
+    }
+    `impl S { $gs }`
+}
+
+#[derive(readers)]
+struct P { #[attr(Rename { to: 1u32, enabled: true })] x: u32, y: u32 }
+
+fn f(p: &P) -> &u32 { p.id_x() }
+fn g(p: &P) -> &u32 { p.get_y() }
+
+fn main() -> u32 {
+    let p = P { x: 43u32, y: 2u32 };
+    if g(&p) == 2u32 { f(&p) } else { 1u32 }
+}

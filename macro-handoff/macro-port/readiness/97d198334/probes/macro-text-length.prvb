@@ -1,0 +1,33 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+#[derive(Literal)]
+struct Options {
+    prefixes: [Static<str>; 2],
+}
+
+macro fn measure<S>(_s: Struct<S>, options: Options) -> Impl<S> {
+    let first = options.prefixes[0].len();
+    let second = options.prefixes[1].get().len();
+    `impl S {
+        fn lengths() -> (usize, usize) {
+            ($first, $second)
+        }
+    }`
+}
+
+#[derive(measure(prefixes = ["π_", "four"]))]
+struct Pair {}
+
+#[derive(measure(prefixes = ["", "猫"]))]
+struct Other {}
+
+fn main() -> u32 {
+    let (a, b) = Pair::lengths();
+    let (c, d) = Other::lengths();
+    if a == 3usize && b == 4usize && c == 0usize && d == 3usize {
+        43
+    } else {
+        7
+    }
+}

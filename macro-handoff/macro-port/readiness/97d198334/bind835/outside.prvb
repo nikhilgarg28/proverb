@@ -1,0 +1,13 @@
+//~ exit 43
+use std::macros::{Var, Expr, Stmts, Elems};
+macro fn collect() -> Expr<[u32; 2]> {
+    let x: Var<Any> = Var::new("part");
+    let y: Var<Any> = Var::new("part");
+    let xs: Elems = `$x, $y,`;
+    let steps: Stmts = `let $x = 3u32; { let $y = 43u32; };`;
+    `{ $steps; [$xs] }`
+}
+fn main() -> u32 {
+    let a = collect!();
+    if a[0] == 3u32 { a[1] } else { 0u32 }
+}

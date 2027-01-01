@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of macro-in-function.reject.json check?",
+  "spec": [
+    "macro.fn.no-macro"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn one() -> Expr<u32> { `1u32` }\nfn f() -> u32 {\n    one!()\n}\n"
+  }
+}

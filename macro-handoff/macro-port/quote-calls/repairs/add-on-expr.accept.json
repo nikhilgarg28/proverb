@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of add-on-expr.reject.json check?",
+  "spec": [
+    "macro.template.fragment"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn two() -> Expr<u32> { let x: Expr<u32> = `1u32`; let y: Expr<u32> = `2u32`; `$x + $y` }\n"
+  }
+}

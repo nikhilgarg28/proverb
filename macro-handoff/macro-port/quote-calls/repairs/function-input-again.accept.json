@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of function-input-again.reject.json check?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn duplicate(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { $f($(f.arguments)) }` }\nfn one() -> u32 { 1u32 }\nduplicate!(\"sibling\", one);\n"
+  }
+}

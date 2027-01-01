@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of concat-at-run-time.reject.json check?",
+  "spec": [
+    "macro.fn",
+    "macro.value.name"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Name, concat};\nfn with(name: Name) -> Name { concat(\"with_\", name) }\n\nfn main() {  }\n"
+  }
+}

@@ -1,0 +1,20 @@
+use std::logical::PartialEquiv;
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Part { n: u32 }
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) { Part { n: self.n } }
+}
+#[derive(Model(derive(PartialEquiv)), Clone, PartialEq)]
+enum Packet<T> { Idle, Send(T, bool), Batch(T, T, bool) }
+#[derive(Model(derive(PartialEquiv)), PartialEq, Clone)]
+struct Envelope<T> { entry: Packet<T>, valid: bool }
+fn main() -> u32 {
+    let original = Envelope { entry: Packet::Batch(Part { n: 7u32 }, Part { n: 43u32 }, true), valid: true };
+    let other = Envelope { entry: Packet::Batch(Part { n: 43u32 }, Part { n: 7u32 }, false), valid: true };
+    let copy = original.clone();
+    let send = Packet::Send(Part { n: 43u32 }, true);
+    let idle: Packet<Part> = Packet::Idle;
+    if original == copy && original != other && copy != other && idle == idle.clone() && send == send.clone() && send != idle {
+        match copy.entry { Packet::Batch(_, p, _) => p.n, _ => 0u32 }
+    } else { 0u32 }
+}

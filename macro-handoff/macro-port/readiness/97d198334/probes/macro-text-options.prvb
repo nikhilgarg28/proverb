@@ -1,0 +1,35 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+#[derive(Literal)]
+struct Options {
+    prefixes: [Static<str>; 2],
+}
+
+macro fn named<S>(_s: Struct<S>, options: Options) -> Impl<S> {
+    `impl S {
+        fn count() -> usize {
+            $(options.prefixes.len())
+        }
+    }`
+}
+
+#[derive(named(prefixes = ["get_", "π_"]))]
+struct Pair {}
+
+#[derive(named(prefixes = ["same_"; 2]))]
+struct Repeated {}
+
+fn main() -> u32 {
+    if Pair::count() == 2usize && Repeated::count() == 2usize {
+        43
+    } else {
+        7
+    }
+}
+
+use std::logical::{ModelOf, List};
+logic fn bytes(v: ModelOf<Static<str>>) -> List<Nat> { v }
+logic fn nested(v: ModelOf<[Static<str>; 2]>) -> List<List<Nat>> { v }
+
+fn preserve(a: &Static<str>, b: &Static<str>) needs(@(a == b)) gives(@(a == b)) {}

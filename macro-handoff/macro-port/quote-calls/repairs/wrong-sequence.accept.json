@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of wrong-sequence.reject.json check?",
+  "spec": [
+    "macro.template.fragment"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, Arms};\nmacro fn odd(e: Expr<u32>) -> Expr<u32> {\n    let mut arms: Arms = ``;\n    arms += `1u32 => 1u32,`;\n    `match $e { $arms _ => 0u32 }`\n}\n"
+  }
+}

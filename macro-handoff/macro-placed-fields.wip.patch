@@ -1,0 +1,168 @@
+diff --git a/compiler/crates/typed/src/place/compose.rs b/compiler/crates/typed/src/place/compose.rs
+index 2d7496b2c0..b0487240cb 100644
+--- a/compiler/crates/typed/src/place/compose.rs
++++ b/compiler/crates/typed/src/place/compose.rs
+@@ -656,6 +656,34 @@ impl Placer<'_> {
+                 self.projections(template, p, plan.projections, &mut source, &mut sub)?;
+                 continue;
+             }
++            if let Some(Application::Variable(label)) = plan.get(at).filter(|_| at < index) {
++                let Some(local) = self.bindings.as_ref().and_then(|scope| scope.lookup(at)) else {
++                    return self.refuse(format!(
++                        "variable {label} is outside the scope of its declaration"
++                    ));
++                };
++                let ty = self.t.locals[local.0 as usize].ty;
++                if p.copy
++                    || p.logical
++                    || p.r#const
++                    || !p.maybe_linear
++                    || !p.bounds.is_empty()
++                    || matches!(
++                        self.t.tys[ty.0 as usize],
++                        Ty::Proof(_)
++                            | Ty::Snap(_)
++                            | Ty::Prop
++                            | Ty::Arrow { .. }
++                            | Ty::Nat
++                            | Ty::IntLogic
++                            | Ty::Infer
++                    )
++                    || sub.types.insert(p.name.clone(), ty).is_some()
++                {
++                    return self.refuse("invalid variable type substitution");
++                }
++                continue;
++            }
+             if let Some(Application::Witness {
+                 argument,
+                 parameter,
+diff --git a/compiler/crates/types/src/check.rs b/compiler/crates/types/src/check.rs
+index 3f51d4e945..d2f7124dfe 100644
+--- a/compiler/crates/types/src/check.rs
++++ b/compiler/crates/types/src/check.rs
+@@ -1009,6 +1009,8 @@ struct Fcx<'c, 'r> {
+     /// A computed entry or helper checks its body with the written code types.
+     computing_code: bool,
+     field_quote: Option<Span>,
++    /// A direct entry of a stored, heterogeneous element list.
++    stored_element: Option<u32>,
+     /// in a struct's scope, the types of its fields, for a later field's
+     /// type taking an earlier field as a logical argument
+     field_tys: Vec<Ty>,
+@@ -1702,6 +1704,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             sig: f,
+             computing_code: false,
+             field_quote: None,
++            stored_element: None,
+             field_tys: Vec::new(),
+             ret: f.ret,
+             hiding: Vec::new(),
+diff --git a/compiler/crates/types/src/check/macros.rs b/compiler/crates/types/src/check/macros.rs
+index b518fe5e03..50c196d3ca 100644
+--- a/compiler/crates/types/src/check/macros.rs
++++ b/compiler/crates/types/src/check/macros.rs
+@@ -1483,7 +1483,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 // of an Elems value can require a homogeneous list.
+                 let previous = self.field_quote.replace(n.span());
+                 for value in exprs(n) {
++                    let outer = self.stored_element.replace(value.index());
+                     self.check(value, None);
++                    self.stored_element = outer;
+                 }
+                 self.field_quote = previous;
+                 self.end_opened(n.span(), expected.ty, n.span());
+@@ -1881,14 +1883,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 if !self.keeps(code) {
+                     self.exprs.push((code.index(), ty));
+                 }
+-                // A proof's proposition belongs to the instantiated
+-                // callee. Keep the binding opaque until Core checks it.
+-                if !sequence
+-                    && self.erased_index(index)
+-                    && let Some(expected) = exp
+-                    && self.tys.kind(self.shallow(expected.ty)) == Kind::Proof
+-                {
+-                    return expected.ty;
++                if !sequence && self.erased_index(index) {
++                    // The initializer determines a binding's type. A proof's
++                    // proposition still comes from the instantiated callee.
++                    if let Some(expected) = exp
++                        && (self.tys.kind(self.shallow(expected.ty)) == Kind::Proof
++                            || n.parent().is_some_and(|p| p.kind() == K::IdentPat))
++                    {
++                        return expected.ty;
++                    }
++                    // Each stored entry has an independent type. Keep it
++                    // opaque until this handle has an active declaration.
++                    if self.stored_element == Some(n.index())
++                        && let Some(scope) = self.field_quote
++                        && let Some(local) =
++                            crate::items::members::local(&self.cx.reader, self.file, code)
++                    {
++                        let (any, binders) = self.opaque_index();
++                        return self.open_witness(local, scope, any, binders, code, "variable");
++                    }
+                 }
+                 if sequence || self.erased_index(index) {
+                     self.report(*stage(n, "expected a binding or read with a known type"));
+diff --git a/compiler/crates/types/src/typed_out/macro_code.rs b/compiler/crates/types/src/typed_out/macro_code.rs
+index 9b9da45d31..005e726e76 100644
+--- a/compiler/crates/types/src/typed_out/macro_code.rs
++++ b/compiler/crates/types/src/typed_out/macro_code.rs
+@@ -546,6 +546,30 @@ fn field_captures(
+         for &index in &q.splices {
+             let site = tree.node(index);
+             let Some(field) = selector_parent(site) else {
++                // A stored variable splice can get its opaque type from
++                // its active declaration. Capture the handle once more as
++                // a type argument, without adding any trait assumptions.
++                if site.kind() == K::Splice
++                    && site.parent().is_some_and(|p| p.index() == q.node)
++                    && let Some(&index_ty) = body.exprs.get(&index)
++                    && let Kind::Param(slot) = view.kind(index_ty)
++                    && slot as usize >= f.generics.len()
++                    && let operand = inner(site)?.index()
++                    && let Some(&ty) = body.exprs.get(&operand)
++                    && matches!(view.kind(ty), Kind::Adt(id, _) if resolved.world.is_lang(id, "macros.var"))
++                {
++                    if seen.insert(slot as usize) {
++                        selected.push(FieldCapture {
++                            descriptor: None,
++                            operand,
++                            parameter: slot as usize,
++                            receiver: index_ty,
++                            bounds: WitnessBounds::default(),
++                        });
++                    }
++                    values.push(index);
++                    continue;
++                }
+                 // An expression witness supplies both a value and the
+                 // hidden type of that value. Repeated reads share the type.
+                 if site.kind() == K::Splice
+diff --git a/lean/Reference/MacroBindings.lean b/lean/Reference/MacroBindings.lean
+index 40601f43f7..77434fe170 100644
+--- a/lean/Reference/MacroBindings.lean
++++ b/lean/Reference/MacroBindings.lean
+@@ -117,4 +117,20 @@ theorem repeat_fresh (s : Scope) (h : Handle) (t : Nat) (ok : fits h t = true) :
+   simp [bind, resolve, leave, ok, List.find?]
+   rfl
+ 
++/-- A heterogeneous element list has no expected type at its declaration.
++    Retrieve the active binding, leaving validation of the resulting type
++    to the list consumer. No fresh type is chosen by the guest. -/
++def element (s : Scope) (h : Handle) : Except Error (Nat × Nat) := do
++  let some b := s.active.find? (·.key == h.key) | throw .outside
++  let dst ← resolve s h b.ty
++  return (dst, b.ty)
++
++theorem element_declared (s : Scope) (h : Handle) (t : Nat) (ok : fits h t = true) :
++    (bind s h t h.receiver >>= fun next => element next h) = .ok (s.next, t) := by
++  simp [bind, element, resolve, ok, List.find?]
++  rfl
++
++theorem element_restored (outer inner : Scope) (h : Handle) :
++    element (leave outer inner) h = element outer h := rfl
++
+ end Reference.Place.Bindings

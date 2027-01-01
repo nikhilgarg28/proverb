@@ -1,0 +1,35 @@
+//~ exit 43
+use std::macros::{Struct, Field, FieldOf, Impl, Var, ConstArray, Stmts, Fields, Trait, concat};
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }
+
+macro fn same<S>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let ok: Var<bool> = Var::new("ok");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
+        body += `$ok = $ok && $me.$g.same(&$other.$g);`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body; $ok } }`
+}
+
+derive Same using same;
+
+macro fn transform<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Struct {
+    let mut fields: Fields = ``;
+    for f in s.fields {
+        let slot: Field = `$(f.name): $(f.ty),`;
+        fields += slot;
+    }
+    `#[derive($derive)] struct $(concat(s.name, "View")) { $fields }`
+}
+#[derive(transform(derive(Same)))]
+struct P { x: u32 }
+
+fn main() -> u32 {
+    let a = PView { x: 2u32 };
+    let b = PView { x: 3u32 };
+    if a.same(&a) && !a.same(&b) { 43u32 } else { 1u32 }
+}

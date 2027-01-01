@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of derive-impl-retired.reject.json check?",
+  "spec": [
+    "gen.derive.impl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Count { fn count(&self) -> usize; }\nstruct Item {}\nimpl Count for Item { fn count(&self) -> usize { 1usize } }\n"
+  }
+}

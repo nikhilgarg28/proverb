@@ -1,0 +1,18 @@
+{
+  "question": "Can a logic function supply a runtime declaration?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nlogic fn ident(x: Nat) -> Nat { x }\nforward!(\"again\", ident);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected a runtime function"
+  },
+  "unparsed": {
+    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
+  }
+}

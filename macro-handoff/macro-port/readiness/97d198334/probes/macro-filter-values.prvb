@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+macro fn bits(skip: u32, ..xs: ConstArray<u32>) -> Expr<u32> {
+    let kept = xs.filter([skip] |n| n != skip);
+    let mut value = 0u32;
+    for n in kept { value = value | n; }
+    `$value`
+}
+macro fn any(..xs: ConstArray<bool>) -> Expr<bool> {
+    let flags = xs.filter(|b| b);
+    let yes = !flags.is_empty();
+    `$yes`
+}
+fn main() -> u32 {
+    if any!(false, true) && !any!() && bits!(1u32, 1u32) == 0u32 {
+        bits!(4u32, 3u32, 4u32, 8u32, 32u32)
+    } else { 0u32 }
+}

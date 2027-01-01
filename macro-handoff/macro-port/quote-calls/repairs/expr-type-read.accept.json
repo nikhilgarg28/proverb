@@ -1,0 +1,11 @@
+{
+  "question": "Does the repaired counterpart of expr-type-read.reject.json check?",
+  "spec": [
+    "macro.value.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn name_of(e: Expr) -> Expr<()> {  `()` }\n\nfn f() { name_of!(3u32); }\n"
+  }
+}

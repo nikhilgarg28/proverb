@@ -1,0 +1,927 @@
+diff --git a/compiler/crates/driver/tests/macro_members.rs b/compiler/crates/driver/tests/macro_members.rs
+index 47f23c78d8..2d11256b4f 100644
+--- a/compiler/crates/driver/tests/macro_members.rs
++++ b/compiler/crates/driver/tests/macro_members.rs
+@@ -1087,7 +1087,7 @@ fn computed_constants_share_the_value_namespace_and_follow_edits() {
+     // Runtime code can read FIRST. A macro input has to be determined
+     // from written declarations alone, even across a short circuit.
+     let attribute = format!(
+-        "{src}#[derive(Copy, Literal)]\nstruct Flag {{ on: bool }}\n\
++        "{src}use std::logical::{{PartialEquiv, Equiv}}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Flag {{ on: bool }}\n\
+          const OK: bool = true || FIRST == 0usize;\n\
+          struct User {{ #[attr(Flag {{ on: OK }})] x: u32 }}"
+     );
+@@ -1817,7 +1817,7 @@ fn constant_types_report_the_resolved_generic_occurrence() {
+     for ty in ["S", "Option<S>", "[S; 3]", "(bool, S)", "Opts"] {
+         let prefix = "macro fn pick<S>(s: Struct<S>, d: ";
+         let source = format!(
+-            "use std::macros::{{Struct, Impl}};\n#[derive(Literal)] struct Opts {{ d: u32 }}\n{prefix}{ty}) -> Impl<S> {{ `impl S {{}}` }}\n"
++            "use std::macros::{{Struct, Impl}};\nuse std::logical::{{PartialEquiv, Equiv}}; #[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)] struct Opts {{ d: u32 }}\n{prefix}{ty}) -> Impl<S> {{ `impl S {{}}` }}\n"
+         );
+         project.write("main.prvb", &source);
+         let out = project.run(&["check", "--threads", "1", "main.prvb"]);
+@@ -2750,3 +2750,70 @@ fn logical_constructors_check_the_payload_view_and_the_reconstructed_value() {
+     run(&circular, 1, Some(("does not satisfy `Visit`", site)));
+     run(&projected, 43, None);
+ }
++
++#[test]
++fn structural_evidence_is_required_before_any_reader_runs() {
++    let run = program_runner();
++    for (declaration, site) in [
++        (
++            "struct User { #[attr(Data { n: 2u32 })] id: u64 }",
++            "main.prvb:5:22",
++        ),
++        (
++            "macro fn scale<S>(s: Struct<S>, o: Data) -> Impl<S> { `impl S {}` }",
++            "main.prvb:5:33",
++        ),
++    ] {
++        let source = format!(
++            "use std::logical::{{PartialEquiv, Equiv}};\nuse std::macros::{{Struct, Impl}};\n\
++             #[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal)]\n\
++             struct Data {{ n: u32 }}\n{declaration}\nfn main() -> u32 {{ 43u32 }}"
++        );
++        let fixed = source.replace("Literal)]", "Literal, Structural)]");
++        run(&fixed, 43, None);
++        run(
++            &source,
++            1,
++            Some(("error[P0271]: Data is not Structural", site)),
++        );
++        run(&fixed, 43, None);
++    }
++}
++
++#[test]
++fn named_scalar_derives_use_formal_order_and_invalidate_on_value_changes() {
++    let run = program_runner();
++    let source = r#"use std::macros::{Struct, Impl};
++macro fn pick<S>(s: Struct<S>, d: u32, on: bool) -> Impl<S> {
++    let result = if on { d } else { 0u32 };
++    `impl S { fn chosen() -> u32 { $result } }`
++}
++#[derive(pick(on = true, d = 43u32))]
++struct Item { value: bool }
++fn main() -> u32 { Item::chosen() }"#;
++    run(source, 43, None);
++    run(&source.replace("43u32", "7u32"), 7, None);
++    run(&source.replace("true", "false"), 0, None);
++    for (args, message) in [
++        ("on = true", "option d is not given"),
++        (
++            "d = 1u32, on = true, d = 2u32",
++            "this macro option is given twice",
++        ),
++        (
++            "on = true, d = 1u32, x = false",
++            "no scalar parameter named x",
++        ),
++        (
++            "1u32, true",
++            "arguments of a macro in a derive list are written key = value",
++        ),
++    ] {
++        run(
++            &source.replace("on = true, d = 43u32", args),
++            1,
++            Some((message, "main.prvb:6:")),
++        );
++    }
++    run(source, 43, None);
++}
+diff --git a/compiler/crates/elab/src/macro_code/initializers.rs b/compiler/crates/elab/src/macro_code/initializers.rs
+index 5375c583ae..1d1c1a5c8a 100644
+--- a/compiler/crates/elab/src/macro_code/initializers.rs
++++ b/compiler/crates/elab/src/macro_code/initializers.rs
+@@ -792,7 +792,9 @@ impl Compiled {
+                         .map_err(|_| "too many generic parameters")?,
+                 )
+                 .ok_or("missing generic parameter handles")?;
+-            let written = 1 + u32::from(inputs.options.is_some());
++            let written = 1
++                + u32::from(inputs.options.is_some())
++                + u32::try_from(inputs.constants.len()).map_err(|_| "too many scalar arguments")?;
+             let subject_slot =
+                 generated.unwrap_or(descriptors.checked_sub(1).ok_or("missing subject index")?);
+             let receiver = constructor(&out, selected_body)
+diff --git a/compiler/crates/resolve/src/names.rs b/compiler/crates/resolve/src/names.rs
+index eff7bca3cf..0a52960a1d 100644
+--- a/compiler/crates/resolve/src/names.rs
++++ b/compiler/crates/resolve/src/names.rs
+@@ -57,6 +57,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
+     ("Closed", "marker"),
+     ("PartialEq", "cmp"),
+     ("Eq", "cmp"),
++    ("Structural", "cmp"),
+     ("PartialOrd", "cmp"),
+     ("Ord", "cmp"),
+     ("Clone", "clone"),
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-array-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-array-options.prvb
+index b8be769ef4..854ee74061 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-array-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-array-options.prvb
+@@ -2,13 +2,13 @@
+ use std::logical::{PartialEquiv, Equiv};
+ use std::macros::{Struct, Impl};
+ 
+-#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal)]
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ enum Case {
+     Snake,
+     Camel,
+ }
+ 
+-#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal)]
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Opts {
+     prefixes: [u32; 2],
+     case: Option<Case>,
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-attribute-constants.prvb b/compiler/crates/testkit/tests/source-runs/macro-attribute-constants.prvb
+index eb9e095d47..cb8ae85fa6 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-attribute-constants.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-attribute-constants.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Flag { on: bool }
+ const ACTIVE: Flag = Flag { on: true };
+ const OTHER: Flag = Flag { on: false };
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-attribute-value.prvb b/compiler/crates/testkit/tests/source-runs/macro-attribute-value.prvb
+index 1684a0d93c..a854992c28 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-attribute-value.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-attribute-value.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, concat};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Rename { enabled: bool, to: u32 }
+ 
+ macro fn readers<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-attributes.prvb b/compiler/crates/testkit/tests/source-runs/macro-attributes.prvb
+index d8915df233..475b78e8fa 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-attributes.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-attributes.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, concat};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Skip;
+ 
+ macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-callback.prvb b/compiler/crates/testkit/tests/source-runs/macro-callback.prvb
+index f563eda0aa..8b2505a607 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-callback.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-callback.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, Name, concat};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Rename { to: u32 }
+ 
+ macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-captured-field.prvb b/compiler/crates/testkit/tests/source-runs/macro-captured-field.prvb
+index ac3530b98f..169c847792 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-captured-field.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-captured-field.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, Name, concat};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Rename { to: u32 }
+ 
+ macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-computed-count.prvb b/compiler/crates/testkit/tests/source-runs/macro-computed-count.prvb
+index acb0a8052b..dc81549b67 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-computed-count.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-computed-count.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Elems};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Rename { to: u32 }
+ 
+ fn width(n: usize) -> usize { n.wrapping_add(1usize) }
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-conditional-members.prvb b/compiler/crates/testkit/tests/source-runs/macro-conditional-members.prvb
+index c122f980e9..51f01a5d38 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-conditional-members.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-conditional-members.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Options { on: bool }
+ 
+ macro fn optional<S>(_s: Struct<S>, opts: Options) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-derive-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-derive-options.prvb
+index 45a881aec2..076a5801d5 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-derive-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-derive-options.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, concat};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Opts { prefix: Option<bool>, enabled: bool }
+ 
+ macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-filter-fields.prvb b/compiler/crates/testkit/tests/source-runs/macro-filter-fields.prvb
+index 69e4ae8aa1..cd34a12bf5 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-filter-fields.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-filter-fields.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, concat};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Skip;
+ 
+ macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-fixed-array-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-fixed-array-options.prvb
+index 1cb7b49cd0..214bb36d20 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-fixed-array-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-fixed-array-options.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Expr};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Values { pair: [u32; 2], more: Option<[u32; 2]> }
+ const BASE: [u32; 2] = [3u32, 10u32];
+ macro fn part(o: Values) -> Expr<u32> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-nested-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-nested-options.prvb
+index e92bd4327d..0887071c14 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-nested-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-nested-options.prvb
+@@ -1,10 +1,10 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Expr};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Offset { z: u32, a: u32, delta: Option<u32> }
+-#[derive(Copy, Literal)]
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Style { base: Offset, extra: Option<Offset> }
+-#[derive(Copy, Literal)]
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Config { style: Style }
+ const STEP: Offset = Offset { a: 3u32, delta: Some(5u32), z: 10u32 };
+ const NORMAL: Style = Style { extra: None, base: STEP };
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-option-method.prvb b/compiler/crates/testkit/tests/source-runs/macro-option-method.prvb
+index 2eb55dd123..6deecc8eb1 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-option-method.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-option-method.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, concat};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Opts { prefix: Option<bool>, upper: bool }
+ 
+ macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-optional-attribute.prvb b/compiler/crates/testkit/tests/source-runs/macro-optional-attribute.prvb
+index a01a9b0e99..543baabf4f 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-optional-attribute.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-optional-attribute.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Weight { value: Option<u32>, enabled: bool }
+ const DEFAULT: Weight = Weight { enabled: true, value: None };
+ macro fn total<S>(s: Struct<S>) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-options.prvb
+index b728fd0760..bf3e377cfd 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-options.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{ConstArray, Expr};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Flags {
+     on: bool,
+     alt: Option<u32>,
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-pending-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-pending-options.prvb
+index 081486462c..c234218ab4 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-pending-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-pending-options.prvb
+@@ -19,8 +19,8 @@ macro fn weigh<S>(s: Struct<S>) -> Impl<S: Weight> {
+         }
+     }`
+ }
+-
+-#[derive(Literal, Weight)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural, Weight)]
+ struct Options {
+     offset: u32,
+ }
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-shared-array.prvb b/compiler/crates/testkit/tests/source-runs/macro-shared-array.prvb
+index 6c146449ab..6781159e52 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-shared-array.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-shared-array.prvb
+@@ -1,6 +1,6 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Expr};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Pair { values: [u32; 2] }
+ fn read(p: &Pair) -> u32 { p.values[1usize] }
+ fn through(p: &Pair) -> u32 { read(&p) }
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-text-attributes.prvb b/compiler/crates/testkit/tests/source-runs/macro-text-attributes.prvb
+index f14fda7490..f9db4b39fd 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-text-attributes.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-text-attributes.prvb
+@@ -1,10 +1,10 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl, Items, Name, concat};
+-
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Rename { to: Static<str> }
+ 
+-#[derive(Literal)]
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Options { prefixes: [Static<str>; 2] }
+ 
+ macro fn getters<S>(s: Struct<S>, options: Options) -> Impl<S> {
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-text-length.prvb b/compiler/crates/testkit/tests/source-runs/macro-text-length.prvb
+index 77ecb181cc..f25fa66dda 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-text-length.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-text-length.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl};
+-
+-#[derive(Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Options {
+     prefixes: [Static<str>; 2],
+ }
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-text-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-text-options.prvb
+index 13ac0957c7..98a0900a10 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-text-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-text-options.prvb
+@@ -1,7 +1,7 @@
+ //~ exit 43
+ use std::macros::{Struct, Impl};
+-
+-#[derive(Literal)]
++use std::logical::{PartialEquiv, Equiv};
++#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Options {
+     prefixes: [Static<str>; 2],
+ }
+diff --git a/compiler/crates/testkit/tests/source-runs/macro-variant-options.prvb b/compiler/crates/testkit/tests/source-runs/macro-variant-options.prvb
+index 5cd5d6e0ce..3322c4179b 100644
+--- a/compiler/crates/testkit/tests/source-runs/macro-variant-options.prvb
++++ b/compiler/crates/testkit/tests/source-runs/macro-variant-options.prvb
+@@ -1,9 +1,9 @@
+ //~ exit 43
+ //~ exit 43
+ use std::macros::{Struct, Impl, Expr};
+-#[derive(Copy, Literal)]
++use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ enum Case { Snake, Camel }
+-#[derive(Copy, Literal)]
++#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+ struct Style { primary: Case, alternate: Option<Case> }
+ const DEFAULT: Case = Case::Camel;
+ fn points(s: &Style) -> u32 {
+diff --git a/compiler/crates/typed/src/place/compose.rs b/compiler/crates/typed/src/place/compose.rs
+index 2d7496b2c0..b0487240cb 100644
+--- a/compiler/crates/typed/src/place/compose.rs
++++ b/compiler/crates/typed/src/place/compose.rs
+@@ -656,6 +656,34 @@ impl Placer<'_> {
+                 self.projections(template, p, plan.projections, &mut source, &mut sub)?;
+                 continue;
+             }
++            if let Some(Application::Variable(label)) = plan.get(at).filter(|_| at < index) {
++                let Some(local) = self.bindings.as_ref().and_then(|scope| scope.lookup(at)) else {
++                    return self.refuse(format!(
++                        "variable {label} is outside the scope of its declaration"
++                    ));
++                };
++                let ty = self.t.locals[local.0 as usize].ty;
++                if p.copy
++                    || p.logical
++                    || p.r#const
++                    || !p.maybe_linear
++                    || !p.bounds.is_empty()
++                    || matches!(
++                        self.t.tys[ty.0 as usize],
++                        Ty::Proof(_)
++                            | Ty::Snap(_)
++                            | Ty::Prop
++                            | Ty::Arrow { .. }
++                            | Ty::Nat
++                            | Ty::IntLogic
++                            | Ty::Infer
++                    )
++                    || sub.types.insert(p.name.clone(), ty).is_some()
++                {
++                    return self.refuse("invalid variable type substitution");
++                }
++                continue;
++            }
+             if let Some(Application::Witness {
+                 argument,
+                 parameter,
+diff --git a/compiler/crates/types/src/check.rs b/compiler/crates/types/src/check.rs
+index 3f51d4e945..96929825c3 100644
+--- a/compiler/crates/types/src/check.rs
++++ b/compiler/crates/types/src/check.rs
+@@ -1009,6 +1009,8 @@ struct Fcx<'c, 'r> {
+     /// A computed entry or helper checks its body with the written code types.
+     computing_code: bool,
+     field_quote: Option<Span>,
++    /// A direct entry of a stored, heterogeneous element list.
++    stored_element: Option<u32>,
+     /// in a struct's scope, the types of its fields, for a later field's
+     /// type taking an earlier field as a logical argument
+     field_tys: Vec<Ty>,
+@@ -1702,6 +1704,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             sig: f,
+             computing_code: false,
+             field_quote: None,
++            stored_element: None,
+             field_tys: Vec::new(),
+             ret: f.ret,
+             hiding: Vec::new(),
+@@ -2283,6 +2286,13 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
+                 }
+                 seen.push((ty, site));
+                 values.literal_type(ty, "field attribute", value.span());
++                if values.diags.len() == before && !values.structural_input(ty) {
++                    values.report(*macros::stage(
++                        value,
++                        &format!("{} is not Structural", cx.reader.item(id).name),
++                    ));
++                    continue;
++                }
+                 if unit.is_none()
+                     && values.diags.len() == before
+                     && crate::constants::attribute_value(&cx.reader, cx.sigs, adt.file, value, id)
+@@ -10943,6 +10953,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
+ 
+     /// The type of a constant or of a static that is not `static mut` is
+     /// `Literal` (`const.item`, `static.class`, P0262).
++    // Check the resolved standard trait with the ordinary implementation
++    // query. A local trait with the same spelling supplies no evidence.
++    fn structural_input(&mut self, receiver: Ty) -> bool {
++        let Some(interface) = self.cx.reader.std().std_item("cmp", "Structural") else {
++            return false;
++        };
++        let goal = TraitApplication {
++            interface,
++            receiver,
++            arguments: Vec::new(),
++        };
++        self.nested_impls((self.f.file, &[]), &[], &[goal], 0)
++            .is_some_and(|evidence| evidence.len() == 1)
++    }
++
+     fn literal_type(&mut self, ty: Ty, what: &str, name: Span) {
+         if crate::literal(&mut self.tys, self.cx.sigs, ty) != Some(false) {
+             return;
+diff --git a/compiler/crates/types/src/check/macros.rs b/compiler/crates/types/src/check/macros.rs
+index b518fe5e03..30846927c8 100644
+--- a/compiler/crates/types/src/check/macros.rs
++++ b/compiler/crates/types/src/check/macros.rs
+@@ -443,6 +443,13 @@ pub(super) fn stages(
+                 "expected a Literal options record with scalars, unit enums, fixed arrays, nested records or optional forms of these",
+             ));
+         }
++        let param = f.params.last().unwrap();
++        if !Fcx::new(cx, f).structural_input(param.ty) {
++            return Err(stage(
++                node(param.decl),
++                &format!("{} is not Structural", adt.name),
++            ));
++        }
+     }
+     let subject = resolved
+         .world
+@@ -1483,7 +1490,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 // of an Elems value can require a homogeneous list.
+                 let previous = self.field_quote.replace(n.span());
+                 for value in exprs(n) {
++                    let outer = self.stored_element.replace(value.index());
+                     self.check(value, None);
++                    self.stored_element = outer;
+                 }
+                 self.field_quote = previous;
+                 self.end_opened(n.span(), expected.ty, n.span());
+@@ -1881,14 +1890,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 if !self.keeps(code) {
+                     self.exprs.push((code.index(), ty));
+                 }
+-                // A proof's proposition belongs to the instantiated
+-                // callee. Keep the binding opaque until Core checks it.
+-                if !sequence
+-                    && self.erased_index(index)
+-                    && let Some(expected) = exp
+-                    && self.tys.kind(self.shallow(expected.ty)) == Kind::Proof
+-                {
+-                    return expected.ty;
++                if !sequence && self.erased_index(index) {
++                    // The initializer determines a binding's type. A proof's
++                    // proposition still comes from the instantiated callee.
++                    if let Some(expected) = exp
++                        && (self.tys.kind(self.shallow(expected.ty)) == Kind::Proof
++                            || n.parent().is_some_and(|p| p.kind() == K::IdentPat))
++                    {
++                        return expected.ty;
++                    }
++                    // Each stored entry has an independent type. Keep it
++                    // opaque until this handle has an active declaration.
++                    if self.stored_element == Some(n.index())
++                        && let Some(scope) = self.field_quote
++                        && let Some(local) =
++                            crate::items::members::local(&self.cx.reader, self.file, code)
++                    {
++                        let (any, binders) = self.opaque_index();
++                        return self.open_witness(local, scope, any, binders, code, "variable");
++                    }
+                 }
+                 if sequence || self.erased_index(index) {
+                     self.report(*stage(n, "expected a binding or read with a known type"));
+@@ -2121,15 +2141,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
+     fn named_options(
+         &mut self,
+         call: Node<'r>,
+-        id: proverb_resolve::ItemId,
++        record: Option<proverb_resolve::ItemId>,
++        scalars: &[crate::items::ParamSig],
+         derive_name: Option<&str>,
+     ) -> Vec<Option<(Node<'r>, Ty)>> {
+         let sigs = self.cx.sigs;
+-        let Some(adt) = sigs.adts.get(&id) else {
+-            return vec![];
+-        };
++        let adt = record.and_then(|id| sigs.adts.get(&id));
+         let option = self.cx.reader.std().lang_item("option");
+-        let mut seen = vec![None; adt.fields.len()];
++        let count = adt.map_or(scalars.len(), |a| a.fields.len());
++        let slot = |i: usize| match adt {
++            Some(a) => (a.fields[i].name.as_str(), a.fields[i].ty),
++            None => (scalars[i].name.as_str(), scalars[i].ty),
++        };
++        let mut seen = vec![None; count];
+         let mut named = false;
+         let derive = derive_name.is_some();
+         let args = if derive {
+@@ -2169,38 +2193,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 continue;
+             };
+             let name = key.text(self.text);
+-            let Some(index) = adt.fields.iter().position(|f| f.name == name) else {
+-                self.report(*stage(key, &format!("{} has no field {name}", adt.name)));
++            let Some(index) = (0..count).find(|&i| slot(i).0 == name) else {
++                let reason = match adt {
++                    Some(a) => format!("{} has no field {name}", a.name),
++                    None => format!("no scalar parameter named {name}"),
++                };
++                self.report(*stage(key, &reason));
+                 continue;
+             };
+             if seen[index].is_some() {
+                 self.report(*stage(key, "this macro option is given twice"));
+                 continue;
+             }
+-            let field = &adt.fields[index];
+-            let ty = crate::templates::option_payload(sigs, option, field.ty).unwrap_or(field.ty);
++            let (_, declared) = slot(index);
++            let ty = crate::templates::option_payload(sigs, option, declared).unwrap_or(declared);
+             seen[index] = Some((value, ty));
+-            if !self.field_visible(adt, index) {
+-                self.field_not_visible(key, adt, index);
+-                continue;
+-            }
+-            let exp = Exp {
+-                ty,
+-                why: Some(super::Why {
++            let why = if let Some(adt) = adt {
++                if !self.field_visible(adt, index) {
++                    self.field_not_visible(key, adt, index);
++                    continue;
++                }
++                let field = &adt.fields[index];
++                Some(super::Why {
+                     file: adt.file,
+                     span: field.span,
+                     reason: super::Reason::Field(&field.name),
+-                }),
++                })
++            } else {
++                None
+             };
++            let exp = Exp { ty, why };
+             self.check(value, Some(&exp));
+             self.constant_argument(value, ty);
+         }
+-        for (field, given) in adt.fields.iter().zip(&seen) {
+-            if given.is_none() && crate::templates::option_payload(sigs, option, field.ty).is_none()
+-            {
++        for (index, given) in seen.iter().enumerate() {
++            let (name, ty) = slot(index);
++            if given.is_none() && crate::templates::option_payload(sigs, option, ty).is_none() {
+                 self.report(Diagnostic::new(
+                     codes::MACRO_STAGE,
+-                    format!("option {} is not given", field.name),
++                    format!("option {name} is not given"),
+                     call.span(),
+                     "supply a value for this field",
+                 ));
+@@ -2235,7 +2266,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 }) = self.cx.sigs.macro_code.get(&(f.file.0, f.node))
+                 {
+                     if let Some(id) = options {
+-                        self.named_options(n, *id, None);
++                        self.named_options(n, Some(*id), &[], None);
+                     } else if let Some(option) = n.child(K::MacroOption) {
+                         self.report(Diagnostic::new(
+                             codes::MACRO_UNSUPPORTED,
+@@ -2323,16 +2354,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
+ pub(crate) fn derive_options(
+     cx: &Cx<'_>,
+     req: &crate::items::members::Request,
+-    record: proverb_resolve::ItemId,
+-    record_ty: Ty,
++    record: Option<proverb_resolve::ItemId>,
++    signature: &FnSig,
+     diagnostics: &mut Vec<(proverb_resolve::FileId, Diagnostic)>,
+ ) -> Option<Vec<Option<crate::typed_out::macro_code::RecordValue>>> {
+     let bound = cx.reader.node(req.file, req.bound);
+-    let mut scope = super::item_scope(cx.reader.item(req.subject), record_ty);
++    let mut scope = super::item_scope(cx.reader.item(req.subject), signature.params.last()?.ty);
+     scope.file = req.file;
+     scope.node = req.bound;
+     let mut fcx = Fcx::new(cx, &scope);
+-    let slots = fcx.named_options(bound, record, Some(&cx.reader.item(req.entry).name));
++    let slots = fcx.named_options(
++        bound,
++        record,
++        &signature.params[1..],
++        Some(&cx.reader.item(req.entry).name),
++    );
+     let result = fcx.finish();
+     let failed = result.diags.iter().any(|(_, d)| !d.is_warning());
+     diagnostics.extend(result.diags);
+diff --git a/compiler/crates/types/src/items/declaring.rs b/compiler/crates/types/src/items/declaring.rs
+index 0e9c3fd798..fde036a91a 100644
+--- a/compiler/crates/types/src/items/declaring.rs
++++ b/compiler/crates/types/src/items/declaring.rs
+@@ -252,17 +252,24 @@ impl Subject {
+ 
+ mod constructors;
+ 
+-// The declaration view is positional. A second parameter, when
+-// present, must name a record. Its fields are checked after merging.
++// The declaration view is positional. Subsequent inputs are either
++// one options record or named scalars, never a mixture of the two.
+ fn subject_parameter<'r>(reader: &Reader<'_>, file: FileId, params: Node<'r>) -> Option<Node<'r>> {
+-    let mut parts = params.children().filter(|n| !n.is_token());
++    let mut parts = params.children().filter(|n| !n.is_token()).peekable();
+     let first = parts.next()?;
+-    if let Some(opts) = parts.next() {
+-        let ty = opts.child(K::PathType)?;
+-        if opts.kind() != K::Param
+-            || opts.child(K::DotDot).is_some()
+-            || opts.child(K::Mut).is_some()
+-            || parts.next().is_some()
++    let mut scalars = false;
++    while let Some(param) = parts.next() {
++        let ty = param.child(K::PathType)?;
++        if param.kind() != K::Param
++            || param.child(K::DotDot).is_some()
++            || param.child(K::Mut).is_some()
++        {
++            return None;
++        }
++        if macro_scalar(reader, file, ty).is_some() {
++            scalars = true;
++        } else if scalars
++            || parts.peek().is_some()
+             || !matches!(reader.def(file, last_segment(ty)?.index()),
+                 Some(Def::Item(id)) if reader.item(id).kind == ItemKind::Struct)
+         {
+diff --git a/compiler/crates/types/src/templates.rs b/compiler/crates/types/src/templates.rs
+index 61b7015cd9..5ade7343d4 100644
+--- a/compiler/crates/types/src/templates.rs
++++ b/compiler/crates/types/src/templates.rs
+@@ -1139,7 +1139,13 @@ struct Declaring {
+     subjects: FastMap<usize, Vec<proverb_resolve::ItemId>>,
+ }
+ 
+-type DeriveOptions = FastMap<proverb_resolve::ItemId, FastMap<String, Vec<Option<RecordValue>>>>;
++#[derive(Clone)]
++enum NamedInput {
++    Record(Vec<Option<RecordValue>>),
++    Scalars(Vec<(usize, Scalar)>),
++}
++
++type DeriveOptions = FastMap<proverb_resolve::ItemId, FastMap<String, NamedInput>>;
+ 
+ #[derive(Default, Clone)]
+ pub(crate) struct Templates {
+@@ -1445,15 +1451,19 @@ impl Templates {
+         };
+         // Evaluate exactly the inputs used for lookup, including any
+         // record of named arguments supplied alongside the subject.
+-        let input = Inputs {
++        let mut input = Inputs {
+             fields: Some((0, subject)),
+-            options: self
+-                .options
+-                .get(&declaration.item)
+-                .and_then(|entries| entries.get(path))
+-                .cloned(),
+             ..Default::default()
+         };
++        match self
++            .options
++            .get(&declaration.item)
++            .and_then(|entries| entries.get(path))
++        {
++            Some(NamedInput::Record(fields)) => input.options = Some(fields.clone()),
++            Some(NamedInput::Scalars(args)) => input.constants.clone_from(args),
++            None => {}
++        }
+         cached(&producer.entries, &input, || {
+             counts.evaluations.fetch_add(1, Ordering::Relaxed);
+             (producer.run)(path, &input).map(Arc::new)
+@@ -1686,14 +1696,44 @@ impl Templates {
+                 .macro_code
+                 .get(&(f.file.0, f.node))
+                 .and_then(|code| code.options(resolved, sigs, f, decl));
+-            if let Some(record) = record {
+-                if let Some(values) = crate::check::derive_options(
+-                    &cx,
+-                    request,
+-                    record,
+-                    f.params.last().unwrap().ty,
+-                    &mut errors,
+-                ) {
++            let scalars = f.params.len() > 1
++                && f.params[1..].iter().all(|param| {
++                    matches!(
++                        sigs.interner.global_kind(param.ty),
++                        crate::ty::Kind::Bool | crate::ty::Kind::Int(_) | crate::ty::Kind::Char
++                    )
++                });
++            if record.is_some() || scalars {
++                if let Some(values) =
++                    crate::check::derive_options(&cx, request, record, f, &mut errors)
++                {
++                    let values = if record.is_some() {
++                        NamedInput::Record(values)
++                    } else {
++                        // Slot zero holds the declaration. Scalar positions
++                        // match ordinary guest calls and enter the cache key.
++                        let args = values
++                            .into_iter()
++                            .enumerate()
++                            .map(|(i, value)| match value {
++                                Some(RecordValue::Scalar(s)) => Some((i + 1, s)),
++                                _ => None,
++                            })
++                            .collect::<Option<Vec<_>>>();
++                        let Some(args) = args else {
++                            errors.push((
++                                request.file,
++                                proverb_syntax::Diagnostic::new(
++                                    crate::codes::MACRO_STAGE,
++                                    "expected a scalar value for each named parameter",
++                                    bound.span(),
++                                    "supply a constant integer, character or boolean",
++                                ),
++                            ));
++                            continue;
++                        };
++                        NamedInput::Scalars(args)
++                    };
+                     let path = fn_path(resolved, sigs, id);
+                     let entries = Arc::make_mut(&mut self.options)
+                         .entry(request.subject)
+diff --git a/compiler/crates/types/src/typed_out/macro_code.rs b/compiler/crates/types/src/typed_out/macro_code.rs
+index 9b9da45d31..005e726e76 100644
+--- a/compiler/crates/types/src/typed_out/macro_code.rs
++++ b/compiler/crates/types/src/typed_out/macro_code.rs
+@@ -546,6 +546,30 @@ fn field_captures(
+         for &index in &q.splices {
+             let site = tree.node(index);
+             let Some(field) = selector_parent(site) else {
++                // A stored variable splice can get its opaque type from
++                // its active declaration. Capture the handle once more as
++                // a type argument, without adding any trait assumptions.
++                if site.kind() == K::Splice
++                    && site.parent().is_some_and(|p| p.index() == q.node)
++                    && let Some(&index_ty) = body.exprs.get(&index)
++                    && let Kind::Param(slot) = view.kind(index_ty)
++                    && slot as usize >= f.generics.len()
++                    && let operand = inner(site)?.index()
++                    && let Some(&ty) = body.exprs.get(&operand)
++                    && matches!(view.kind(ty), Kind::Adt(id, _) if resolved.world.is_lang(id, "macros.var"))
++                {
++                    if seen.insert(slot as usize) {
++                        selected.push(FieldCapture {
++                            descriptor: None,
++                            operand,
++                            parameter: slot as usize,
++                            receiver: index_ty,
++                            bounds: WitnessBounds::default(),
++                        });
++                    }
++                    values.push(index);
++                    continue;
++                }
+                 // An expression witness supplies both a value and the
+                 // hidden type of that value. Repeated reads share the type.
+                 if site.kind() == K::Splice
+diff --git a/lean/Reference/MacroBindings.lean b/lean/Reference/MacroBindings.lean
+index 40601f43f7..77434fe170 100644
+--- a/lean/Reference/MacroBindings.lean
++++ b/lean/Reference/MacroBindings.lean
+@@ -117,4 +117,20 @@ theorem repeat_fresh (s : Scope) (h : Handle) (t : Nat) (ok : fits h t = true) :
+   simp [bind, resolve, leave, ok, List.find?]
+   rfl
+ 
++/-- A heterogeneous element list has no expected type at its declaration.
++    Retrieve the active binding, leaving validation of the resulting type
++    to the list consumer. No fresh type is chosen by the guest. -/
++def element (s : Scope) (h : Handle) : Except Error (Nat × Nat) := do
++  let some b := s.active.find? (·.key == h.key) | throw .outside
++  let dst ← resolve s h b.ty
++  return (dst, b.ty)
++
++theorem element_declared (s : Scope) (h : Handle) (t : Nat) (ok : fits h t = true) :
++    (bind s h t h.receiver >>= fun next => element next h) = .ok (s.next, t) := by
++  simp [bind, element, resolve, ok, List.find?]
++  rfl
++
++theorem element_restored (outer inner : Scope) (h : Handle) :
++    element (leave outer inner) h = element outer h := rfl
++
+ end Reference.Place.Bindings
+diff --git a/lean/Reference/MacroDecls.lean b/lean/Reference/MacroDecls.lean
+index 4dc5b3197c..621276e07e 100644
+--- a/lean/Reference/MacroDecls.lean
++++ b/lean/Reference/MacroDecls.lean
+@@ -2439,3 +2439,33 @@ theorem identical {α β : Type} {model : α → β} {rel : β → β → Prop}
+     (fun _ => rfl) (components reflects a.fst b.fst h) b.snd
+ 
+ end Reference.MacroDecls.ArrayEvidence
++
++namespace Reference.MacroDecls.DataInput
++
++/-- Both the attachment and the options declaration require the standard
++Structural interface, independent of whether any code reads the value. -/
++def admissible (literal : Bool) (standard : Option Nat) (evidence : List Nat) : Bool :=
++  literal && standard.any (fun id => evidence.contains id)
++
++theorem requires_standard {literal standard evidence}
++    (h : admissible literal standard evidence = true) :
++    literal = true ∧ ∃ id, standard = some id ∧ id ∈ evidence := by
++  cases standard <;> simp_all [admissible]
++
++end Reference.MacroDecls.DataInput
++
++namespace Reference.MacroDecls.ScalarArguments
++
++/-- A derive has either a single record or named scalars after its subject.
++Reject repeated and unknown keys before arranging values by formal slot. -/
++def bind (formals : List Nat) (actuals : List (Nat × Nat)) : Option (List Nat) :=
++  if formals.Nodup ∧ (actuals.map Prod.fst).Nodup ∧ actuals.length = formals.length then
++    formals.mapM fun name => actuals.lookup name
++  else none
++
++example : bind [1, 2] [(2, 7), (1, 3)] = some [3, 7] := by decide
++example : bind [1, 2] [(1, 7), (1, 3)] = none := by decide
++example : bind [1] [(2, 7)] = none := by decide
++example : bind [1] [] = none := by decide
++
++end Reference.MacroDecls.ScalarArguments

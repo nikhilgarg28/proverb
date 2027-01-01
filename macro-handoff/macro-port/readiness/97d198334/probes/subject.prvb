@@ -1,0 +1,7 @@
+use std::macros::{Struct, Impl};
+trait Named { fn code() -> u32; }
+impl Named for P { fn code() -> u32 { 43u32 } }
+macro fn shout<S: Named>(_s: Struct<S>) -> Impl<S> { `impl S { fn shout() -> u32 { S::code() } }` }
+#[derive(shout)]
+struct P { x: u32 }
+fn main() -> u32 { P::shout() }

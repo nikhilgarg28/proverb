@@ -1,0 +1,42 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+trait Weight {
+    fn weight(&self) -> u32;
+}
+
+derive Weight using weigh;
+
+macro fn weigh<S>(s: Struct<S>) -> Impl<S: Weight> {
+    let v = if s.name == "Options" {
+        40u32
+    } else {
+        0u32
+    };
+    `impl Weight for S {
+        fn weight(&self) -> u32 {
+            $v
+        }
+    }`
+}
+
+#[derive(Literal, Weight)]
+struct Options {
+    offset: u32,
+}
+
+macro fn attach<S>(_s: Struct<S>, opts: Options) -> Impl<S> {
+    `impl S {
+        fn offset() -> u32 {
+            $(opts.offset)
+        }
+    }`
+}
+
+#[derive(attach(offset = 3u32))]
+struct Client {}
+
+fn main() -> u32 {
+    let opts = Options { offset: 1u32 };
+    opts.weight().wrapping_add(Client::offset())
+}

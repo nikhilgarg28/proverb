@@ -1,0 +1,12 @@
+{
+  "question": "Does the repaired counterpart of new-body-type.reject.json check?",
+  "spec": [
+    "macro.use.function",
+    "macro.use.expansion"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name() -> u32 { 1u32 }`\n}\nfn one() -> u32 { 1u32 }\nforward!(\"other\", one);\n"
+  }
+}

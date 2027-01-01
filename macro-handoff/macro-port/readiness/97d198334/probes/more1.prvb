@@ -1,0 +1,5 @@
+use std::macros::{ConstArray, Expr};
+macro fn rows(..xs: ConstArray<Expr<u32>>) -> Expr<[[u32; 2]; 2]> {
+    `[$for x in xs { [$for y in xs { $x | $y, }], }]`
+}
+fn main() -> u32 { let rows = rows!(3u32, 40u32); rows[0][1] }

@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+#[derive(Copy, Literal)]
+struct Options { on: bool }
+
+macro fn optional<S>(_s: Struct<S>, opts: Options) -> Impl<S> {
+    `impl S { $if opts.on { fn enabled() -> u32 { 40u32 } } }`
+}
+macro fn shape<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        $if s.fields.is_empty() { fn empty() -> u32 { 1u32 } }
+        else $if !s.fields.is_empty() { fn present() -> u32 { 2u32 } }
+        else {}
+    }`
+}
+#[derive(optional(on = true), shape)]
+struct P { x: u32 }
+#[derive(optional(on = false), shape)]
+struct Q {}
+fn main() -> u32 { P::enabled().wrapping_add(P::present()).wrapping_add(Q::empty()) }

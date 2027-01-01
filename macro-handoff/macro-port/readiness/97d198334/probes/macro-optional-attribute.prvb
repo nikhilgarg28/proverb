@@ -1,0 +1,22 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+#[derive(Copy, Literal)]
+struct Weight { value: Option<u32>, enabled: bool }
+const DEFAULT: Weight = Weight { enabled: true, value: None };
+macro fn total<S>(s: Struct<S>) -> Impl<S> {
+    let mut n = 0u32;
+    for f in s.fields {
+        match f.attrs.get<Weight>() {
+            Some(w) => { if w.enabled { n = n.wrapping_add(w.value.unwrap_or(2u32)); } },
+            None => { n = n.wrapping_add(1u32); }
+        }
+    }
+    `impl S { fn total() -> u32 { $n } }`
+}
+#[derive(total)]
+struct Row {
+    #[attr(Weight { value: Some(40u32), enabled: true })] x: u32,
+    #[attr(DEFAULT)] y: u32,
+    z: bool,
+}
+fn main() -> u32 { Row::total() }

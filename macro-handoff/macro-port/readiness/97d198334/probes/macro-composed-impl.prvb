@@ -1,0 +1,41 @@
+//~ exit 43
+use std::macros::{Struct, FieldOf, Impl, Var, Stmts, Items, Fields, concat};
+
+trait Same { fn same(&self, other: &Self) -> bool; }
+
+impl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }
+
+fn same_impl<S>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let ok: Var<bool> = Var::new("ok");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
+        body += `$ok = $ok && $me.$g.same(&$other.$g);`;
+    }
+    `impl Same for S {
+        fn same(&$me, $other: &Self) -> bool {
+            let mut $ok = true;
+            $body;
+            $ok
+        }
+    }`
+}
+
+macro fn mirror<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    for f in s.fields { fields += `$(f.name): $(f.ty),`; }
+    let b: Struct = `struct $(concat(s.name, "Mirror")) { $fields }`;
+    `$b $(same_impl(b))`
+}
+
+#[derive(mirror)]
+struct P { x: u32, tag: u32 }
+
+fn main() -> u32 {
+    let a = PMirror { x: 1u32, tag: 2u32 };
+    let b = PMirror { x: 1u32, tag: 3u32 };
+    let c = PMirror { x: 2u32, tag: 2u32 };
+    if a.same(&a) && !a.same(&b) && !a.same(&c) { 43u32 } else { 0u32 }
+}

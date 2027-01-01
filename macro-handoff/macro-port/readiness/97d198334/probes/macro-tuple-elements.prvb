@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Var, Elems, FieldOf};
+macro fn pairs<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let mut entries: Elems = ``;
+    for f in s.fields {
+        let g: Some<|T: Copy| -> FieldOf<S, T>> = f.require();
+        entries += `($me.$g, $me.$g),`;
+    }
+    `impl S { fn pairs($me) { let all = ($entries); let _moved = all; } }`
+}
+#[derive(pairs)] struct Row { x: u32, y: bool }
+#[derive(pairs)] struct Empty {}
+fn main() -> u32 {
+    Row { x: 2u32, y: true }.pairs();
+    Empty {}.pairs();
+    43u32
+}
