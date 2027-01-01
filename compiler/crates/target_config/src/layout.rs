@@ -4,23 +4,116 @@
 
 use crate::ScalarAlign;
 
-/// `count * 2^log` bytes aligned to `2^log`. `pointer` says that a value is
-/// one pointer and nothing else: an enum of it or nothing stores no tag.
+/// `count * 2^log` bytes aligned to `2^log`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub log: u32,
     pub count: u128,
-    pub pointer: bool,
+    pub spare: Option<Spare>,
+    /// Whether the type has no values (`layout.enum.absent`).
+    pub never: bool,
+}
+
+/// The spare values of a type (`layout.spare`): a number of `bytes` bytes at
+/// the offset `at` is from `first` to `last` in each value of the type, where
+/// 0 follows the largest number. At least one number is left over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spare {
+    pub at: u128,
+    pub bytes: u32,
+    pub first: u128,
+    pub last: u128,
+}
+
+impl Spare {
+    /// None where every number is a value.
+    pub fn new(bytes: u32, first: u128, last: u128) -> Option<Self> {
+        let spare = Self {
+            at: 0,
+            bytes,
+            first,
+            last,
+        };
+        (spare.count() > 0).then_some(spare)
+    }
+
+    /// The largest number.
+    pub const fn max(self) -> u128 {
+        u128::MAX >> (128 - 8 * self.bytes)
+    }
+
+    /// How many numbers are spare.
+    pub const fn count(self) -> u128 {
+        self.first.wrapping_sub(self.last).wrapping_sub(1) & self.max()
+    }
+
+    /// The first of `n` spare numbers in a row that stand for other values,
+    /// and what is left. Which ones these are is rustc's choice
+    /// (`Niche::reserve` of Rust 1.101), so an enum without a proof in it has the bytes
+    /// that it has in Rust.
+    fn take(self, n: u128) -> Option<(u128, Option<Self>)> {
+        if n == 0 || n > self.count() {
+            return None;
+        }
+        let (first, last, max) = (self.first, self.last, self.max());
+        let before = first.wrapping_sub(n) & max;
+        let after = last.wrapping_add(1) & max;
+        // from 0, as a signed number
+        let far = |x: u128| x.min((max - x).wrapping_add(1));
+        let in_front = if n == 1 && (first, last) != (0, 1) {
+            far(before) <= far(after)
+        } else if first > last {
+            false
+        } else if first <= max - last {
+            n <= first
+        } else {
+            let end = last.wrapping_add(n) & max;
+            (1..=last).contains(&end)
+        };
+        let left = match in_front {
+            true => Self::new(self.bytes, before, last),
+            false => Self::new(self.bytes, first, last.wrapping_add(n) & max),
+        };
+        let left = left.map(|left| Self { at: self.at, ..left });
+        Some((if in_front { before } else { after }, left))
+    }
 }
 
 /// Parts being placed one after another, or one over another: the bytes used
-/// so far, the exponent of the largest alignment, and whether they are one
-/// pointer and nothing else.
+/// so far, the exponent of the largest alignment, the spare values of the part
+/// with the most, and whether one has no values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts {
     pub bytes: u128,
     pub log: u32,
-    pub pointer: bool,
+    pub spare: Option<Spare>,
+    pub never: bool,
+}
+
+/// How the value of an enum says which variant it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    /// At most one variant is there (`layout.enum.absent`).
+    None,
+    /// By a number of this many bytes at offset 0, the position of the variant.
+    Stored { bytes: u32 },
+    /// By a number of the variant `held` (`layout.enum.spare`). The variant `from`
+    /// has the number `first` there, and the ones after it have the next ones.
+    Spare {
+        at: u128,
+        bytes: u32,
+        held: usize,
+        from: usize,
+        first: u128,
+    },
+}
+
+/// An enum, where its tag is and where each variant has its fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enum {
+    pub layout: Layout,
+    pub tag: Tag,
+    pub fields: Vec<Vec<u128>>,
 }
 
 impl Layout {
@@ -28,7 +121,14 @@ impl Layout {
     pub const ZERO: Self = Self {
         log: 0,
         count: 0,
-        pointer: false,
+        spare: None,
+        never: false,
+    };
+
+    /// Of a type without values, such as `!`.
+    pub const NEVER: Self = Self {
+        never: true,
+        ..Self::ZERO
     };
 
     pub const fn size(self) -> u128 {
@@ -39,28 +139,48 @@ impl Layout {
         1 << self.log
     }
 
-    pub const fn marked(self, pointer: bool) -> Self {
-        Self { pointer, ..self }
+    /// The same bytes without spare values, as in a cell (`cell.bytes`) and in a
+    /// union.
+    pub const fn bare(self) -> Self {
+        Self {
+            spare: None,
+            ..self
+        }
     }
+}
+
+fn spares(spare: Option<Spare>) -> u128 {
+    spare.map_or(0, Spare::count)
 }
 
 impl Parts {
     pub const NONE: Self = Self {
         bytes: 0,
         log: 0,
-        pointer: false,
+        spare: None,
+        never: false,
     };
 
+    /// Where a part of the layout `l` goes after these.
+    pub const fn next(self, l: Layout) -> u128 {
+        units(self.bytes, l.log) << l.log
+    }
+
     /// These parts and one of the layout `l` after them.
-    pub const fn field(self, l: Layout) -> Self {
+    pub fn field(self, l: Layout) -> Self {
+        let at = self.next(l);
+        let spare = l.spare.map(|spare| Spare {
+            at: at + spare.at,
+            ..spare
+        });
         Self {
-            bytes: (units(self.bytes, l.log) + l.count) << l.log,
-            log: if self.log > l.log { self.log } else { l.log },
-            pointer: match (self.bytes, l.count) {
-                (_, 0) => self.pointer,
-                (0, _) => l.pointer,
-                _ => false,
+            bytes: at + l.size(),
+            log: self.log.max(l.log),
+            spare: match spares(spare) > spares(self.spare) {
+                true => spare,
+                false => self.spare,
             },
+            never: self.never || l.never,
         }
     }
 
@@ -69,7 +189,8 @@ impl Parts {
         Self {
             bytes: self.bytes.max(l.size()),
             log: self.log.max(l.log),
-            pointer: false,
+            spare: None,
+            never: false,
         }
     }
 }
@@ -100,10 +221,16 @@ impl Rule {
             true => Layout {
                 log,
                 count,
-                pointer: false,
+                ..Layout::ZERO
             },
             false => Layout::ZERO,
         }
+    }
+
+    /// The layout `l` with what is known of its values, unless it is empty.
+    fn with(self, l: Layout, spare: Option<Spare>, never: bool) -> Layout {
+        let spare = spare.filter(|_| l.count > 0);
+        Layout { spare, never, ..l }
     }
 
     /// A value of `bits` aligned to `align` bytes, which divide its size
@@ -113,11 +240,12 @@ impl Rule {
     }
 
     pub fn bool(self) -> Layout {
-        self.scalar(8, 1)
+        self.with(self.scalar(8, 1), Spare::new(1, 0, 1), false)
     }
 
     pub fn char(self) -> Layout {
-        self.scalar(32, 4)
+        let spare = Spare::new(4, 0, u128::from(u32::from(char::MAX)));
+        self.with(self.scalar(32, 4), spare, false)
     }
 
     pub fn int(self, bits: u32) -> Layout {
@@ -128,26 +256,33 @@ impl Rule {
         self.scalar(bits, self.scalars.float(bits))
     }
 
-    /// A `usize`, or a pointer to a function.
+    /// A `usize`.
     pub fn word(self) -> Layout {
         self.scalar(self.pointer_bits, self.pointer_bits / 8)
     }
 
-    /// The address of a value whose type says its size.
+    /// The address of a value whose type says its size, or of a function. It
+    /// is never null.
     pub fn pointer(self) -> Layout {
-        self.word().marked(true)
+        let max = u128::MAX >> (128 - self.pointer_bits);
+        self.with(
+            self.word(),
+            Spare::new(self.pointer_bits / 8, 1, max),
+            false,
+        )
     }
 
     /// The address of a slice or a text, and its length.
     pub fn slice(self) -> Layout {
-        self.product([self.word(), self.word()])
+        self.product([self.pointer(), self.word()])
     }
 
     pub fn array(self, l: Layout, n: u64) -> Layout {
-        match l.count.checked_mul(u128::from(n)) {
+        let whole = match l.count.checked_mul(u128::from(n)) {
             Some(0) | None => Layout::ZERO,
             Some(count) => self.make(l.log, count),
-        }
+        };
+        self.with(whole, l.spare, l.never && n > 0)
     }
 
     /// A struct or a tuple of these fields.
@@ -161,44 +296,150 @@ impl Rule {
         let raised = crate::alignment(n).map_or(0, u64::ilog2);
         match l.count == 0 || raised <= l.log {
             true => l,
-            false => self.make(raised, units(l.size(), raised)),
+            false => self.with(self.make(raised, units(l.size(), raised)), l.spare, l.never),
         }
     }
 
     pub fn whole(self, p: Parts) -> Layout {
-        self.make(p.log, units(p.bytes, p.log)).marked(p.pointer)
+        self.with(self.make(p.log, units(p.bytes, p.log)), p.spare, p.never)
     }
 
-    /// The variants after a `u32` tag, at 4 rounded up to their alignment.
-    pub fn tagged(self, p: Parts) -> Layout {
-        if p.bytes == 0 {
-            return self.scalar(32, 4);
+    /// An enum that stores the tag `tag` that it is declared with and then the
+    /// union of its variants (`layout.repr.tag`).
+    pub fn declared(self, tag: Layout, variants: &[Layout]) -> Layout {
+        self.product([tag, self.union(variants)])
+    }
+
+    /// A union of these variants, which stores no tag.
+    pub fn union(self, variants: &[Layout]) -> Layout {
+        self.whole(variants.iter().copied().fold(Parts::NONE, Parts::variant))
+    }
+
+    /// An enum whose variants have these fields (`layout.enum`).
+    pub fn r#enum(self, variants: &[Vec<Layout>]) -> Enum {
+        let place = |fields: &[Layout], start: u32| {
+            let none = Parts {
+                bytes: start.into(),
+                ..Parts::NONE
+            };
+            let mut at = vec![];
+            let all = fields.iter().fold(none, |p, l| {
+                at.push(p.next(*l));
+                p.field(*l)
+            });
+            (all, at)
+        };
+        let absent = |v: &[Layout]| {
+            v.iter().any(|l| l.never) && v.iter().all(|l| l.count == 0 && l.log == 0)
+        };
+        let present: Vec<_> = (0..variants.len())
+            .filter(|&i| !absent(&variants[i]))
+            .collect();
+        // the largest size applies first to each variant by itself
+        let whole: Vec<_> = (variants.iter())
+            .map(|v| {
+                let (parts, at) = place(v, 0);
+                let l = self.whole(parts);
+                (l, at, l.count == 0 && parts.bytes > 0)
+            })
+            .collect();
+        if let [] | [_] = present[..] {
+            let layout = (present.first()).map_or(Layout::NEVER, |&i| whole[i].0);
+            return Enum {
+                layout,
+                tag: Tag::None,
+                fields: whole.into_iter().map(|(_, at, _)| at).collect(),
+            };
         }
-        let align = p.log.max(2);
-        self.make(align, units((units(4, p.log) << p.log) + p.bytes, align))
-    }
+        let fields = |i: usize| match whole[i].2 {
+            true => &[][..],
+            false => &variants[i][..],
+        };
+        let made = |i: &usize| !variants[*i].iter().any(|l| l.never);
+        let some: Vec<_> = (0..variants.len()).filter(made).collect();
+        let never = some.is_empty();
 
-    /// An enum of two variants: the pointer alone where one variant is a
-    /// pointer and the other has no bytes, which is stored as null.
-    pub fn either(self, a: Layout, b: Layout) -> Layout {
-        match ((a.count == 0, a.pointer), (b.count == 0, b.pointer)) {
-            ((_, true), (true, _)) => a.marked(false),
-            ((true, _), (_, true)) => b.marked(false),
-            _ => self.tagged(Parts::NONE.variant(a).variant(b)),
-        }
-    }
+        // with a tag
+        let (low, high) = match some[..] {
+            [low, .., high] => (low, high),
+            [one] => (one, one),
+            [] => (0, 0),
+        };
+        let bytes = match high {
+            ..256 => 1,
+            256..65536 => 2,
+            _ => 4,
+        };
+        let placed: Vec<_> = (0..variants.len())
+            .map(|i| place(fields(i), bytes))
+            .collect();
+        let log = (placed.iter().map(|(p, _)| p.log))
+            .fold(bytes.ilog2(), u32::max);
+        let end = placed.iter().map(|(p, _)| p.bytes).max().unwrap_or(0);
+        let first = (0..variants.len())
+            .filter_map(|i| fields(i).iter().find(|l| l.count > 0 || l.log > 0))
+            .map(|l| l.log)
+            .min();
+        let wide = first
+            .filter(|&log| log <= 4 && self.scalars.int(8 << log) == 1 << log)
+            .map_or(bytes, |log| bytes.max(1 << log));
+        let tagged = self.with(
+            self.make(log, units(end, log)),
+            Spare::new(wide, low as u128, high as u128),
+            never,
+        );
+        let tagged_size = units(end, log) << log;
 
-    /// An enum of these variants, or a union, which stores no tag.
-    pub fn sum(self, variants: &[Layout], union: bool) -> Layout {
-        match variants {
-            [a, b] if !union => self.either(*a, *b),
-            _ => {
-                let parts = variants.iter().copied().fold(Parts::NONE, Parts::variant);
-                match union {
-                    true => self.whole(parts),
-                    false => self.tagged(parts),
+        // or in the spare values of the largest variant
+        let held = (0..variants.len())
+            .max_by_key(|&i| whole[i].0.size())
+            .expect("a variant");
+        let others = || present.iter().copied().filter(|&i| i != held);
+        let (from, to) = (others().next(), others().next_back());
+        let from = from.expect("two variants are there");
+        let n = (to.expect("two variants are there") - from + 1) as u128;
+        let inside = || {
+            let spare = whole[held].0.spare?;
+            let (first, left) = spare.take(n)?;
+            let log = whole.iter().map(|(l, ..)| l.log).max()?;
+            let count = units(whole[held].0.size(), log);
+            let size = count << log;
+            let mut at: Vec<_> = (0..variants.len()).map(|i| place(fields(i), 0).1).collect();
+            for (i, (l, ..)) in whole.iter().enumerate() {
+                if i == held || l.size() <= spare.at {
+                    continue;
+                }
+                let moved = units(spare.at + u128::from(spare.bytes), l.log) << l.log;
+                if moved + l.size() > size {
+                    return None;
+                }
+                at[i].iter_mut().for_each(|at| *at += moved);
+            }
+            let tag = Tag::Spare {
+                at: spare.at,
+                bytes: spare.bytes,
+                held,
+                from,
+                first,
+            };
+            Some((self.with(self.make(log, count), left, never), size, tag, at))
+        };
+        match inside() {
+            Some((layout, size, tag, fields))
+                if size < tagged_size
+                    || size == tagged_size && spares(layout.spare) > spares(tagged.spare) =>
+            {
+                Enum {
+                    layout,
+                    tag,
+                    fields,
                 }
             }
+            _ => Enum {
+                layout: tagged,
+                tag: Tag::Stored { bytes: wide },
+                fields: placed.into_iter().map(|(_, at)| at).collect(),
+            },
         }
     }
 }
