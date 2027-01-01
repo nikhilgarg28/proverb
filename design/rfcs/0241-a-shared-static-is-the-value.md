@@ -1,6 +1,6 @@
 # RFC 0241: A shared static is the value itself
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/shared-static-is-the-value.md
 - **Supersedes:** none
 

@@ -1,7 +1,8 @@
 # Is a shared static the value itself, written as `Atomic::new(0)`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [RFC 0241 is accepted](../design/decisions/rfc-0241-accepted.md)
 - **Blocks:** statics of `Atomic<T>`, `Mutex<T>`, `Once<T>` and `Lazy<T>`
 - **Rules:** `static.shared`, `static.shared.globals`, `static.shared.class`, `static.lazy`
 
@@ -27,3 +28,5 @@ Accepting also covers changes to 20 accepted examples, which the RFC lists. 16 o
   starting value.
 - 2027-01-01: the owner decided that `const fn` is built first and that all special forms go. So nothing is left of the
   starting values: the draft takes `Atomic::new(0)` and leaves to RFC 0243 what an initializer may call.
+- 2027-01-01: the owner asked whether some types are special here or a general rule holds. The general rule (every static is
+  its value, and a cell inside its type makes it a shared one) was explained, and the owner accepted the RFC.
