@@ -13532,6 +13532,101 @@ fn main() -> u32 {
     }
 }
 
+#[test]
+fn fallible_using_heads_run_before_entry_and_clean_up_across_backends() {
+    let w = Workspace::new();
+    w.write("main.prvb", include_str!("using-head/order.prvb"));
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "a|abA|ab12!yxBA|12!yxBA|1xA|1xA|1xA|b1zA",
+                "{backend} {profile}",
+            );
+        }
+    }
+}
+
+#[test]
+fn fallible_using_head_diagnostics() {
+    let w = Workspace::new();
+    let cases = [
+        (
+            "fn run<S: std::lifetime::Scope<Inside = Result<u32, u8>>>(gate: &S) -> Result<u32, u8> {
+                using gate? as x { Ok(x) }
+            }",
+            "P0225",
+            "using gate as t { let x = t?; .. }",
+        ),
+        (
+            "#[derive(!Discard)] struct Ticket { n: u32 }
+             fn redeem(t: Ticket) -> u32 { let Ticket { n } = t; n }
+             fn run<S: std::lifetime::Scope<Needs = (), NeedsMut = (), Holds = ()>>
+                 (first: S, second: Option<S>, ticket: Ticket) -> Option<u32> {
+                 using (first, second?) as (_, _) { Some(redeem(ticket)) }
+             }",
+            "P0311",
+            "would return with ticket unconsumed",
+        ),
+        (
+            "fn run<S: std::lifetime::ScopeMut<Needs = (), NeedsMut = (), Holds = ()>>
+                 (first: S, replacement: S, second: Option<S>) -> Option<()> {
+                 let mut first = first;
+                 using (first, ({ first = replacement; second })?) as (_, _) { Some(()) }
+             }",
+            "P0307",
+            "conflicting borrows",
+        ),
+        (
+            "fn run<S: std::lifetime::Scope<Needs = (), NeedsMut = (), Holds = ()>>(scope: S) {
+                using ({ scope }) as _ {}
+             }",
+            "P0220",
+            "this expression does not name a place",
+        ),
+    ];
+    for (source, code, message) in cases {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let out = w.run(&[
+                    "build",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                let log = text(&out);
+                assert!(!out.status.success(), "{backend} {profile}: {source}");
+                assert!(
+                    log.contains(code) && log.contains(message),
+                    "{backend} {profile}: {source}\n{log}",
+                );
+                assert_eq!(
+                    log.matches("error[").count(),
+                    1,
+                    "{backend} {profile}: {source}\n{log}"
+                );
+            }
+        }
+    }
+}
+
 /// A package declares its own scopes, with its own key and permission, and
 /// another package enters them: directly, in a tuple, in generic functions,
 /// and in a block left early.

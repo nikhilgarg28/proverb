@@ -15731,11 +15731,14 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let outer = self.contract.len();
         let level = self.level + 1;
-        // every place is held before the first scope is entered
+        // Select and hold each component before evaluating the next. Head
+        // evaluation can leave before any scope has been entered.
+        let outer_holds = self.alias_holds.len();
         let mut places = Vec::with_capacity(heads.len());
         for head in heads {
             places.push(self.hold_scope(head, level)?);
             if self.ended() {
+                self.alias_holds.truncate(outer_holds);
                 return Ok(());
             }
         }
@@ -15913,9 +15916,17 @@ impl<'a> Body<'a> {
         let at = mem::replace(&mut self.at, head.place.node);
         let held = self.holds.len();
         let outer = mem::replace(&mut self.in_head, true);
+        // A computed head gets its own storage via the ordinary value
+        // fallback in place(). That local predates every entry and is
+        // dropped only after the scope holds have been released.
         let p = self.place(&head.place);
         self.in_head = outer;
+        self.at = at;
         let p = p?;
+        if self.ended() {
+            return Ok(vec![]);
+        }
+        self.at = head.place.node;
         // the accessor calls the place is reached through are held as
         // long as the scope is, and let go after it
         let reached: Vec<String> = self.holds.drain(held..).collect();
