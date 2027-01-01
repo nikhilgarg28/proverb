@@ -12413,7 +12413,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
-        if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        // `*f(..)` is the place that an `f` which returns by a borrow returns
+        let borrows = self.f.ret_mode != Mode::Val || f.ret_mode != Mode::Val;
+        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call

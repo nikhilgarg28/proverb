@@ -348,6 +348,14 @@ fn changes_nothing(form: Form) {
         if rechecked.errors() > 0 {
             return Some(Err(format!("{name}\n{}", rechecked.render(&again))));
         }
+        // a check that keeps no details, as `proverb check` can be
+        let brief = check_beside_prefix(&types, &again, 1, false, target);
+        if brief.errors() > 0 {
+            return Some(Err(format!(
+                "{name}, without details\n{}",
+                brief.render(&again)
+            )));
+        }
         if matches!(form, Form::Moved) {
             let left = readings(&again, &rechecked);
             let left = left.iter().find(|r| {
