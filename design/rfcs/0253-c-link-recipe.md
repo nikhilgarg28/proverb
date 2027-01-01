@@ -111,8 +111,12 @@ supply. `link.rsp` preserves the target driver's argument order.
 | `--host SYMBOL` | Fail if an import needs a definition that no selected provider supplies. |
 | Existing `--lib` or `--bin NAME` | Select each package's sole library or binary. Ask for a selector on ambiguity. |
 
-Keep `-p` and `--workspace`. A target selector
-applies to every selected package. Repeat `--include-native` or `--host`
+Keep `-p` and `--workspace`. Each selects packages. Choose one root
+crate per package with the same target selector. A binary uses its
+package's library as a dependency under [`pkg.crate.own-library`](../../spec/17-packages.md#manifests-and-crate-selection).
+Only selected roots contribute public entries to the header.
+
+Repeat `--include-native` or `--host`
 for more than one input. A package may contain a third-party archive.
 Its location says nothing about redistribution rights.
 Require an explicit request to copy it and report what was copied.
@@ -131,7 +135,8 @@ For two libraries that use Rust, publish from their sources together.
 proverb build . -p left -p right --emit c-bundle --form archive -o dist
 ```
 
-Check one workspace lock and build one Rust bridge. Put the compiled
+Check one workspace lock and build one Rust bridge. Link any shared
+library crate once so both roots see the same statics. Put the compiled
 objects and bridge members in a single indexed archive. Leave external
 libraries and runtime flags in the recipe.
 

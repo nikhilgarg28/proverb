@@ -27,6 +27,8 @@ selection and parallels `build --emit rust`. A separate `bundle-c`
 would signal publication but duplicate those options. Keep raw
 `--emit c` for callers relying on its current files. Honor `publish = false`
 and use the existing `--lib` and `--bin NAME` target selectors.
+Each selected package supplies one root crate. The package keeps its
+manifest and a binary keeps its dependency on its own library.
 
 Default to modules, matching a directory from `--emit c`. A single
 file is easier to copy into a small project. An archive saves
@@ -97,7 +99,7 @@ the absence of another runtime hidden in arbitrary native code.
 ## Verification before shipping
 
 Start with both C forms, then archive publication and joint roots. Move
-each package off the build tree and link a fresh C caller without access
+each bundle off the build tree and link a fresh C caller without access
 to the cache. Compare results with the driver for the [small programs](https://github.com/nikhilgarg28/proverb/pull/1331).
 Include system, static, dynamic and C++ providers, Rust calls, callbacks
 and worker aborts. Delete a module, substitute an archive, omit a runtime

@@ -16,15 +16,18 @@ The command creates local files for one platform and profile.
 Plain `--emit c` still writes raw C.
 
 r[cpack.target]
-Each package selected under `pkg.workspace.selection` must have exactly one library or binary matching the existing target selector.
+Each package selected under `pkg.workspace.selection` must have exactly one library or binary crate matching the existing target selector.
 
 With no selector, count all its libraries and binaries. For a package
 with both, use `--lib` or `--bin NAME`. The selector applies to every
 selected member. Two members with just a library each need only
-`-p left -p right`. Preserve each target's features and trust approvals.
+`-p left -p right`. Each selected crate is a root. Under
+[`pkg.target` and `pkg.crate.own-library`](17-packages.md#manifests-and-crate-selection)
+a binary depends on its package's library when present. That edge does
+not select a second root. Preserve each target's features and trust approvals.
 
 r[cpack.publish]
-Reject a selected root with `publish = false` under `pkg.metadata`.
+Reject a root whose package sets `publish = false` under `pkg.metadata`.
 
 For example, a private application can still build its executable.
 
@@ -137,8 +140,8 @@ may cross that boundary.
 r[cpack.graph]
 Check all selected roots together under one workspace lock.
 
-Select `-p left -p right` in the same workspace. Resolve each shared
-package once so a shared static has one address. Refuse independent
+Select `-p left -p right` in the same workspace. Include each resolved
+library crate once so a shared static has one address in the final link. Refuse independent
 locks. Preserve the normal locked and offline modes.
 
 r[cpack.runtime]
@@ -168,7 +171,9 @@ any copied native archives. Use distinct file names. For example,
 r[cpack.metadata]
 For every shipped static archive, `link.json` records its relative path, digest, target, known roots and Rust bridge status.
 
-For example, `left/link.json` identifies `left/lib/libleft.a` by
+Identify each known root by package identity, target kind and target
+name. A library and binary may share a name. For example,
+`left/link.json` identifies `left/lib/libleft.a` by
 `lib/libleft.a` and its digest. Record `present` or `absent` for each
 archive built here. When copying a provider, record its new path and
 preserve its status. Record `unknown` for an unclassified input.
