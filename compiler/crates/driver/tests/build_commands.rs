@@ -18589,6 +18589,31 @@ fn main() -> u32 {
     assert_eq!(run.status.code(), Some(7), "{run:?}");
 }
 
+/// `fn.closure.move.class`: a closure is dropped field by field, also where
+/// the `drop` of a field asks for a permission.
+#[test]
+fn a_closure_drops_a_value_that_needs_a_permission() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::perm::Heap;
+struct Loud { n: u32 }
+impl Drop for Loud {
+    type Needs = Heap; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+trait Once { fn run(self) -> u32 needs(&Heap); }
+fn once<F: Once + ?Discard>(f: F) -> u32 needs(&Heap) { f.run() }
+fn main() -> u32 needs(Heap) {
+    let a = Loud { n: 7 };
+    once([a] || -> u32 needs(&Heap) { a.n })
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
+}
+
 #[test]
 fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
     let w = Workspace::new();
