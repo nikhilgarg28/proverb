@@ -120,7 +120,7 @@ theorem Related.moveLocal {S' : State Term SortOf} {T t}
     cases repl
     let loc : Located m ⟨b,[]⟩ v := ⟨v,heap,Focus.here v⟩
     let gone := Stored.gone v.ids .moved
-    have vacant : Contents K D T .moved gone := ⟨.moved rfl,trivial,fun _ => rfl⟩
+    have vacant : Contents K D T .moved gone := ⟨.moved rfl,trivial,(fun _ => rfl),by intros; contradiction⟩
     have acc := r.transfer (w := gone) (rest := v.ids ++ pending) loc (.refl _)
     have live : v.whole ⟨b,[]⟩ false = .ok () := by
       have h : Readable K D T (.whole t) v := ok.read
@@ -135,7 +135,7 @@ theorem Related.clearLocal {S' : State Term SortOf} {P : Program} {k : Body}
     (write : Writes K D S ⟨.loc x,[]⟩ .moved S') :
     ∃ n, Step P m n ∧ n.pc = .exec k ∧ Related K D S' n ∧ n.trace = m.trace := by
   obtain ⟨b,_,_,addr,_⟩ := r.localOk _ _ (member found)
-  have vacant : Contents K D l.ty .moved .empty := ⟨.moved rfl,trivial,fun _ => rfl⟩
+  have vacant : Contents K D l.ty .moved .empty := ⟨.moved rfl,trivial,(fun _ => rfl),by intros; contradiction⟩
   obtain ⟨n,run,next,trace⟩ := Related.writeLocal r found discard vacant write addr
   refine ⟨{n with pc := .exec k},?_,rfl,?_,trace⟩
   · apply execStep (n := n) pc

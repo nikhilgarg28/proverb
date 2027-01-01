@@ -9,6 +9,10 @@ open Proverb.CoreSpec Kernel Owned Shared.Sample
 variable {K : Logic Term SortOf} {D : Decls Term SortOf}
   {S : State Term SortOf} {m : Machine} {x : String} {T : CTy Term SortOf}
 
+def parts (K : Logic Term SortOf) (t : Term) (fs : List (String × CTy Term SortOf)) :=
+  fs.map fun e => (e.1,K.substTy (K.siblings t fs) e.2,
+    (Content.whole (K.part t (.field e.1)) : Content Term SortOf))
+
 structure Contents (K : Logic Term SortOf) (D : Decls Term SortOf)
     (T : CTy Term SortOf) (c : Content Term SortOf) (v : Stored) : Prop where
   read : Readable K D T c v
@@ -18,6 +22,11 @@ structure Contents (K : Logic Term SortOf) (D : Decls Term SortOf)
     | .whole _, .scalar _ | .whole _, .node _ _ none _ => True
     | _, _ => False
   discard : Discardable D T c → v.ids = []
+  /-- A whole product stores a node and keeps its debt when opened.
+  This also covers a record with a destructor but no fields. -/
+  product : ∀ t fs, c = .whole t → D.fieldsOf T = some fs →
+    (∃ name id vs, v = .node name id none vs) ∧
+    (Discardable D T (.opened (parts K t fs) (D.linear T)) → v.ids = [])
 
 /-- During evaluation an operand can temporarily own identities outside the heap. -/
 def Accounted (m : Machine) (pending : List Identity := []) : Prop :=
@@ -92,7 +101,7 @@ theorem Related.var (r : Related K D S m) {P : Program} {t : Ty} {k : Body}
         by simp [Machine.alloc,List.lookup,beq_eq_false_iff_ne.mpr (Nat.ne_of_lt lt),heap],c⟩
     · cases List.mem_singleton.mp mem
       exact ⟨m.nextBlock,t,.empty,by simp [Machine.alloc],by simp [Machine.alloc],ty,
-        by simp [Machine.alloc],⟨.moved rfl,trivial,fun _ => rfl⟩⟩
+        by simp [Machine.alloc],⟨.moved rfl,trivial,(fun _ => rfl),by intros; contradiction⟩⟩
   · simp only [Machine.alloc,State.addLocal,List.mem_cons,List.map_append,List.mem_append]
     intro y b h
     rcases h with h | h

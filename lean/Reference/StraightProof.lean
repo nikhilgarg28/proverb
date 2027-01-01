@@ -1,4 +1,4 @@
-import Reference.StraightWrite
+import Reference.StraightOpen
 
 /-! Reduce the safety proof to constructing one terminating execution.
 The machine is deterministic, so the same execution accounts for every
