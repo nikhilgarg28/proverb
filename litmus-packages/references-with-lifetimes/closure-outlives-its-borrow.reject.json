@@ -1,0 +1,19 @@
+{
+  "question": "May it be used after what it borrows was written?",
+  "spec": [
+    "refs.closure"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Test { fn test(&self, x: u32) -> bool; }\n\nstruct Keep<F: Test> { f: F }\n\nfn f() -> bool {\n    let mut limit = 42u32;\n    let k = Keep { f: [&limit] |x: u32| x < *limit };\n    limit = 1;\n    k.f.test(7)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the borrow is used"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
