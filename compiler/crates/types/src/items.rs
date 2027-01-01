@@ -1376,7 +1376,12 @@ impl<'r> Reader<'r> {
         // the block imports around `at` are in the body's own text
         crate::record::record(crate::record::Dep::Imports(file));
         crate::record::record(crate::record::Dep::Item(id));
-        self.resolved.trait_in_scope(file, at, id)
+        // life.lend provides the two place operations in every module.
+        // This affects lookup only. Their bounds still require evidence.
+        let item = self.resolved.world.item(id);
+        (matches!(item.name.as_str(), "Lend" | "LendMut")
+            && self.std().std_module_name(item.module) == Some("lifetime"))
+            || self.resolved.trait_in_scope(file, at, id)
     }
 
     /// Whether a file's module is laid out as an organized package.
@@ -1394,42 +1399,6 @@ impl<'r> Reader<'r> {
         // the visibility is read with its declaration's header, and the
         // modules of both files are in their identities
         self.resolved.world.visibility_permits(vis, file, here)
-    }
-
-    /// Whether every type implements a trait of the standard library: its
-    /// one implementation is a `derive impl<T> Tr for T` that asks nothing
-    /// of `T` (`gen.impl.no-blanket`), as `Lend`'s is.
-    pub fn universal(&self, interface: ItemId) -> bool {
-        let file = self.item(interface).file;
-        let world = self.std();
-        if !world.in_std(world.file(file).module) || !self.text(file).contains("derive impl") {
-            return false;
-        }
-        let text = self.text(file);
-        self.tree(file)
-            .root()
-            .children()
-            .filter(|n| n.kind() == K::ImplItem)
-            .filter(|n| {
-                n.children()
-                    .any(|c| c.kind() == K::Ident && c.text(text) == "derive")
-            })
-            .any(|n| {
-                let of = n
-                    .child(K::PathType)
-                    .and_then(last_segment)
-                    .and_then(|last| self.def(file, last.index()));
-                of == Some(Def::Item(interface))
-                    && n.child(K::WhereClause).is_none()
-                    && n.child(K::Generics).is_none_or(|generics| {
-                        generics
-                            .children()
-                            .filter_map(|p| p.child(K::Bounds))
-                            .flat_map(|bounds| bounds.children())
-                            .filter(|b| b.kind() == K::Bound)
-                            .all(|b| b.child(K::Question).is_some())
-                    })
-            })
     }
 
     /// A file's text, for the text of its nodes: reading a node records
@@ -2803,10 +2772,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             };
             if self.reader.item(interface).kind != ItemKind::Interface {
-                continue;
-            }
-            // every type meets the bound, so it asks nothing
-            if self.reader.universal(interface) {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);

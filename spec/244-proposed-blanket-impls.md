@@ -38,6 +38,11 @@ Count a blanket method only where its trait is in scope and the premises
 hold. An accessible inherent method still wins. Two applicable distinct
 traits require qualification, even if one became applicable later.
 
+**`life.lend`**. The methods of `std::lifetime::Lend` and `LendMut` remain in
+scope for dot calls without an import. Each trait has an ordinary blanket
+implementation for `T: ?Discard + ?Send`. Both still use the trusted
+place operations of chapter 10.
+
 **`gen.any.no-impl`** (replace the derived trait exception). A trait value
 itself may receive a blanket implementation when its premises hold for
 the whole value. Its hidden witnesses provide no premises for that test.
