@@ -1,0 +1,3 @@
+fn f(k: usize, j: usize) {
+    prove!(j === k);
+}

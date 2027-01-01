@@ -1,0 +1,21 @@
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(c: bool, d: bool) {
+    let mut x = 1u32;
+    let mut y = 1u32;
+    loop {
+        if d {
+            break;
+        }
+    }
+    set(&mut y, 3);
+    loop {
+        x = y;
+        if c {
+            break;
+        }
+    }
+    prove!(x === y);
+}

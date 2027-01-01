@@ -1,0 +1,11 @@
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: [u32; 3], i: usize, j: usize, k: usize) {
+    let mut xs = xs;
+    let mut i = i;
+    i = 2;
+    let k = i;
+    set(&mut xs[k], 7);
+}

@@ -1,0 +1,50 @@
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    b: R,
+    a: R,
+}
+
+struct Q {
+    p: P,
+    c: R,
+}
+
+enum E {
+    A(R, R),
+    B(P),
+    C,
+}
+
+fn eat(_g: R) {}
+
+fn pair(_p: P) {}
+
+fn whole(_q: Q) {}
+
+fn pass(g: R) -> R {
+    g
+}
+
+fn num(x: u32) -> u32 {
+    x
+}
+
+fn f(g: R, h: R, q: Q) {
+    let mut q = q;
+    eat(q.p.b);
+    q.p.b = pass(R { n: 4 });
+    eat(q.p.a);
+}
