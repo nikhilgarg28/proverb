@@ -88,7 +88,7 @@ fn a_function_that_calls_itself_without_end_meets_a_bound() {
 }
 
 #[test]
-fn a_long_array_of_values_holding_no_scalar_costs_a_step_per_element() {
+fn even_unit_elements_reserve_storage() {
     let p = program(
         vec![Type::Unit, Type::Array(TypeId(1), 1 << 30)],
         vec![2],
@@ -97,7 +97,7 @@ fn a_long_array_of_values_holding_no_scalar_costs_a_step_per_element() {
             Stmt::Return(Operand::U32(0)),
         ],
     );
-    assert_eq!(run_main(&p, Budget::default()), "over the bound on steps");
+    assert_eq!(run_main(&p, Budget::default()), "over the bound on bytes");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_size_is_the_target_s_usize() {
 #[test]
 fn the_bound_on_bytes_is_the_same_on_every_target() {
     use proverb_target::{Endian, PointerWidth, Target};
-    // A local of three pointers holds three scalars: 24 bytes on any target.
+    // A local of three pointers holds four tree nodes: 256 bytes on any target.
     let mut p = program(
         vec![Type::Pointer(TypeId(0)), Type::Array(TypeId(1), 3)],
         vec![2],
@@ -126,9 +126,9 @@ fn the_bound_on_bytes_is_the_same_on_every_target() {
     for target in [None, Some(Target::new(PointerWidth::W32, Endian::Little))] {
         p.target = target;
         let b = Budget::default();
-        assert_eq!(run_main(&p, Budget { bytes: 24, ..b }), "returns 0");
+        assert_eq!(run_main(&p, Budget { bytes: 256, ..b }), "returns 0");
         assert_eq!(
-            run_main(&p, Budget { bytes: 23, ..b }),
+            run_main(&p, Budget { bytes: 255, ..b }),
             "over the bound on bytes"
         );
     }
@@ -169,7 +169,7 @@ fn a_form_of_shared_code_is_refused() {
 }
 
 /// A function with no body is the compiler's: here one that makes a struct
-/// of two numbers, which `main` copies twice (two steps each) after two calls.
+/// of two numbers, which `main` copies twice (three nodes each) after two calls.
 #[test]
 fn a_function_with_no_body_is_the_compilers() {
     use proverb_erase::{Arg, Mode, Param};
@@ -215,7 +215,7 @@ fn a_function_with_no_body_is_the_compilers() {
     let b = Budget::default();
     let (result, used) = run_with(&p, 0, vec![], b, &mut Make);
     assert_eq!(result, Ok(Val::Int(0)));
-    assert_eq!(used.steps, 6);
+    assert_eq!(used.steps, 17);
 }
 
 #[test]
@@ -246,17 +246,17 @@ fn charge_live_callers_and_aggregate_reads_at_the_boundary() {
     helper.name = "helper".into();
     p.functions.push(helper);
     let b = Budget {
-        steps: 4,
-        bytes: 24,
+        steps: 18,
+        bytes: 256,
         depth: 2,
     };
     assert_eq!(run_main_counted(&p, b), ("returns 9".into(), b));
     assert_eq!(
-        run_main(&p, Budget { steps: 3, ..b }),
+        run_main(&p, Budget { steps: 17, ..b }),
         "over the bound on steps"
     );
     assert_eq!(
-        run_main(&p, Budget { bytes: 23, ..b }),
+        run_main(&p, Budget { bytes: 255, ..b }),
         "over the bound on bytes"
     );
     assert_eq!(
@@ -267,8 +267,8 @@ fn charge_live_callers_and_aggregate_reads_at_the_boundary() {
         run_main_counted(
             &p,
             Budget {
-                steps: 5,
-                bytes: 25,
+                steps: 19,
+                bytes: 257,
                 depth: 3
             }
         ),
@@ -488,7 +488,7 @@ fn supplied_identities_are_checked_once_and_each_invocation_has_its_own_budget()
         }
     }
     let b = Budget {
-        steps: 2,
+        steps: 7,
         ..Budget::default()
     };
     assert_eq!(
@@ -500,7 +500,7 @@ fn supplied_identities_are_checked_once_and_each_invocation_has_its_own_budget()
     for i in 0..1024 {
         let (result, used) = prepared.evaluate(vec![], b, &mut Supply(i));
         assert_eq!(result, Ok(Val::Int(i)));
-        assert_eq!(used.steps, 2);
+        assert_eq!(used.steps, 7);
     }
     assert_eq!(checks, 1);
 }
@@ -533,4 +533,396 @@ fn only_a_cast_to_the_same_pointer_type_preserves_a_place() {
             }
         );
     }
+}
+
+#[test]
+fn a_shift_count_has_its_own_sign() {
+    use proverb_erase::{IntegerValue, Op, Overflow};
+    for bits in [8, 32, 128] {
+        for op in [Op::Shl, Op::Shr] {
+            let negative = Operand::Integer {
+                bits,
+                signed: true,
+                value: IntegerValue::Signed(-1),
+            };
+            let p = program(
+                vec![],
+                vec![0],
+                vec![
+                    Stmt::Assign(
+                        local(0),
+                        Value::Prim(op, Overflow::Wrapping, Operand::U32(5), negative),
+                    ),
+                    Stmt::Return(Operand::Read(local(0))),
+                ],
+            );
+            assert_eq!(run_main(&p, Budget::default()), "aborts");
+        }
+    }
+}
+
+#[test]
+fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
+    use proverb_erase::{Enum, Variant};
+    use proverb_eval::{Bound, Stop, run};
+    let mut p = program(
+        vec![
+            Type::Enum(0),
+            Type::Array(TypeId(1), 100),
+            Type::Array(TypeId(2), 100),
+        ],
+        vec![1, 2, 3],
+        vec![
+            Stmt::Assign(local(0), Value::Enum(0, 0, vec![])),
+            Stmt::Assign(local(1), Value::ArrayRepeat(Operand::Read(local(0)))),
+            Stmt::Assign(local(2), Value::ArrayRepeat(Operand::Read(local(1)))),
+            Stmt::Return(Operand::U32(42)),
+        ],
+    );
+    p.enums.push(Enum {
+        name: "E".into(),
+        linkage: Default::default(),
+        untagged: false,
+        tag: None,
+        variants: vec![Variant {
+            name: "A".into(),
+            fields: vec![],
+        }],
+    });
+    let b = Budget::default();
+    let (r, cost) = run(&p, 0, b);
+    assert!(r.is_ok());
+    assert_eq!(cost.bytes, (1 + 101 + 10101) * 64);
+    assert_eq!(cost.steps, 1 + 3 + 5 + 1 + 100 + 101 + 10100 + 1);
+    assert_eq!(
+        run(
+            &p,
+            0,
+            Budget {
+                steps: cost.steps - 2,
+                ..b
+            }
+        )
+        .0,
+        Err(Stop::Over(Bound::Steps))
+    );
+    p.functions[0].statements[2] = Stmt::Assign(local(1), Value::Use(Operand::Read(local(1))));
+    assert_eq!(run(&p, 0, b).1.steps, cost.steps - 10100);
+}
+
+#[test]
+fn a_static_is_bounded_before_building_and_before_copying() {
+    use proverb_erase::Static;
+    use proverb_eval::{Bound, NoHost, Prepared, Stop};
+    let mut p = program(
+        vec![Type::Unit, Type::Array(TypeId(1), 1 << 30)],
+        vec![],
+        vec![Stmt::Return(Operand::U32(0))],
+    );
+    p.statics.push(Static {
+        name: "huge".into(),
+        ty: TypeId(2),
+        init: vec![],
+        variants: vec![],
+    });
+    assert!(matches!(
+        Prepared::new(&p, 0, |_| false),
+        Err(Stop::Over(Bound::Bytes))
+    ));
+    p.types[2] = Type::Array(TypeId(1), 8);
+    p.statics[0].init = vec![Operand::Unit; 8];
+    let plan = Prepared::new(&p, 0, |_| false).unwrap();
+    for (b, limit) in [
+        (
+            Budget {
+                steps: 8,
+                ..Budget::default()
+            },
+            Bound::Steps,
+        ),
+        (
+            Budget {
+                bytes: 575,
+                ..Budget::default()
+            },
+            Bound::Bytes,
+        ),
+    ] {
+        assert_eq!(
+            plan.evaluate(vec![], b, &mut NoHost).0,
+            Err(Stop::Over(limit))
+        );
+    }
+}
+
+#[test]
+fn old_references_cannot_use_a_later_calls_slot() {
+    use proverb_erase::{Arg, Mode, Param};
+    use proverb_eval::{NoHost, Prepared, Stop};
+    let mut p = program(
+        vec![Type::Pointer(TypeId(0))],
+        vec![1, 0],
+        vec![
+            Stmt::Assign(local(0), Value::Call(1, vec![])),
+            Stmt::Assign(
+                local(1),
+                Value::Call(2, vec![Arg::Value(Operand::Read(local(0)))]),
+            ),
+            Stmt::Return(Operand::Read(local(1))),
+        ],
+    );
+    let mut f = program(
+        vec![],
+        vec![0, 1],
+        vec![
+            Stmt::Assign(local(1), Value::Address(local(0))),
+            Stmt::Return(Operand::Read(local(1))),
+        ],
+    )
+    .functions[0]
+        .clone();
+    f.name = "ended".into();
+    f.result = TypeId(1);
+    p.functions.push(f);
+    let deref = local(1).then(Proj::Deref);
+    let mut h = program(
+        vec![],
+        vec![0, 1],
+        vec![
+            Stmt::Assign(local(0), Value::Use(Operand::U32(55))),
+            Stmt::Return(Operand::Read(deref.clone())),
+            Stmt::Return(Operand::Read(local(0))),
+        ],
+    )
+    .functions[0]
+        .clone();
+    h.name = "reuse".into();
+    h.params.push(Param {
+        local: LocalId(1),
+        mode: Mode::Value,
+        limits: None,
+        apart: false,
+    });
+    p.functions.push(h);
+    for access in [
+        Stmt::Return(Operand::Read(deref.clone())),
+        Stmt::Assign(deref, Value::Use(Operand::U32(42))),
+    ] {
+        p.functions[2].statements[1] = access;
+        let plan = Prepared::new(&p, 0, |_| false).unwrap();
+        assert!(
+            matches!(plan.evaluate(vec![],Budget::default(),&mut NoHost).0,Err(Stop::Stuck(s)) if s.contains("ended"))
+        );
+    }
+}
+
+#[test]
+fn deeply_nested_statements_and_types_stop_at_the_limit() {
+    use proverb_eval::{Bound, NoHost, Prepared, Stop};
+    let mut p = program(
+        vec![],
+        vec![0],
+        vec![Stmt::Assign(local(0), Value::Call(0, vec![]))],
+    );
+    let f = &mut p.functions[0];
+    for i in 1..3001 {
+        f.statements.push(Stmt::Block(vec![StmtId(i)]));
+        f.body = Some(StmtId(i + 1));
+    }
+    let plan = Prepared::new(&p, 0, |_| false).unwrap();
+    assert_eq!(
+        plan.evaluate(vec![], Budget::default(), &mut NoHost).0,
+        Err(Stop::Over(Bound::Depth))
+    );
+    for i in 0..3000 {
+        p.types.push(Type::Array(TypeId(i), 1));
+    }
+    assert!(matches!(
+        Prepared::new(&p, 0, |_| false),
+        Err(Stop::Over(Bound::Depth))
+    ));
+}
+
+#[test]
+fn admission_follows_addresses_to_writable_statics() {
+    use proverb_erase::{Static, Struct};
+    use proverb_eval::{Prepared, Stop};
+    let mut p = program(
+        vec![Type::Struct(0), Type::Pointer(TypeId(1))],
+        vec![],
+        vec![Stmt::Return(Operand::Read(Place::static_(0)))],
+    );
+    p.structs.push(Struct {
+        name: "Cell".into(),
+        linkage: Default::default(),
+        copy: false,
+        discard: true,
+        has_erased_fields: false,
+        foreign: false,
+        align: None,
+        shared_writes: true,
+        fields: vec![],
+    });
+    p.statics.push(Static {
+        name: "p".into(),
+        ty: TypeId(2),
+        init: vec![Operand::Address(1)],
+        variants: vec![],
+    });
+    p.statics.push(Static {
+        name: "cell".into(),
+        ty: TypeId(1),
+        init: vec![],
+        variants: vec![],
+    });
+    p.functions[0].result = TypeId(2);
+    assert!(matches!(Prepared::new(&p,0,|_|false),Err(Stop::Stuck(s)) if s.contains("writable")));
+    p.structs[0].shared_writes = false;
+    assert!(Prepared::new(&p, 0, |_| false).is_ok());
+}
+
+#[test]
+fn machine_and_address_queries_fail_in_admission_and_at_execution() {
+    use proverb_erase::{Op, Overflow};
+    use proverb_eval::{Host, Prepared, Stop, Val, run_with};
+    struct Supply;
+    impl Host for Supply {
+        fn call(&mut self, _: usize, _: Vec<Val>) -> Option<Result<Val, String>> {
+            Some(Ok(Val::Bool(true)))
+        }
+    }
+    let ptr = Operand::Read(local(1));
+    for value in [
+        Value::Prim(Op::Eq, Overflow::Proved, ptr.clone(), ptr.clone()),
+        Value::Prim(
+            Op::Ne,
+            Overflow::Proved,
+            Operand::Function(0),
+            Operand::Function(0),
+        ),
+        Value::Convert(Overflow::Proved, ptr, TypeId(0)),
+        Value::Convert(Overflow::Proved, Operand::U32(1), TypeId(1)),
+        Value::Call(1, vec![]),
+    ] {
+        let mut p = program(
+            vec![Type::Pointer(TypeId(0))],
+            vec![0, 1],
+            vec![
+                Stmt::Assign(local(1), Value::Address(local(0))),
+                Stmt::Assign(local(0), value),
+                Stmt::Return(Operand::Read(local(0))),
+            ],
+        );
+        let mut query = p.functions[0].clone();
+        p.types.push(Type::Bool);
+        query.result = TypeId(2);
+        query.body = None;
+        query.name = "arch::x86_64::has_avx2".into();
+        p.functions.push(query);
+        assert!(Prepared::new(&p, 0, |_| true).is_err());
+        assert!(matches!(
+            run_with(&p, 0, vec![], Budget::default(), &mut Supply).0,
+            Err(Stop::Stuck(_))
+        ));
+    }
+}
+
+#[test]
+fn supplied_shared_arguments_are_charged_before_the_host_runs() {
+    use proverb_erase::{Arg, Mode, Param};
+    use proverb_eval::{Bound, Host, Prepared, Stop, Val};
+    let mut p = program(
+        vec![Type::Array(TypeId(0), 100)],
+        vec![1, 0],
+        vec![
+            Stmt::Assign(local(0), Value::ArrayRepeat(Operand::U32(7))),
+            Stmt::Assign(local(1), Value::Call(1, vec![Arg::Shared(local(0))])),
+            Stmt::Return(Operand::Read(local(1))),
+        ],
+    );
+    let mut f = p.functions[0].clone();
+    f.name = "len".into();
+    f.body = None;
+    f.statements.clear();
+    f.params = vec![Param {
+        local: LocalId(0),
+        mode: Mode::Shared,
+        limits: None,
+        apart: false,
+    }];
+    p.functions.push(f);
+    struct Length(bool);
+    impl Host for Length {
+        fn call(&mut self, _: usize, args: Vec<Val>) -> Option<Result<Val, String>> {
+            self.0 = true;
+            let Val::Array(a) = &args[0] else {
+                panic!("expected an array")
+            };
+            Some(Ok(Val::Int(a.len() as u128)))
+        }
+    }
+    let plan = Prepared::new(&p, 0, |g| g == 1).unwrap();
+    let mut host = Length(false);
+    let budget = Budget {
+        steps: 200,
+        ..Budget::default()
+    };
+    assert_eq!(
+        plan.evaluate(vec![], budget, &mut host).0,
+        Err(Stop::Over(Bound::Steps))
+    );
+    assert!(!host.0);
+    assert_eq!(
+        plan.evaluate(vec![], Budget::default(), &mut host).0,
+        Ok(Val::Int(100))
+    );
+    assert!(host.0);
+}
+
+#[test]
+fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
+    use proverb_erase::Struct;
+    use proverb_eval::{Bound, Stop, run};
+    let mut p = program(
+        vec![
+            Type::Struct(0),
+            Type::Array(TypeId(1), 5000),
+            Type::Array(TypeId(2), 5000),
+        ],
+        vec![1, 2, 3],
+        vec![
+            Stmt::Assign(local(0), Value::Struct(0, vec![])),
+            Stmt::Assign(local(1), Value::ArrayRepeat(Operand::Read(local(0)))),
+            Stmt::Assign(local(2), Value::ArrayRepeat(Operand::Read(local(1)))),
+            Stmt::Return(Operand::U32(0)),
+        ],
+    );
+    p.structs.push(Struct {
+        name: "S".into(),
+        linkage: Default::default(),
+        copy: true,
+        discard: true,
+        has_erased_fields: false,
+        foreign: false,
+        align: None,
+        shared_writes: false,
+        fields: vec![],
+    });
+    assert_eq!(
+        run(&p, 0, Budget::default()).0,
+        Err(Stop::Over(Bound::Bytes))
+    );
+    p.types[3] = Type::Array(TypeId(2), 20);
+    assert_eq!(
+        run(
+            &p,
+            0,
+            Budget {
+                steps: 20000,
+                ..Budget::default()
+            }
+        )
+        .0,
+        Err(Stop::Over(Bound::Steps))
+    );
 }

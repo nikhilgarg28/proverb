@@ -27,6 +27,9 @@ pub(super) fn admit(
             continue;
         }
         if f.body.is_none() {
+            if machine_query(p, f) {
+                return stuck("a query about the running machine");
+            }
             if !supplied(index) {
                 return stuck(format!("no supplied implementation of {}", f.name));
             }
@@ -50,6 +53,9 @@ pub(super) fn admit(
                             let Some(s) = p.statics.get(id) else {
                                 return stuck("no such static");
                             };
+                            if writable(p, s.ty) {
+                                return stuck("a writable static");
+                            }
                             for op in &s.init {
                                 match op {
                                     Operand::Function(g) => pending.push(*g),
@@ -74,6 +80,12 @@ pub(super) fn admit(
 fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
     let forbidden = match statement {
         Stmt::Assign(_, v) => match v {
+            Value::Prim(_, _, a, b) if address(p, f, a) || address(p, f, b) => {
+                "address arithmetic or comparison"
+            }
+            Value::Convert(_, o, t) if address(p, f, o) || address_type(&p.types[t.0]) => {
+                "address conversion"
+            }
             Value::Use(_)
             | Value::Count(..)
             | Value::Prim(..)
@@ -139,4 +151,56 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
 pub(super) fn same_pointer(p: &Program, f: &Function, o: &Operand, to: TypeId) -> bool {
     matches!(o, Operand::Read(place)
         if matches!(p.types[to.0], Type::Pointer(_)) && p.place_ty(f, place) == to)
+}
+
+// CPU queries (asm.arch.has) are bodyless () -> bool after erasure.
+// Until IR distinguishes them, decline that entire supplied signature.
+// A function with a checked body of that type can still run normally.
+pub(super) fn machine_query(p: &Program, f: &Function) -> bool {
+    f.params.is_empty() && matches!(p.types[f.result.0], Type::Bool)
+}
+
+fn address_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Pointer(_) | Type::ForeignFn | Type::FnPtr(..) | Type::Slice(_)
+    )
+}
+
+fn address(p: &Program, f: &Function, o: &Operand) -> bool {
+    match o {
+        Operand::Address(_) | Operand::Function(_) | Operand::ForeignFn(_) => true,
+        Operand::Read(place) => address_type(&p.types[p.place_ty(f, place).0]),
+        _ => false,
+    }
+}
+
+// Program::writes_static with a worklist, so even deeply nested or
+// shared types cannot exhaust the stack or repeat work exponentially.
+fn writable(p: &Program, t: TypeId) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![t];
+    while let Some(u) = todo.pop() {
+        if !seen.insert(u.0) {
+            continue;
+        }
+        match p.types[u.0] {
+            Type::Struct(i) => {
+                let s = &p.structs[i];
+                if s.shared_writes {
+                    return true;
+                }
+                todo.extend(s.fields.iter().map(|f| f.ty));
+            }
+            Type::Enum(i) => todo.extend(
+                p.enums[i]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().copied()),
+            ),
+            Type::Array(e, _) | Type::Slice(e) => todo.push(e),
+            _ => {}
+        }
+    }
+    false
 }

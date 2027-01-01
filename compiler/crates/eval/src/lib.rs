@@ -19,27 +19,10 @@
 //!
 //! # The bounds
 //!
-//! * steps: one for each call entered, one for each turn of a loop, and
-//!   one for each scalar of a struct, enum or array that a read copies or
-//!   that an array of one repeated value is made of;
-//! * bytes: eight for each scalar the locals of the calls in progress can
-//!   hold ([`cells`]), the same on every target, so that whether a run is
-//!   over the bound does not depend on the target;
-//! * depth: the calls in progress.
-//!
-//! Every scalar that exists was made by a step or is written in the
-//! program, and a call costs its locals and not their sizes (storage
-//! nothing was written to is [`Val::Empty`], whatever its type). So the
-//! time and the memory of a run are bounded by its steps and the size of
-//! the program.
-//!
-//! # What is assumed of the program
-//!
-//! The program passed Core's checks. A pointer therefore never outlives
-//! the call whose local it names; the cells of a call that returned are
-//! reused, and a program that broke this rule would read another call's
-//! local. That is a wrong answer, never memory unsafety: this crate has no
-//! `unsafe`.
+//! Charge calls, locals, statements, loop turns and nodes copied or
+//! initialized. Reserve space for every node in statics and live frames.
+//! The input must be checked specialized IR. Even so, check lifetimes on
+//! every indirect access, since a later call can reuse the same storage.
 
 mod prepare;
 mod prim;
@@ -50,6 +33,7 @@ use proverb_erase::{
     Stmt, StmtId, Type, TypeId, Value,
 };
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// One step of a path into a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +53,9 @@ pub enum Step {
 /// A place: a cell and a path into its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {
+    /// Monotonic cell identity, matching TreeRun even when a slot is reused.
     pub cell: usize,
+    slot: usize,
     pub path: Vec<Step>,
 }
 
@@ -84,9 +70,9 @@ pub enum Val {
     Unit,
     /// The address of a function: its index.
     Fn(usize),
-    Ref(Box<Ref>),
+    Ref(Arc<Ref>),
     /// A slice: `len` elements from `lo` of the array at a place.
-    Slice(Box<Ref>, u64, u64),
+    Slice(Arc<Ref>, u64, u64),
     Struct(Vec<Val>),
     Enum(u32, Vec<Val>),
     Array(Vec<Val>),
@@ -156,24 +142,19 @@ fn refused<T>(form: &str) -> Run<T> {
 
 static EMPTY: Val = Val::Empty;
 
-/// The scalars in a value.
-fn scalars(v: &Val) -> u64 {
+/// Count every node, including the tag of a variant with no payload.
+fn nodes(v: &Val) -> u64 {
     match v {
         Val::Struct(vs) | Val::Enum(_, vs) | Val::Array(vs) => {
-            vs.iter().map(scalars).fold(0, u64::saturating_add)
+            vs.iter().map(nodes).fold(1, u64::saturating_add)
         }
         _ => 1,
     }
 }
 
-/// What copying a value costs: its scalars if it is a struct, an enum or
-/// an array, and nothing if it is a scalar.
-fn weight(v: &Val) -> u64 {
-    match v {
-        Val::Struct(_) | Val::Enum(..) | Val::Array(_) => scalars(v),
-        _ => 0,
-    }
-}
+// A target-independent allowance for a Val, cell identity and vector storage.
+const NODE_BYTES: u64 = 64;
+const MAX_NESTING: usize = 2048;
 
 /// What an operation needs to know of a scalar's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,39 +165,51 @@ enum Kind {
     Other,
 }
 
-/// The scalars a value of a type can hold: one for a number, `bool`,
-/// `char` or pointer, two for a slice, an enum's tag and its largest
-/// payload, and the sum over a struct's fields or an array's elements.
-fn cells(p: &Program, t: TypeId, known: &mut [Option<u64>]) -> u64 {
-    if let Some(n) = known[t.0] {
-        return n;
+/// Validate aggregate depth before recursive layout, initialization, cloning
+/// and drop. Memoize depth as well as size so sharing cannot hide a long path.
+fn shape(
+    p: &Program,
+    t: TypeId,
+    known: &mut [Option<(u64, usize)>],
+    level: usize,
+) -> Run<(u64, usize)> {
+    if level > 256 {
+        return Err(Stop::Over(Bound::Depth));
     }
-    let mut all = |ts: &mut dyn Iterator<Item = TypeId>| {
-        ts.map(|t| cells(p, t, known)).fold(0, u64::saturating_add)
+    if let Some(pair) = known[t.0] {
+        return Ok(pair);
+    }
+    let mut depth = 1;
+    let mut child = |u| {
+        let (n, d) = shape(p, u, known, level + 1)?;
+        depth = depth.max(1 + d);
+        Ok::<_, Stop>(n)
     };
-    let count = match &p.types[t.0] {
-        Type::Unit => 0,
-        Type::U32
-        | Type::Integer { .. }
-        | Type::Bool
-        | Type::Char
-        | Type::Float(_)
-        | Type::Pointer(_)
-        | Type::ForeignFn
-        | Type::FnPtr(..) => 1,
-        Type::Slice(_) => 2,
-        Type::Array(e, n) => cells(p, *e, known).saturating_mul(*n),
-        Type::Struct(s) => all(&mut p.structs[*s].fields.iter().map(|f| f.ty)),
-        Type::Enum(e) => p.enums[*e]
-            .variants
+    let n = match &p.types[t.0] {
+        Type::Array(e, n) => child(*e)?.saturating_mul(*n),
+        Type::Struct(i) => p.structs[*i]
+            .fields
             .iter()
-            .map(|v| all(&mut v.fields.iter().copied()))
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1),
+            .try_fold(0u64, |n, f| Ok::<_, Stop>(n.saturating_add(child(f.ty)?)))?,
+        Type::Enum(i) => {
+            let mut largest = 0;
+            for v in &p.enums[*i].variants {
+                let mut sum = 0u64;
+                for &u in &v.fields {
+                    sum = sum.saturating_add(child(u)?);
+                }
+                largest = largest.max(sum);
+            }
+            largest
+        }
+        _ => 0,
     };
-    known[t.0] = Some(count);
-    count
+    if depth > 256 {
+        return Err(Stop::Over(Bound::Depth));
+    }
+    let result = (n.saturating_add(1), depth);
+    known[t.0] = Some(result);
+    Ok(result)
 }
 
 /// What is fixed for a function: the bytes of its locals, and which of
@@ -255,6 +248,9 @@ struct Machine<'p, 'h> {
     allowed: Option<&'p BTreeSet<usize>>,
     /// The statics, then the locals of each call in progress.
     cells: Vec<Val>,
+    identities: Vec<usize>,
+    next: usize,
+    nesting: usize,
     /// What is left of each bound.
     left: Budget,
     /// The least that was ever left of the bytes and of the depth.
@@ -276,6 +272,7 @@ struct Plan {
     layouts: Vec<Layout>,
     shapes: Vec<Shape>,
     statics: Vec<Val>,
+    static_nodes: u64,
 }
 
 impl<'p> Prepared<'p> {
@@ -295,7 +292,7 @@ impl<'p> Prepared<'p> {
         })
     }
 
-    /// Run on the current large-stack compiler worker, with a fresh host.
+    /// Run with a fresh host on a worker sized for the nesting limit.
     ///
     /// Whoever turns the result into data must refuse two things in it that
     /// are no error here: `Val::Empty`, storage that the function left
@@ -305,12 +302,32 @@ impl<'p> Prepared<'p> {
         &self,
         args: Vec<Val>,
         budget: Budget,
+        host: &mut (dyn Host + Send),
+    ) -> (Run<Val>, Budget) {
+        on_worker(move || self.evaluate_here(args, budget, host))
+    }
+
+    fn evaluate_here(
+        &self,
+        args: Vec<Val>,
+        budget: Budget,
         host: &mut dyn Host,
     ) -> (Run<Val>, Budget) {
         let mut m = self
             .plan
             .machine(self.p, self.allowed.as_ref(), budget, host);
-        let result = m.call(self.entry, args);
+        let result = (|| {
+            let bytes = self.plan.static_nodes * NODE_BYTES;
+            if bytes > m.left.bytes {
+                return Err(Stop::Over(Bound::Bytes));
+            }
+            m.spend(self.plan.static_nodes)?;
+            m.left.bytes -= bytes;
+            m.low.bytes = m.left.bytes;
+            m.cells.clone_from(&self.plan.statics);
+            m.identities.extend(0..m.next);
+            m.call(self.entry, args)
+        })();
         (result, m.used(budget))
     }
 }
@@ -318,6 +335,9 @@ impl<'p> Prepared<'p> {
 impl Plan {
     fn new(p: &Program) -> Run<Self> {
         let mut known = vec![None; p.types.len()];
+        for i in 0..p.types.len() {
+            shape(p, TypeId(i), &mut known, 0)?;
+        }
         let layouts = native_layout::layouts(p).map_err(Stop::Stuck)?;
         let shapes = p
             .functions
@@ -331,7 +351,7 @@ impl Plan {
                     bytes: f
                         .locals
                         .iter()
-                        .map(|l| cells(p, l.ty, &mut known).saturating_mul(8))
+                        .map(|l| known[l.ty.0].unwrap().0.saturating_mul(NODE_BYTES))
                         .fold(0, u64::saturating_add),
                     by_reference,
                 }
@@ -341,9 +361,17 @@ impl Plan {
             layouts,
             shapes,
             statics: Vec::new(),
+            static_nodes: 0,
         };
         let mut host = NoHost;
         let mut m = prepared.machine(p, None, Budget::default(), &mut host);
+        let mut count = 0u64;
+        for s in &p.statics {
+            count = count.saturating_add(known[s.ty.0].unwrap().0);
+            if count.saturating_mul(NODE_BYTES) > Budget::default().bytes {
+                return Err(Stop::Over(Bound::Bytes));
+            }
+        }
         for s in &p.statics {
             let mut scalars = s.init.iter();
             let mut tags = s.variants.iter();
@@ -354,6 +382,7 @@ impl Plan {
             m.cells.push(v);
         }
         prepared.statics = m.cells;
+        prepared.static_nodes = count;
         Ok(prepared)
     }
 
@@ -370,7 +399,10 @@ impl Plan {
             layouts: &self.layouts,
             shapes: &self.shapes,
             allowed,
-            cells: self.statics.clone(),
+            cells: Vec::new(),
+            identities: Vec::new(),
+            next: self.statics.len(),
+            nesting: MAX_NESTING,
             left: budget,
             low: budget,
         }
@@ -478,8 +510,9 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(match o {
             Operand::ForeignFn(_) => return stuck("foreign function"),
             Operand::Address(s) => (
-                Val::Ref(Box::new(Ref {
+                Val::Ref(Arc::new(Ref {
                     cell: *s,
+                    slot: *s,
                     path: vec![],
                 })),
                 Kind::Other,
@@ -523,7 +556,14 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// The part of a cell's value at a path.
     fn part(&self, r: &Ref) -> Run<&Val> {
-        let Some(mut v) = self.cells.get(r.cell) else {
+        Self::part_in(&self.cells, &self.identities, r)
+    }
+
+    fn part_in<'a>(cells: &'a [Val], identities: &[usize], r: &Ref) -> Run<&'a Val> {
+        if identities.get(r.slot) != Some(&r.cell) {
+            return stuck("a pointer to a local whose call has ended");
+        }
+        let Some(mut v) = cells.get(r.slot) else {
             return stuck("a pointer to a local whose call has ended");
         };
         for step in &r.path {
@@ -564,7 +604,10 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// Replace the part of a cell's value at a path.
     fn write(&mut self, r: &Ref, new: Val) -> Run<()> {
-        let Some(mut v) = self.cells.get_mut(r.cell) else {
+        if self.identities.get(r.slot) != Some(&r.cell) {
+            return stuck("a pointer to a local whose call has ended");
+        }
+        let Some(mut v) = self.cells.get_mut(r.slot) else {
             return stuck("a pointer to a local whose call has ended");
         };
         for step in &r.path {
@@ -572,6 +615,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Step::Field { index, of } => {
                     // The first write to a field of a struct makes its fields.
                     if matches!(v, Val::Empty) {
+                        self.left.steps = self
+                            .left
+                            .steps
+                            .checked_sub(u64::from(*of))
+                            .ok_or(Stop::Over(Bound::Steps))?;
                         *v = Val::Struct(vec![Val::Empty; *of as usize]);
                     }
                     let Val::Struct(vs) = v else {
@@ -619,7 +667,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
         } else {
             Ok(Ref {
-                cell,
+                cell: self.identities[cell],
+                slot: cell,
                 path: Vec::new(),
             })
         }
@@ -680,12 +729,16 @@ impl<'p, 'h> Machine<'p, 'h> {
             Root::Static(s) => (
                 Ref {
                     cell: s,
+                    slot: s,
                     path: Vec::new(),
                 },
                 self.p.statics[s].ty,
             ),
         };
         for proj in &p.path {
+            if r.path.len() >= 256 {
+                return Err(Stop::Over(Bound::Depth));
+            }
             match (proj, &self.p.types[t.0]) {
                 (Proj::Deref, Type::Pointer(u)) => {
                     let Val::Ref(to) = self.part(&r)? else {
@@ -736,10 +789,10 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     // --- values ---
 
-    /// An operand's value and kind. A read copies: it costs the weight of
-    /// what it copies.
+    /// Charge the full tree before cloning any part of it.
     fn operand(&mut self, fr: Frame, o: &Operand) -> Run<(Val, Kind)> {
         let Operand::Read(p) = o else {
+            self.spend(1)?;
             return self.constant(o);
         };
         // A read of a local that is not a parameter by reference, the
@@ -750,13 +803,15 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             _ => {
                 let (r, t) = self.place(fr, p)?;
-                (self.part(&r)?, t)
+                (Self::part_in(&self.cells, &self.identities, &r)?, t)
             }
         };
-        let cost = weight(v);
-        let v = v.clone();
-        self.spend(cost)?;
-        Ok((v, self.kind(t)))
+        self.left.steps = self
+            .left
+            .steps
+            .checked_sub(nodes(v))
+            .ok_or(Stop::Over(Bound::Steps))?;
+        Ok((v.clone(), self.kind(t)))
     }
 
     fn of_prim(out: prim::Out) -> Run<Val> {
@@ -774,7 +829,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Value::Use(o) | Value::FloatBitConversion(o) => Ok(self.operand(fr, o)?.0),
             Value::Prim(op, mode, a, b) => {
                 let (a, ka) = self.operand(fr, a)?;
-                let (b, _) = self.operand(fr, b)?;
+                let (b, kb) = self.operand(fr, b)?;
                 // An operation's width is its operands'; a flag's result
                 // is a `bool`.
                 let width = if *mode == Overflow::Flag {
@@ -799,7 +854,15 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 match (width, a, b) {
                     (Kind::Int { bits, signed }, Val::Int(x), Val::Int(y)) => {
-                        Self::of_prim(prim::arith(*op, *mode, bits, signed, x, y))
+                        Self::of_prim(prim::arith(
+                            *op,
+                            *mode,
+                            bits,
+                            signed,
+                            x,
+                            y,
+                            matches!(kb, Kind::Int { signed: true, .. }),
+                        ))
                     }
                     (_, Val::Bool(x), Val::Bool(y)) => match op {
                         Op::BitAnd => Ok(Val::Bool(x && y)),
@@ -850,16 +913,14 @@ impl<'p, 'h> Machine<'p, 'h> {
             },
             Value::Struct(_, os) => Ok(Val::Struct(self.operands(fr, os)?)),
             Value::Enum(_, variant, os) => Ok(Val::Enum(*variant as u32, self.operands(fr, os)?)),
-            Value::Address(p) => Ok(Val::Ref(Box::new(self.place(fr, p)?.0))),
+            Value::Address(p) => Ok(Val::Ref(Arc::new(self.place(fr, p)?.0))),
             Value::Array(os) => Ok(Val::Array(self.operands(fr, os)?)),
             Value::ArrayRepeat(o) => {
                 let Type::Array(_, n) = self.p.types[dest.0] else {
                     return stuck("a repeated array assigned to a non-array");
                 };
                 let v = self.operand(fr, o)?.0;
-                // One step per element at least, so that a long array of
-                // values holding no scalar is not free to make.
-                self.spend(n.saturating_mul(scalars(&v).max(1)))?;
+                self.spend(n.saturating_mul(nodes(&v)))?;
                 Ok(Val::Array(vec![v; n as usize]))
             }
             Value::Range(p, lo, hi) => {
@@ -870,7 +931,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 if lo > hi || hi > n {
                     return stuck("a range outside its sequence");
                 }
-                Ok(Val::Slice(Box::new(base), first + lo, hi - lo))
+                Ok(Val::Slice(Arc::new(base), first + lo, hi - lo))
             }
             Value::Len(p, _) => {
                 let (r, t) = self.place(fr, p)?;
@@ -910,6 +971,9 @@ impl<'p, 'h> Machine<'p, 'h> {
         let Some(f) = p.functions.get(g) else {
             return stuck("no such function");
         };
+        if f.body.is_none() && prepare::machine_query(self.p, f) {
+            return stuck("a query about the running machine");
+        }
         if self.allowed.is_some_and(|seen| !seen.contains(&g)) {
             return stuck("call outside the admitted code");
         }
@@ -936,8 +1000,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                                 self.operand(caller, &Operand::Read(p.clone()))?.0
                             }
                             Arg::Shared(place) => {
-                                let (at, _) = self.place(caller, place)?;
-                                self.part(&at)?.clone()
+                                self.operand(caller, &Operand::Read(place.clone()))?.0
                             }
                             Arg::Mutable(_) => {
                                 return stuck(format!(
@@ -956,6 +1019,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 None => stuck(format!("a call of {}, which has no body", f.name)),
             };
         };
+        self.spend(f.locals.len() as u64)?;
         let bytes = self.shapes[g].bytes;
         if self.left.depth == 0 {
             return Err(Stop::Over(Bound::Depth));
@@ -971,6 +1035,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             function: g,
             base: self.cells.len(),
         };
+        self.identities
+            .extend(self.next..self.next + f.locals.len());
+        self.next += f.locals.len();
         self.cells
             .extend(f.locals.iter().map(|l| match p.types[l.ty.0] {
                 Type::Unit => Val::Unit,
@@ -983,7 +1050,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                         Arg::Value(o) => self.operand(caller, o)?.0,
                         Arg::Moved(p) => self.operand(caller, &Operand::Read(p.clone()))?.0,
                         Arg::Shared(place) | Arg::Mutable(place) => {
-                            Val::Ref(Box::new(self.place(caller, place)?.0))
+                            Val::Ref(Arc::new(self.place(caller, place)?.0))
                         }
                     };
                 }
@@ -999,6 +1066,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
         let flow = self.exec(fr, body)?;
         self.cells.truncate(fr.base);
+        self.identities.truncate(fr.base);
         self.left.depth += 1;
         self.left.bytes += bytes;
         match flow {
@@ -1008,6 +1076,17 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     fn exec(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
+        if self.nesting == 0 {
+            return Err(Stop::Over(Bound::Depth));
+        }
+        self.spend(1)?;
+        self.nesting -= 1;
+        let flow = self.exec_stmt(fr, id);
+        self.nesting += 1;
+        flow
+    }
+
+    fn exec_stmt(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
         let p = self.p;
         match &p.functions[fr.function].statements[id.0] {
             Stmt::Block(ids) => {
@@ -1100,13 +1179,8 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 }
 
-/// The stack of the thread a run is made on. A run nests one frame of this
-/// crate for each statement inside a statement and each call in progress,
-/// which the depth bound and the program's text bound; the memory is
-/// reserved, and used only as far as a run goes. It is sized for the depth
-/// bound of [`Budget::default`] with room to spare; a caller that raises that
-/// bound a thousandfold would need a larger stack.
-const STACK_BYTES: usize = 1 << 30;
+/// Live statements are bounded across all calls, including recursive ones.
+const STACK_BYTES: usize = 128 << 20;
 
 /// Run a function that takes no arguments on a thread of its own: its
 /// result, and what the run used.
@@ -1136,7 +1210,16 @@ pub fn run_with(
             Ok(m) => m,
             Err(stop) => return (Err(stop), nothing),
         };
-        prepared.evaluate(args, budget, host)
+        prepared.evaluate_here(args, budget, host)
+    };
+    on_worker(on_thread)
+}
+
+fn on_worker(on_thread: impl FnOnce() -> (Run<Val>, Budget) + Send) -> (Run<Val>, Budget) {
+    let nothing = Budget {
+        steps: 0,
+        bytes: 0,
+        depth: 0,
     };
     std::thread::scope(|s| {
         match std::thread::Builder::new()
@@ -1178,10 +1261,15 @@ pub fn run_main_counted(p: &Program, budget: Budget) -> (String, Budget) {
         return ("stuck: no function main".into(), nothing);
     };
     let (result, used) = run(p, main, budget);
-    let text = match result {
+    (render(p, main, &result), used)
+}
+
+/// Render a completed attempt without running it again.
+pub fn render(p: &Program, main: usize, result: &Result<Val, Stop>) -> String {
+    match result {
         Ok(v) => {
             let mut out = Vec::new();
-            leaves(p, p.functions[main].result, &v, &mut out);
+            leaves(p, p.functions[main].result, v, &mut out);
             match out[..] {
                 [(Val::Int(n), Type::Integer { bits, signed: true })] => {
                     format!("returns {}", prim::form(*bits, true, *n) as i128)
@@ -1197,8 +1285,7 @@ pub fn run_main_counted(p: &Program, budget: Budget) -> (String, Budget) {
         Err(Stop::Over(Bound::Steps)) => "over the bound on steps".into(),
         Err(Stop::Over(Bound::Bytes)) => "over the bound on bytes".into(),
         Err(Stop::Over(Bound::Depth)) => "over the bound on nested calls".into(),
-    };
-    (text, used)
+    }
 }
 
 /// The scalars of a result with their types, in order.

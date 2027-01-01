@@ -1,42 +1,77 @@
 # Evaluating checked code
 
-This crate runs erased code on values that are trees, inside the compiler
-and with no native backend. Its reference is
-[TreeRun.lean](../../../lean/Proverb/CoreSpec/TreeRun.lean). Nothing in the
-compiler calls it yet: `cargo xtask diff-run` compares it with the model and
-with compiled programs.
+This crate runs specialized erased code on trees. Its reference is
+[TreeRun.lean](../../../lean/Proverb/CoreSpec/TreeRun.lean). No compiler
+stage uses the evaluator yet.
+
+## Contract
+
+The proposed `trusted.evaluator` contract in draft RFC 0243 is the target
+for callers that accept a result as data.
+
+> If the compiler says that `f` returned some bytes, then the following
+> holds on every machine that the target allows, and for every placement
+> of statics and functions in memory. The program with all statics in place,
+> started at `f` with no permission but `&Abort`, has a run by the rules
+> of chapter 13 that returns those bytes. Each `run` inside it stands
+> for a call.
+
+This crate alone cannot establish the whole contract. Check permissions,
+proofs, dependencies and supplied function identities before erasure.
+Erase checked Core with `Specialization::AlwaysSpecialize`. Supply only
+deterministic, bounded implementations of authorized operations. For a
+closed entry, pass no arguments. A caller accepting bytes must validate
+the result shape, reject local addresses and check that every unwritten
+part is allowed by the type.
 
 ## Use
 
-Erase the checked Core with `Specialization::AlwaysSpecialize`. Permissions,
-`trusted` declarations and proofs are gone after erasure, so the caller must
-decide before it whether code may run at compile time. This crate can't.
+`Prepared::new` checks the entry and follows function and static references
+even in untaken branches. It rejects writable statics (including cells),
+atomic steps, allocation, foreign calls, address comparisons, conversions
+between addresses and numbers, and raw memory operations. Target layout
+queries are deterministic. CPU feature queries have no distinct opcode.
+Until they can be distinguished, both admission and execution refuse any
+bodyless function of the erased signature `() -> bool`.
 
-`Prepared::new` admits one entry and everything it can reach, in every
-branch. It refuses foreign functions, functions without a body that the
-caller doesn't supply, atomic steps, allocation and raw memory operations.
-`Prepared::evaluate` then runs the entry, any number of times. Each run has
-fresh locals, its own copy of the statics and its own bounds on steps, bytes
-and nested calls. Run it on a worker with the compiler's usual large stack.
+`Prepared::evaluate` uses a fresh worker and store. References carry
+monotonic cell identities so the reuse of a stack slot cannot revive a
+pointer. The direct `run` helpers exercise executed paths for differential
+tests and bypass admission. Do not use them to accept a constant.
 
-The result may hold unwritten storage and addresses of locals. The caller
-must refuse them, as `Prepared::evaluate` says.
+## Bounds
 
-`Prepared::new` computes the layouts and statics of the whole program, and
-each run copies all statics. A caller with many entries should share that
-work first.
+Every container, tag-only variant, unit and scalar counts as one node
+plus its children. Copies and repeats pay for the entire tree before
+allocation. Calls, locals, statements, loop turns and immediate operands
+also consume steps. A shared argument copied for a supplied function
+costs the same as a read.
+
+Reserve 64 bytes per possible node in the statics and live frames,
+including the largest payload of each enum. These are portable evaluation
+units. Process memory also includes the IR, layouts, worker stack, allocator
+overhead and temporary values. Preparation checks the default limit before
+building any static. Each evaluation checks its own budget before copying
+the statics. Preparation still computes layouts and initializers for the
+whole program. Share that work before using many entries.
+
+In addition to the call budget, the evaluator limits live statement
+nesting across calls to 2,048 and aggregate depth to 256. Reaching a
+nesting limit stops the run with a depth error.
 
 ## Checks
 
-From `compiler/`:
+From `compiler/` run
 
 ```sh
 cargo test --locked -p proverb-eval
 cargo test --locked -p proverb-testkit --test compile_time_runs
 (cd ../lean && lake build core-run)
-cargo xtask diff-run
+cargo xtask diff-run --core
 ```
 
-`diff-run` compares the outcome of each specialized program, the steps, bytes
-and calls that it used, and three runs with one tight bound each. Where the
-evaluator refuses a memory operation, the model must refuse the same one.
+The comparison checks whole trees, costs of completed returns and three
+tight budgets. It checks the prepared path against the direct run on
+admitted programs. The direct path and Lean must agree on each refused
+operation. A separate aggregate entry exercises shapes the scalar backend
+harness cannot observe.

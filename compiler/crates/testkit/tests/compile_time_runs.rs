@@ -18,12 +18,7 @@ fn result(source: &str, name: &str) -> Result<Val, Stop> {
         let path = format!("{}{name}", main.strip_suffix("main").unwrap());
         let entry = (ir.functions.iter().position(|f| f.name == path)).expect("the function");
         let prepared = Prepared::new(&ir, entry, |_| false)?;
-        let run = || prepared.evaluate(vec![], Budget::default(), &mut NoHost).0;
-        // The run has a stack like a compiler worker's.
-        std::thread::scope(|s| {
-            let worker = std::thread::Builder::new().stack_size(64 << 20);
-            worker.spawn_scoped(s, run).unwrap().join().unwrap()
-        })
+        prepared.evaluate(vec![], Budget::default(), &mut NoHost).0
     })
     .unwrap()
 }
@@ -98,4 +93,17 @@ fn main() -> u32 {
         panic!("a function with no body ran");
     };
     assert!(why.contains("rotate_left"), "{why}");
+}
+
+#[test]
+fn wide_unsigned_shift() {
+    assert_eq!(
+        numbers(
+            "fn sh(a: i32, n: u128) -> i32 { a >> n }
+fn shifted() -> i32 { sh(-5, 1u128 << 127) }
+fn main() -> u32 { let _ = shifted(); 0 }",
+            "shifted"
+        ),
+        [u128::MAX]
+    );
 }
