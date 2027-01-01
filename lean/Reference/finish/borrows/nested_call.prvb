@@ -1,0 +1,15 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn val(x: &mut u32, v: u32) {}
+
+fn id(x: &mut u32) -> u32 {
+    x
+}
+
+fn f(n: N) {
+    let mut n = n;
+    val(&mut n.x, id(&mut n.x));
+}

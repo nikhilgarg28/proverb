@@ -16,6 +16,7 @@ mod comparison_derives;
 mod exposure;
 mod image;
 mod inputs;
+pub use comparison_derives::compares_numbers;
 pub use inputs::{CrateInput, Inputs};
 mod uses;
 pub use uses::Uses;

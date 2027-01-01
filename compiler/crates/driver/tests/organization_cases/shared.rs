@@ -1,6 +1,6 @@
 //! Render the same visibility and import graphs in both languages and Lean.
 
-use super::{Scratch, check, package, proverb, reference, rustc, rustc_warning, write};
+use super::{Scratch, check, every, package, proverb, reference, rustc, rustc_warning, write};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -284,9 +284,11 @@ impl UnusedCase {
 #[test]
 fn unused_imports_agree_with_rustc() {
     let scratch = Scratch::new();
-    for (index, case) in unused_import_matrix().iter().enumerate() {
-        case.execute(&scratch.0.join(index.to_string()));
-    }
+    every(
+        &unused_import_matrix(),
+        |case| &case.label,
+        |index, case| case.execute(&scratch.0.join(index.to_string())),
+    );
 }
 
 #[test]
@@ -312,9 +314,11 @@ fn unused_imports_agree_with_the_lean_model() {
 #[test]
 fn descendant_and_field_privacy_agree_with_rustc() {
     let scratch = Scratch::new();
-    for (index, case) in visibility_matrix().iter().enumerate() {
-        case.execute(&scratch.0.join(index.to_string()));
-    }
+    every(
+        &visibility_matrix(),
+        |case| &case.label,
+        |index, case| case.execute(&scratch.0.join(index.to_string())),
+    );
 }
 
 #[test]

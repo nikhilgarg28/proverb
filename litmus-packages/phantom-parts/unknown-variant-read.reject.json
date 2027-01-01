@@ -1,0 +1,16 @@
+{
+ "question": "Can a program take a permission out of a union without a proof that it is there?",
+ "spec": [
+  "types.class.phantom",
+  "ops.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n#[derive(Phantom)]\nunion Place {\n    Here(Token),\n    Away,\n}\n\nfn take(p: Place) -> Token {\n    match p {\n        Place::Here(t) => t,\n        Place::Away => unreachable(_),\n    }\n}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "no fact in scope proves"
+ }
+}

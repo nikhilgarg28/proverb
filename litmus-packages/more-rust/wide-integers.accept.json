@@ -1,0 +1,14 @@
+{
+  "question": "Do 128-bit integers cross, with both halves and their sign?",
+  "spec": [
+    "rust.types.wide"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn next(n: u128) -> u128 { n + 1 }\npub fn less(n: i128) -> Option<i128> { n.checked_sub(1) }\n",
+    "app/src/main.prvb": "use rust::helpers::{less, next};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    if next(36893488147419103231u128) != 36893488147419103232u128 { return 1; }\n    match less(-18446744073709551616i128) {\n        Some(n) => if n == -18446744073709551617i128 { 0 } else { 2 },\n        None => 3,\n    }\n}\n"
+  }
+}

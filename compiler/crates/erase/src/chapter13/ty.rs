@@ -277,31 +277,11 @@ impl RTy {
             | RTyKind::Record(_) => {}
         }
     }
-
-    /// Whether it leaves out a type that has no value at run time, at any
-    /// depth: then distinct core types have it.
-    pub(crate) fn hides(&self) -> bool {
-        match &**self {
-            RTyKind::Erased => true,
-            RTyKind::Ptr(t)
-            | RTyKind::Static(t)
-            | RTyKind::Array(t, _)
-            | RTyKind::Slice(t)
-            | RTyKind::Package(t, _)
-            | RTyKind::CResult(t)
-            | RTyKind::CPayload(t) => t.hides(),
-            RTyKind::Tuple(ts) | RTyKind::Named { args: ts, .. } => ts.iter().any(RTy::hides),
-            RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
-                ps.iter().any(|(_, t)| t.hides()) || r.hides()
-            }
-            _ => false,
-        }
-    }
 }
 
 /// An implementation that tells apart the instances of one definition at
-/// closed types. The runtime types do, unless one of them leaves out a type:
-/// an implementation chosen for that type may still run. What a body does
+/// closed types. The runtime types do, unless another core type may have one of
+/// them: an implementation chosen for that type may still run. What a body does
 /// depends on such a type only through evidence: its own, and that which a
 /// type it names carries (`core.check.evidence`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
@@ -324,7 +304,6 @@ pub struct ClosedType {
 impl From<RTy> for ClosedType {
     /// Of a type that no other has the runtime type of.
     fn from(ty: RTy) -> Self {
-        debug_assert!(!ty.hides());
         ClosedType { ty, chosen: vec![] }
     }
 }
@@ -1054,11 +1033,15 @@ impl<'p> Cx<'p> {
                 r
             }
             Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
-                let params = modes
+                let mut params: Vec<(crate::Mode, RTy)> = modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
                     .collect();
+                // C passes nothing for a right (`foreign.callback.pointer`)
+                if matches!(t, Ty::ExternFn { .. }) {
+                    params.retain(|(_, t)| t.is_runtime());
+                }
                 let ret = self.rty(ret)?;
                 match t {
                     Ty::ExternFn { .. } => RTyKind::ExternFn(params, ret),
@@ -1079,32 +1062,60 @@ impl<'p> Cx<'p> {
         }))
     }
 
+    /// Whether another core type may have the runtime type of `t`: some part
+    /// of `t` has no value at run time, or is a trait value, whose runtime
+    /// type leaves out what its bounds say. The runtime type alone doesn't
+    /// show it, since a pointer to such a part is a pointer to `()`.
+    fn shares_runtime_type(&self, t: &Ty) -> bool {
+        any_component(t, &|u| match u {
+            Ty::Logical { .. } | Ty::Any { .. } => true,
+            Ty::Named { name, .. } => {
+                declared(&self.p.structs, name).is_some_and(|d| d.phantom)
+                    || declared(&self.p.enums, name).is_some_and(|d| d.phantom)
+            }
+            _ => false,
+        })
+    }
+
     /// What tells apart the instances of one definition at the closed types
     /// `ts`, with the evidence `es` for its bounds there.
     pub(super) fn instance_at(&self, ts: &[Ty], es: &[c::Ev]) -> Result<(Vec<RTy>, Vec<Chosen>)> {
         let types = ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>()?;
         let mut chosen = vec![];
-        if types.iter().any(RTy::hides) {
-            for (t, rt) in ts.iter().zip(&types) {
-                if rt.hides() {
-                    self.chosen_in(t, &mut chosen)?;
-                }
-            }
-            self.chosen_by(es, &mut chosen)?;
-        }
+        self.chosen_at(ts, es, &mut chosen)?;
         Ok((types, chosen))
     }
 
+    /// The implementations that tell apart what is at `ts`, with the evidence
+    /// `es`. Inside a trait value, `ts` may name the types that it hides.
+    fn chosen_at(&self, ts: &[Ty], es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        if !ts.iter().any(|t| self.shares_runtime_type(t)) {
+            return Ok(());
+        }
+        for t in ts.iter().filter(|t| self.shares_runtime_type(t)) {
+            self.chosen_in(t, chosen)?;
+        }
+        self.chosen_by(es, chosen)
+    }
+
+    /// The implementations that `es` names, at their types. A hidden type has
+    /// one placeholder there, as in `rty`: what runs for it comes with the
+    /// trait value.
     fn chosen_by(&self, es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        let at = |t: &Ty| match t {
+            Ty::Param { .. } => Ok(RTy::int(8, false)),
+            _ => self.rty(t),
+        };
         for e in es {
             if let c::Ev::Impl {
                 name, types, reqs, ..
             } = e
             {
-                let (types, inner) = self.instance_at(types, reqs)?;
+                let mut inner = vec![];
+                self.chosen_at(types, reqs, &mut inner)?;
                 chosen.push(Chosen {
                     implementation: name.as_str().into(),
-                    types,
+                    types: types.iter().map(at).collect::<Result<_>>()?,
                     chosen: inner,
                 });
             }
@@ -1114,10 +1125,7 @@ impl<'p> Cx<'p> {
 
     /// The implementations in the evidence that the type `t` carries.
     fn chosen_in(&self, t: &Ty, out: &mut Vec<Chosen>) -> Result<()> {
-        let mut at = |ts: &[Ty], es: &[c::Ev]| {
-            out.extend(self.instance_at(ts, es)?.1);
-            Ok(())
-        };
+        let mut at = |ts: &[Ty], es: &[c::Ev]| self.chosen_at(ts, es, out);
         match t {
             Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => Ok(()),
             Ty::Ptr { target: u }
@@ -1126,7 +1134,7 @@ impl<'p> Cx<'p> {
             | Ty::Slice { elem: u }
             | Ty::Any { body: u, .. } => at(std::slice::from_ref(u), &[]),
             Ty::Tuple { elems, .. } => at(elems, &[]),
-            Ty::FnPtr { params, ret, .. } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 at(params, &[])?;
                 at(std::slice::from_ref(ret), &[])
             }

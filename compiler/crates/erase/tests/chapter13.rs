@@ -15,7 +15,7 @@ fn corpus() -> PathBuf {
 
 fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) -> T {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    c::terms::with_store(st, || serde_json::from_str(&text))
+    c::terms::with_store(st, || c::terms::from_json(&text))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
@@ -206,6 +206,46 @@ fn every_accepted_program_erases_to_verified_ir() {
             "{totals:?}"
         );
     }
+}
+
+/// A by-value argument whose operand is a `move` of a whole place erases to
+/// `Arg::Moved`; other by-value arguments stay `Arg::Value`.
+#[test]
+fn whole_place_moves_keep_their_move_in_call_arguments() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let mut moved = 0;
+    let mut values = 0;
+    for (mut st, _name, program) in programs() {
+        let checked = Checked13::new(&mut st, &program).unwrap();
+        let Ok(ir) = erase_with(
+            &checked,
+            checked.target(),
+            Specialization::AlwaysSpecialize,
+            1,
+        ) else {
+            continue;
+        };
+        for f in &ir.functions {
+            for s in &f.statements {
+                let args = match s {
+                    proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(_, args))
+                    | proverb_erase::Stmt::Assign(_, proverb_erase::Value::CallPtr(_, args)) => {
+                        args
+                    }
+                    _ => continue,
+                };
+                for a in args {
+                    match a {
+                        proverb_erase::Arg::Moved(_) => moved += 1,
+                        proverb_erase::Arg::Value(_) => values += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(moved > 0, "no call argument erased as a whole-place move");
+    assert!(values > 0, "no call argument erased as a plain value");
 }
 
 /// The accepted programs that erasure cannot lower yet are kept apart, so that

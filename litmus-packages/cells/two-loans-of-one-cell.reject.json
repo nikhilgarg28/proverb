@@ -1,0 +1,17 @@
+{
+  "question": "Do two loans with `&` show that there are two cells?",
+  "spec": [
+    "cell.id"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::PrimitiveCell;\n\nfn differ(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>) {\n    let _ : @(!(a.id() === b.id())) = _;\n}\n\nfn once() {\n    let (c, _) = PrimitiveCell::new(5u32);\n    differ(&c, &c);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a.id()"
+  }
+}

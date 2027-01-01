@@ -171,6 +171,7 @@ fn main() -> u32 needs(Abort) {{
 
 #[test]
 fn checked_arithmetic_aborts_at_every_width() {
+    let mut programs = Vec::new();
     for ty in [
         "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
     ] {
@@ -194,14 +195,23 @@ fn checked_arithmetic_aborts_at_every_width() {
             ]);
         }
         for expression in expressions {
-            compare(
-                &format!(
+            programs.push((
+                format!("{ty}: {expression}"),
+                format!(
                     "fn f(x: {ty}, y: {ty}) -> {ty} needs(Abort) {{ {expression} }} fn main() -> {ty} needs(Abort) {{ f({max}, {min}) }}"
                 ),
-                "aborts",
-            );
+            ));
         }
     }
+    // Every program runs, several at a time, and each failure is reported.
+    let failed = proverb_resolve::in_parallel(programs.len(), 0, |i| {
+        let (name, source) = &programs[i];
+        std::panic::catch_unwind(|| compare(source, "aborts"))
+            .is_err()
+            .then_some(name)
+    });
+    let failed: Vec<_> = failed.into_iter().flatten().collect();
+    assert!(failed.is_empty(), "failed: {failed:#?}");
 }
 
 #[test]

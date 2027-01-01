@@ -216,14 +216,15 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
 
-/-- Whether a runtime type leaves out a type that has no value at run time,
-at any depth: then distinct core types have it. -/
-partial def RTy.hides : RTy → Bool
-  | .erased => true
-  | .ptr t | .array t _ | .slice t | .package t _ => t.hides
-  | .tuple ts .. | .named _ ts => ts.any RTy.hides
-  | .fnPtr ps r => ps.any (·.2.hides) || r.hides
-  | _ => false
+/-- Whether another core type may have the runtime type of `t`: some part of
+`t` has no value at run time, or is a trait value, whose runtime type leaves
+out what its bounds say. The runtime type alone does not show it, since a
+pointer to such a part is a pointer to `()`. -/
+def sharesRuntimeType (P : Kernel.Program) : Kernel.Ty → Bool :=
+  anyComponent fun
+    | .logical .. | .any .. => true
+    | .named n .. => P.structs.any (fun d => d.name == n && d.phantom) || P.enums.any (fun d => d.name == n && d.phantom)
+    | _ => false
 
 def instanceName (g : String) (keys : List RTy) (chosen : List String := []) : String :=
   if keys.isEmpty then g else
@@ -234,22 +235,22 @@ mutual
 
 /-- The implementations that tell apart the instances of one definition at
 closed types `ts`, with the evidence `es` for its bounds there. The runtime
-types do, unless one of them leaves out a type: an implementation chosen for
-that type may still run. What a body does depends on such a type only
+types do, unless another core type may have one of them: an implementation
+chosen for that type may still run. What a body does depends on such a type only
 through evidence: its own, and that which a type it names carries
 (`core.check.evidence`). -/
 partial def chosen (P : Kernel.Program) (ts : List Kernel.Ty) (es : List Kernel.Ev) :
     Except String (List String) := do
-  if !(← ts.mapM (rty P)).any RTy.hides then return []
+  if !ts.any (sharesRuntimeType P) then return []
   return (← ts.mapM (chosenIn P)).flatten ++ (← es.filterMapM (chosenBy P))
 
 /-- The implementations in the evidence that the type `t` carries. -/
 partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List String) := do
   match t with
   | .ptr (.param _) => pure []
-  | .ptr u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
+  | .ptr u | .static u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
   | .tuple ts .. => chosen P ts []
-  | .fnPtr _ ps r => chosen P (ps ++ [r]) []
+  | .fnPtr _ ps r | .externFn _ ps r => chosen P (ps ++ [r]) []
   | .named _ ts _ es =>
     -- The enclosing runtime type has already been checked. A parameter
     -- left in a tag is supplied by the package, not by this instance.
@@ -258,11 +259,15 @@ partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List 
     else chosen P ts es
   | _ => pure []
 
-/-- The implementation `e` names, at its types. -/
+/-- The implementation `e` names, at its types. A hidden type has one
+placeholder there, as in `rty`: what runs for it comes with the trait value. -/
 partial def chosenBy (P : Kernel.Program) (e : Kernel.Ev) : Except String (Option String) := do
   match e with
   | .impl name ts _ reqs =>
-    pure (some (instanceName name (← ts.mapM (rty P)) (← chosen P ts reqs)))
+    let key : Kernel.Ty → Except String RTy
+      | .param _ => pure (.int 8 false)
+      | t => rty P t
+    pure (some (instanceName name (← ts.mapM key) (← chosen P ts reqs)))
   | .bound .. => pure none
 
 end
@@ -381,6 +386,8 @@ inductive IInit where
 
 inductive IArg where
   | value (o : IOperand)
+  /-- A by-value argument whose operand was a `move` of a whole place. -/
+  | moved (p : IPlace)
   | shared (p : IPlace)
   | mutable (p : IPlace)
   deriving Inhabited
@@ -456,6 +463,10 @@ inductive IStmt where
   | ret (o : IOperand)
   | unreachable
   | abort
+  /-- Where a local's lifetime starts: only for a local that also has an
+  `endE` in the function. The backend tells LLVM so that slots of locals
+  never live together may share one place; the run ignores it. -/
+  | startE (l : Nat)
   | endE (l : Nat)
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
   first; the ranges do not overlap. -/
@@ -647,7 +658,7 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
@@ -668,7 +679,7 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
@@ -772,6 +783,11 @@ structure Fx where
   nextLabel : Nat := 0
   /-- Set when lowering a shared body. -/
   shared : Option Shared := none
+  /-- The names a statement of the body ends with `end`: a `var` of one of
+  these names gets a `startE` at its declaration. Set from the whole body
+  before it is lowered, since an `end` may lie in a loop or a branch
+  outside the declaration. -/
+  ended : List String := []
   /-- The type parameters a shared body keeps, whose bounds may fix their
   associated types; none in a body at closed types. -/
   scope : List Kernel.TyParam := []
@@ -1418,7 +1434,7 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
 partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
   s :: match s with
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
-  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
   | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s => statements s
   | .case _ _ arms => arms.flatMap fun a => statements a.2.2
@@ -2464,40 +2480,53 @@ partial def constValue (n : String) : LM Nat := do
     | throwE (unsupported "an unsubstituted const parameter")
   pure n
 
-partial def operand : Operand KTm KTy → LM (Option IOperand)
-  | .copy p | .move p => do
-    match ← place p with
-    | .whole path t =>
-      if (← liftE (rty P t)).isRuntime then pure (some (.read path.ir)) else pure none
-    | .group bs t => readGroup P bs t
-    | .split [] _ => pure (some .unit)
-    | .split parts t => do
-      let rt ← liftE (rty P t)
-      let ops := parts.filterMap id |>.map fun p => IOperand.read p.ir
-      let tmp ← liftM (temp rt)
-      emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
-      pure (some (.read ⟨tmp, []⟩))
-    | .payload .. | .dynPayload .. => throwE (unsupported "a whole payload as a value")
-    | .erased _ => pure none
-    | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
-  | .const c => do pure (some (← liftE (constant c)))
-  | .param n => do pure (some (← liftM (wordC (← constValue n))))
+/-- The operand of a `copy` or a `move` of `p`, and whether it was a
+`move` of a whole place. -/
+partial def operandPlace (moved : Bool) (p : Place KTm KTy) :
+    LM (Option (IOperand × Bool)) := do
+  match ← place p with
+  | .whole path t =>
+    if (← liftE (rty P t)).isRuntime then
+      pure (some ((.read path.ir), moved))
+    else pure none
+  | .group bs t => pure ((← readGroup P bs t).map fun o => (o, false))
+  | .split [] _ => pure (some (.unit, false))
+  | .split parts t => do
+    let rt ← liftE (rty P t)
+    let ops := parts.filterMap id |>.map fun p => IOperand.read p.ir
+    let tmp ← liftM (temp rt)
+    emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
+    pure (some ((.read ⟨tmp, []⟩), false))
+  | .payload .. | .dynPayload .. => throwE (unsupported "a whole payload as a value")
+  | .erased _ => pure none
+  | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
+
+/-- [`operand`] with whether it was a `move` of a whole place. -/
+partial def operandMoved : Operand KTm KTy → LM (Option (IOperand × Bool))
+  | .copy p => operandPlace false p
+  | .move p => operandPlace true p
+  | .const c => do pure (some ((← liftE (constant c)), false))
+  | .param n => do pure (some ((← liftM (wordC (← constValue n))), false))
   | .fnAddr g types _ es => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
     let some sig := (runtimeSig P g).filter (·.cAbi)
-      | return some (.function (← liftM (callee P g types es)))
+      | return some ((.function (← liftM (callee P g types es))), false)
     let key ← liftM (callee P g types es)
     -- foreign code calls the function that converts the result, if any
-    if (P.bodyOf g).isNone || !(← liftE (convertsResult P sig)) then return some (.foreignFn key)
-    pure (some (.foreignFn (← liftM (cResultCallee key g types es))))
+    if (P.bodyOf g).isNone || !(← liftE (convertsResult P sig)) then
+      return some ((.foreignFn key), false)
+    pure (some ((.foreignFn (← liftM (cResultCallee key g types es))), false))
   | .staticAddr p => do
     let .whole path t ← place p | throwE (unsupported "the address of a place that is not whole")
     -- the place of a slice or text is its address and length
-    if ← liftE (descriptor P t) then return some (.read path.ir)
+    if ← liftE (descriptor P t) then return some ((.read path.ir), false)
     let tmp ← liftM (temp (.static (← liftE (rty P t))))
     emit (.assign ⟨tmp, []⟩ (.address path.ir))
-    pure (some (.read ⟨tmp, []⟩))
+    pure (some ((.read ⟨tmp, []⟩), false))
+
+partial def operand (o : Operand KTm KTy) : LM (Option IOperand) := do
+  pure ((← operandMoved o).map Prod.fst)
 
 partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
   let mut out := []
@@ -2651,8 +2680,9 @@ def dropped : Mode → Arg KTm KTy → Arg KTm KTy
 def arg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := match dropped mode a with
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
-    match ← operand P o with
-    | some o => pure [.value o]
+    match ← operandMoved P o with
+    | some (.read p, true) => pure [.moved p]
+    | some (o, _) => pure [.value o]
     | none => pure []
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
@@ -2966,6 +2996,7 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
   if !fits then throwE (unsupported "an atomic step that has no such order")
   let os ← (as.take (1 + op.values)).mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "an atomic step on a borrowed place")
   let p :: vs := os | throwE (unsupported "an atomic step without its place")
   let at_ ← pointee p
@@ -3012,6 +3043,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     return ← bareBlock P ret (.pointerCast (.read ⟨whole, []⟩) (← liftM (typeOf P bytePtr)))
   let os ← as.mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if i matches .mem .inlineBytes | .mem .inlineBlock then
     let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
@@ -3124,6 +3156,7 @@ def dynSource : Operand KTm KTy → LM Nat
 def oneArg (t : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
   match ← arg P .val t a with
   | [.value o] => pure o
+  | [.moved p] => pure (.read p)
   | _ => throwE (unsupported "an argument with no runtime value")
 
 /-- A pointer of type `*rt` made from the byte pointer in `l`. -/
@@ -4265,6 +4298,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   let v ← if i matches some (.mem .via) | some (.mem .viaMut) | some (.mem .staticGet) then
       match as with
       | .value p :: _ => pure (IValue.use p)
+      | .moved p :: _ => pure (IValue.use (.read p))
       | _ => throwE (unsupported "via without its pointer")
     else
       pure (.call (← liftM (callee P g types evs)) as)
@@ -4367,6 +4401,24 @@ def openPackage (p : Place KTm KTy) (types : List String) : LM Unit := do
     emit (.assign ⟨layout, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     modifyThe Fx fun fx => { fx with opened := (name, { record, layout, tables }) :: fx.opened }
 
+/-- The names the statements of a body end with `end`, in every nested
+chain: the `end` of a local may lie inside a loop or a branch outside its
+declaration. A `var` of one of these names gets a `startE`. -/
+partial def endedNames : Stmt KTm KTy → List String
+  | .endE x rest => x :: endedNames rest
+  | .case _ _ arms => arms.flatMap fun (_, _, s) => endedNames s
+  | .casePlace _ _ _ arms => arms.flatMap fun (_, s) => endedNames s
+  | .join _ _ _ body rest => endedNames body ++ endedNames rest
+  | .loop _ _ _ _ _ _ body rest => endedNames body ++ endedNames rest
+  | .openAny _ _ _ _ body => endedNames body
+  | .var _ _ rest | .assign _ _ rest | .letE _ _ _ rest | .bind _ _ rest
+      | .unpack _ rest | .destruct _ rest | .pack _ _ rest | .select _ _ _ _ rest
+      | .selectVal _ _ _ _ _ rest | .clear _ rest | .hold _ _ _ _ rest
+      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ rest =>
+      endedNames rest
+  | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _
+      | .absurd _ => []
+
 mutual
 
 /-- The statements of a block, up to the statement that ends it. -/
@@ -4391,7 +4443,12 @@ partial def chain (s : Stmt KTm KTy) : LM Unit :=
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
     let t ← liftM (closeTy P ty)
-    let _ ← bindLocal P x t
+    if let some l ← bindLocal P x t then
+      -- A local that also ends gets a `startE` here, at its declaration,
+      -- not at its first assignment: it may be written on two branches,
+      -- and its `end` may lie in a loop or a branch outside the
+      -- declaration. Shared bodies keep their own handling.
+      if (← getThe Fx).shared.isNone && (← getThe Fx).ended.contains x then emit (.startE l)
     next rest
   | .assign p r rest => do
     -- `abort` (RFC 0080 D24) has type `!`: the block ends there, since
@@ -4404,7 +4461,7 @@ partial def step : Stmt KTm KTy → LM Unit
     if aborts then return (← emit .abort)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
+  | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest
@@ -4744,7 +4801,9 @@ def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → 
       out := out ++ ps
     let result ← liftM (resultRty P ret)
     let body ← match P.bodyOf inst.name with
-      | some b => do pure (some (← block P b))
+      | some b => do
+          modify fun fx => { fx with ended := endedNames b }
+          pure (some (← block P b))
       | none => pure none
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run
@@ -5521,6 +5580,7 @@ where
 
 def IArg.json : IArg → Json
   | .value o => tagged "value" o.json
+  | .moved p => tagged "moved" p.json
   | .shared p => tagged "shared" p.json
   | .mutable p => tagged "mutable" p.json
 
@@ -5567,6 +5627,7 @@ partial def IStmt.json : IStmt → Json
   | .ret o => tagged "return" o.json
   | .unreachable => "unreachable"
   | .abort => "abort"
+  | .startE l => tagged "start" (toJson l)
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
   | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])
