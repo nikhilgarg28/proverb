@@ -68,7 +68,7 @@ theorem classify_agrees (site : JoinState.Site) (p : ArrivalMerge.Policy)
     (edges : At (Flow T L)) (x : String) (hs : shapes edges x = some xs)
     (h : (shapes edges x).bind (classify site p) = some a) :
     ArrivalMerge.merge p xs = .ok (some a) ∧
-    (site = .top → ∀ b ∈ xs, b = a) ∧ (site = .exit → Atomic a) := by
+    (site = .top → ∀ b ∈ xs, b = a) ∧ (site = .exit → classify .ordinary p xs = some a) := by
   rw [hs,Option.bind_some, classify] at h
   split at h
   · next dst r =>
@@ -85,7 +85,8 @@ theorem classify_agrees (site : JoinState.Site) (p : ArrivalMerge.Policy)
         exact List.forall_mem_cons.mpr ⟨rfl,rest⟩
     · intro exit
       subst site
-      exact JoinState.no_partial ok
+      unfold classify
+      rw [← JoinState.exit_agrees_with_join, r]
   · contradiction
 
 def listedTypes (K : Logic T L) (D : Decls T L) (base : Flow T L) (ls : List (Listed T)) :=
@@ -705,17 +706,73 @@ def markSnapshots [JoinOps T L] (flow : Flow T L) (ls : List (Listed T))
       then (x,JoinOps.arbitrary (T := T) a)
     else (x,a)}
 
+-- spec: values.open.join
+-- Compare the same projection on all incoming paths. A moved parent
+-- requires the whole subtree to end. Otherwise descend only as far as
+-- the open fields, in the product's declaration order.
+private def joinParts (K : Logic T L) (w : World) (p x : String) :
+    Nat → List String → CTy T L → Content T L → List (Content T L) →
+    Arrival T L → Build (Arrival T L)
+  | 0, _, _, _, _, _ => .blocked (Node.at .source p "values.open.join") "field join depth"
+  | fuel+1, fs, ty, here, others, a => do
+    if let .moved := here then return a
+    let gone := others.any fun c => match c with | .moved => true | _ => false
+    if !gone && !others.any isPartial then return a
+    let setPart := fun (s : Flow T L) c =>
+      match s.lookup x with
+      | some l => (s.setContent x (changePart l.content fs c)).forget (fieldPath x fs)
+      | none => s
+    let clear := fun (edge : Arrival T L) =>
+      {edge with cleanup := edge.cleanup ++ [.clear (projected x fs)], after := setPart edge.after .moved}
+    if gone then
+      if w.containsLinear ty then return ← .reject (Node.at .source p "types.class.discard")
+      if let .whole _ := here then
+        if !w.cleanup ty then return clear a
+        if let .named t [] [] [] := ty then
+          let after := setPart a.after .moved
+          let action := Cleanup.drop (fieldPath x fs) {target := glue t,before := a.after,after}
+          return {a with cleanup := a.cleanup ++ [action], after}
+    let some (fields,false) := openFields K w ⟨ty,.owned,here⟩
+      | return ← .blocked (Node.at .source p "values.open.join") "unsupported product join"
+    let mut edge := a
+    if let .whole _ := here then
+      edge := {a with cleanup := a.cleanup ++ [.unpack (projected x fs)],
+                      after := setPart a.after (.opened fields false)}
+    for (f,t,c) in fields do
+      let incoming := if gone then [.moved] else others.filterMap fun other => do
+        let .opened parts _ := other | none
+        (parts.lookup f).map Prod.snd
+      edge ← joinParts K w p x fuel (fs ++ [f]) t c incoming edge
+    return if gone then clear edge else edge
+
+private def alignFields (K : Logic T L) (w : World) (p : String)
+    (base : Flow T L) (edges : At (Flow T L)) (edge : Arrival T L) : Build (Arrival T L) := do
+  let mut a := edge
+  for (x,l) in base.locals.reverse do
+    let pol := policy w base x l
+    if pol.home = .freeLocal && pol.duty = .supplied && !w.containsLinear l.ty then
+      let some cs := arrivalContents edges x | continue
+      if differingPartialShapes cs then
+        let some localDecl := a.after.lookup x | continue
+        a ← joinParts K w p x 64 [] l.ty localDecl.content cs a
+  return a
+
 def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (site : JoinState.Site)
     (old : Context T L) (edges : At (Flow T L)) (writes : WrittenPlaces) : Build (JoinSummary T L) := do
   let s := old.flow
   let node := Node.at .source p "values.open.join"
+  let prepared ← edges.mapM fun (tag,t) => do
+    let a ← leaveArm rules w (p ++ "." ++ tag) s t
+    let b ← if site != .top then alignFields K w p s edges a else pure a
+    return (tag,b)
+  let edges := prepared.map fun (tag,a) => (tag,a.after)
   if partialJoinMismatch refusedPartialJoin w s edges then
     RuleSite.check .source p ["join agreement"] ⟨.join site edges,w,old⟩ rules
   let plainPartials := unavailablePlainPartials w s edges
   if site = .top && !plainPartials.isEmpty then
     return ← .reject (Node.at .core p "core.check.loop")
   let shaped := s.locals.filterMap fun (x,_) => (uniformPartial edges x).map (x, ·)
-  if site != .ordinary && !shaped.isEmpty then
+  if site == .top && !shaped.isEmpty then
     return ← .blocked node "partial loop arrival"
   let some seen := arrivingShapes w s edges
     | return ← .blocked node "partial arrival"
@@ -725,8 +782,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   let answers ← RuleSite.run .source p ["join agreement","unavailable locals"] ⟨.join site edges,w,old⟩ rules
   let some (.unavailable xs) := answers.lookup "unavailable locals"
     | return ← RuleSite.silent .source p "unavailable locals"
-  let arrivals ← edges.mapM fun (tag,t) => do
-    let a ← leaveArm rules w (p ++ "." ++ tag) s t
+  let arrivals ← prepared.mapM fun (tag,a) => do
     let d ← clean rules w a.after (p ++ "." ++ tag) xs.reverse
     return (tag,{a with after := d.after,cleanup := a.cleanup ++ d.cleanup})
   let post := arrivals.map fun (tag,a) => (tag,a.after)
@@ -803,7 +859,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
     let x := "$h" ++ toString n
     (x,Origin.before x)
   let entry := shaped.foldl (fun t (x,c) =>
-    let name := fun fields => x ++ "." ++ ".".intercalate fields
+    let name := s.leafName x
     let contents := c.renameLeaves (K.var ∘ name) []
     let snapshots := (contents.wholePaths .bool []).map fun (fields,ty) => (name fields,K.snap ty)
     ((t.setContent x contents).forget (path x)).addLogic snapshots)

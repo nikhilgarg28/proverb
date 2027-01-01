@@ -1513,10 +1513,8 @@ fn a_place_with_every_field_moved_out_drops_nothing() {
 }
 
 /// `fn pick<T>(c: bool, t: (T, T)) -> T { if c { t.0 } else { t.1 } }`:
-/// the arms leave `t` open in different ways, so the join is rejected
-/// (`values.open.join`, P0305): there are no run-time drop flags.
-#[test]
-fn fields_moved_out_differently_on_two_paths_do_not_join() {
+/// each branch moves one field and leaves the other for the join.
+fn pick_tuple_field() -> t::TypedDecl {
     let mut b = B::default();
     let tp = b.ty(t::Ty::Param("T".into()));
     let bool_ = b.bool();
@@ -1530,15 +1528,33 @@ fn fields_moved_out_differently_on_two_paths_do_not_join() {
     let cond = b.copy(c_);
     let iff = b.if_(tp, cond, then, Some(els));
     let body = b.block(tp, vec![], Some(iff));
-    let d = generic(b.func(
+    generic(b.func(
         "app::pick",
         vec![(c_, t::Mode::Val), (x, t::Mode::Val)],
         tp,
         body,
-    ));
-    let p = elaborated(&[d]);
-    let e = fill_check(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{}", show_p(&p));
+    ))
+}
+
+/// Each branch drops its remaining field before joining (values.open.join).
+#[test]
+fn different_tuple_fields_join_after_dropping_the_other_field() {
+    let p = checks(&[pick_tuple_field()]);
+    let text = show(&body_of(&p, "app::pick"));
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// With T: ?Discard neither branch may drop its remaining field.
+#[test]
+fn different_tuple_fields_do_not_join_for_a_possibly_linear_type() {
+    let mut d = pick_tuple_field();
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params[0].maybe_linear = true;
+    let p = elaborated(&[d]).after(c::prelude());
+    let e = fill_check(&p).expect_err("T may have no drop");
+    assert_eq!(e.rule, Rule::CtxDrop, "{e}");
 }
 
 /// `struct Two<T> { first: T, second: T }` and
