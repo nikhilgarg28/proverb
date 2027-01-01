@@ -131,7 +131,7 @@ impl Place {
 }
 
 impl Operand {
-    fn map(&mut self, m: &mut dyn Map) {
+    pub(super) fn map(&mut self, m: &mut dyn Map) {
         match self {
             Operand::Copy { p } | Operand::Move { p } | Operand::StaticAddr { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}

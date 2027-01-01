@@ -36,6 +36,7 @@ fn named(name: &str) -> Ty {
 
 fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
     StructDecl {
+        root: None,
         cell: None,
         fixed_layout: true,
         coerce_field: Some(0),

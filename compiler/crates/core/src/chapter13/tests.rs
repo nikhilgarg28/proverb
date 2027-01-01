@@ -16,10 +16,89 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 2112;
+const CORPUS_SIZE: usize = 2143;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
+}
+
+/// Pin both sides of the trusted boundary independently of the exporter.
+#[test]
+fn made_statics() {
+    use super::error::Rule::{CheckRun, CheckStatic, CheckStaticMade};
+    for (case, expected) in [
+        ("cell-with-checked-contents", None),
+        ("cell-without-bytes", None),
+        ("the-abort-loan", None),
+        ("callback-reading-its-own-static", None),
+        ("callback-with-no-body", None),
+        ("thread-local-number", None),
+        ("a-globals-loan", Some(CheckRun)),
+        ("a-false-entry", Some(CheckRun)),
+        ("reads-its-own-proof", Some(CheckRun)),
+        ("an-erased-helper-reads-the-proof", Some(CheckRun)),
+        ("bodyless-bound-names-shared-access", Some(CheckRun)),
+        ("shared-access-through-a-parameter-bound", Some(CheckRun)),
+        ("a-function-pointer-call", Some(CheckRun)),
+        ("a-machine-query", Some(CheckRun)),
+        ("a-c-call", Some(CheckRun)),
+        ("an-open-type-marked-closed", Some(CheckRun)),
+        ("a-different-result-type", Some(CheckStaticMade)),
+        ("unwritten-number", Some(CheckStaticMade)),
+        ("out-of-range-content", Some(CheckStaticMade)),
+        ("data-that-omits-a-cell", Some(CheckStaticMade)),
+        ("callback-of-another-type", Some(CheckStaticMade)),
+        ("a-non-send-value", Some(CheckStatic)),
+        ("handle-into-a-thread-local", Some(CheckStatic)),
+    ] {
+        let kind = if expected.is_none() {
+            "check"
+        } else {
+            "reject"
+        };
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(
+            &mut st,
+            read(&corpus().join(format!("made-statics-{case}.{kind}.json"))),
+        );
+        let p = fixture.program.complete_after(&mut st, super::prelude());
+        let got = super::check::check_program(&mut st, &p);
+        assert_eq!(got.err().map(|e| e.rule), expected, "{case}");
+    }
+}
+
+/// The initializer is unchanged. Only a helper body begins using shared
+/// storage. A live checker must reject it and recover on the next edit.
+#[test]
+fn made_static_helper_edit() {
+    let mut st = super::new_store();
+    let mut load = |case: &str| -> Fixture {
+        from_json(
+            &mut st,
+            read(&corpus().join(format!("made-statics-{case}.json"))),
+        )
+    };
+    let safe = load("safe-helper.check");
+    let bad = load("shared-access-through-a-helper.reject");
+    let mut p = safe.program.complete_after(&mut st, super::prelude());
+    let mut session = super::check::Session::default();
+    session.check(&mut st, &p, 1).unwrap();
+    let i = p.bodies.position("probe").unwrap();
+    let original = p.bodies.read(i).into_owned();
+    let changed = bad
+        .program
+        .bodies
+        .find("probe")
+        .unwrap()
+        .read()
+        .into_owned();
+    p.bodies.replace(i, &changed);
+    let fresh = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(fresh.rule, super::error::Rule::CheckRun);
+    assert_eq!(session.check(&mut st, &p, 1).unwrap_err(), fresh);
+    p.bodies.replace(i, &original);
+    session.check(&mut st, &p, 1).unwrap();
+    super::check::check_program(&mut st, &p).unwrap();
 }
 
 #[test]

@@ -157,7 +157,12 @@ impl<'p> Kernel<'p> {
         let Some(d) = self.declared_parts(&name) else {
             return r;
         };
-        if self.program.one_thread.as_deref() == Some(name.as_str()) {
+        let seed = if self.checking_roots {
+            declared(&self.program.structs, &name).is_some_and(|d| d.root.is_some())
+        } else {
+            self.program.one_thread.as_deref() == Some(name.as_str())
+        };
+        if seed {
             return one();
         }
         for t in &d.parts {

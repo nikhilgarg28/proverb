@@ -766,6 +766,7 @@ mod tests {
     fn record_duties_are_nominal_and_caller_scoped() {
         let mut p = Program::default();
         let decl = StructDecl {
+            root: None,
             cell: None,
             fixed_layout: true,
             c_abi: false,
@@ -804,6 +805,7 @@ mod tests {
             assert!(!opens(&bad));
         }
         p.structs.push(StructDecl {
+            root: None,
             name: "Envelope".into(),
             sealed: None,
             fields: vec![
@@ -837,6 +839,7 @@ mod tests {
             size: false,
         };
         p.structs.push(StructDecl {
+            root: None,
             cell: None,
             name: "Number".into(),
             type_params: vec![],

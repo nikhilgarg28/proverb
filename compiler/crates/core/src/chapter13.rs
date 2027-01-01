@@ -649,6 +649,21 @@ pub enum Const {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Datum {
+    /// Only at the root of a made static. Its data gives no logical value.
+    Run {
+        f: String,
+        x: Box<Datum>,
+    },
+    Absent,
+    Unwritten,
+    Null,
+    Empty,
+    Pointer {
+        o: Box<Operand>,
+    },
+    Proof {
+        t: Tm,
+    },
     Const {
         c: Const,
     },
@@ -694,7 +709,14 @@ impl Datum {
     /// The statics whose addresses the data holds.
     pub fn addresses(&self) -> Vec<&str> {
         match self {
-            Datum::Const { .. } => vec![],
+            Datum::Const { .. }
+            | Datum::Absent
+            | Datum::Unwritten
+            | Datum::Null
+            | Datum::Empty
+            | Datum::Pointer { .. }
+            | Datum::Proof { .. } => vec![],
+            Datum::Run { x, .. } => x.addresses(),
             Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
                 xs.iter().flat_map(Datum::addresses).collect()
             }
@@ -2228,6 +2250,9 @@ impl EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Resolved root language item, independent of spelling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub fixed_layout: bool,
@@ -2717,6 +2742,9 @@ pub enum BoundDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
+    /// The declaration stores the per-thread T of ThreadLocal<T>.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thread: bool,
     pub name: String,
     pub ty: Ty,
     pub init: Datum,
@@ -3204,6 +3232,7 @@ mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
+mod made;
 pub use functions::Functions;
 mod idle;
 pub mod ids;

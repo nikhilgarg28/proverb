@@ -176,15 +176,6 @@ def const : CoreSpec.Const → String
   | .unit => "()"
   | .str s => quote s
 
-partial def datum : Datum → String
-  | .const c => const c
-  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
-  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
-  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
-  | .repeated x => "[" ++ datum x ++ "; _]"
-  | .address x => "&static " ++ x
-  | .within m x => m ++ "{" ++ datum x ++ "}"
-
 mutual
 partial def place : Place KTm KTy → String
   | .loc x => x
@@ -473,8 +464,24 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ String.join (i.members.map fun (m, f) => indent 1 ++ m ++ " = " ++ f ++ ";\n")
     ++ "}\n"
 
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
+  | .within m x => m ++ "{" ++ datum x ++ "}"
+  | .run f x => "run " ++ f ++ " = " ++ datum x
+  | .absent => "absent"
+  | .unwritten => "unwritten"
+  | .null => "null"
+  | .empty => "empty"
+  | .pointer o => operand o
+  | .proof t => "proof " ++ term t
+
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else if s.shared then "shared " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else if s.thread then "thread " else if s.shared then "shared " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

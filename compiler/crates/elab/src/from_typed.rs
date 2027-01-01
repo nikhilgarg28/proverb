@@ -3030,6 +3030,7 @@ fn takes_evidence(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
 /// The static that holds a text a function writes out.
 fn text_place(name: &str, value: &str) -> c::StaticDecl {
     c::StaticDecl {
+        thread: false,
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
@@ -4041,6 +4042,7 @@ fn elaborate_with_reads(
         } => {
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
+                thread: false,
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
@@ -4162,6 +4164,7 @@ fn elaborate_with_reads(
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
+                root: None,
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 c_abi: s.c_abi,
@@ -8786,6 +8789,7 @@ impl Types<'_> {
         let name = format!("{PLACED}{}", value.finalize());
         if placed.iter().all(|d| d.name != name) {
             placed.push(c::StaticDecl {
+                thread: false,
                 name: name.clone(),
                 ty,
                 mutable: false,
