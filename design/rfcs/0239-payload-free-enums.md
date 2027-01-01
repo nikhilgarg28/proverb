@@ -29,6 +29,17 @@ it. A guard can fail. A wildcard or a binding of the whole value names
 no variant. Thus `match x { U::A => {}, _ => {} }` and
 `if let U::A = x {}` leave x owed. A match on `&x` only looks.
 
+An unguarded or-pattern names each of its alternatives. For example,
+`match x { U::A | U::B => {} }` consumes x.
+
+The enum must itself be the scrutinee. Matching a pair with
+`match p { (U::A, _) => {}, (U::B, _) => {} }` leaves p.0 owed.
+[#1229](https://github.com/nikhilgarg28/proverb/issues/1229) tracks nested patterns.
+
+Payload-free means every variant has zero fields, counting erased
+fields too. An enum such as `enum U { A(@(p)), B }` has a payload
+and stays under RFC 0235.
+
 For `#[derive(!Discard)] enum O { A }`, the irrefutable pattern
 `let O::A = x;` names every variant and consumes x.
 
@@ -45,7 +56,7 @@ Use `match &x { U::A => {}, U::B => {}, }` to inspect x and return it.
 
 | Rule | Examples |
 |---|---|
-| `values.match.move` | `litmus-packages/payload-free-enums/finish.accept.json`, `litmus-packages/payload-free-enums/one.accept.json`, `litmus-packages/payload-free-enums/reuse.reject.json`, `litmus-packages/payload-free-enums/look.accept.json`, `litmus-packages/payload-free-enums/look-only.reject.json`, `litmus-packages/payload-free-enums/guard.reject.json`, `litmus-packages/payload-free-enums/wildcard.reject.json`, `litmus-packages/payload-free-enums/if-let.reject.json` |
+| `values.match.move` | `litmus-packages/payload-free-enums/finish.accept.json`, `litmus-packages/payload-free-enums/one.accept.json`, `litmus-packages/payload-free-enums/reuse.reject.json`, `litmus-packages/payload-free-enums/look.accept.json`, `litmus-packages/payload-free-enums/look-only.reject.json`, `litmus-packages/payload-free-enums/guard.reject.json`, `litmus-packages/payload-free-enums/wildcard.reject.json`, `litmus-packages/payload-free-enums/if-let.reject.json`, `litmus-packages/payload-free-enums/nested.reject.json`, `litmus-packages/payload-free-enums/or.accept.json` |
 
 ## Interactions
 
