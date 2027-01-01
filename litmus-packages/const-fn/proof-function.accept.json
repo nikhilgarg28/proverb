@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "logic fn not_zero(n: Nat, h: @(n > 3)) -> @(n != 0) { _ }\nconst fn share(n: u32) -> u32 needs(@(n > 3)) {\n    let h = not_zero(n, _);\n    100 / n\n}\nconst S: u32 = share(4);\nfn s() -> (r: u32) gives(@(r === 25)) { S }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }
