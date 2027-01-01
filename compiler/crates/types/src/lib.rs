@@ -34,6 +34,7 @@ mod members;
 mod objects;
 mod projection;
 mod queries;
+pub mod readings;
 pub mod record;
 mod recursive;
 pub mod replay;
