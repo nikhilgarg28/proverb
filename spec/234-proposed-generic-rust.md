@@ -1,6 +1,7 @@
 # 234. Proposed: generic Rust functions and types (RFC 0234)
 
-**This chapter is from [RFC 0234](../design/rfcs/0234-generic-rust-functions.md), which isn't accepted yet.** It adds to [chapter 228](228-proposed-rust-crates.md), and its last section changes some rules there. It assumes references as in Rust
+**This chapter is from [RFC 0234](../design/rfcs/0234-generic-rust-functions.md), which Nikhil
+accepted on 2027-01-01. It isn't built yet.** It adds to [chapter 228](228-proposed-rust-crates.md), and its last section changes some rules there. It assumes references as in Rust
 ([RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192) and [RFC 0229](https://github.com/nikhilgarg28/proverb/pull/1201)) and cells ([chapter 217](217-proposed-cells.md)), all accepted.
 
 A *program type* is a type that isn't from a Rust crate: a struct, enum or closure of the program, and also `String`, `Option<T>` or a tuple of Proverb. Numbers, `bool`, `char`, `str` and `&T` are the same types in both languages.
@@ -8,7 +9,7 @@ A *program type* is a type that isn't from a Rust crate: a struct, enum or closu
 ## Generic functions and types
 
 r[rust.generic]
-A Rust function or method with type parameters is generic in Proverb, with the same parameters in the same order. Each has the bound `Type + ?Discard`, `?Send` unless its bounds in Rust include both `Send` and `Sync`, also by a supertrait, and the bounds that Rust states, also those on other types, as
+A Rust function or method with type parameters is generic in Proverb, with the same parameters in the same order. Each has the bound `Type` and the bounds that Rust states, also those on other types, as
 `StandardUniform: Distribution<T>`. A parameter with `?Sized` in Rust can also be `str` or a slice, behind a reference. An `impl Trait` in a parameter is a type parameter after the named ones. The names that `rust.instances` makes, as `get_usize`, go away.
 
 r[rust.generic.type]
@@ -16,7 +17,7 @@ A generic Rust type is generic in Proverb, with the same name and parameters. A 
 its type. A parameter with a default in Rust is left out, and has that default. Rust's ranges, as `Range<u32>`, have a function `new`, since they have none in Rust.
 
 r[rust.generic.types]
-`rust::prelude` is a module that the compiler makes. It has `Type`, `Rust` and the traits of Rust's own prelude. Only the compiler implements `Type`. `Drop` is a supertrait of it, which needs `&Rust` and `&Self::Needs` and gives nothing, so generic code can let go of a value. It is implemented for Rust's types and for the types that are the same in both languages, if their arguments have it. It
+`rust::prelude` is a module that the compiler makes. It has `Type`, `Rust` and the traits of Rust's own prelude. Only the compiler implements `Type`. A type parameter or an associated type with the bound `Type` is `?Discard`, and is `?Send` unless its bounds include both `Send` and `Sync` of Rust, also by a supertrait. Neither mark is written. `Drop` is a supertrait of it, which needs `&Rust` and `&Self::Needs` and gives nothing, so generic code can let go of a value. It is implemented for Rust's types and for the types that are the same in both languages, if their arguments have it. It
 is implemented for a program type if
 
 - no logical value other than a lifetime, or the thread of `rust.threads.stay`, is in the type's arguments at any depth, in the types that a closure captures or in what stands behind a `Some`, and the body of a closure mentions no open name ([gen.any.closed](23-trait-values.md)) but

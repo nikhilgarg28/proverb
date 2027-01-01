@@ -106,3 +106,7 @@ of the functions of the 15 crates, up from 80.5%. It counts reasons, and no such
 
 [The trial](../spikes/rust-generics/README.md) ran on the cells of PR 1180. A Rust value in a cell no longer allows the false proof, if nobody has a right to that cell. A program that kept the right still proved something false.
 So the bridge makes the cell, keeps it private, and lets its right go. What is trusted is that only Rust code then uses the content.
+
+### 2027-01-01 01:40Z, RFC 0234 is accepted
+
+Nikhil accepted it, with `rust::prelude::Rust` and with `T: Type` standing for the two marks as well. It is to be built on top of the cells and the new references, with short-lived scaffolds where those aren't there yet.

@@ -1,6 +1,6 @@
 # RFC 0234: Generic Rust functions and types are generic in Proverb
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/rust-type-parameters.md
 - **Supersedes:** none
 
@@ -35,7 +35,7 @@ let mut ages: HashMap<Name, u32> = HashMap::new();
 *ages.entry(name).or_insert(0u32) += 1;     // a `&mut u32` into Rust's table
 
 impl Serialize for Name {
-    fn serialize<S: Type + ?Discard + ?Send + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust, &S::Needs) { s.serialize_u32(self.id) }
+    fn serialize<S: Type + Serializer>(&self, s: S) -> Result<S::Ok, S::Error> needs(&Rust, &S::Needs) { s.serialize_u32(self.id) }
 }
 ```
 
@@ -134,6 +134,6 @@ The `serde` spike used only methods that take `S` by value, and boxed it. Nothin
 
 ## Unresolved questions
 
-1. Should `rust::Rust` move to `rust::prelude::Rust`? *Recommended:* yes, so that what the compiler makes is in one place.
-2. Should the bound `Type` alone mean `Type + ?Discard + ?Send`, with `Send` where Rust states both `Send` and `Sync`? Every generic function that passes its parameter to Rust would write both marks otherwise. *Recommended:* yes. The rules write them out until this is decided.
-3. Should a type with a closed logical argument get its own Rust type? *Recommended:* later, when a program needs it.
+1. Should a type with a closed logical argument get its own Rust type? *Recommended:* later, when a program needs it.
+
+Two others were settled when the RFC was accepted: `Rust` is in `rust::prelude`, and the bound `Type` alone brings `?Discard` and `?Send`.
