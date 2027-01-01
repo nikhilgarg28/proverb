@@ -156,6 +156,9 @@ witness output_r6 from fixture% "finish/borrows/output_r6.prvb" expect none
 witness output_r4 from fixture% "finish/borrows/output_r4.prvb" expect none
 witness output_r5 from fixture% "finish/borrows/output_r5.prvb" expect none
 witness output_mixed from fixture% "finish/borrows/output_mixed.prvb" expect none
+witness borrowed_tail from fixture% "finish/borrows/borrowed_tail.prvb"
+    expect (some (.gap "match pattern on borrowed place"))
+witness owned_tail from fixture% "finish/borrows/owned_tail.prvb" expect none
 witness shared_enum_match from fixture% "finish/borrows/shared_enum_match.prvb"
     expect (some (.gap "match pattern on borrowed place"))
 witness mut_enum_match from fixture% "finish/borrows/mut_enum_match.prvb"
@@ -164,7 +167,7 @@ witness owned_enum_match from fixture% "finish/borrows/owned_enum_match.prvb"
     expect none
 
 def borrowCases := [
-  shared_enum_match,mut_enum_match,owned_enum_match,
+  borrowed_tail,owned_tail,shared_enum_match,mut_enum_match,owned_enum_match,
   output_mixed,output_setvis,output_r1,output_r2,output_r6,output_r4,output_r5,
   nested_opaque,
   nested_nest,nested_nestl,nested_lif,nested_lnest,nested_ret2,
