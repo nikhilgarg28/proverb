@@ -1,0 +1,12 @@
+{
+  "question": "Is a test that reads no undeclared input accepted, so that its result may be reused while its code, what it reaches and its configuration are unchanged?",
+  "spec": [
+    "test.cache"
+  ],
+  "rfc": "0013",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn double(x: u32) -> u32 { x + x }\n\n#[test]\nfn doubles() { assert(double(2) == 4); }\n"
+  }
+}
