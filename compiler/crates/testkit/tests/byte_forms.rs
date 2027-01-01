@@ -156,8 +156,9 @@ fn c_checks_the_layout_of_a_type_whose_size_is_not_named() {
     })];
     p.functions[0].body = Some(StmtId(0));
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    let ty = proverb_backend_c::c_type(&p, TypeId(2));
     assert!(
-        c.contains("sizeof(pv_t2) == 16 && _Alignof(pv_t2) == 8"),
+        c.contains(&format!("sizeof({ty}) == 16 && _Alignof({ty}) == 8")),
         "{c}"
     );
 }
@@ -336,5 +337,326 @@ fn fallible_system_allocation() {
         assert_eq!(run_ir_c(&p, optimized, false).unwrap(), "returns 37");
         assert_eq!(run_ir_native(&p, optimized, false).unwrap(), "returns 37");
         assert_eq!(run_ir_native(&p, optimized, true).unwrap(), "returns 37");
+    }
+}
+
+/// The signed promotion of 65535 * 65535 would overflow C's int. The older
+/// value in t0 must also survive the following assignment through an alias.
+#[test]
+fn readable_c_preserves_small_wrapping_products_and_read_order() {
+    let u16_ = TypeId(0);
+    let ptr = TypeId(1);
+    let local = |i| Place::local(LocalId(i));
+    let read = |i| Operand::Read(local(i));
+    let number = |value| Operand::Integer {
+        bits: 16,
+        signed: false,
+        value: IntegerValue::Unsigned(value),
+    };
+    let mut statements = vec![
+        Stmt::Assign(local(0), Value::Use(number(65535))),
+        Stmt::Assign(local(1), Value::Address(local(0))),
+        Stmt::Assign(local(2), Value::Use(Operand::Read(local(1).deref()))),
+        Stmt::Store(LocalId(1), number(7)),
+        Stmt::Assign(
+            local(3),
+            Value::Prim(Op::Mul, Overflow::Wrapping, read(2), number(65535)),
+        ),
+        Stmt::Return(read(3)),
+    ];
+    let body = StmtId(statements.len());
+    statements.push(Stmt::Block((0..body.0).map(StmtId).collect()));
+    let p = Program {
+        types: vec![
+            Type::Integer {
+                bits: 16,
+                signed: false,
+            },
+            Type::Pointer(u16_),
+            Type::Bool,
+            Type::U32,
+            Type::Unit,
+        ],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: u16_,
+            locals: [
+                ("int", u16_),
+                ("errno", ptr),
+                ("$t0", u16_),
+                ("$t1", u16_),
+                ("GetMessage", u16_),
+            ]
+            .map(|(name, ty)| Local {
+                name: name.into(),
+                ty,
+            })
+            .into(),
+            body: Some(body),
+            statements,
+        }]
+        .into(),
+        ..Program::default()
+    };
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(
+        c.contains("pv_local0_int")
+            && c.contains("pv_local1_errno")
+            && c.contains("pv_local4_GetMessage"),
+        "{c}"
+    );
+    assert!(
+        c.contains("(uintmax_t)") && !c.contains("(void)sizeof(t0)"),
+        "{c}"
+    );
+    assert!(!c.contains("uint16_t t1"), "{c}");
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 1");
+    }
+}
+
+/// An inner continue targets the outer loop. A break in a switch must
+/// still leave that loop, while a continue in the same switch is native C.
+#[test]
+fn readable_c_keeps_nested_loop_targets() {
+    let u32_ = TypeId(0);
+    let bool_ = TypeId(1);
+    let state = Place::local(LocalId(0));
+    let test = Place::local(LocalId(1));
+    let read = || Operand::Read(state.clone());
+    let p = Program {
+        types: vec![Type::U32, Type::Bool, Type::Enum(0), Type::Unit],
+        enums: vec![Enum {
+            name: "Step".into(),
+            linkage: Linkage::Internal,
+            variants: vec![
+                Variant {
+                    name: "Again".into(),
+                    fields: vec![],
+                },
+                Variant {
+                    name: "Done".into(),
+                    fields: vec![],
+                },
+            ],
+            tag: None,
+            untagged: false,
+        }],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: u32_,
+            locals: vec![
+                Local {
+                    name: "state".into(),
+                    ty: u32_,
+                },
+                Local {
+                    name: "test".into(),
+                    ty: bool_,
+                },
+                Local {
+                    name: "step".into(),
+                    ty: TypeId(2),
+                },
+            ],
+            body: Some(StmtId(14)),
+            statements: vec![
+                Stmt::Assign(state.clone(), Value::Use(Operand::U32(0))),
+                Stmt::Assign(
+                    state.clone(),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(), Operand::U32(1)),
+                ),
+                Stmt::Assign(
+                    test.clone(),
+                    Value::Prim(Op::Eq, Overflow::Checked, read(), Operand::U32(1)),
+                ),
+                Stmt::Continue(0),
+                Stmt::Loop(1, StmtId(3)),
+                Stmt::Block(vec![]),
+                Stmt::If(Operand::Read(test), StmtId(4), StmtId(5)),
+                Stmt::Assign(Place::local(LocalId(2)), Value::Enum(0, 1, vec![])),
+                Stmt::Continue(0),
+                Stmt::Break(0),
+                Stmt::CasePlace(
+                    Place::local(LocalId(2)),
+                    vec![
+                        Arm {
+                            variant: 0,
+                            binds: vec![],
+                            body: StmtId(8),
+                        },
+                        Arm {
+                            variant: 1,
+                            binds: vec![],
+                            body: StmtId(9),
+                        },
+                    ],
+                ),
+                Stmt::Block(vec![StmtId(1), StmtId(2), StmtId(6), StmtId(7), StmtId(10)]),
+                Stmt::Loop(0, StmtId(11)),
+                Stmt::Return(read()),
+                Stmt::Block(vec![StmtId(0), StmtId(12), StmtId(13)]),
+            ],
+        }]
+        .into(),
+        ..Program::default()
+    };
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    for expected in [
+        "while (true)",
+        "goto pv_continue0;",
+        "goto pv_break0;",
+        "continue;",
+        "Step_v1_Done",
+    ] {
+        assert!(c.contains(expected), "missing {expected}: {c}");
+    }
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 2");
+    }
+}
+
+#[test]
+fn readable_c_omits_redundant_loop_and_function_tails() {
+    let state = Place::local(LocalId(0));
+    let test = Place::local(LocalId(1));
+    let read = || Operand::Read(state.clone());
+    let mut p = Program {
+        types: vec![Type::U32, Type::Bool, Type::Unit],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![
+                Local {
+                    name: "state".into(),
+                    ty: TypeId(0),
+                },
+                Local {
+                    name: "$t1".into(),
+                    ty: TypeId(1),
+                },
+            ],
+            body: Some(StmtId(11)),
+            statements: vec![
+                Stmt::Assign(state.clone(), Value::Use(Operand::U32(0))),
+                Stmt::Assign(
+                    test.clone(),
+                    Value::Prim(Op::Eq, Overflow::Checked, read(), Operand::U32(2)),
+                ),
+                Stmt::Break(0),
+                Stmt::Block(vec![]),
+                Stmt::If(Operand::Read(test), StmtId(2), StmtId(3)),
+                Stmt::Assign(
+                    state.clone(),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(), Operand::U32(1)),
+                ),
+                Stmt::Continue(0),
+                Stmt::Block(vec![StmtId(6)]),
+                Stmt::Block(vec![StmtId(1), StmtId(4), StmtId(5), StmtId(7)]),
+                Stmt::Loop(0, StmtId(8)),
+                Stmt::Return(read()),
+                Stmt::Block(vec![StmtId(0), StmtId(9), StmtId(10)]),
+            ],
+        }]
+        .into(),
+        ..Program::default()
+    };
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(c.contains("if ((state == UINT32_C(2)))"), "{c}");
+    assert!(!c.contains("continue;"), "{c}");
+    assert!(!c.contains("core function reached its end"), "{c}");
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 2");
+    }
+    p.functions[0].statements[10] = Stmt::Block(vec![]);
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(
+        c.contains("pv_abort(\"core function reached its end\");"),
+        "{c}"
+    );
+}
+
+/// GCC warns at `-O0` with the address sanitizer that control reaches the end
+/// of a function after nested switches whose arms all return. The warning is
+/// wrong, and the abort at the end keeps it away.
+#[test]
+fn nested_matches_that_all_return_compile_without_a_warning() {
+    let u32_ = TypeId(0);
+    let value = Place::local(LocalId(0));
+    let case = |local, first, second| {
+        Stmt::Case(
+            Operand::Read(Place::local(LocalId(local))),
+            [first, second]
+                .into_iter()
+                .enumerate()
+                .map(|(variant, body)| Arm {
+                    variant,
+                    binds: vec![],
+                    body: StmtId(body),
+                })
+                .collect(),
+        )
+    };
+    let variant = |name: &str| Variant {
+        name: name.into(),
+        fields: vec![],
+    };
+    let p = Program {
+        types: vec![
+            Type::U32,
+            Type::Pointer(u32_),
+            Type::Enum(0),
+            Type::Unit,
+            Type::Bool,
+        ],
+        enums: vec![Enum {
+            name: "Side".into(),
+            linkage: Linkage::Internal,
+            variants: vec![variant("Left"), variant("Right")],
+            tag: None,
+            untagged: false,
+        }],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: u32_,
+            locals: [
+                ("value", u32_),
+                ("at", TypeId(1)),
+                ("outer", TypeId(2)),
+                ("inner", TypeId(2)),
+            ]
+            .map(|(name, ty)| Local {
+                name: name.into(),
+                ty,
+            })
+            .into(),
+            body: Some(StmtId(10)),
+            statements: vec![
+                Stmt::Assign(value.clone(), Value::Use(Operand::U32(3))),
+                Stmt::Assign(Place::local(LocalId(1)), Value::Address(value.clone())),
+                Stmt::Store(LocalId(1), Operand::U32(4)),
+                Stmt::Assign(Place::local(LocalId(2)), Value::Enum(0, 0, vec![])),
+                Stmt::Assign(Place::local(LocalId(3)), Value::Enum(0, 1, vec![])),
+                Stmt::Return(Operand::U32(1)),
+                Stmt::Return(Operand::Read(value)),
+                case(3, 5, 6),
+                Stmt::Return(Operand::U32(2)),
+                case(2, 7, 8),
+                Stmt::Block([0, 1, 2, 3, 4, 9].map(StmtId).into()),
+            ],
+        }]
+        .into(),
+        ..Program::default()
+    };
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 4");
     }
 }

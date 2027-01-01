@@ -1,0 +1,16 @@
+{
+ "question": "Is a union of unknown variant refused where it would be dropped, when a variant holds a value of a type parameter?",
+ "spec": [
+  "ops.union",
+  "values.drop.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nunion Place<D: Phantom> {\n    Here(D),\n    Away,\n}\n\nfn lose<D: Phantom>(_p: Place<D>) {}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "variant"
+ }
+}

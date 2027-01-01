@@ -15,7 +15,7 @@ fn corpus() -> PathBuf {
 
 fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) -> T {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    c::terms::with_store(st, || serde_json::from_str(&text))
+    c::terms::with_store(st, || c::terms::from_json(&text))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 

@@ -249,6 +249,24 @@ pub struct SignatureEnd {
     pub strategies: usize,
 }
 
+/// Whether a bound of a required member is on something that its own type
+/// parameters don't decide, as `Self::Part: Boxed`. One on an associated type
+/// of its own parameter is a bound that each caller meets.
+fn constrains_receiver(sigs: &Sigs, f: &FnSig) -> bool {
+    fn own(sigs: &Sigs, t: crate::ty::Ty, from: usize) -> bool {
+        match sigs.interner.global_kind(t) {
+            Kind::Param(i) => i as usize >= from,
+            Kind::Associated(_, _, l, _) => {
+                (sigs.interner.global_list(l).first()).is_some_and(|&t| own(sigs, t, from))
+            }
+            _ => false,
+        }
+    }
+    constrained(sigs, f)
+        && (!f.projected_copy.is_empty()
+            || (f.bounds.iter().skip(1)).any(|b| !own(sigs, b.receiver, f.inherited_generics)))
+}
+
 /// [`crate::queries::needs_unrecorded_class`] for the types in the signature
 /// of `f` and those of its body's locals and values.
 fn needs_unrecorded_class(
@@ -434,7 +452,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let mut members = Vec::new();
     for &m in &tr.methods {
         let method = &sigs.fns[m.0 as usize];
-        if constrained(sigs, method)
+        if constrains_receiver(sigs, method)
             && resolved
                 .world
                 .file(method.file)

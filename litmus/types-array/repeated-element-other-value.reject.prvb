@@ -1,0 +1,8 @@
+//~ question: Is an element of `[v; N]` known to be another value?
+//~ spec: logic.index.list.repeated
+//~ rfc: 0222
+
+fn at<const N: usize>(i: usize, h: @(i < N)) {
+    let a: [u32; N] = [7; N];
+    prove!(a[i] === 8); //~ error[P0312]: cannot prove `(a[i] === 8)`
+}

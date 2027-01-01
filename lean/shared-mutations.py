@@ -140,6 +140,8 @@ def generated(work):
     env = {**os.environ, "LEAN_PATH": command(["lake", "env", "printenv", "LEAN_PATH"]).strip()}
     sources = {m: (HERE / f"Reference/{m}.lean").read_text() for m in MODULES}
     remarks = (
+        ("stale borrowed field", "FinishSource",
+         "flow.setContent x updated", "flow.setContent x old", "core"),
         ("signed minimum", "Finish", "-(2 ^ (w-1)) ≤ v", "-(2 ^ (w-1)) < v", "core"),
         ("signed maximum", "Finish", "v < 2 ^ (w-1)", "v ≤ 2 ^ (w-1)", "core"),
         ("join", "FinishSource", "[valuesOpenJoin,valuesModesBare", "[valuesModesBare", "core"),

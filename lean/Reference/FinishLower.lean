@@ -9,6 +9,8 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
+  afterJoin : Bool := false
+  incomplete : Bool → List (String × L) → L → Bool := fun _ _ _ => false
 
 inductive Goal (T : Type) where
   | bound (x : T) (n : Nat)
@@ -74,10 +76,11 @@ def counter (K : Logic T L) (h : Header) (q : Goal T) : Bool :=
     | .bound x n => known x && decide (n < 2^64)
     | .apart x y | .lt x y => known x && known y
   valid && !q.holds env && h.needs.all fun a =>
-    Goal.holds env (match a with
-      | .bound x n => .bound (val x) n
-      | .apart x y => .apart (val x) (val y)
-      | .lt x y => .lt (val x) (val y))
+    match a with
+    | .equal .. => false
+    | .bound x n => Goal.holds env (.bound (val x) n)
+    | .apart x y => Goal.holds env (.apart (val x) (val y))
+    | .lt x y => Goal.holds env (.lt (val x) (val y))
 
 def lowerAt (p id : String) := Node.at .lower p id
 def coreAt (p id : String) := Node.at .core p id
@@ -280,7 +283,7 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
 def constructionNames (steps : List (Construction T L)) : List String :=
   steps.filterMap fun
     | .dropSaved .. | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
-    | .exchange x .. | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
+    | .exchange x .. | .borrowCall x .. | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
 
 private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : Operand T L)
     (dropFn : Option String) (rest : Body T L) : Build (Body T L) := do
@@ -291,10 +294,34 @@ private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : 
     | none => pure endOld
   Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs after))
 
-def constructAt (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
+-- The equality fragment has two proof sources, a visible fact or
+-- reflexivity. The selected term must still check in the entry context.
+def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
+    (goal : L) : Build T := do
+  let fact := s.fact flow.logic goal
+  let some value := fact <|> s.compute goal
+    | if s.incomplete s.afterJoin flow.logic goal then
+        return ← .blocked (lowerAt p rule) "equality search"
+      else return ← .reject (lowerAt p rule)
+  let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
+    | return ← RuleSite.modelError .lower p "hole term"
+  Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
+
+def returnProofs (K : Logic T L) (s : Search T L) (p : String) (h : Header)
+    (flow : Flow T L) : Build (List (LArg T L)) := do
+  let mut proofs := []
+  for (x,y) in h.finalEquals do
+    let some ⟨_,_,.whole v⟩ := flow.lookup x
+      | return ← .blocked (lowerAt p "fn.contract.final") "unavailable output"
+    let some goal := K.eqAt flow.logic v (K.var y)
+      | return ← .blocked (lowerAt p "fn.contract.final") "final equality"
+    proofs := LArg.term (← equalityProof K s p "fn.contract.final" flow goal) :: proofs
+  return proofs.reverse
+
+def constructAt (K : Logic T L) (s : Search T L) (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
   | [] => pure body
   | step::steps => do
-    let rest ← constructAt p body steps
+    let rest ← constructAt K s p body steps
     let put := fun x ty rhs => Build.act (coreAt p "core.check.assign")
       (Stmt.var x ty (.assign (.loc x) rhs rest))
     match step with
@@ -310,6 +337,11 @@ def constructAt (p : String) (body : Body T L) : List (Construction T L) → Bui
       match old with
       | some (tmp,dropFn) => replaceAt p tmp q ty op dropFn rest
       | none => Build.act (coreAt p "core.check.assign") (.assign q (.use op) rest)
+    | .borrowCall x ty f args entry needs posts =>
+      let mut proofs := []
+      for q in needs do
+        proofs := LArg.term (← equalityProof K s p "fn.contract.discharge" entry q) :: proofs
+      put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} args proofs.reverse posts []))
     | .invoke x ty f arg =>
       let op ← operand p arg
       put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} [.val op] [] [] []))
@@ -326,11 +358,11 @@ def endConstruction (steps : List (Construction T L)) (rest : Body T L) : Body T
 
 -- A prepared operand is consumed by the initial assignment of a binding,
 -- call or saved return. A direct return already ends the frame.
-def consumeAt (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
+def consumeAt (K : Logic T L) (s : Search T L) (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
   match body with
   | .var x ty (.assign q rhs tail) =>
-    constructAt p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
-  | .ret .. => constructAt p body steps
+    constructAt K s p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
+  | .ret .. => constructAt K s p body steps
   | _ => RuleSite.modelError .lower p "expected a construction consumer"
 
 mutual
@@ -340,30 +372,31 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
   | .done => .done k
   | .prepare steps next =>
     Build.stage (lowerWith K s h edge p k (constructionNames steps ++ live) next) fun rest =>
-    consumeAt p rest steps
+    consumeAt K s p rest steps
   | .transfer d => edge p d
   | .loop head exit body next => do
     let send := transferAt K p head exit
     let fall := p ++ ".fall"
     let back ← if (head.incoming.lookup fall).isSome then send fall .again else pure k
-    let b ← lowerWith K s h send (p ++ ".body") back live body
+    let b ← lowerWith K {s with afterJoin := true} h send (p ++ ".body") back live body
     if exit.incoming.isEmpty then
       let dead ← Build.act (coreAt p "core.check.absurd") (cycleNoExit K p head b)
       return ← Build.act (coreAt p "core.check.loop") dead
-    let rest ← lowerWith K s h edge (p ++ ".next") k live next
+    let rest ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
-  | .ret o cs =>
+  | .ret o cs flow =>
+    Build.stage (returnProofs K s p h flow) fun proofs =>
     Build.stage (operand p o) fun op =>
     if cs.isEmpty then
-      Build.act (coreAt p "core.check.return") (.ret op [])
+      Build.act (coreAt p "core.check.return") (.ret op proofs)
     else match op with
     | .const _ =>
-      Build.stage (Build.act (coreAt p "core.check.return") (Stmt.ret op [])) fun ret =>
+      Build.stage (Build.act (coreAt p "core.check.return") (Stmt.ret op proofs)) fun ret =>
       closeAt K p ret live cs
     | _ =>
       let x := freshSlot live ("$return." ++ p)
       Build.stage (operand p (savedOperand x op)) fun saved =>
-      Build.stage (Build.act (coreAt p "core.check.return") (Stmt.ret saved [])) fun ret =>
+      Build.stage (Build.act (coreAt p "core.check.return") (Stmt.ret saved proofs)) fun ret =>
       Build.stage (closeAt K p ret (x::live) cs) fun rest =>
       Build.act (coreAt p "core.check.assign") (.var x h.result.core (.assign (.loc x) (.use op) rest))
   | .bind x ty o next =>
@@ -377,7 +410,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.act (coreAt p "core.check.assign") (.var x ty rest)
   | .store steps next => do
     let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    constructAt p (endConstruction steps rest) steps
+    constructAt K s p (endConstruction steps rest) steps
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>
@@ -390,6 +423,9 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
   | .unpack x body =>
     Build.stage (lowerWith K s h edge p k live body) fun rest =>
     Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+  | .prove flow goal next => do
+    discard (equalityProof K s p "logic.prove" flow goal)
+    lowerWith K s h edge (p ++ ".next") k live next
   | .call c o next =>
     Build.stage (operand p o) fun op =>
     Build.stage (lowerWith K s h edge (p ++ ".next") k live next) fun rest =>
@@ -427,7 +463,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     match summary with
     | none => pure arms
     | some j =>
-      let rest ← lowerWith K s h edge (p ++ ".next") k live next
+      let rest ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
       Build.act (coreAt p "core.check.join") (split p j arms rest)
   | .tail c a b => do
     let l ← lowerWith K s h edge (p ++ ".yes") k live a
@@ -438,7 +474,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     let jump := Stmt.jump ("$join" ++ p) []
     let l ← lowerWith K s h edge (p ++ ".yes") (← closeAt K p jump live (cleanup "true")) live a
     let r ← lowerWith K s h edge (p ++ ".no") (← closeAt K p jump live (cleanup "false")) live b
-    let body ← lowerWith K s h edge (p ++ ".next") k live next
+    let body ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
 termination_by structural plan => plan

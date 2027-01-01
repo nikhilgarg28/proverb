@@ -1,0 +1,15 @@
+{
+ "question": "May an erased function drop a value whose type is a type parameter?",
+ "spec": [
+  "fn.erase"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[attr(Erase)]\nfn lose<D: Phantom>(_d: D) {}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "drop"
+ }
+}
