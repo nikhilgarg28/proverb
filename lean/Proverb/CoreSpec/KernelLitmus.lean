@@ -2730,6 +2730,10 @@ def retainedCases : List TraitCase :=
    test "two breaks" (loopAt (branch stop stop)),
    test "written break" (loopAt (branch stop (change stop))) "core.check.join",
    test "second join" (.join "j" [] [] (.join "j" [] [] claim (.clear b (.jump "j" []))) jump),
+   -- The inner continuation jumps to the outer j. Only the last jump
+   -- below is in scope of the inner j.
+   test "outer jump" (.join "j" [] [] claim
+     (.clear a (.join "j" [] [] (.clear b (.jump "j" [])) (.jump "j" [])))),
    test "shadow untouched" (.letE "p.2" (.ty boolTy) star (split jump jump)),
    test "shadow" shadow "core.check.join"]
 
