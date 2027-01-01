@@ -6300,7 +6300,9 @@ fn variants_differ(k: &c::kernel::Kernel<'_>, st: &mut Store, known: &Facts) -> 
                     let first = mk::bound(st, 1);
                     at.eq(st, first, moved.v)
                 };
-                let different = at.along(other, tested.v, at_other).forward(st, equality, moved.h);
+                let different = at
+                    .along(other, tested.v, at_other)
+                    .forward(st, equality, moved.h);
                 return refute_variants(k, st, at.along(tested.v, moved.v, different));
             }
         }
