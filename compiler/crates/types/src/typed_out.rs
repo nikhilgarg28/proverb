@@ -8950,7 +8950,24 @@ impl<'a> Emit<'a> {
             });
         }
         let moves = std::mem::replace(&mut self.moves, outer);
-        let scrutinee = self.scrutinee(scrut, moves)?;
+        // RFC 0239. A complete set of unguarded tags moves the token
+        // even though there is no payload binding to set `moves`.
+        let ends_token = self.body.exprs.get(&scrut.index()).is_some_and(|&ty| {
+            let Kind::Adt(id, _) = self.view.kind(ty) else {
+                return false;
+            };
+            self.sigs.adts.get(&id).is_some_and(|adt| {
+                adt.not_discard
+                    && !adt.variants.is_empty()
+                    && adt.variants.iter().all(|v| {
+                        v.payload.is_empty()
+                            && arms
+                                .iter()
+                                .any(|a| a.guard.is_none() && a.pat.names_variant(&v.name))
+                    })
+            })
+        });
+        let scrutinee = self.scrutinee(scrut, moves || ends_token)?;
         Ok(t::ExprKind::Match {
             scrutinee: Box::new(scrutinee),
             arms,

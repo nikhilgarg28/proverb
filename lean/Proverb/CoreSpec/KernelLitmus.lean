@@ -2623,10 +2623,82 @@ def openFieldCases : List TraitCase :=
        body := .var "p" ticket (.unpack p (set idField (.pack p [] (.unpack p
          (arrive ["id"] reopen (reopen (.clear idField (claim b)))))))) }]
 
+/-- Both arms consume the permission. Refill it at the resulting
+sibling and pack, so a bare declaration with a free n cannot work. -/
+def refillPermission : TraitCase :=
+  let key (n : KTm) : Ty := .named "Permit" [] [n] []
+  let record : Ty := .named "Record" [] [] []
+  let p := Place.field (loc "r") "p"
+  let arm : S := .clear p (.jump "j" [])
+  let body : S := .assign p (.struct (key (v "r.n")) [("_seal", .const .unit)] [])
+    (.pack (loc "r") [] (.ret (.move (loc "r")) []))
+  { name := "partial type refill permission", expect := "ok"
+    structs := [{name := "Permit", indices := [("k", .ty boolTy)], plain := true,
+                 phantom := true, sealed := some "perm", fields := [("_seal", .tuple [])]},
+                {name := "Record", plain := true, fields := [("n", .bool), ("p", key (v "n"))]}]
+    sig := {params := [("c", .val, .bool), ("r", .val, record)], module := some "perm", ret := .owned record}
+    body := .unpack (loc "r") (.join "j" [] [] body
+      (.case (.copy (loc "c")) "h" [("true", none, arm), ("false", none, arm)])) }
+
+/-- On the true arm, h proves m = true. On the false arm the field
+holds true and its proof is reflexivity. Neither the field nor its
+proof may be identified with the true arm's at the join. -/
+def partialTypeCases (rev : Bool) : List TraitCase :=
+  let fixed := c (if rev then "Bool.false" else "Bool.true")
+  let T : Ty := .named "Record" [] [] []
+  let field (x : String) := Place.field (loc "r") x
+  let prop (t : KTm) := eq boolTy t fixed
+  let family (data : Bool) (t : KTm) := if data then KTm.pi (prop t) boolTy else prop t
+  let done : S := .ret (.const (.bool true)) []
+  let useAt (t : KTm) : S :=
+    .join "sink" [] [("arg", .ty (prop t))] done (.jump "sink" [.term (v "r.p")])
+  let test (name : String) (index : String) (data : Bool) (body : S) (expect : String) : TraitCase :=
+    { name := "partial type " ++ name, expect
+      structs := [{name := "Record", plain := true, proofs := if data then [] else ["p"]
+                   fields := [("a", .bool), ("n", .bool),
+                     ("p", .logical (.ty (family data (v index))) .plain)]}]
+      sig := {params := [("m", .val, .bool)], ret := .owned .bool}
+      body := .var "r" T (.unpack (loc "r") body) }
+  let branch (rev : Bool) (yes no : S) : S :=
+    .case (.copy (loc "m")) "h"
+      [("true", none, if rev then no else yes), ("false", none, if rev then yes else no)]
+  let jump : S := .jump "j" []
+  let init (index : String) (data useM : Bool) (rest : S) : S :=
+    let t := if useM then v "m" else fixed
+    let value (x : String) : Operand KTm KTy :=
+      if useM && index == x then .copy (loc "m") else .const (.bool (!rev))
+    let p := if data then KTm.lam (prop t) fixed
+             else if useM then v "h" else refl boolTy t
+    .assign (field "a") (.use (value "a")) <|
+    .assign (field "n") (.use (value "n")) <|
+    .assign (field "p") (.term p) <| .clear (field "a") rest
+  let split (index : String) (data rev : Bool) (body : S) :=
+    .join "j" [] [] body (branch rev (init index data true jump) (init index data false jump))
+  let stale := .clear (field "n") (.assign (field "n") (.use (.const (.bool false))) jump)
+  let readP : S := .bind "value" (field "p") done
+  let stop : S := .break "l" []
+  let loopClaim (body : S) : S := .loop "l" [] [] [] [] [] body (useAt (v "m"))
+  let two := loopClaim (branch rev (init "n" false true stop) (init "n" false false stop))
+  let single := loopClaim (branch false (init "n" false true stop) done)
+  if rev then [test "break claim reversed" "n" false two "core.check.join",
+               test "claim branch fact reversed" "n" false (split "n" false true (useAt (v "m"))) "core.check.join"] else
+  [test "break claim" "n" false two "core.check.join",
+   test "break single" "n" false single "core.check.join",
+   test "claim branch fact" "n" false (split "n" false false (useAt (v "m"))) "core.check.join",
+   test "fresh sibling" "n" false (split "n" false false (useAt (v "r.n"))) "ok",
+   test "stale proof w" "n" false (init "n" false false
+     (.join "j" [] [] (useAt fixed) (branch false stale jump))) "ok",
+   test "same moved sibling x" "a" false (init "a" false false
+     (.join "j" [] [] readP (branch false stale jump))) "ok",
+   test "different moved siblings y" "a" false (split "a" false false done) "ok",
+   test "ignore logical data" "a" true (split "a" true false done) "ok",
+   test "read logical data" "a" true (split "a" true false readP) "core.check.bind"]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++ [
+def joinCases : List TraitCase := openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++
+  [refillPermission] ++ partialTypeCases false ++ partialTypeCases true ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),
