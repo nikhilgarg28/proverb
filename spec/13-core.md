@@ -909,8 +909,9 @@ listed whole places until initialized on every path. A local that every
 jump leaves partly moved in one shape (the same fields opened, moved-out in
 the same places and whole in the same places) enters `s1` in that shape,
 each whole component at a fresh logical variable of its snapshot type,
-about which nothing is known; a loop's exit takes no such shape
-(`core.check.loop`). The checker finds the shape from the jumps, as it
+about which nothing is known. The same rule applies to the breaks that
+reach a loop exit ([core.check.loop](#checking-statements)). The checker
+finds the shape from the jumps, as it
 finds the locals that merge as unavailable, so the statement does not
 write it.
 
@@ -932,7 +933,16 @@ as at any join point.
 The loop's exit is a join point with its own signature. `break L(t..)`
 requires the exit's listed places to be whole, binds their variables to the
 current contents, and checks `t..` against the exit's parameter types. The
-statement after the loop is checked knowing only the exit's parameters. A
+checker merges the states at the breaks targeting this exit by
+[core.check.join](#checking-statements), even for a single break. A local
+left partly moved in the same shape on every break retains that shape
+after the loop. Its whole components have fresh logical variables and
+its moved components remain unavailable. The checker infers this shape
+from the breaks. Differing shapes must satisfy the ordinary join rules.
+Neither entry nor a `continue` participates in the exit merge. The head
+requirements above are unchanged. The same exit check applies to the
+single-pass loop for a `try` block.
+The statement after the loop may use the exit's parameters. A
 fact that holds at one `break` and not at another is not available after
 the loop unless every `break` passes it.
 
