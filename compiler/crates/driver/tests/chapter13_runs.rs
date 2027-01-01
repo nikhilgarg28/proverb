@@ -1259,3 +1259,45 @@ fn main() -> u32 {
         assert_eq!(out.stdout, b"2B32B3", "{profile}");
     }
 }
+
+#[test]
+fn while_let_drops_failed_scrutinee_after_loop() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+struct G { tag: i32 }
+impl Drop for G {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+enum E { A(G), B(G) }
+fn p(n: i32) { let _ = putchar(n); }
+fn f(x: E) {
+    let mut m = x;
+    while let E::A(_t) = m {
+        p(49i32);
+        m = E::B(G { tag: 66i32 });
+    }
+    p(50i32);
+}
+fn main() -> u32 {
+    f(E::A(G { tag: 65i32 }));
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"1A2B", "{profile}");
+    }
+}
