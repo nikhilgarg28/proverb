@@ -2185,6 +2185,11 @@ impl<'tcx> Reader<'tcx> {
         if variants.is_empty() || def.is_variant_list_non_exhaustive() {
             return None;
         }
+        // `Option` is one that Proverb has, so it gets no type of its own
+        let mut usual = [sym::Option, sym::Result].iter();
+        if usual.any(|x| self.tcx.is_diagnostic_item(*x, def.did())) {
+            return Some(Form::Unit);
+        }
         Some(Form::Mirror {
             name: self.name(t, None),
             rust: self.rust(t),
@@ -3180,7 +3185,8 @@ impl<'tcx> Reader<'tcx> {
         let mut why = None;
         // The first that crosses has the function's name.
         let mut plain = false;
-        for t in fit {
+        let mut fit = std::collections::VecDeque::from(fit);
+        while let Some(t) = fit.pop_front() {
             let shown = if t.builtin_deref(true).is_some_and(|x| x.is_slice()) {
                 "bytes".into()
             } else if t.is_ref() || t.is_str() {
@@ -3218,6 +3224,16 @@ impl<'tcx> Reader<'tcx> {
                 let on_types = on_types(self, args)?;
                 self.instance(id, args, &name, on, HashMap::new(), types, on_types)
             });
+            if made.as_ref().is_err_and(|e| e == KEEPS) {
+                // then the text has a lifetime, which the result names
+                let kept = ty::EarlyParamRegion {
+                    index: OWN + 900,
+                    name: Symbol::intern("'kept"),
+                };
+                let kept = ty::Region::new_early_param(tcx, kept);
+                fit.push_back(ty::fold_regions(tcx, t, |_, _| kept));
+                continue;
+            }
             match made {
                 Ok(one) => {
                     plain = true;
@@ -3313,7 +3329,7 @@ impl<'tcx> Reader<'tcx> {
         for r in values {
             if self.key(r).is_none() {
                 if r.is_erased() {
-                    return Err("a result that keeps the text it was given".into());
+                    return Err(KEEPS.into());
                 }
                 if r.is_static() {
                     return Err("`'static` in a value".into());
@@ -3340,7 +3356,9 @@ impl<'tcx> Reader<'tcx> {
         }
         for t in sig.inputs() {
             let value = t.builtin_deref(true).unwrap_or(*t);
-            if value.ty_adt_def().is_some() && matches!(self.form(value)?, Form::Own { .. }) {
+            if value.ty_adt_def().is_some()
+                && matches!(self.form(value)?, Form::Own { .. } | Form::Whole { .. })
+            {
                 self.outlives(*t, &mut shown);
             }
         }
@@ -4092,6 +4110,16 @@ impl<'tcx> Reader<'tcx> {
         for (i, t) in xs.iter().enumerate() {
             let no = || format!("a closure that is given `{t}`");
             let form = match t.kind() {
+                // the inner one is a value, which is passed on
+                ty::Ref(_, x, m) if m.is_not() && lends_text(*x) => {
+                    Form::Copied(Box::new(self.form(*x).map_err(|_| no())?))
+                }
+                // the languages may lay a tuple out differently, so it is copied
+                ty::Ref(_, x, m)
+                    if m.is_not() && matches!(x.kind(), ty::Tuple(xs) if xs.iter().all(copied)) =>
+                {
+                    Form::Copied(Box::new(self.form(*x)?))
+                }
                 // the value itself is lent, which both languages write alike
                 ty::Ref(_, x, m) if !x.is_str() && !matches!(x.kind(), ty::Slice(_)) => {
                     let of = self.form(*x).map_err(|_| no())?;
@@ -4114,8 +4142,8 @@ impl<'tcx> Reader<'tcx> {
             let ok = match &form {
                 Form::WholeRef { .. } | Form::Whole { .. } | Form::Own { .. } => true,
                 Form::Text { exclusive, .. } => !exclusive,
-                Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
-                _ => false,
+                Form::Copied(_) => true,
+                form => gives(form, &|_| true),
             };
             if !ok || !form.keys().is_empty() {
                 return Err(no());
@@ -4295,6 +4323,14 @@ fn boxed(form: &Form) -> bool {
 /// Whether it is text, or a slice of numbers.
 fn text(t: Ty<'_>) -> bool {
     t.is_str() || matches!(t.kind(), ty::Slice(e) if e.is_integral())
+}
+
+/// Why text that is lent for a call won't do.
+const KEEPS: &str = "a result that keeps the text it was given";
+
+/// Whether it is `&str`.
+fn lends_text(t: Ty<'_>) -> bool {
+    matches!(t.kind(), ty::Ref(_, x, m) if m.is_not() && x.is_str())
 }
 
 /// Whether Rust lends it only to be read: a number, or an array of these.
