@@ -137,6 +137,9 @@ def generate(work, directory):
         for raw in modules(work):
             program = raw["program"]
             caller = next(n for n, _ in program["bodies"] if n.endswith("::exercise"))
+            entries = {r["f"]["callee"].get("fn", {}).get("g")
+                       for _, k, r in nodes(dict(program["bodies"])[caller]) if k == "call"}
+
             def write(label, name):
                 cases.append((label, name))
                 print(json.dumps(raw, separators=(",", ":")), file=out)
@@ -146,6 +149,9 @@ def generate(work, directory):
                 if name.endswith("::drop"):
                     continue
                 for label, node, replacement in directed(program, name, body):
+                    # Unused helpers may also drop their parameters.
+                    if label == "read dropped" and name not in entries:
+                        continue
                     if label not in extra and (name != caller or label == "absurd"):
                         extra.add(label)
                         options[label].append((node, replacement, name))
