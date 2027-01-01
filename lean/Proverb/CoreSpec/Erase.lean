@@ -4503,10 +4503,19 @@ where
     modify fun fx => { fx with names := (x, .place ⟨l, []⟩ t) :: fx.names }
     return some l
 
-def label (name : String) : LM Nat := do
+def newLabel : LM Nat := do
   let fx ← getThe Fx
-  set { fx with labels := (name, fx.nextLabel, fx.openedMarks.length) :: fx.labels, nextLabel := fx.nextLabel + 1 }
+  set { fx with nextLabel := fx.nextLabel + 1 }
   pure fx.nextLabel
+
+/-- Runs `m` with `name` meaning the label `id`. Afterwards it means what it
+did before. -/
+def withLabel {α : Type} (name : String) (id : Nat) (m : LM α) : LM α := do
+  let outer := (← getThe Fx).labels
+  modifyThe Fx fun fx => { fx with labels := (name, id, fx.openedMarks.length) :: fx.labels }
+  let a ← m
+  modifyThe Fx fun fx => { fx with labels := outer }
+  pure a
 
 def releaseOpenedSlots (depth : Nat) : LM Unit := do
   if let some mark := (← getThe Fx).openedMarks[depth]? then
@@ -5026,17 +5035,18 @@ partial def step : Stmt KTm KTy → LM Unit
         out := out ++ [(vi, body)]
       emit (.casePlace path.ir out)
   | .join j _ _ body rest => do
-    let l ← label j
+    -- `j` names this join in `rest` alone, not in `body`.
+    let l ← newLabel
     let saved ← names
     let after ← nested 0 body
     setNames saved
-    let first ← nested 1 rest
+    let first ← withLabel j l (nested 1 rest)
     emit (.loop l first)
     emit after
   | .loop l _ _ _ _ _ body rest => do
-    let id ← label l
+    let id ← newLabel
     let saved ← names
-    let inner ← nested 0 body
+    let inner ← withLabel l id (nested 0 body)
     setNames saved
     emit (.loop id inner)
     emit (← nested 1 rest)

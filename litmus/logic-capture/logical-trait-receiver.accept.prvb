@@ -1,0 +1,11 @@
+//~ question: Does an inherited Logical bound permit bare self in a trait?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+trait Summary: Logical {}
+
+trait Read: Summary {
+    logic fn read(self) -> Nat;
+}
+
+fn main() {}
