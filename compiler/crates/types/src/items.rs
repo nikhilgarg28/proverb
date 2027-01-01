@@ -593,9 +593,8 @@ pub struct ImplSig {
     /// Ordinary trait type arguments. Logical positions are omitted; None
     /// explicitly records a head this stage cannot represent yet.
     pub interface_args: Option<Vec<Ty>>,
-    /// Written arguments of a trait with const parameters. The declaration
-    /// check needs their original positions even when the selection engine
-    /// cannot represent the trait application yet (gen.impl.const).
+    /// The written arguments of a trait with const parameters, each with its
+    /// parameter's kind, for the check of its head (`gen.impl.const`).
     #[serde(default)]
     pub(crate) const_trait_arguments: Box<[(GenericKind, Ty)]>,
     /// The trait's logical arguments, in order (`impl<a: AllocId>
@@ -648,7 +647,7 @@ impl TraitSig {
     pub fn ordinary_parameters(&self) -> bool {
         self.generics
             .iter()
-            .all(|p| p.kind == GenericKind::Type && p.opaque_index.is_none())
+            .all(|p| p.kind != GenericKind::Logical && p.opaque_index.is_none())
     }
 }
 
@@ -2189,11 +2188,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             Err(ty) => return ty,
         };
         let parameters = generics_of(self.reader, id);
-        if parameters.iter().any(|g| g.kind != GenericKind::Type) {
+        if parameters.iter().any(|g| g.kind == GenericKind::Logical) {
             return self.unknown();
         }
         let receiver = self.ty(*receiver);
-        let arguments = self.args(*path);
+        let arguments = self.generic_arguments(last_args(*path), &parameters);
         if parameters.len() != arguments.len() {
             return self.unknown();
         }
@@ -2890,6 +2889,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 return self.mk(Kind::Param(index as u32));
             }
             return self.unknown();
+        }
+        if let Some(p) = parameter.filter(|p| p.kind == GenericKind::Const) {
+            return match p.counts {
+                true => self.const_argument(node),
+                false => self.unknown(),
+            };
         }
         if is_type_node(node.kind()) {
             self.ty(node)
@@ -6675,7 +6680,7 @@ fn implementation(
                     .collect();
             }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
-            if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
+            if args.len() != parameters.len() {
                 None
             } else {
                 Some(

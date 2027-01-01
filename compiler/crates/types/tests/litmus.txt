@@ -449,9 +449,8 @@ types-class/evidence-type-args-discard.reject.prvb: P0225
 types-class/linear-field-undeclared.reject.prvb: P0216
 types-class/literal-pointer-field.reject.prvb: P0260
 types-class/literal-with-drop.reject.prvb: P0260
-types-class/structural-bound-float.reject.prvb: P0206
-types-class/structural-enum.accept.prvb: P0206
-types-class/structural-written-eq.accept.prvb: P0206
+types-class/structural-bound-float.reject.prvb: P0225
+types-class/structural-written-model.reject.prvb: P0261
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248

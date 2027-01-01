@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 2083;
+const CORPUS_SIZE: usize = 2096;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1970,7 +1970,7 @@ fn stored_integer_types_match_the_tree_at_every_width() {
 fn bound_dictionary_uses_fixed_models_in_declaration_order() {
     use super::{
         Bound, LogicalTy, TraitDecl, Ty, TyParam,
-        kernel::{Kernel, assoc_name, dict_name, dict_ty, model_name},
+        kernel::{InterfaceArg, Kernel, assoc_name, dict_name, dict_ty, model_name},
         terms::mk,
     };
     let st = &mut super::new_store();
@@ -1979,6 +1979,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         param_decls: vec![],
         marked_params: vec![],
         marked_assocs: vec![],
+        model_fns: vec![],
         name: "Family".into(),
         interface: mk::var(st, "interface"),
         assocs: vec!["First".into(), "Second".into()],
@@ -2041,7 +2042,11 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         else {
             panic!("missing dictionary type")
         };
-        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
+        let models = std::iter::once(me).chain(expected);
+        let given: Vec<_> = models
+            .map(|model| InterfaceArg::Type { model, read: None })
+            .collect();
+        assert_eq!(*r#type, dict_ty(st, &tr, tr.interface, &given, vec![]));
     }
 }
 
@@ -2061,6 +2066,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         param_decls: vec![],
         marked_params: vec![],
         marked_assocs: vec![],
+        model_fns: vec![],
         name: String::new(),
         interface,
         assocs: vec![assoc.into()],
@@ -2625,7 +2631,7 @@ fn marked_parameters_bind_independent_snapshot_and_model_levels() {
 
 #[test]
 fn an_interface_takes_the_marked_models_in_order() {
-    use super::kernel::Kernel;
+    use super::kernel::{InterfaceArg, Kernel};
     use super::terms::mk;
     let mut st = super::new_store();
     let p: Program = from_json(
@@ -2643,12 +2649,14 @@ fn an_interface_takes_the_marked_models_in_order() {
     let rec = mk::c(&mut st, "Rec", &[]);
     let nat = mk::c(&mut st, "Nat", &[]);
     let k = Kernel::new(&mut st, &p);
+    let given =
+        |models: [super::Tm; 3]| models.map(|model| InterfaceArg::Type { model, read: None });
     let at = k
-        .interface_at(&mut st, &trait_decl, &[rec, nat, nat], &[])
+        .interface_at(&mut st, &trait_decl, &given([rec, nat, nat]), &[])
         .unwrap();
     assert_eq!(at, mk::c(&mut st, "Family", &[2, 1]));
     let at = k
-        .interface_at(&mut st, &trait_decl, &[nat, nat, rec], &[])
+        .interface_at(&mut st, &trait_decl, &given([nat, nat, rec]), &[])
         .unwrap();
     assert_eq!(at, mk::c(&mut st, "Family", &[1, 2]));
 }

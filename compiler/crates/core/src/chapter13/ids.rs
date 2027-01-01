@@ -317,6 +317,7 @@ impl TraitDecl {
             param_decls,
             marked_params: _,
             marked_assocs: _,
+            model_fns: _,
             name: _,
             interface,
             params: _,

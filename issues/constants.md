@@ -194,3 +194,9 @@ hides. The RFC revises that rule.
 Its review found that two bounds on one trait with different arguments (`T: Paged<4> + Paged<8>`) are refused when the trait has a supertrait: the core looks up a
 supertrait's laws by the trait's name alone (`slotOrder` in the model). The build of RFC 0220 has to look them up by the arguments too, since such bounds are the
 normal case for const parameters.
+
+### 2026-12-31, RFC 0220 is built
+
+The core, its model and the elaborator let a law name a value's model and a const parameter. Supertraits' laws are looked up by the arguments too, so
+`T: Paged<4> + Paged<8>` works. std has `Structural` for the integers, `char`, `bool` and `()`, and its derive works for structs and enums. A type with a
+model written by hand gets P0261. `Structural` for tuples waits until logic can read a tuple's snapshot, and for arrays, slices and `str` until they have `Eq`.

@@ -11892,13 +11892,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             tr.generics
                 .iter()
                 .zip(&arguments)
-                .filter_map(|(param, arg)| (param.kind == GenericKind::Type).then_some(*arg)),
+                .filter_map(|(param, arg)| (param.kind != GenericKind::Logical).then_some(*arg)),
         );
         let (candidates, only) =
             crate::coherence::candidates(self.cx.sigs, &self.tys, interface, ordinary);
         // Only overlapping heads need full selection. With no head,
         // inherited bounds are the only possible evidence.
+        //
+        // A type without a `Model` implementation of its own has a model
+        // all the same (`logic.model`).
+        let modelled = candidates == 0 && Some(interface) == self.cx.sigs.model_trait;
         let inherited = !explicit
+            && !modelled
             && candidates != 1
             && (candidates > 1
                 || !self.f.bounds.is_empty()
@@ -11915,7 +11920,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
                 candidates > 1,
             )
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || modelled;
         // a member of a trait the receiver, known exactly, does not
         // implement: the missing implementation is the error
         if member.is_some()
@@ -11992,7 +11998,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .enumerate()
             .map(|(i, a)| {
                 let parameter = parameters.get(i);
-                if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
+                if parameter.is_some_and(|p| p.kind != GenericKind::Type) {
                     self.type_lowerer().trait_argument(a, parameter)
                 } else if is_type_node(a.kind()) {
                     self.lower(a)

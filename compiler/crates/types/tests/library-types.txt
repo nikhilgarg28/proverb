@@ -92,49 +92,94 @@ foundation/cmp/mod.prvb:
   14:12 self: Self, held by `&`
   14:18 other: Self, held by `&`
   14:36 r: bool
-  26:12 self: bool, held by `&`
-  26:18 other: bool, held by `&`
-  26:36 r: bool
-  34:12 self: char, held by `&`
-  34:18 other: char, held by `&`
-  34:36 r: bool
+  37:12 self: bool, held by `&`
+  37:18 other: bool, held by `&`
+  37:36 r: bool
+  46:9 a: bool
+  47:9 b: bool
+  48:9 h: @(..)
+  55:12 self: char, held by `&`
+  55:18 other: char, held by `&`
+  55:36 r: bool
+  64:9 a: Snap<char>
+  65:9 b: Snap<char>
+  66:9 h: @(..)
+  76:9 a: Snap<()>
+  77:9 b: Snap<()>
+  78:9 h: @(..)
 foundation/cmp/int.prvb:
   10:12 self: u8, held by `&`
   10:18 other: u8, held by `&`
   10:36 r: bool
-  18:12 self: u16, held by `&`
-  18:18 other: u16, held by `&`
-  18:36 r: bool
-  26:12 self: u32, held by `&`
-  26:18 other: u32, held by `&`
-  26:36 r: bool
-  34:12 self: u64, held by `&`
-  34:18 other: u64, held by `&`
-  34:36 r: bool
-  42:12 self: u128, held by `&`
-  42:18 other: u128, held by `&`
-  42:36 r: bool
-  50:12 self: usize, held by `&`
-  50:18 other: usize, held by `&`
-  50:36 r: bool
-  58:12 self: i8, held by `&`
-  58:18 other: i8, held by `&`
-  58:36 r: bool
-  66:12 self: i16, held by `&`
-  66:18 other: i16, held by `&`
-  66:36 r: bool
-  74:12 self: i32, held by `&`
-  74:18 other: i32, held by `&`
-  74:36 r: bool
-  82:12 self: i64, held by `&`
-  82:18 other: i64, held by `&`
+  19:9 a: Snap<u8>
+  20:9 b: Snap<u8>
+  21:9 h: @(..)
+  28:12 self: u16, held by `&`
+  28:18 other: u16, held by `&`
+  28:36 r: bool
+  37:9 a: Snap<u16>
+  38:9 b: Snap<u16>
+  39:9 h: @(..)
+  46:12 self: u32, held by `&`
+  46:18 other: u32, held by `&`
+  46:36 r: bool
+  55:9 a: Snap<u32>
+  56:9 b: Snap<u32>
+  57:9 h: @(..)
+  64:12 self: u64, held by `&`
+  64:18 other: u64, held by `&`
+  64:36 r: bool
+  73:9 a: Snap<u64>
+  74:9 b: Snap<u64>
+  75:9 h: @(..)
+  82:12 self: u128, held by `&`
+  82:18 other: u128, held by `&`
   82:36 r: bool
-  90:12 self: i128, held by `&`
-  90:18 other: i128, held by `&`
-  90:36 r: bool
-  98:12 self: isize, held by `&`
-  98:18 other: isize, held by `&`
-  98:36 r: bool
+  91:9 a: Snap<u128>
+  92:9 b: Snap<u128>
+  93:9 h: @(..)
+  100:12 self: usize, held by `&`
+  100:18 other: usize, held by `&`
+  100:36 r: bool
+  109:9 a: Snap<usize>
+  110:9 b: Snap<usize>
+  111:9 h: @(..)
+  118:12 self: i8, held by `&`
+  118:18 other: i8, held by `&`
+  118:36 r: bool
+  127:9 a: Snap<i8>
+  128:9 b: Snap<i8>
+  129:9 h: @(..)
+  136:12 self: i16, held by `&`
+  136:18 other: i16, held by `&`
+  136:36 r: bool
+  145:9 a: Snap<i16>
+  146:9 b: Snap<i16>
+  147:9 h: @(..)
+  154:12 self: i32, held by `&`
+  154:18 other: i32, held by `&`
+  154:36 r: bool
+  163:9 a: Snap<i32>
+  164:9 b: Snap<i32>
+  165:9 h: @(..)
+  172:12 self: i64, held by `&`
+  172:18 other: i64, held by `&`
+  172:36 r: bool
+  181:9 a: Snap<i64>
+  182:9 b: Snap<i64>
+  183:9 h: @(..)
+  190:12 self: i128, held by `&`
+  190:18 other: i128, held by `&`
+  190:36 r: bool
+  199:9 a: Snap<i128>
+  200:9 b: Snap<i128>
+  201:9 h: @(..)
+  208:12 self: isize, held by `&`
+  208:18 other: isize, held by `&`
+  208:36 r: bool
+  217:9 a: Snap<isize>
+  218:9 b: Snap<isize>
+  219:9 h: @(..)
 foundation/corp/corp.prvb:
   45:19 m: Mem
   45:27 t: TypeId

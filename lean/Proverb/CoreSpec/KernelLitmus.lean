@@ -2092,6 +2092,80 @@ def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : St
              gives := facts.mapIdx fun i (A, t) => (s!"p{i}", .ty (eq A t t)) }
     body := .ret (.const (.bool true)) (facts.map fun (A, t) => .term (refl A t)) }
 
+/-- What a law may name (`core.check.trait`): the model function of a type the
+trait lists (`TraitDecl.modelFns`), and a const parameter's value. The interface
+is applied to what the type of an implementation has, and under a bound to the
+type parameter's own variables. -/
+def lawCases : List TraitCase :=
+  -- `logic fn same(a: Snap<Self>, b: Snap<Self>, h: @(model(a) === model(b))) -> @(a === b)`
+  let same (M S f : KTm) : KTm :=
+    let up (n : Nat) (t : KTm) := t.lift n 0
+    .pi S (.pi (up 1 S) (.pi (eq (up 2 M) (.app (up 2 f) (.bound 1)) (.app (up 2 f) (.bound 0)))
+      (eq (up 3 S) (.bound 2) (.bound 1))))
+  let faithful : TraitDecl :=
+    { name := "Faithful", modelFns := ["Self"]
+      interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 0) (.bound 2)) (same (.bound 2) (.bound 1) (.bound 0)))) }
+  -- a proof for a type that is its own model
+  let own (S : KTm) : KTm := .lam S (.lam S (.lam (eq S (.bound 1) (.bound 0)) (.bound 0)))
+  let forBool : Impl := { name := "faithful_bool", ty := .bool, trait := "Faithful", witness := own boolTy }
+  let at_ (a : String) : KTy := .ty (same (v (modelName a)) (v a) (v (modelFnName a)))
+  let bound (a : String) : TyParam := { name := a, bounds := ["Faithful"] }
+  let lawful (ps : List TyParam) (a : String) (proof : KTm) : Sig × S :=
+    ({ typeParams := ps, params := [], ret := .owned .bool, gives := [("pf", at_ a)] },
+     .ret (.const (.bool true)) [.term proof])
+  let base (name : String) (code : Sig × S) (expect : String := "ok") (impls : List Impl := [forBool]) : TraitCase :=
+    { name := "laws, " ++ name, traits := [faithful], impls := flagImpl :: impls, sig := code.1, body := code.2, expect }
+  let plain : Sig × S := (callerSig, retBool true)
+  let flipped := flipCase [] [] "core.check.trait" "laws, the model function of another type" (own := true)
+  -- `trait Small<const N: usize> { logic fn small() -> @(N <= 4); }`
+  let le (a b : KTm) : KTm := apps (c "Nat.le") [a, b]
+  let fits : KTm := .app (c (fitsName 64 false)) (.bound 0)
+  let n : TyParam := { name := "N", const := true }
+  let small : TraitDecl :=
+    { name := "Small", params := ["N"], paramDecls := [n]
+      interface := .lam (.sort 1) (.lam (c "Nat") (.lam fits (le (.bound 1) (.nat 4)))) }
+  let smallAt (k : Len) (proof : KTm) : Impl :=
+    { name := "small_pair", ty := pair, trait := "Small", args := [.const k], witness := proof }
+  let refl' (k : KTm) : KTm := .app (c "Nat.le.refl") k
+  let smallCase (name : String) (code : Sig × S) (expect : String := "ok") (impls : List Impl := []) : TraitCase :=
+    { base name code expect impls with traits := [small] }
+  let bounded (limit : Nat) : Sig × S :=
+    ({ typeParams := [{ name := "M", const := true }, { name := "T", bounds := [{ trait := "Small", args := [.const (.param "M")] }] }]
+       params := [], ret := .owned .bool, gives := [("pf", .ty (le (v "M") (.nat limit)))] },
+     .ret (.const (.bool true)) [.term (v "T::Small")])
+  -- `trait Paged<const N: usize>: Small<N>`, whose law is about `Small<N>`'s
+  let paged : TraitDecl :=
+    { name := "Paged", params := ["N"], paramDecls := [n]
+      supers := [{ trait := "Small", args := [.const (.param "N")] }]
+      superDicts := [{ trait := "Small", args := [.const (.param "N")] }]
+      interface := .lam (.sort 1) (.lam (c "Nat") (.lam fits (.lam (le (.bound 1) (.nat 4))
+        (eq (le (.bound 2) (.nat 4)) (.bound 0) (.bound 0))))) }
+  let twice : Sig :=
+    { typeParams := [{ name := "T", bounds := [3, 4].map fun k => { trait := "Paged", args := [.const (.lit k)] } }]
+      params := [], ret := .owned .bool }
+  [ base "the model function of the implementation's type" plain,
+    { flipped with impls := [flagImpl, { forBool with ty := .named "Flip" [] [] [], witness := own (.shapeTy (.named "Flip" .nil)) }]
+                   traits := [faithful] },
+    base "the model function of a type parameter" (lawful [bound "T"] "T" (v "T::Faithful")),
+    base "the model function of another type parameter" (lawful [bound "T", bound "U"] "U" (v "T::Faithful"))
+      "core.check.join",
+    { base "the model function of a trait's constant" plain "core.check.trait" with
+        traits := [{ faithful with params := ["N"], paramDecls := [n], modelFns := ["N"] }], impls := [flagImpl] },
+    smallCase "a const parameter's value" plain (impls := [smallAt (.lit 4) (refl' (.nat 4))]),
+    smallCase "another value of a const parameter" plain "core.check.trait" [smallAt (.lit 5) (refl' (.nat 5))],
+    smallCase "a law that holds for one value of a const parameter only" plain "core.check.trait"
+      [{ smallAt (.param "N") (refl' (v "N")) with typeParams := [n] }],
+    smallCase "a const parameter's value under a bound" (bounded 4),
+    smallCase "another limit for a const parameter under a bound" (bounded 3) "core.check.join",
+    { smallCase "two bounds that differ in a const argument, with a supertrait" (twice, retBool true) with
+        traits := [small, paged] },
+    -- each of a trait's parameters takes what it is
+    smallCase "a type for a trait's const parameter" plain "core.check.const"
+      [{ smallAt (.lit 4) (refl' (.nat 4)) with args := [u8] }],
+    { base "a number for a trait's type parameter" plain "core.check.const" with
+        traits := [{ faithful with params := ["A"], modelFns := [], interface := .lam (.sort 1) (.lam (.sort 1) (c "Bool")) }]
+        impls := [flagImpl, { forBool with args := [.const (.lit 4)], witness := c "Bool.true" }] } ]
+
 /-- The structural model of a value (`KTm.model`) is not its model when it
 is modeled through a struct with its own model, wherever that struct is. -/
 def ownModelCases : List TraitCase :=
@@ -2331,7 +2405,7 @@ def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noS
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases ++ lawCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

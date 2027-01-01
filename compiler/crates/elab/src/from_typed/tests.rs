@@ -4248,6 +4248,8 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
         index_at: Default::default(),
         projections: Default::default(),
         assocs: vec![],
+        reads: vec![],
+        consts: vec![],
         defaults: BTreeMap::new(),
         laws: BTreeSet::from(["law".into()]),
     };

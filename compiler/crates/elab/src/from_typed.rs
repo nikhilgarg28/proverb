@@ -930,6 +930,9 @@ pub struct LogicGeneric {
     pub name: String,
     /// `const name: usize`
     pub r#const: bool,
+    /// Whether it ranges over logical types, each its own snapshot type
+    /// (`types.logical.snapshot`).
+    pub logical: bool,
     /// Each bound's trait with the associated types that bound fixes.
     pub bounds: Vec<(String, Vec<String>)>,
 }
@@ -954,18 +957,40 @@ enum IndexOver {
     Argument(usize),
 }
 
+/// A type whose snapshot type or model function a trait's logical members
+/// name, so that its interface takes both (`TraitDecl::model_fns`,
+/// `core.check.trait`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub enum TypeRead {
+    Receiver,
+    /// The trait's type parameter at this position after the receiver.
+    Argument(usize),
+    /// The associated type of this name.
+    Assoc(String),
+}
+
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
 /// parameters and its associated types (named as Core names a bound's,
-/// `Self::I::N`), with one field per member, its type a function type
-/// over those.
+/// `Self::I::N`), the snapshot types and model functions of [`TypeRead`]s and
+/// its supertraits' dictionaries, with one field per member, its type a
+/// function type over those.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Interface {
     pub name: String,
     pub params: Vec<String>,
-    /// The trait's associated types, by their own names: the last
-    /// parameters.
+    /// The trait's associated types, by their own names: the parameters
+    /// after the receiver and the trait's own.
     pub assocs: Vec<String>,
+    /// The types whose snapshot type and model function are the parameters
+    /// after the associated types, in order.
+    #[serde(default)]
+    pub reads: Vec<TypeRead>,
+    /// The positions, among the trait's parameters, of its const parameters.
+    /// The number of each and the proof that it fits are the parameters
+    /// after `reads`.
+    #[serde(default)]
+    pub consts: Vec<usize>,
     pub members: Vec<(String, c::TmTree)>,
     /// Checked defaults, indexed by the interface field they implement.
     #[serde(default)]
@@ -1049,6 +1074,10 @@ pub struct Where {
     /// `X`, over the interface's parameters (`core.check.trait`).
     #[serde(default)]
     pub dicts: Vec<c::TmTree>,
+    /// The snapshot types and model functions that `J`'s interface takes,
+    /// over the interface's parameters ([`Interface::reads`]).
+    #[serde(default)]
+    pub reads: Vec<c::TmTree>,
 }
 
 /// The field of a trait's interface holding the witness of its `k`th
@@ -1067,26 +1096,138 @@ impl Interface {
     /// Its parameters with their types, which name the parameters before
     /// them: each type in `Type`, or a family of types, then each
     /// supertrait's dictionary.
-    pub fn param_domains(&self) -> Vec<(String, c::TmTree)> {
-        let types = self.params.len() - self.supers.len();
+    pub fn param_domains(&self, pointer_width: u32) -> Vec<(String, c::TmTree)> {
+        let types = self.types();
+        let assocs = self.assocs_at()..self.assocs_at() + self.assocs.len();
+        let consts = self.consts_at();
+        let supers = self.params.len() - self.supers.len();
         self.params
             .iter()
             .enumerate()
-            .map(|(j, x)| match j.checked_sub(types) {
-                Some(s) => (x.clone(), self.supers[s].1.clone()),
-                None => {
+            .map(|(j, x)| {
+                // where `j` stands among the parameters of `reads`
+                let read = (j >= types && j < consts && !assocs.contains(&j)).then(|| {
+                    let past = if j >= assocs.end { assocs.len() } else { 0 };
+                    j - types - past
+                });
+                let ty = if j >= supers {
+                    self.supers[j - supers].1.clone()
+                } else if j >= consts {
+                    let number = &self.params[j - (j - consts) % 2];
+                    let [n, fits] = logic::const_var_binders(pointer_width, number);
+                    if (j - consts) % 2 == 0 { n.1 } else { fits.1 }
+                } else if let Some(r) = read.filter(|r| r % 2 == 1) {
+                    let model = &self.params[self.model_at(&self.reads[r / 2])];
+                    c::tree::pi(c::tree::var(&self.params[j - 1]), c::tree::var(model))
+                } else {
                     let family = self.families.get(x).cloned();
-                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
-                }
+                    family.unwrap_or(c::TmTree::Sort { u: 1.into() })
+                };
+                (x.clone(), ty)
             })
             .collect()
+    }
+
+    /// How many of its parameters are the models of the receiver and of the
+    /// trait's type parameters, its first.
+    pub fn types(&self) -> usize {
+        self.consts_at() - 2 * self.reads.len() - self.assocs.len()
+    }
+
+    /// The position of the first of the parameters that [`Self::consts`]
+    /// adds.
+    fn consts_at(&self) -> usize {
+        self.params.len() - self.supers.len() - 2 * self.consts.len()
+    }
+
+    /// How many of [`Self::reads`] are of the receiver or a type parameter,
+    /// its first. Their parameters stand before the associated types, whose
+    /// own types may name them, as the receiver's size names its snapshot
+    /// type; those of an associated type's read stand after.
+    fn plain_reads(&self) -> usize {
+        self.reads
+            .partition_point(|r| !matches!(r, TypeRead::Assoc(_)))
+    }
+
+    /// The position of the model of the first associated type.
+    pub fn assocs_at(&self) -> usize {
+        self.types() + 2 * self.plain_reads()
+    }
+
+    /// Puts arguments given as one for each associated type, then a pair for
+    /// each of [`Self::reads`], and whatever follows, into the parameters'
+    /// order.
+    fn order_reads<T>(&self, given: &mut [T]) {
+        let plain = 2 * self.plain_reads();
+        given[..self.assocs.len() + plain].rotate_right(plain);
+    }
+
+    /// Puts what an interface's parameters after its types hold back into
+    /// the order they are given in: [`Self::order_reads`] undone.
+    fn as_given<T>(&self, after: &mut [T]) {
+        let plain = 2 * self.plain_reads();
+        after[..self.assocs.len() + plain].rotate_left(plain);
+    }
+
+    /// The position of the snapshot type of the `i`th of [`Self::reads`].
+    pub fn read_at(&self, i: usize) -> usize {
+        let past = (i >= self.plain_reads()).then_some(self.assocs.len());
+        self.types() + 2 * i + past.unwrap_or(0)
+    }
+
+    /// The position of the parameter that is the model of `read`'s type.
+    pub fn model_at(&self, read: &TypeRead) -> usize {
+        match read {
+            TypeRead::Receiver => 0,
+            TypeRead::Argument(i) => 1 + i - self.consts.iter().filter(|at| *at < i).count(),
+            TypeRead::Assoc(n) => {
+                let at = self.assocs.iter().position(|m| m == n);
+                self.assocs_at() + at.expect("an associated type of the trait")
+            }
+        }
+    }
+
+    /// Makes it take the snapshot type and the model function of `read`'s
+    /// type, whose snapshot is the variable `x`.
+    fn read(&mut self, read: TypeRead, x: &str) {
+        if let Err(at) = self.reads.binary_search(&read) {
+            let names = [x.to_string(), c::kernel::model_fn_name(x)];
+            let past = matches!(read, TypeRead::Assoc(_)).then_some(self.assocs.len());
+            let first = self.types() + 2 * at + past.unwrap_or(0);
+            self.reads.insert(at, read);
+            self.params.splice(first..first, names);
+        }
+    }
+
+    /// Makes it take the snapshot types and the model functions that `terms`
+    /// name, of the receiver, the parameters and the associated types of the
+    /// trait `tr` at `path`.
+    fn read_named(&mut self, tr: &t::TraitDecl, path: &str, terms: &[c::TmTree]) {
+        let types = (tr.type_params.iter().enumerate()).filter(|(_, q)| !q.r#const);
+        let params = types.map(|(i, q)| (TypeRead::Argument(i), q.name.clone()));
+        let assocs = (self.assocs.iter()).map(|n| {
+            (
+                TypeRead::Assoc(n.clone()),
+                c::kernel::assoc_name("Self", path, n),
+            )
+        });
+        let all: Vec<_> = std::iter::once((TypeRead::Receiver, "Self".to_string()))
+            .chain(params)
+            .chain(assocs)
+            .collect();
+        for (read, x) in all {
+            let reader = c::kernel::model_fn_name(&x);
+            if terms.iter().any(|u| u.any_var(&|v| v == x || v == reader)) {
+                self.read(read, &x);
+            }
+        }
     }
 
     /// The interface as Core's family of types: a function of its
     /// parameters to the structure at them.
     fn family(&self, env: &Env) -> c::TmTree {
         let slots = env.adt_slots(&self.name);
-        let mut domains = self.param_domains();
+        let mut domains = self.param_domains(env.pointer_width);
         let mut levels = vec![];
         for (i, pos) in slots.into_iter().enumerate() {
             let u = proverb_core::proof_kernel::Level::param(i as u32);
@@ -1490,11 +1631,6 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
         .map(|q| {
             let bounds = q.bounds.iter().map(|b| {
                 let mut fixed: Vec<String> = b.bindings.iter().map(|(n, _)| n.clone()).collect();
-                // a logical parameter's snapshot type is the parameter
-                // (`types.logical.snapshot`): no binder of its own
-                if q.logical {
-                    fixed.push(RECEIVER_SNAPSHOT.into());
-                }
                 fixed.push(RECEIVER_LAYOUT.into());
                 fixed.push(RECEIVER_FITS.into());
                 fixed.push(RECEIVER_SIZE.into());
@@ -1503,6 +1639,7 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
             LogicGeneric {
                 name: q.name.clone(),
                 r#const: q.r#const,
+                logical: q.logical,
                 bounds: bounds.collect(),
             }
         })
@@ -2334,17 +2471,22 @@ impl Env {
         // of whose members does not lower has no interface, and the member
         // reports why.
         // A trait is built after the traits of its `where` bounds, whose
-        // interfaces its own names (`gen.trait.where`).
-        for (d, _) in order::rounds(
-            &traits,
-            |(d, _)| d.path_of(d.path),
-            |(d, tr)| {
-                tr.wheres
-                    .iter()
-                    .map(|w| d.path_of(w.bound.r#trait))
-                    .collect()
+        // interfaces its own names (`gen.trait.where`), and after its
+        // supertraits, whose bounds its laws may use.
+        let numbered: Vec<_> = traits.iter().enumerate().collect();
+        let order = order::rounds(
+            &numbered,
+            |(_, (d, _))| d.path_of(d.path),
+            |(_, (d, tr))| {
+                let supers = env.simple_supers.get(d.path_of(d.path));
+                let supers = supers.into_iter().flatten().map(String::as_str);
+                let bounds = tr.wheres.iter().map(|w| d.path_of(w.bound.r#trait));
+                bounds.chain(supers).collect()
             },
-        ) {
+        );
+        let order: Vec<usize> = order.into_iter().map(|(i, _)| i).collect();
+        for i in order {
+            let d = traits[i].0;
             if let Some(i) = build_interface(&mut env, d, &inputs) {
                 env.interfaces.insert(d.path_of(d.path).to_string(), i);
             }
@@ -4226,7 +4368,7 @@ fn elaborate_with_reads(
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| tys.bound_on(st, d.node, b, "Self", true))
+                .map(|b| tys.bound_on(st, d.node, b, "Self"))
                 .collect::<R<Vec<_>>>()?;
             if let Some(why) = env.refused_supers.get(&name) {
                 return Err(Unsupported {
@@ -4244,18 +4386,26 @@ fn elaborate_with_reads(
                     Some(tys.inductive_over(
                         st,
                         &i.name,
-                        &i.param_domains(),
+                        &i.param_domains(env.pointer_width),
                         vec![("mk".into(), fields)],
                     )?)
                 }
                 None => None,
             };
             let assocs = iface.map_or(&tr.assocs, |i| &i.assocs);
+            // where their models stand in the interface's parameters, after
+            // the types alone where there is no interface
+            let numbers = tr.type_params.iter().filter(|p| !p.r#const).count();
+            let assocs_at = iface.map_or(1 + numbers, Interface::assocs_at);
             let (interface, slots) = match iface {
                 Some(i) => (i.family(env), env.adt_slots(&i.name)),
                 None => trivial_interface(&tys, d, tr)?,
             };
             let interface = c::tree::id(st, &interface);
+            // where the models of the receiver and the type parameters stand
+            let types = std::iter::once("Self")
+                .chain((tr.type_params.iter().filter(|p| !p.r#const)).map(|p| p.name.as_str()));
+            let types: Vec<&str> = types.collect();
             let mut assoc_bounds = Vec::new();
             for a in &tr.assoc_decls {
                 for b in &a.bounds {
@@ -4285,18 +4435,25 @@ fn elaborate_with_reads(
                         .collect()
                 })
                 .unwrap_or_default();
+            let model_fns = iface.map_or(&[][..], |i| &i.reads);
             let trait_decl = c::TraitDecl {
+                model_fns: model_fns
+                    .iter()
+                    .map(|r| match r {
+                        TypeRead::Receiver => c::Name::new("Self"),
+                        TypeRead::Argument(i) => c::Name::new(&tr.type_params[*i].name),
+                        TypeRead::Assoc(n) => c::Name::new(n),
+                    })
+                    .collect(),
                 param_decls: tys.ty_params(st, d.node, &tr.type_params)?,
-                marked_params: std::iter::once("Self")
-                    .chain(tr.type_params.iter().map(|p| p.name.as_str()))
-                    .enumerate()
+                marked_params: (types.iter().enumerate())
                     .filter(|(i, _)| slots.contains(i))
                     .map(|(_, n)| c::Name::new(n))
                     .collect(),
                 marked_assocs: assocs
                     .iter()
                     .enumerate()
-                    .filter(|(j, _)| slots.contains(&(1 + tr.type_params.len() + j)))
+                    .filter(|(j, _)| slots.contains(&(assocs_at + j)))
                     .map(|(_, n)| c::Name::new(n))
                     .collect(),
                 assoc_bounds,
@@ -4845,27 +5002,6 @@ fn hides_a_parameter(
     }))
 }
 
-/// The interface's hidden associated type for the snapshot type of the
-/// trait's type parameter `i`, where a member names `Snap<T>`: like
-/// [`RECEIVER_SNAPSHOT`], fixed wherever the trait is applied, by the
-/// snapshot type of that argument, so never a binder.
-const ARGUMENT_SNAPSHOT: &str = "$argument_snapshot:";
-
-fn argument_snapshot(n: &str) -> Option<usize> {
-    n.strip_prefix(ARGUMENT_SNAPSHOT)?.parse().ok()
-}
-
-/// The interface's hidden associated type for the snapshot type of the
-/// trait's associated type `N`, where a member names it (a runtime model
-/// over `Self::N` takes it, `types.logical.model.structural`): fixed
-/// wherever the trait is applied, by the snapshot type of the type that
-/// meets `N`.
-const ASSOC_SNAPSHOT: &str = "$assoc_snapshot:";
-
-fn assoc_snapshot(n: &str) -> Option<&str> {
-    n.strip_prefix(ASSOC_SNAPSHOT)
-}
-
 /// The interface's hidden associated type for the associated type `n` of
 /// the trait `s`, a supertrait at `Self` alone, where a member names it or
 /// the type of `s`'s dictionary does: fixed wherever the trait is applied,
@@ -5052,15 +5188,23 @@ fn build_interface(
     }
     let families = assoc_families(&Types::new(env, d), d, tr).ok()?;
     let model = |n: &str| assoc_model(&path, n);
+    let number = |q: &&t::TyParam| q.r#const;
+    let consts = tr.type_params.iter().filter(number);
     let params = std::iter::once("Self".to_string())
-        .chain(tr.type_params.iter().map(|q| q.name.clone()))
+        .chain((tr.type_params.iter().filter(|q| !number(q))).map(|q| q.name.clone()))
         .map(|a| c::kernel::model_name(&a))
         .chain(assocs.iter().map(|n| model(n)))
+        .chain(consts.flat_map(|q| logic::const_vars(&q.name)))
         .collect();
     let mut iface = Interface {
         name: format!("{core}.interface"),
         params,
         assocs,
+        reads: vec![],
+        consts: (tr.type_params.iter().enumerate())
+            .filter(|(_, q)| q.r#const)
+            .map(|(i, _)| i)
+            .collect(),
         members: vec![],
         defaults: BTreeMap::new(),
         laws: BTreeSet::new(),
@@ -5089,6 +5233,11 @@ fn build_interface(
             // the `where` bounds before it, which its types may name
             env.interfaces.insert(path.clone(), iface.clone());
             let tys = Types::new(env, d);
+            // a bound is looked for by its types alone (`Types::where_source`)
+            let number = |a: &t::TyId| matches!(d.ty(*a), t::Ty::Const(_));
+            if w.bound.args.iter().any(number) {
+                return None;
+            }
             let at = tys.image(d.node, w.ty).ok()?;
             let args = w
                 .bound
@@ -5098,19 +5247,36 @@ fn build_interface(
                 .collect::<R<Vec<_>>>()
                 .ok()?;
             let mut dicts = vec![];
+            let mut reads = vec![];
             if field {
                 let ji = &env.interfaces[&j];
+                for r in &ji.reads {
+                    let of = match r {
+                        TypeRead::Receiver => w.ty,
+                        TypeRead::Argument(i) => w.bound.args[*i],
+                        // no type of Core's has this trait's hidden
+                        // associated type as its model alone
+                        TypeRead::Assoc(_) => return None,
+                    };
+                    reads.extend(tys.type_read(d.node, of).ok()?);
+                }
                 // an associated type of `J` with its own logical parameters
                 // is a family here too, over the types `J` is bound at
-                let bound: Vec<(String, c::TmTree)> = ji
-                    .params
-                    .iter()
+                let bound: Vec<(String, c::TmTree)> = (ji.params[..ji.types()].iter())
+                    .chain(&ji.params[ji.assocs_at()..])
                     .cloned()
                     .zip(
                         std::iter::once(at.clone())
                             .chain(args.iter().cloned())
                             .chain(js.iter().map(|n| c::tree::var(&model(&where_assoc(k, n))))),
                     )
+                    // its snapshot types and model functions, which a
+                    // family may name
+                    .chain((0..ji.reads.len()).flat_map(|i| {
+                        let at = ji.read_at(i);
+                        let named = ji.params[at..at + 2].iter().cloned();
+                        named.zip(reads[2 * i..2 * i + 2].iter().cloned())
+                    }))
                     .collect();
                 for n in &js {
                     if let Some(family) = ji.families.get(&assoc_model(&j, n)) {
@@ -5129,6 +5295,7 @@ fn build_interface(
                     c::tree::c(&ji.name, &vec![1; env.adt_slots(&ji.name).len()]),
                     std::iter::once(at.clone())
                         .chain(args.iter().cloned())
+                        .chain(reads.iter().cloned())
                         .chain(js.iter().map(|n| c::TmTree::Var {
                             x: model(&where_assoc(k, n)),
                         }))
@@ -5143,6 +5310,7 @@ fn build_interface(
                 assocs: js,
                 field,
                 dicts,
+                reads,
             });
         }
         env.interfaces.insert(path.clone(), iface.clone());
@@ -5184,73 +5352,35 @@ fn build_interface(
     env.interfaces.remove(&path);
     match built {
         Some(()) if !iface.members.is_empty() => {
-            // The interface already binds Self's model. A member naming
-            // Snap<Self> also needs the receiver's actual snapshot type.
-            // Carry it as a private logical associated type, like the
-            // hidden outputs of where bounds, never as a runtime field.
-            if iface
-                .members
-                .iter()
-                .any(|(_, ty)| ty.any_var(&|x| x == "Self"))
-            {
-                iface.assocs.push(RECEIVER_SNAPSHOT.into());
-                iface.params.push("Self".into());
-            }
+            // it binds models, and a member may also name the snapshot type
+            // or the model function of one of these types
+            let types: Vec<_> = iface.members.iter().map(|(_, ty)| ty.clone()).collect();
+            iface.read_named(tr, &path, &types);
+            let named = |iface: &Interface, x: &str| {
+                iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x))
+            };
             let layout = c::kernel::layout_name("Self");
-            if iface
-                .members
-                .iter()
-                .any(|(_, ty)| ty.any_var(&|x| x == layout))
-            {
-                iface.assocs.push(RECEIVER_LAYOUT.into());
-                iface.params.push(layout.clone());
+            if named(&iface, &layout) {
+                iface.hide(RECEIVER_LAYOUT.into(), layout.clone());
                 iface
                     .families
                     .insert(layout, c::layout::layout_type(env.pointer_width));
             }
-            if iface
-                .members
-                .iter()
-                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_FITS))
-            {
-                iface.assocs.push(RECEIVER_FITS.into());
-                iface.params.push(RECEIVER_FITS.into());
+            if named(&iface, RECEIVER_FITS) {
+                iface.hide(RECEIVER_FITS.into(), RECEIVER_FITS.into());
                 iface.families.insert(
                     RECEIVER_FITS.into(),
                     c::tree::pi(c::tree::c("Nat", &[]), c::TmTree::Sort { u: 0.into() }),
                 );
             }
-            if iface
-                .members
-                .iter()
-                .any(|(_, ty)| ty.any_var(&|x| x == RECEIVER_SIZE))
-            {
-                iface.assocs.push(RECEIVER_SIZE.into());
-                iface.params.push(RECEIVER_SIZE.into());
+            if named(&iface, RECEIVER_SIZE) {
+                // the size is over the snapshot type, which stands before it
+                iface.read(TypeRead::Receiver, "Self");
+                iface.hide(RECEIVER_SIZE.into(), RECEIVER_SIZE.into());
                 iface.families.insert(
                     RECEIVER_SIZE.into(),
                     c::tree::pi(c::tree::var("Self"), c::tree::c("Nat", &[])),
                 );
-            }
-            // likewise an associated type's snapshot, which the trait
-            // names as `Self`'s associated type is in Core (`Kernel.shapeOfTy`)
-            for n in &tr.assocs {
-                let x = c::kernel::assoc_name("Self", &path, n);
-                if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
-                    iface.assocs.push(format!("{ASSOC_SNAPSHOT}{n}"));
-                    iface.params.push(x);
-                }
-            }
-            // likewise a type parameter's snapshot, `Snap<T>`
-            for (i, q) in tr.type_params.iter().enumerate() {
-                if iface
-                    .members
-                    .iter()
-                    .any(|(_, ty)| ty.any_var(&|x| x == q.name))
-                {
-                    iface.assocs.push(format!("{ARGUMENT_SNAPSHOT}{i}"));
-                    iface.params.push(q.name.clone());
-                }
             }
             match iface_supers(env, d, tr, &path, &mut iface) {
                 Ok(()) => Some(iface),
@@ -5351,10 +5481,10 @@ fn where_super_dict(
 
 impl Interface {
     /// Adds the hidden associated type `assoc`, whose variable is `param`,
-    /// after the others of the trait `tr`.
-    fn hide(&mut self, tr: &t::TraitDecl, assoc: String, param: String) {
+    /// after the others.
+    fn hide(&mut self, assoc: String, param: String) {
         if !self.params.contains(&param) {
-            let at = 1 + tr.type_params.len() + self.assocs.len();
+            let at = self.assocs_at() + self.assocs.len();
             self.assocs.push(assoc);
             self.params.insert(at, param);
         }
@@ -5372,12 +5502,7 @@ const ARGUMENTS: &str = "a trait's logic that uses that of a supertrait with the
 /// a member type of `iface` names, added to it as hidden ones
 /// ([`SUPER_ASSOC`]). An error for one whose snapshot type is named, or that
 /// takes logical parameters: a bound fixes a type, not a family of them.
-fn super_assocs(
-    env: &Env,
-    tr: &t::TraitDecl,
-    closure: &[String],
-    iface: &mut Interface,
-) -> Result<(), &'static str> {
+fn super_assocs(env: &Env, closure: &[String], iface: &mut Interface) -> Result<(), &'static str> {
     let named =
         |iface: &Interface, p: &str| (iface.members.iter()).any(|(_, ty)| ty.any_var(&|v| v == p));
     for s in closure {
@@ -5388,7 +5513,7 @@ fn super_assocs(
                 if env.indexed_assocs.get(s).is_some_and(|x| x.contains(n)) {
                     return Err(INDEXED);
                 }
-                iface.hide(tr, super_assoc_name(s, n), model);
+                iface.hide(super_assoc_name(s, n), model);
             }
             // no type of Core's is another type's snapshot type, and the
             // variable for one is not renamed when a third trait's bound
@@ -5401,9 +5526,9 @@ fn super_assocs(
         let Some(si) = env.interfaces.get(s) else {
             continue;
         };
-        for (n, p) in si.assocs.iter().zip(&si.params[1..]) {
+        for (n, p) in si.assocs.iter().zip(&si.params[si.assocs_at()..]) {
             if n.starts_with("$where") && named(iface, p) {
-                iface.hide(tr, super_assoc_name(s, n), p.clone());
+                iface.hide(super_assoc_name(s, n), p.clone());
             }
         }
     }
@@ -5435,7 +5560,7 @@ fn iface_supers(
         todo.extend(env.simple_supers.get(&s).cloned().unwrap_or_default());
         closure.push(s);
     }
-    super_assocs(env, tr, &closure, iface)?;
+    super_assocs(env, &closure, iface)?;
     fn add(env: &Env, s: &str, chosen: &mut Vec<String>) {
         if chosen.iter().any(|c| c == s) {
             return;
@@ -5489,24 +5614,27 @@ fn iface_supers(
             return Err(INDEXED);
         }
         iface.families.extend(si.families.clone());
-        if si.params.len() != 1 + si.assocs.len() + si.supers.len() {
+        if si.types() != 1 || !si.consts.is_empty() {
             return Err(ARGUMENTS);
         }
-        for (n, p) in si.assocs.iter().zip(&si.params[1..]) {
-            if assoc_snapshot(n).is_some() {
-                return Err(SNAPSHOT);
-            }
-            let hidden =
-                match n == RECEIVER_SNAPSHOT || n == RECEIVER_LAYOUT || super_assoc(n).is_some() {
-                    true => n.clone(),
-                    false => super_assoc_name(s, n),
-                };
-            iface.hide(tr, hidden, p.clone());
+        if si.reads.iter().any(|r| matches!(r, TypeRead::Assoc(_))) {
+            return Err(SNAPSHOT);
+        }
+        for (n, p) in si.assocs.iter().zip(&si.params[si.assocs_at()..]) {
+            let hidden = match n == RECEIVER_LAYOUT || super_assoc(n).is_some() {
+                true => n.clone(),
+                false => super_assoc_name(s, n),
+            };
+            iface.hide(hidden, p.clone());
+        }
+        if si.reads.contains(&TypeRead::Receiver) {
+            iface.read(TypeRead::Receiver, "Self");
         }
     }
     for s in chosen {
         let si = &env.interfaces[&s];
-        let types = si.params[1..=si.assocs.len()].iter();
+        // their snapshot types and model functions included
+        let types = si.params[1..si.params.len() - si.supers.len()].iter();
         let ty = c::tree::apps(
             c::tree::c(&si.name, &vec![1; env.adt_slots(&si.name).len()]),
             std::iter::once(me.clone())
@@ -5520,7 +5648,7 @@ fn iface_supers(
     }
     for b in applied {
         let s = d.path_of(b.r#trait).to_string();
-        let ty = applied_super_dict(env, d, tr, iface, &s, b).ok_or(ARGUMENTS)?;
+        let ty = applied_super_dict(env, d, tr, path, iface, &s, b).ok_or(ARGUMENTS)?;
         iface
             .params
             .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
@@ -5531,54 +5659,43 @@ fn iface_supers(
 
 /// The type of the dictionary of the supertrait `s`, applied as `b` to
 /// arguments over the trait's own parameters (`core.check.trait`): its
-/// interface at `Self`'s model, at the models of the arguments, and at
-/// their snapshot types for its hidden receiver and argument snapshots,
-/// which the trait's interface takes too. `None` for a supertrait whose
+/// interface at `Self`'s model, at the models of the arguments, and at the
+/// snapshot types and model functions that it takes of them, which the
+/// trait's interface takes too. `None` for a supertrait whose
 /// interface takes other associated types or dictionaries.
 fn applied_super_dict(
     env: &Env,
     d: &t::TypedDecl,
     tr: &t::TraitDecl,
+    path: &str,
     iface: &mut Interface,
     s: &str,
     b: &t::TraitRef,
 ) -> Option<c::TmTree> {
     let si = &env.interfaces[s];
-    if !si.supers.is_empty() || si.params.len() != 1 + b.args.len() + si.assocs.len() {
+    if !si.supers.is_empty() || !si.assocs.is_empty() {
         return None;
     }
     let tys = Types::new(env, d);
-    // the snapshot type of an argument: a parameter's own, which the
-    // trait's interface then takes as its hidden argument snapshot
-    let mut needs: Vec<(String, String)> = vec![];
-    let snapshot = |u: t::TyId, needs: &mut Vec<(String, String)>| -> Option<c::TmTree> {
-        match d.ty(u) {
-            t::Ty::Param(n) => {
-                let i = tr.type_params.iter().position(|q| q.name == *n)?;
-                needs.push((format!("{ARGUMENT_SNAPSHOT}{i}"), n.clone()));
-                Some(c::TmTree::Var { x: n.clone() })
-            }
-            _ => tys.snapshot_type(d.node, u).ok(),
-        }
-    };
     let mut vals = vec![me_model()];
-    for &u in &b.args {
-        vals.push(tys.image(d.node, u).ok()?);
+    vals.extend(tys.models(d.node, &b.args).ok()?);
+    if vals.len() != si.types() {
+        return None;
     }
-    for n in &si.assocs {
-        if n == RECEIVER_SNAPSHOT {
-            needs.push((RECEIVER_SNAPSHOT.into(), "Self".into()));
-            vals.push(c::TmTree::Var { x: "Self".into() });
-        } else {
-            let i = argument_snapshot(n)?;
-            vals.push(snapshot(*b.args.get(i)?, &mut needs)?);
+    for r in &si.reads {
+        match r {
+            TypeRead::Receiver => {
+                vals.push(c::tree::var("Self"));
+                vals.push(c::tree::var(&c::kernel::model_fn_name("Self")));
+            }
+            TypeRead::Argument(i) => vals.extend(tys.type_read(d.node, *b.args.get(*i)?).ok()?),
+            TypeRead::Assoc(_) => return None,
         }
     }
-    // the hidden parameters the dictionary's type names, which this
-    // interface takes like its members' (`build_interface`)
-    for (assoc, param) in needs {
-        iface.hide(tr, assoc, param);
-    }
+    vals.extend(tys.const_args(&b.args));
+    // what the dictionary's type names, this interface takes, as for its
+    // members (`build_interface`)
+    iface.read_named(tr, path, &vals);
     Some(c::tree::apps(
         c::tree::at_levels(&si.name, env.adt_levels(&si.name, &vals)),
         vals,
@@ -5603,7 +5720,8 @@ fn over_domains(domains: Vec<(String, c::TmTree)>, body: c::TmTree) -> c::TmTree
 }
 
 /// The logical family of a trait with no logical members or laws: over the
-/// receiver, the trait's arguments and its associated types, every interface
+/// receiver, the trait's arguments and its associated types, as
+/// [`Interface`] has them, every interface
 /// is `PUnit`, and every implementation's witness is its one value
 /// (`TraitDecl.dictTy`).
 fn trivial_interface(
@@ -5614,7 +5732,7 @@ fn trivial_interface(
     let families = assoc_families(tys, d, tr)?;
     let path = d.path_of(d.path);
     let types = std::iter::once("Self")
-        .chain(tr.type_params.iter().map(|q| q.name.as_str()))
+        .chain((tr.type_params.iter().filter(|q| !q.r#const)).map(|q| q.name.as_str()))
         .map(c::kernel::model_name);
     let mut domains: Vec<_> = types
         .chain(tr.assocs.iter().map(|n| assoc_model(path, n)))
@@ -5623,17 +5741,22 @@ fn trivial_interface(
             (x, family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
         })
         .collect();
+    let types = domains.len() - tr.assocs.len();
+    let consts = tr.type_params.iter().filter(|q| q.r#const);
+    domains.extend(consts.flat_map(|q| logic::const_var_binders(tys.env.pointer_width, &q.name)));
     // Core instantiates the marked domains in binder order. Indexed
     // associated types keep their family domains instead of a sort.
     let mut slots = Vec::new();
     if let Some(sig) = tys.env.type_levels.get(path) {
-        for (i, (_, marked)) in sig.params.iter().enumerate() {
+        let number = |i: usize| i > 0 && tr.type_params[i - 1].r#const;
+        let params = (sig.params.iter().enumerate()).filter(|(i, _)| !number(*i));
+        for (slot, (_, (_, marked))) in params.enumerate() {
             if *marked {
-                slots.push(i);
+                slots.push(slot);
             }
         }
         for (j, name) in tr.assocs.iter().enumerate() {
-            let slot = sig.params.len() + j;
+            let slot = types + j;
             if sig.assocs.contains(name) && !families.contains_key(&domains[slot].0) {
                 slots.push(slot);
             }
@@ -9652,8 +9775,8 @@ impl Types<'_> {
     }
 
     /// A bound on the receiver `recv`, a type parameter or `Self`: one whose
-    /// trait's interface takes the receiver's snapshot type
-    /// (`build_interface`) also fixes that hidden associated type to the
+    /// trait's interface takes a supertrait's associated type
+    /// ([`SUPER_ASSOC`]) also fixes that hidden associated type to the
     /// receiver's own, so Core sees through it as the logic functions do
     /// (`core.ty.assoc`).
     fn bound_on(
@@ -9662,11 +9785,8 @@ impl Types<'_> {
         node: t::NodeId,
         b: &t::TraitRef,
         recv: &str,
-        supertrait: bool,
     ) -> R<c::Bound> {
         let mut out = self.bound(st, node, b)?;
-        // The dictionary in Core's scope must use the same snapshots as
-        // generic_binders, including Item = A and unconstrained outputs.
         let path = self.d.path_of(b.r#trait);
         if let Some(iface) = self.env.interfaces.get(path) {
             let mut bindings = out.bindings.to_vec();
@@ -9674,11 +9794,9 @@ impl Types<'_> {
                 if bindings.iter().any(|(m, _)| m == n) {
                     continue;
                 }
-                // a supertrait's associated type is that of the receiver
                 let me = c::Ty::Param { name: recv.into() };
                 if let Some(ty) = super_projection(self.env, n, me) {
                     bindings.push((n.into(), ty));
-                    continue;
                 }
                 let snapshot = if let Some(extent) = self.extent_binding(recv, n) {
                     extent
@@ -9691,16 +9809,6 @@ impl Types<'_> {
                         c::tree::var(recv),
                         receiver_layout_size(self.env.pointer_width, recv),
                     )
-                } else if n == RECEIVER_SNAPSHOT {
-                    c::TmTree::Var { x: recv.into() }
-                } else if argument_snapshot(n).is_some()
-                    || assoc_snapshot(n).is_some_and(|m| {
-                        // A supertrait with an open output obtains its
-                        // snapshot from the selected implementation.
-                        !supertrait || b.bindings.iter().any(|(a, _)| a == m)
-                    })
-                {
-                    self.assoc_term(node, recv, path, &b.args, n)?
                 } else {
                     continue;
                 };
@@ -9757,7 +9865,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| self.bound_on(st, node, b, &p.name, false))
+                    .map(|b| self.bound_on(st, node, b, &p.name))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     any_level: p.bounds.iter().all(|b| {

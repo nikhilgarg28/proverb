@@ -85,6 +85,8 @@ only the current rules; the history lives here.
 - The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
   (`core.check.trait`). So `Structural` can be declared, and a trait with `const N` can have laws, which hold for every `N`.
 - An implementation whose model needs its own type's law is refused.
+- std has `Structural` (RFC 0052) for the integers, `char`, `bool` and `()`, and it can be derived for structs and enums.
+- `_` proves that two bounded integers are the same from the equation of their values (`types.logical.snapshot.int`). It did so only for a numeral.
 
 ### Enums use the bounds in proof fields (RFC 0219, accepted)
 
