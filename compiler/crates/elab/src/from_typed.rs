@@ -15250,7 +15250,7 @@ impl<'a> Body<'a> {
     /// value at the variant the tree tested, every other variant refuted
     /// by that test, and the arm's names bound by value from the tested
     /// variant's payload. Copy bindings have already read their values.
-    /// This commit is needed only when some arm moves a payload.
+    /// This commit is needed only when some arm consumes the value.
     fn commit_arm(
         &mut self,
         node: t::NodeId,
@@ -22453,6 +22453,24 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// In a linear enum with nonplain payloads, observing a Copy field
+    /// leaves the payload obligations in place (RFC 0223). For a linear
+    /// token made solely of plain data, by-value binding is itself the
+    /// explicit consumption of the token. Keep ordinary by-value cases
+    /// (including the ones introduced by `?`) unchanged.
+    fn retains_payload(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+            e.linear
+                && e.variants.iter().any(|(v, _)| {
+                    self.variant_tys(ty, v)
+                        .is_ok_and(|ts| ts.iter().any(|t| !t.is_logical() && !self.plain(t)))
+                })
+        })
+    }
+
     /// A Copy binding observes the payload in place, unless a hidden
     /// source type still requires a move.
     fn binding_moves(&mut self, x: t::LocalId) -> bool {
@@ -22514,9 +22532,9 @@ impl<'a> Body<'a> {
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
+            && (!self.retains_payload(&ty) || arms.iter().any(|a| self.pattern_moves(&a.pat)))
             && let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, &name).is_some()
-            && arms.iter().any(|a| self.pattern_moves(&a.pat))
         {
             commit = Some((place.clone(), name, args));
         }
@@ -23821,6 +23839,7 @@ impl<'a> Body<'a> {
                 // every arm moves it (`values.match.move`), binding the whole
                 // payload; what no row reads is dropped as the arm ends.
                 let by_value = operand.is_some() && !is_bool;
+                let retain = by_value && self.retains_payload(&ty);
                 let mut plans = Vec::new();
                 for (v, n) in &ctors {
                     let binds: Vec<String> = if by_value {
@@ -23834,16 +23853,21 @@ impl<'a> Body<'a> {
                                 x: binds[i].clone(),
                             })
                             .is_ok_and(|sub| {
-                                // Only moves consume the payload. Check both
+                                // Check for consuming bindings among both
                                 // current bindings and untested subpatterns.
                                 sub.iter().any(|r| {
                                     r.binds.iter().any(|c| {
                                         binds.iter().any(|b| mentions(&c.1, b))
-                                            && c.2 == Binding::Value
-                                            && self.binding_moves(c.0)
+                                            && (!retain
+                                                || (c.2 == Binding::Value
+                                                    && self.binding_moves(c.0)))
                                     }) || r.cols.iter().any(|c| {
                                         binds.iter().any(|b| mentions(&c.place, b))
-                                            && self.pattern_moves(c.pat)
+                                            && if retain {
+                                                self.pattern_moves(c.pat)
+                                            } else {
+                                                !pat_locals(c.pat).is_empty()
+                                            }
                                     })
                                 })
                             });
