@@ -1,7 +1,7 @@
 # 229. Proposed: following a type as Rust does (RFC 0229)
 
 **Every rule in this chapter is proposed by
-[RFC 0229](../design/rfcs/0229-deref-as-in-rust.md), a draft. None binds until the
+[RFC 0229](../design/rfcs/0229-deref-as-in-rust.md). None binds until the
 owner accepts it.** Until then chapter 148 holds.
 
 It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), by which a name of type `&T` is a reference. The rules and the examples here assume that. They can't be accepted without it.
@@ -36,7 +36,11 @@ The outermost constructor of `U` has to be known at that point. For an argument,
 is wanted with, then the arguments to the left, in this order. If `U` is a type parameter that none of these has determined, it becomes `T`, and nothing is
 followed. If `U` is known only in part, as `Box<_>`, the first type on the way that fits is taken. If `T` isn't known, nothing is followed. If no number of steps leads to a `U`, the error is the one for the value as it was written.
 
-An operand and a value that isn't a reference are never followed. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). Arithmetic on references is **open**. In `let p: &Point = &make();`, where `make` returns a box, the box lasts to the end of the block ([refs.value](https://github.com/nikhilgarg28/proverb/pull/1192)), so `p` may lead into it.
+An operand is followed only as [ops.deref.operand] says, and a value that isn't a reference never. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). In `let p: &Point = &make();`, where `make` returns a box, the box lasts to the end of the block ([refs.value](https://github.com/nikhilgarg28/proverb/pull/1192)), so `p` may lead into it.
+
+r[ops.deref.operand]
+An operand of type `&N`, where `N` is a built-in number type or `bool`, is the value that it leads to if the operator is arithmetic, a shift, `&`, `|`, `^`, or a unary `-` or `!` that `N` has. So `r + 1` is `*r + 1`, and `r + s` is `*r + *s`. One reference is followed
+and no other type, as in Rust, where the number types implement these operators for `&N`. A `&mut N` isn't followed. The right side of `+=` and its like is such an operand, and the left side isn't: `*r += 1`. The result is a value, and what the operator needs, such as that nothing overflows, is asked of the value.
 
 r[ops.deref.limit]
 `ops.deref.auto` and `ops.deref.coerce` stop with an error when they meet a type a second time, or after 128 steps.
@@ -59,7 +63,7 @@ The rest of `ops.deref.trait` stays.
 | `gen.trait.contract` (chapter 7) | An implementation of `Deref` or `DerefMut` may leave out the contract (`ops.deref.trait.shows`). |
 | `logic.unfold.defaults` (chapter 22), `gen.trait.default.contract` (chapter 7) | The default of `shows` may be opened in the implementation that inherits it, and nowhere else. |
 | `ops.index` (chapter 92) | Its words "as the postfix `r.*`", which chapter 148 put there, go back to the prefix. |
-| The row on `.` and `Deref` in `DECISIONS.md` | Arguments follow too. Operands don't. |
+| The row on `.` and `Deref` in `DECISIONS.md` | Arguments follow too. Of the operands, only a reference to a number does, in arithmetic. |
 | `ops.deref.trait` (chapter 148) | `shows` has a default. |
 | `ops.deref.explicit` (chapter 148) | Goes, for `ops.deref.coerce`. |
 | `ops.deref.dot`, `ops.deref.index` (chapter 148) | Any number of steps, by `ops.deref.auto`. Everything else stays, such as the place of a method with a written receiver. |

@@ -37,3 +37,7 @@ A fresh session read both RFCs. For this one it found that an assignment wasn't 
 in the text. The second is split: comparisons are in RFC 0227, and arithmetic is the second question above. Nobody has reviewed these changes.
 
 A second look found that a `let` may keep what a computed value leads to, as in `let p: &Point = &make();`, since the value now lasts to the end of the block, as in Rust. The example `computed-in-a-let` changed from refused to accepted.
+
+### 2027-01-01, the owner makes both choices
+
+"All look good", to a list with the alternatives: an argument is followed, and arithmetic takes the number that a reference leads to ([decision](../design/decisions/deref-as-in-rust.md)). The second is now the rule `ops.deref.operand`, for one shared reference to a built-in number, as in Rust. Accepting the RFC is still open.

@@ -1,6 +1,6 @@
 # RFC 0229: Following a type as Rust does
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/deref-as-in-rust.md
 - **Supersedes:** none
 
@@ -13,8 +13,7 @@ The owner asked for this on 2026-12-31: "we should move over to rust syntax for 
 No point in keeping separate spelling." It reverses
 [the decision of 2026-12-25](../decisions/deref-as-in-zig.md) to do what Zig does. If accepted, it would supersede [RFC 0148](0148-deref.md), which is accepted and partly built.
 
-That "broader deref trait" also means following at an argument is a reading of those words, and the RFC marks it as
-[a choice](#unresolved-questions). The new rules haven't run.
+On 2027-01-01 the owner also agreed to following at an argument, and to arithmetic on references to numbers ([decision](../decisions/deref-as-in-rust.md)). The RFC itself isn't accepted yet. The new rules haven't run.
 
 It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), and should be accepted and built with it. Today a parameter `n: &u32` is a name for the place and not a reference, so `*n` would be an error, and for a
 `b: &Box<Point, Malloc>` the meaning of `*b` would change when RFC 0227 comes.
@@ -49,13 +48,13 @@ They look at each type on the way and take the first that has the member. A priv
 ### Arguments
 
 `&b` where a `&Point` is wanted becomes `&*b`. This happens only when the wanted type is known. For `fn kind<T: Kind>(x: &T)`, `kind(&b)` lends the box, and
-the box has to implement `Kind`, as in Rust. An operand isn't followed: `b == 3` is an error that names `*b`.
+the box has to implement `Kind`, as in Rust. An operand that is a box isn't followed: `b == 3` is an error that names `*b`.
 
 RFC 0148 had two arguments against this. The reader of a call doesn't see whether the box or its value is lent. And the order of arguments can matter: for
 `fn same<T>(x: &T, y: &T)`, `same(&p, &b)` is accepted and `same(&b, &p)` isn't. Both are true, and both are so in Rust. What decides is first the type that the result
 is wanted with, and then the arguments from the left. So `let q: Both<'_, Point> = both(&b)` lends the point, where a call without that type would lend the box.
 
-`r + 1` for an `r: &u32` works in Rust, because the number types implement `Add` for references too. Here that is [a choice](#unresolved-questions). `a == b` and `a < b` for two references come with RFC 0227.
+`r + 1` for an `r: &u32` works in Rust, because the number types implement `Add` for references too. Here it is a rule of its own, `ops.deref.operand`, for the operators of the built-in numbers. `a == b` and `a < b` for two references come with RFC 0227.
 
 ### The trait
 
@@ -76,6 +75,7 @@ proofs writes it, as `Box` does. A step that isn't written still gives its fact,
 | Rule | Examples |
 |---|---|
 | `ops.deref.coerce` | `litmus-packages/deref-as-in-rust/any-type-stops-it.reject.json`, `litmus-packages/deref-as-in-rust/argument-follows.accept.json`, `litmus-packages/deref-as-in-rust/assignment-follows.accept.json`, `litmus-packages/deref-as-in-rust/by-value.reject.json`, `litmus-packages/deref-as-in-rust/computed-in-a-let.accept.json`, `litmus-packages/deref-as-in-rust/exclusive-as-shared-follows.accept.json`, `litmus-packages/deref-as-in-rust/exclusive-follows.accept.json`, `litmus-packages/deref-as-in-rust/expected-result-decides.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/let-follows.accept.json`, `litmus-packages/deref-as-in-rust/operand.reject.json` |
+| `ops.deref.operand` | `litmus-packages/deref-as-in-rust/arithmetic-may-overflow.reject.json`, `litmus-packages/deref-as-in-rust/arithmetic-on-a-reference.accept.json`, `litmus-packages/deref-as-in-rust/arithmetic-through-two.reject.json` |
 | `ops.deref.trait.shows` | `litmus-packages/deref-as-in-rust/default-not-opened-generically.reject.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/implemented-as-in-rust.accept.json`, `litmus-packages/deref-as-in-rust/nothing-known-without-shows.reject.json` |
 | `ops.deref.auto` | `litmus-packages/deref-as-in-rust/dot-through-two.accept.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/index-through-two.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json`, `litmus-packages/deref-as-in-rust/nearest-member-first.accept.json`, `litmus-packages/deref-as-in-rust/no-such-member.reject.json`, `litmus-packages/deref-as-in-rust/reference-implements-too.accept.json` |
 | `ops.deref.limit` | `litmus-packages/deref-as-in-rust/ever-larger-types.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json` |
@@ -114,7 +114,7 @@ Rust's [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html), its
 
 ## Unresolved questions
 
-For the owner, in [the issue](../../issues/deref-as-in-rust.md): whether an argument is followed as in Rust, and whether `r + 1` works for a reference to a number. Recommended: yes to both. The rest of the RFC doesn't depend on them. Whether to accept the RFC at all goes with RFC 0227.
+None but whether to accept the RFC, which goes with RFC 0227.
 
 The build goes in this order: the Lean model of the type checker, the parser with both spellings, the rewriting of existing code, the removal of `.*`, then the dot, the index and the
 argument.
