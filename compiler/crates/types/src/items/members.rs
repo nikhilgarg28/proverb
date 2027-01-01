@@ -976,6 +976,31 @@ impl Sigs {
             .member_sites()
             .map(|m| (m.constructor.as_ref(), m))
             .collect();
+        // Reuse the same checked declaration and definition-site bindings
+        // for free functions and methods nested inside implementations.
+        let function = |method: &crate::typed_out::macro_code::SelectedMember| {
+            let site = sites.get(method.site.as_ref())?;
+            let Declaration::Function(f) = &site.declaration else {
+                return None;
+            };
+            if method.constant.is_some()
+                || !method.choices.is_empty()
+                || method.captures.len() != site.fields.len()
+                || !method.fields.is_empty()
+                || method.receiver.is_some()
+                || !method.lists.is_empty()
+                || site.spelling.as_ref().is_some_and(|s| s != &method.name)
+            {
+                return None;
+            }
+            NamedMethod::checked(
+                resolved,
+                f.file,
+                f.node,
+                method.name.clone(),
+                &method.captures,
+            )
+        };
         selected
             .iter()
             .map(|item| {
@@ -1015,30 +1040,7 @@ impl Sigs {
                     let [methods] = item.lists.as_slice() else {
                         return None;
                     };
-                    let methods = methods
-                        .iter()
-                        .map(|method| {
-                            let site = sites.get(method.site.as_ref())?;
-                            let Declaration::Function(f) = &site.declaration else {
-                                return None;
-                            };
-                            if method.captures.len() != site.fields.len()
-                                || !method.fields.is_empty()
-                                || method.receiver.is_some()
-                                || !method.lists.is_empty()
-                                || site.spelling.as_ref().is_some_and(|s| s != &method.name)
-                            {
-                                return None;
-                            }
-                            NamedMethod::checked(
-                                resolved,
-                                f.file,
-                                f.node,
-                                method.name.clone(),
-                                &method.captures,
-                            )
-                        })
-                        .collect::<Option<_>>()?;
+                    let methods = methods.iter().map(function).collect::<Option<_>>()?;
                     return Some(NamedDeclaration::Inherent {
                         file: *file,
                         node: *node,
@@ -1046,6 +1048,12 @@ impl Sigs {
                         name: item.name.clone(),
                         methods,
                     });
+                }
+                if let Declaration::Function(f) = &site.declaration {
+                    if f.receiver.is_some() {
+                        return None;
+                    }
+                    return function(item).map(NamedDeclaration::Function);
                 }
                 let record = match (&site.declaration, item.constant) {
                     (Declaration::Record(record), None) => record.clone(),

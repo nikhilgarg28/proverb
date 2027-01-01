@@ -61,6 +61,7 @@ pub struct Demand {
 pub enum NamedDeclaration {
     Require(Demand),
     Value(NamedRecord),
+    Function(NamedMethod),
     Trait {
         name: Arc<str>,
         site: Arc<str>,
@@ -160,7 +161,7 @@ impl NamedMethod {
         })
     }
 
-    fn header<'a>(self, world: &'a World) -> Option<Piece<'a>> {
+    fn header<'a>(self, world: &'a World) -> Option<std::rc::Rc<Header<'a>>> {
         let file = world.files.get(self.file.0 as usize)?;
         let decl = file
             .parsed
@@ -196,7 +197,7 @@ impl NamedMethod {
                 Some(fragments::Change { root, how })
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Piece::Fixed(std::rc::Rc::new(Header {
+        Some(std::rc::Rc::new(Header {
             text: &file.text,
             decl,
             name: label,
@@ -204,7 +205,7 @@ impl NamedMethod {
             receiver: None,
             changes,
             members: None,
-        })))
+        }))
     }
 }
 
@@ -534,6 +535,11 @@ pub(super) fn selected<'a>(
                 NamedDeclaration::Require(_) | NamedDeclaration::Trait { .. } => {
                     return Err(invalid(site.span(), "expected a declaration header").into());
                 }
+                NamedDeclaration::Function(f) => {
+                    return f
+                        .header(world)
+                        .ok_or_else(|| invalid(site.span(), "invalid function quotation").into());
+                }
                 NamedDeclaration::Value(record) => record,
                 NamedDeclaration::Inherent {
                     file,
@@ -549,7 +555,7 @@ pub(super) fn selected<'a>(
                         let list = decl.child(K::ItemList)?;
                         let pieces = methods
                             .into_iter()
-                            .map(|method| method.header(world))
+                            .map(|method| method.header(world).map(Piece::Fixed))
                             .collect::<Option<Vec<_>>>()?;
                         Some(std::rc::Rc::new(Header {
                             text: &source.text,
@@ -619,7 +625,7 @@ fn mark_inputs(world: &mut World, done: usize) {
             let decl = world.file(file).parsed.tree.node(node);
             if matches!(
                 entry.result,
-                ResultKind::Items | ResultKind::One(K::StructItem)
+                ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
             ) && matches!(
                 parameter(world, &plan.names, decl),
                 Some(Input::Subject { .. })

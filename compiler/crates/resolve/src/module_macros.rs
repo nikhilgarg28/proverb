@@ -986,7 +986,10 @@ fn prepare(
             }
             if w.record_input(file, n.index())
                 && evaluator.is_some()
-                && matches!(result, ResultKind::Items | ResultKind::One(K::StructItem))
+                && matches!(
+                    result,
+                    ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
+                )
                 && let Some(input @ Input::Subject { .. }) = parameter(w, names, n)
             {
                 evaluated.insert(id, result);
@@ -1129,10 +1132,18 @@ fn prepare(
                     site,
                     names,
                 )?;
-                if matches!(kind, ResultKind::One(_)) && results.len() != 1 {
-                    return Err(
-                        invalid(site.span(), "expected exactly one generated struct").into(),
-                    );
+                if let ResultKind::One(expected) = kind
+                    && (results.len() != 1 || results[0].decl.kind() != *expected)
+                {
+                    return Err(invalid(
+                        site.span(),
+                        if *expected == K::FnItem {
+                            "expected exactly one generated function"
+                        } else {
+                            "expected exactly one generated struct"
+                        },
+                    )
+                    .into());
                 }
                 &results
             } else {

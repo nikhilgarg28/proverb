@@ -566,7 +566,10 @@ pub(super) fn stages(
         }
         _ => false,
     };
-    let helper_result = producer || (is_helper && (parameter(f.ret) || result_value));
+    let function_output = module_entry
+        && matches!(sigs.interner.global_kind(f.ret), Kind::Adt(id,_) if resolved.world.is_lang(id,"macros.fn"));
+    let helper_result =
+        producer || function_output || (is_helper && (parameter(f.ret) || result_value));
     if f.logic
         || f.erase
         || (!f.generics.is_empty()
@@ -1522,12 +1525,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let std = self.cx.reader.std();
                 if let Some(expected) = exp
                     && let Kind::Adt(id, _) = self.kind(self.shallow(expected.ty))
-                    && std.lang_item("macros.record") == Some(id)
                     && let [member] = members
-                    && matches!(
-                        member.declaration,
-                        crate::items::members::Declaration::Record(_)
-                    )
+                    && match &member.declaration {
+                        crate::items::members::Declaration::Record(_) => {
+                            std.lang_item("macros.record") == Some(id)
+                        }
+                        crate::items::members::Declaration::Function(f) => {
+                            f.receiver.is_none() && std.lang_item("macros.fn") == Some(id)
+                        }
+                        _ => false,
+                    }
                 {
                     self.member_operands(n, members, None);
                     return expected.ty;

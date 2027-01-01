@@ -3063,3 +3063,39 @@ fn main() -> u32 {
     run(&refused, 1, Some(("rejected after iteration", "main.prvb")));
     run(src, 43, None);
 }
+
+#[test]
+fn item_generators_publish_computed_free_functions() {
+    let run = program_runner();
+    let src = r#"
+use std::macros::{Enum, Items, Name, concat};
+fn suffix(name: Name) -> Name { concat(name, "Tag") }
+macro fn tags<S>(e: Enum<S>) -> Items {
+    let n = suffix(e.name);
+    `fn $n(value: u32) -> u32 {
+        let mut i = value;
+        while i < 43u32 { i = i.wrapping_add(1u32); }
+        i
+    }`
+}
+#[derive(tags)]
+enum Color { Red, Blue(u32) }
+fn main() -> u32 { ColorTag(42u32) }
+"#;
+    run(src, 43, None);
+    run(&src.replace("Enum", "Decl"), 43, None);
+    run(
+        &src.replace("Enum", "Struct")
+            .replace("enum Color { Red, Blue(u32) }", "struct Color { v: u32 }"),
+        43,
+        None,
+    );
+    let single = src.replace("Items", "Fn");
+    run(&single, 43, None);
+    let fallible = single
+        .replace("Fn, Name", "Fn, Name, Error")
+        .replace("-> Fn {", "-> Result<Fn, Error> {")
+        .replace("`fn $n", "let out: Fn = `fn $n")
+        .replace("}`", "}`; Ok(out)");
+    run(&fallible, 43, None);
+}

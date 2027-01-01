@@ -2943,7 +2943,11 @@ impl Program {
         let output =
             crate::templates::result_payload(world, sigs, signature.ret).unwrap_or(signature.ret);
         let category = match sigs.interner.global_kind(output) {
-            Kind::Adt(item, _) if world.is_lang(item, "macros.record") => item,
+            Kind::Adt(item, _)
+                if world.is_lang(item, "macros.record") || world.is_lang(item, "macros.fn") =>
+            {
+                item
+            }
             _ => {
                 let Some(tag) = argument(output, "macros.fragments") else {
                     return;

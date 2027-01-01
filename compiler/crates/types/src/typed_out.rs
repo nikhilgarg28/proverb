@@ -2150,6 +2150,7 @@ impl<'a> Emit<'a> {
                         || self.resolved.world.lang_item("macros.some") == Some(item)
                         || self.resolved.world.lang_item("macros.impl") == Some(item)
                         || self.resolved.world.lang_item("macros.record") == Some(item)
+                        || self.resolved.world.lang_item("macros.fn") == Some(item)
                         || self.resolved.world.lang_item("macros.var") == Some(item)) =>
             {
                 return self.handle(at);

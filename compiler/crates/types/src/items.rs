@@ -4067,6 +4067,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             // The category was checked before entering its definition.
                             // A fragment can be declared in a lower library layer.
                             || (self.reader.fragment_entry(id, &item.name)
+                                && !(item.name == "Fn" && signature.is_some_and(|at|
+                                    self.reader.std().record_input(self.file, at)))
                                 && !self.expanding.last().is_some_and(|&alias| self.reader.fragment_alias(alias))
                                 && !(matches!(item.name.as_str(), "Field" | "Trait" | "Generic" | "Attrs" | "Variant" | "VariantBinding" | "VariantPattern" | "VariantPayload")
                                     && descriptor()))

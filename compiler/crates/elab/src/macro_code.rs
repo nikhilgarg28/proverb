@@ -519,7 +519,7 @@ impl proverb_resolve::records::Evaluator for RecordEvaluator<'_> {
             .map_err(|e| e.reason)?;
         let mut outputs = sigs
             .record_outputs(self.resolved, &selected)
-            .ok_or("expected checked record declarations")?;
+            .ok_or("expected checked declarations from the macro body")?;
         outputs.extend(effects.into_iter().map(|(record, requirement)| {
             NamedDeclaration::Require(Demand {
                 request,
