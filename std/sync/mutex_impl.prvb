@@ -311,9 +311,9 @@ struct Taken<k: Lifetime, T: ?Discard> {
 }
 
 impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
-    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
+    fn enter<k: Lifetime>(&self) -> (x: Result<RefMut<k, T>, Cancelled>, kept: Taken<o, T>)
         needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
-        gives(Locked<T>, @(C::answer(self.c, x)), @(Self::kept(self, kept)))
+        gives(Locked<T>, @(met_by<k, T, C>(self.c, x)), @(Self::kept(self, kept)))
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let r = self.m;
@@ -325,7 +325,7 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
         let bp: @(p === its_ring<T>(r)) = _;
         let back = Taken { m: r, v, p, is_v: bv, is_p: bp, inside };
         let kept: @(unfold!(Self::kept(self, back))) = _;
-        (x, back) # (held, met, kept)
+        (Result::Ok(x), back) # (held, met, kept)
     }
 
     fn exit<k: Lifetime>(&self, kept: Taken<o, T>)

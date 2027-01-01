@@ -7,15 +7,7 @@ use foundation::mem::Ptr;
 use std::cell::{lay, lift, step_store, word_of};
 use std::lifetime::{Lifetime, Ref, asked, awaited};
 use std::logical::{Model, ModelOf, subst};
-use std::sync::{Relaxed, Release};
-
-// What a thread waits for: a question about a value, whose answer follows from
-// what proofs know of the value and of the condition itself.
-pub trait Condition<T: ?Discard> {
-    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
-
-    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
-}
+use std::sync::{Condition, Relaxed, Release};
 
 // That `c` holds of the value that a cell's right tells.
 pub open logic fn meets<T: ?Discard, C: Condition<T>>(c: ModelOf<C>, v: Snap<T>) -> Prop {

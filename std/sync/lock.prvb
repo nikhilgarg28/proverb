@@ -6,8 +6,8 @@ use foundation::logical::Snap;
 use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, step_load, there};
 use std::marker::Phantom;
 use std::lifetime::{Alive, Lifetime, Ref};
-use std::sync::ring::{Condition, Ring, add, again, choose, meets, met, remove, waiting};
-use std::sync::{Acquire, Relaxed, Release};
+use std::sync::ring::{Ring, add, again, choose, meets, met, remove, waiting};
+use std::sync::{Acquire, Condition, Relaxed, Release};
 use std::task::{sleep_at, wake_first};
 
 // What lies with a free lock: the right to its value, the cell `v`, and to the

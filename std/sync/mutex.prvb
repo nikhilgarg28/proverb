@@ -10,7 +10,7 @@ use std::lifetime::{Alive, Dead, During, Lifetime, Ref, RefMut};
 use std::logical::ModelOf;
 use std::marker::Phantom;
 use std::perm::Fungible;
-use std::sync::ring::Condition;
+use std::task::Cancelled;
 use std::thread::Suspend;
 
 pub struct Mutex<T: ?Discard> {
@@ -156,6 +156,14 @@ impl<T: ?Discard> During for Trying<T> {
         );
 }
 
+// What a thread waits for: a question about a value, whose answer follows from
+// what proofs know of the value and of the condition itself.
+pub trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+
 // What a block of `lock_when` is entered with.
 pub struct When<k: Lifetime, T: ?Discard, C> {
     pub c: C,
@@ -163,8 +171,22 @@ pub struct When<k: Lifetime, T: ?Discard, C> {
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
-    // Waits until the lock is free and `c` holds of the value (`std.lock.when`).
+    // Takes the lock for a `using` block once it is free and `c` holds of the
+    // value (`std.lock.when`). Whoever frees the lock asks `c`, so the thread
+    // that waits isn't woken in vain. The block gets the value, or `Cancelled`
+    // and no lock. Nothing in std cancels a wait yet.
     pub fn lock_when<C: Condition<T>>(&self, c: C) -> (r: When<k, T, C>) gives(@(r.c === c));
+}
+
+// What the block knows: `c` held of the value that it got.
+pub open logic fn met_by<k: Lifetime, T: ?Discard, C: Condition<T>>(
+    c: ModelOf<C>,
+    x: ModelOf<Result<RefMut<k, T>, Cancelled>>,
+) -> Prop {
+    match x {
+        Result::Ok(v) => C::answer(c, v),
+        Result::Err(_) => true,
+    }
 }
 
 // What its end takes back.
@@ -175,7 +197,7 @@ pub struct Taken<k: Lifetime, T: ?Discard> {
 impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
     type Key = Lifetime;
 
-    type Inside<k: Lifetime> = RefMut<k, T>;
+    type Inside<k: Lifetime> = Result<RefMut<k, T>, Cancelled>;
 
     type Body = Locked<T>;
 
@@ -187,17 +209,17 @@ impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
 
     type Kept = Taken<o, T>;
 
-    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
-        C::answer(s.c, x)
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Result<RefMut<k, T>, Cancelled>>) -> Prop {
+        met_by<k, T, C>(s.c, x)
     }
 
     logic fn kept(_s: ModelOf<Self>, _v: ModelOf<Taken<o, T>>) -> Prop {
         true
     }
 
-    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
+    fn enter<k: Lifetime>(&self) -> (x: Result<RefMut<k, T>, Cancelled>, kept: Taken<o, T>)
         needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
-        gives(Locked<T>, @(C::answer(self.c, x)), @(Self::kept(self, kept)));
+        gives(Locked<T>, @(met_by<k, T, C>(self.c, x)), @(Self::kept(self, kept)));
 
     fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
         needs(

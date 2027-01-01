@@ -14,6 +14,9 @@ use std::cell::{AtomicRight, CellId};
 use std::perm::Charter;
 use std::sync::Atomic;
 
+// What a wait gives that was cancelled (chapter 150).
+pub struct Cancelled {}
+
 // Stops the caller until another thread wakes it, if `a` holds `old`. So no
 // wake is lost when `a` is changed before it. It may also return without a
 // cause (`suspend.primitive`).

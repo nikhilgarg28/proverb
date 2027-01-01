@@ -6,7 +6,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atom::{Atom, Compare, Link, Plain, Reads, Writes};
 pub use std::sync::atomic::Atomic;
-pub use std::sync::mutex::Mutex;
+pub use std::sync::mutex::{Condition, Mutex};
 
 #[path = "atomic.prvb"]
 pub spec mod atomic;
@@ -30,7 +30,7 @@ impl mod mutex;
 pub(crate) mod lock;
 
 // Those that wait for a condition.
-pub mod ring;
+pub(crate) mod ring;
 
 #[path = "atom.prvb"]
 pub mod atom;
