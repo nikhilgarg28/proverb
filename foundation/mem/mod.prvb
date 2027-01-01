@@ -8020,6 +8020,218 @@ logic fn same_items<T: ?Send + TryFromBytes, const N: usize>(
     }
 }
 
+// The snapshot of a slice carries the limit on its length, so a whole
+// slice maps without a separate bound.
+logic fn slice_fits<T: ?Discard + ?Send>(x: Snap<[T]>) -> @(length(snapshots(x)) <= USIZE_MAX) {
+    _
+}
+
+pub logic fn map_items<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+) -> Snap<[B]> {
+    map_slice<A, B>(x, f, slice_fits<A>(x))
+}
+
+logic fn map_items_at<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+) -> @(
+    length(snapshots(map_items<A, B>(x, f))) === length(snapshots(x))
+        && (
+            forall |i: Nat|
+                forall |a: @(i < length(snapshots(x)))|
+                    forall |b: @(i < length(snapshots(map_items<A, B>(x, f))))|
+                        read_at(snapshots(map_items<A, B>(x, f)), i, b)
+                            === f(read_at(snapshots(x), i, a))
+        )
+) {
+    let y = map_items<A, B>(x, f);
+    let made: @(y === map_slice<A, B>(x, f, slice_fits<A>(x))) = prove!(_)
+        by |g: Goal| g.search(names!(map_items));
+    let h = map_slice_at<A, B>(x, f, slice_fits<A>(x), y, made);
+    _
+}
+
+logic fn map_items_back<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+    inverse: @(forall |v: Snap<A>| g(f(v)) === v),
+) -> @(map_items<B, A>(map_items<A, B>(x, f), g) === x) {
+    let y = map_items<A, B>(x, f);
+    let z = map_items<B, A>(y, g);
+    let outer = map_items_at<B, A>(y, g);
+    let inner = map_items_at<A, B>(x, f);
+    let xs = snapshots(x);
+    let ys = snapshots(y);
+    let zs = snapshots(z);
+    let one: @(length(ys) === length(xs)) = _;
+    let two: @(length(zs) === length(ys)) = _;
+    let first: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))| read_at(ys, i, b) === f(read_at(xs, i, a))
+    ) = _;
+    let second: @(
+        forall |i: Nat|
+            forall |a: @(i < length(ys))|
+                forall |b: @(i < length(zs))| read_at(zs, i, b) === g(read_at(ys, i, a))
+    ) = _;
+    let each: @(
+        forall |i: Nat|
+            forall |a: @(i < length(zs))|
+                forall |b: @(i < length(xs))| read_at(zs, i, a) === read_at(xs, i, b)
+    ) =
+        |i: Nat| |a: @(i < length(zs))| |b: @(i < length(xs))| {
+            let m: @(i < length(ys)) = subst(sym(one), |n: Nat| i < n, b);
+            trans(
+                second(i)(m)(a),
+                trans(congr(first(i)(b)(m), g), inverse(read_at(xs, i, b))),
+            )
+        };
+    same_slice<A>(z, x, same_list(zs)(xs, trans(two, one), each))
+}
+
+// The whole-slice form of array_replacements: the round trips and both
+// images hold for every replacement, which keeps the number of elements.
+#[attr(Erase)]
+fn slice_replacements<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    get: Snap<X> -> Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+)
+    needs(
+        left: @(forall |a: Snap<A>| g(f(a)) === a),
+        right: @(forall |b: Snap<B>| f(g(b)) === b),
+        forward: @(forall |a: Snap<A>| reinterprets<A, B>(a, f(a))),
+        reverse: @(forall |a: Snap<A>| reinterprets<B, A>(f(a), a)),
+    )
+    gives(
+        @(forall |xs: Snap<[A]>| map_items<B, A>(map_items<A, B>(xs, f), g) === xs),
+        @(forall |ys: Snap<[B]>| map_items<A, B>(map_items<B, A>(ys, g), f) === ys),
+        @(
+            forall |v: Snap<X>|
+                length(snapshots(map_items<A, B>(get(v), f))) === length(snapshots(get(v)))
+                    && (
+                        forall |i: Nat|
+                            forall |a: @(i < length(snapshots(get(v))))|
+                                forall |b: @(i < length(snapshots(map_items<A, B>(get(v), f))))|
+                                    reinterprets<A, B>(
+                                        read_at(snapshots(get(v)), i, a),
+                                        read_at(snapshots(map_items<A, B>(get(v), f)), i, b),
+                                    )
+                    )
+        ),
+        @(
+            forall |v: Snap<X>|
+                length(snapshots(get(v))) === length(snapshots(map_items<A, B>(get(v), f)))
+                    && (
+                        forall |i: Nat|
+                            forall |b: @(i < length(snapshots(map_items<A, B>(get(v), f))))|
+                                forall |a: @(i < length(snapshots(get(v))))|
+                                    reinterprets<B, A>(
+                                        read_at(snapshots(map_items<A, B>(get(v), f)), i, b),
+                                        read_at(snapshots(get(v)), i, a),
+                                    )
+                    )
+        ),
+    )
+{
+    let first: @(forall |xs: Snap<[A]>| map_items<B, A>(map_items<A, B>(xs, f), g) === xs) =
+        |xs: Snap<[A]>| map_items_back<A, B>(xs, f, g, left);
+    let second: @(forall |ys: Snap<[B]>| map_items<A, B>(map_items<B, A>(ys, g), f) === ys) =
+        |ys: Snap<[B]>| map_items_back<B, A>(ys, g, f, right);
+    let front: @(
+        forall |v: Snap<X>|
+            length(snapshots(map_items<A, B>(get(v), f))) === length(snapshots(get(v)))
+                && (
+                    forall |i: Nat|
+                        forall |a: @(i < length(snapshots(get(v))))|
+                            forall |b: @(i < length(snapshots(map_items<A, B>(get(v), f))))|
+                                reinterprets<A, B>(
+                                    read_at(snapshots(get(v)), i, a),
+                                    read_at(snapshots(map_items<A, B>(get(v), f)), i, b),
+                                )
+                )
+    ) =
+        |v: Snap<X>| items_images<A, B>(get(v), f, forward);
+    let back: @(
+        forall |v: Snap<X>|
+            length(snapshots(get(v))) === length(snapshots(map_items<A, B>(get(v), f)))
+                && (
+                    forall |i: Nat|
+                        forall |b: @(i < length(snapshots(map_items<A, B>(get(v), f))))|
+                            forall |a: @(i < length(snapshots(get(v))))|
+                                reinterprets<B, A>(
+                                    read_at(snapshots(map_items<A, B>(get(v), f)), i, b),
+                                    read_at(snapshots(get(v)), i, a),
+                                )
+                )
+    ) =
+        |v: Snap<X>| items_sources<A, B>(get(v), f, reverse);
+}
+
+logic fn items_images<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    rule: @(forall |a: Snap<A>| reinterprets<A, B>(a, f(a))),
+) -> @(
+    length(snapshots(map_items<A, B>(x, f))) === length(snapshots(x))
+        && (
+            forall |i: Nat|
+                forall |a: @(i < length(snapshots(x)))|
+                    forall |b: @(i < length(snapshots(map_items<A, B>(x, f))))|
+                        reinterprets<A, B>(
+                            read_at(snapshots(x), i, a),
+                            read_at(snapshots(map_items<A, B>(x, f)), i, b),
+                        )
+        )
+) {
+    let made: @(map_items<A, B>(x, f) === map_slice<A, B>(x, f, slice_fits<A>(x))) = prove!(_)
+        by |g: Goal| g.search(names!(map_items));
+    map_slice_images<A, B>(x, f, slice_fits<A>(x), map_items<A, B>(x, f), made, rule)
+}
+
+logic fn items_sources<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    rule: @(forall |a: Snap<A>| reinterprets<B, A>(f(a), a)),
+) -> @(
+    length(snapshots(x)) === length(snapshots(map_items<A, B>(x, f)))
+        && (
+            forall |i: Nat|
+                forall |b: @(i < length(snapshots(map_items<A, B>(x, f))))|
+                    forall |a: @(i < length(snapshots(x)))|
+                        reinterprets<B, A>(
+                            read_at(snapshots(map_items<A, B>(x, f)), i, b),
+                            read_at(snapshots(x), i, a),
+                        )
+        )
+) {
+    let h = map_items_at<A, B>(x, f);
+    let xs = snapshots(x);
+    let ys = snapshots(map_items<A, B>(x, f));
+    let size: @(length(ys) === length(xs)) = _;
+    let count = sym(size);
+    let hit: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))| read_at(ys, i, b) === f(read_at(xs, i, a))
+    ) = _;
+    let back: @(
+        forall |i: Nat|
+            forall |b: @(i < length(ys))|
+                forall |a: @(i < length(xs))|
+                    reinterprets<B, A>(read_at(ys, i, b), read_at(xs, i, a))
+    ) =
+        |i: Nat| |b: @(i < length(ys))| |a: @(i < length(xs))| {
+            let value = read_at(xs, i, a);
+            subst(sym(hit(i)(a)(b)), |z: Snap<B>| reinterprets<B, A>(z, value), rule(value))
+        };
+    _
+}
+
 // Equal list projections determine a slice or text snapshot. The
 // second component just proves the length bound.
 #[attr(Lang { item: "bytes.same_slice" })]
