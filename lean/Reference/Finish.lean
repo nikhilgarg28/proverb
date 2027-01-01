@@ -46,9 +46,9 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .integer .. | .annotated .. => none
-  | .unit => some .unit
+  | .unit | .proveField .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
-  | .applied f _ | .callValue f _ => (w.functions.lookup f).map Header.result
+  | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s => some (.int n s)
   | .bool _ => some .bool
   | .localVar x => env.lookup x
@@ -103,15 +103,49 @@ inductive Layer (α : Type u) where
   | assign (x : String) (a : Atom) (k : α) (fields : List String := [])
   | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
 
--- Only element calls mutate existing bindings in the fragment.
+-- Keep field paths rooted at binding IDs when collecting loop writes.
+def Atom.placePath : Atom → Option (String × List String)
+  | .localVar x => some (x,[])
+  | .field x f => some (x,[f])
+  | .nested x fs => some (x,fs)
+  | _ => none
+
+def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
+  (ms.zip args).filterMap fun (m,a) =>
+    if m == .mut then a.placePath.map Prod.fst else none
+
+mutual
+-- Every place that evaluating an expression lends by `&mut`, however deep
+-- the call is.
+def Atom.written : Atom → List String
+  | .passing _ ms args => writtenArguments ms args ++ Atom.writtenArgs args
+  | .callValue _ a | .annotated a _ => a.written
+  | .record _ fs => Atom.writtenFields fs
+  | .variant _ _ args => Atom.writtenArgs args
+  | _ => []
+termination_by structural a => a
+
+def Atom.writtenArgs : List Atom → List String
+  | [] => []
+  | a::xs => a.written ++ writtenArgs xs
+termination_by structural children => children
+
+def Atom.writtenFields : List (String × Atom) → List String
+  | [] => []
+  | (_,a)::fs => a.written ++ writtenFields fs
+termination_by structural children => children
+end
+
 mutual
 def Tree.written : Tree → List String
   | .elements _ x _ _ k => x :: k.written
   | .branch _ a b k => a.written ++ b.written ++ k.written
   | .loop a b | .tailIf _ a b | .matchPlace _ _ a b => a.written ++ b.written
   | .matchEnum _ arms k => Tree.writtenArms arms ++ k.written
-  | .assign x _ k _ => x :: k.written
-  | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
+  | .assign x a k _ => x :: a.written ++ k.written
+  | .bind _ a k _ | .statement a k => a.written ++ k.written
+  | .valueIf _ a b _ k => a.written ++ b.written ++ k.written
+  | .letPlace _ _ k | .call _ _ k | .pending _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
 def Tree.writtenArms : List (EnumPattern × Tree) → List String
@@ -158,7 +192,9 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .nested x fs => .nested (name x) fs
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
+  | .passing f ms xs => .passing f ms (renameArgs name xs)
   | .callValue f a => .callValue f (a.rename name)
+  | .proveField x f n => .proveField (name x) f n
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
   | .record t fs => .record t (renameFields name fs)
@@ -276,6 +312,7 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
+        | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32)
         | .bound x _ => word x
         | .apart x y | .lt x y => word x && word y)]}
     | _ => {}
@@ -530,6 +567,17 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)
+  | .passing f ms xs =>
+    let some h := w.functions.lookup f
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    unless ms.length == xs.length do return ← RuleSite.modelError .typing p "argument count"
+    typeArgs w env p (h.params.map (·.2.2)) xs
+    let args := ms.zip (xs.map (atomType w env))
+    typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  | .proveField x f n =>
+    typeCheck p {here with node := .expect (atomType w env (.field x f)) (some (.int 32 false))} ["type agreement"]
+    typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
+    return .unit
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
   | .record t fs =>
     let some decl := w.records.lookup t
@@ -746,6 +794,7 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
 mutual
 def childUses (w : World) (env : Env) (p : String) : Atom → List Use
   | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
+  | .passing f _ xs => argUses w env p (((w.functions.lookup f).map Header.params).getD [] |>.map (·.2.2)) xs
   | .variant t tag xs =>
     argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
   | .applied f x => match (w.functions.lookup f).map Header.params with
@@ -890,6 +939,7 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
   | .record t fs => .record t <$> resolveFields choose edges p fs
+  | .passing f ms xs => .passing f ms <$> resolveArgs choose edges p xs
   | .variant t tag xs => .variant t tag <$> resolveArgs choose edges p xs
   | a => pure a
 termination_by structural a => a
@@ -950,8 +1000,13 @@ def representableLengths : Ty → Bool
   | .array elem n => decide (n < 2^64) && representableLengths elem
   | _ => true
 
+def Header.validFinals (h : Header) : Bool :=
+  h.finalEquals.all (fun (x,y) =>
+      h.params.lookup x == some (.mut,.int 32 false) &&
+      (h.params.lookup y).any (·.2 == .int 32 false))
+
 def functionHeader (h : Header) : Build Unit :=
-  if h.finalEquals.isEmpty then pure ()
+  if h.validFinals then pure ()
   else .blocked (atType "declarations" "fn.contract.final") "function gives outside fragment"
 
 def dropHeader (h : Header) : Build Unit :=
@@ -1021,6 +1076,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .proveField x f i, .proveField y g j => x == y && f == g && i == j
   | .element x i, .element y j => x == y && i == j
   | _, _ => false
 
@@ -1051,6 +1107,10 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     let .record u gs := candidate | return ← requireShape site false
     requireShape site (t == u)
     fields w edges env bindings site gs fs
+  | .passing f ms xs => do
+    let .passing g ns ys := candidate | return ← requireShape site false
+    requireShape site (f == g && ms == ns)
+    args w edges env bindings site ys xs
   | .variant t v xs => do
     let .variant u z ys := candidate | return ← requireShape site false
     requireShape site (t == u && v == z)

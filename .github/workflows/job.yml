@@ -27,13 +27,16 @@ on:
       minutes:
         description: The command's time limit
         default: "60"
+      runner:
+        description: The label of the machine to run on
+        default: ubuntu-24.04
 
 permissions:
   contents: read
 
 jobs:
   run:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +49,8 @@ jobs:
       - name: Select LLVM 23
         run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Install Lean
-        if: startsWith(inputs.command, '["lake"')
+        # Also for a shell command or a script that calls Lake.
+        if: contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean')
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
             sh -s -- -y --default-toolchain none

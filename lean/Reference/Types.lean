@@ -2214,6 +2214,24 @@ def traitDeclEqualities (w : World) (sc : TyScope) (decl : Nat) : Array Equality
     out := out ++ boundEqualities w sc (.param 0) b
   return out
 
+/-- The bounds of a trait's associated types, in the scope of `Self` then the
+trait's parameters, each with what it fixes, as
+`type Part: Source<Item = Self::Item>` (`gen.assoc`). -/
+def associatedBindings (w : World) (key : String) (sc : TyScope) (decl : Nat) :
+    Array (TraitApplication × Array Equality) := Id.run do
+  let f := w.files[sc.file]!.src
+  let parts := (List.range sc.generics.size).map Ty.param
+  let mut out := #[]
+  for m in ((f.child decl "ItemList").map f.nodes).getD #[] do
+    if f.kind m != "TypeItem" then continue
+    let some name := (f.child m "Ident").map f.text | continue
+    let receiver := Ty.assoc key name parts
+    for b in ((f.child m "Bounds").map f.nodes).getD #[] do
+      if f.kind b != "Bound" then continue
+      if let some a := boundApplication w sc receiver b then
+        out := out.push (a, boundEqualities w sc receiver b)
+  return out
+
 /-- `t` with each projection an equality fixes replaced by what it is fixed
 to, a projection whose parts were fixed tried again. -/
 partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=

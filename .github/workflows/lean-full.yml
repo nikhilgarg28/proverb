@@ -1,0 +1,96 @@
+name: lean-full
+
+# The two comparisons that are too long for every pull request: the kernel's
+# test, and the type checker against its Lean reference on every program.
+# On main, every 30 minutes if it has a commit that was not checked yet.
+#
+# For a pull request that changes the kernel or the Lean model, run it on the
+# branch by hand: `gh workflow run lean-full --ref <branch>`, or "Run
+# workflow" on the Actions page.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+# One run at a time for a branch. A run is never cancelled by a newer one;
+# of the runs that wait, GitHub keeps only the newest.
+concurrency:
+  group: lean-full-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  due:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for a commit that was not checked
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/lean_full.py due >> "$GITHUB_OUTPUT"
+
+  kernel:
+    needs: due
+    if: needs.due.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/model-setup
+        with:
+          base: HEAD
+          rust: 'false'
+      - name: The kernel's test
+        working-directory: lean
+        run: python3 run-tests.py core-spec-kernel
+
+  types:
+    needs: due
+    if: needs.due.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        pointer-bits: [32, 64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/model-setup
+        with:
+          base: HEAD
+      - name: The compiler's type checking against its Lean reference
+        run: |
+          (cd lean && lake build reference)
+          cd compiler
+          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }}
+
+  # One issue while main fails, with the commits since the last run that passed.
+  report:
+    needs: [due, kernel, types]
+    if: always() && needs.due.outputs.run == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Open, extend or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          PASSED: ${{ needs.kernel.result == 'success' && needs.types.result == 'success' }}
+        run: python3 .github/scripts/lean_full.py report

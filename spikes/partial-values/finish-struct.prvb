@@ -1,0 +1,16 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::Slot;
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+#[repr(C)] struct Point { x: u32, y: u64 }
+#[repr(C)] struct PointPartial { x: Slot<u32>, y: Slot<u64> }
+fn f(p: PointPartial, x: Snap<u32>, y: Snap<u64>) -> Point needs(ex: @(snap!(p).x === Slot::Init(x)), ey: @(snap!(p).y === Slot::Init(y)), a: @(forall |v: Snap<u32>| reinterprets<Slot<u32>, u32>(Slot::Init(v), v)), b: @(forall |v: Snap<u64>| reinterprets<Slot<u64>, u64>(Slot::Init(v), v))) { let hx: @(reinterprets<Slot<u32>, u32>(snap!(p).x, x)) = full_image<u32>(snap!(p).x, x, ex, a);
+    let hy: @(reinterprets<Slot<u64>, u64>(snap!(p).y, y)) = full_image<u64>(snap!(p).y, y, ey, b);
+    let v: Snap<Point> = Point { x: x, y: y };
+    reinterpret(p, v) }
+fn main() {}
