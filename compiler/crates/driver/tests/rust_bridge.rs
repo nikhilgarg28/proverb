@@ -1306,6 +1306,51 @@ use rust::rust_std::vec::Vec as List;";
     }
 }
 
+/// A key is looked up by its own type and by text, if the crate asks for a trait
+/// of its own that all types have that can be compared so, as indexmap does.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_key_is_looked_up_by_text() {
+    let uses = "use rust::helpers::{Bag, twice};
+use rust::rust_std::string::String as Text;
+struct P { a: u32 }";
+    let f = Fixture::new(
+        "use std::borrow::Borrow;
+         pub trait Same<K: ?Sized> { fn same(&self, key: &K) -> bool; }
+         impl<Q: ?Sized + Eq, K: ?Sized + Borrow<Q>> Same<K> for Q { fn same(&self, key: &K) -> bool { self == key.borrow() } }
+         pub struct Bag<K>(Vec<K>);
+         impl<K> Bag<K> {
+             pub fn new() -> Self { Bag(vec![]) }
+             pub fn add(&mut self, k: K) { self.0.push(k) }
+             pub fn has<Q: ?Sized + std::hash::Hash + Same<K>>(&self, key: &Q) -> bool { self.0.iter().any(|k| key.same(k)) }
+         }
+         pub trait Plus<T> { fn plus(self, other: T) -> Self; }
+         impl Plus<u32> for u32 { fn plus(self, other: u32) -> u32 { self + other } }
+         pub fn twice<T: Copy + Plus<T>>(x: T) -> T { x.plus(x) }",
+        uses,
+        "    let mut b: Bag<Text> = Bag::new();
+    let mut k = Text::new(); k.push_str(\"fig\"); b.add(k);
+    let mut k = Text::new(); k.push_str(\"fig\");
+    check(b.has(&k) && b.has_str(\"fig\") && !b.has_str(\"pear\"));
+    let mut n: Bag<u32> = Bag::new(); n.add(4u32);
+    let (four, five) = (4u32, 5u32);
+    check(n.has(&four) && !n.has(&five));
+    check(twice(4u32) == 8);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    f.main(
+        uses,
+        "let b: Bag<u32> = Bag::new(); check(b.has_str(\"x\"));",
+    );
+    f.fails(&["check"], "has_str");
+    f.main(
+        uses,
+        "let b: Bag<P> = Bag::new(); let p = P { a: 1 }; check(b.has(&p));",
+    );
+    f.fails(&["check"], "rust_Hash");
+}
+
 /// Traits of a crate with types of their own, as serde has them
 /// (`rust.generic.picked`). Each value that Rust picks counts itself.
 const WRITING: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
