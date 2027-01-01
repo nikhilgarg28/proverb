@@ -1,0 +1,20 @@
+{
+  "question": "May what a part leads to mention the group's own lifetime?",
+  "spec": [
+    "perm.borrows"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\nuse std::marker::PhantomData;\n\npub trait Source {\n    type Needs<'a>: Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\n#[derive(Phantom, Fungible)]\npub struct Tied<'k> { _seal: PhantomData<&'k ()> }\n\npub struct Inner;\nimpl Source for Inner {\n    type Needs<'a> = &'a mut Tied<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>) { 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the lifetime of the group"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

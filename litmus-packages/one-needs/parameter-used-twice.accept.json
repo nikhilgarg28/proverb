@@ -1,0 +1,16 @@
+{
+  "question": "Is a group that is a parameter borrowed again at each call, as an entry is?",
+  "spec": [
+    "perm.borrows.again"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub trait Source {\n    type Needs<'a>: Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\npub fn two<S: Source>(s: &mut S, n: S::Needs<'_>) -> u32 {\n    let a = s.next() # (n);\n    let b = s.next() # (n);\n    a.wrapping_add(b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

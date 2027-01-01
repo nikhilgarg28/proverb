@@ -1,0 +1,26 @@
+# One `Needs` with a lifetime
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** moving std from `Needs` and `NeedsMut` to one type
+- **Rules:** `perm.borrows`, `perm.borrows.entry`, `perm.borrows.again`, `perm.borrows.merged`, `gen.trait.perm.one`, `fn.closure.needs.one`, `values.drop.needs`, `gen.trait.perm.modes`, `perm.merged`
+
+## Question
+
+Once references are types, should a trait state the permissions of its implementations in one type, `type Needs<'a> = (&'a Heap, &'a mut Suspend);`, as
+[RFC 0245](../design/rfcs/0245-one-needs.md) proposes?
+
+## Options
+
+1. **Using a group more than once.** *Recommended:* (a) a tuple of references, or a `Needs<'_>`, that is given to a call is borrowed again part by part, for arguments and entries alike.
+   Proverb then accepts some programs that Rust refuses. (b) Only for entries of `needs`, which then differ from parameters. (c) Never by itself: the program writes `n.reborrow()`.
+2. **One part reads what another changes.** *Recommended:* (a) it stays refused, and the part that reads lists the permission with `&mut`, as today. (b) The core's `Merged` gets a rule for it.
+   That is more to trust, and can be added later without changing a signature.
+3. **The whole.** *Recommended:* (a) one type, built after references are types. (b) Keep `Needs` and `NeedsMut`. In std (a) takes 666 permission entries to 321, and lets no new programs be written but by choice 1.
+
+## Log
+
+### 2027-01-01, project thread on `Needs` with a lifetime
+
+Nikhil asked whether the traits that state `Needs` and `NeedsMut` can have one `Needs`, now that references are part of the type system, and then for this RFC. Choice 1 was put to Nikhil the
+same day, with (a) recommended. None is decided.

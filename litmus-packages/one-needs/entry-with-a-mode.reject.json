@@ -1,0 +1,20 @@
+{
+  "question": "Does an entry that is a group take a mode?",
+  "spec": [
+    "perm.borrows.entry"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub trait Source {\n    type Needs<'a>: Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\npub fn twice<S: Source>(s: &mut S) -> u32 needs(&mut S::Needs<'_>) { s.next() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "has no mode of its own"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

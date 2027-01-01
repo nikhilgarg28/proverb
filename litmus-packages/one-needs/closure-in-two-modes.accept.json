@@ -1,0 +1,16 @@
+{
+  "question": "Do a closure's `&` and `&mut` entries both belong to the one type?",
+  "spec": [
+    "fn.closure.needs.one"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Step {\n    type Needs<'a>: Borrows<'a>;\n    fn step(&mut self, x: u32) -> u32 needs(Self::Needs<'_>);\n}\nfn feed<F: Step>(mut f: F) -> u32 needs(F::Needs<'_>) { f.step(1) }\n\nfn read() needs(&Cache) {}\nfn write() needs(&mut Journal) {}\npub fn client() -> u32 needs(&Cache, &mut Journal) {\n    feed(|x| needs(&Cache, &mut Journal) { read(); write(); x })\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

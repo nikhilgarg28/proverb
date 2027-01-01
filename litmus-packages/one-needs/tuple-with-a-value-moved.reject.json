@@ -1,0 +1,20 @@
+{
+  "question": "Is a tuple borrowed again that has a part which isn't a reference?",
+  "spec": [
+    "perm.borrows.again"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "pub struct Ticket { n: u32 }\nfn add(t: (Ticket, &mut u32)) { *t.1 = 1; }\n\npub fn two(k: Ticket, b: &mut u32) {\n    let t = (k, b);\n    add(t);\n    add(t);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "moved"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

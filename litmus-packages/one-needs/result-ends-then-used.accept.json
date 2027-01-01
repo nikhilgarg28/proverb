@@ -1,0 +1,16 @@
+{
+  "question": "May the permissions be used again once the result that names their lifetime is no longer used?",
+  "spec": [
+    "perm.borrows.entry"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\nuse std::alloc::{Arena, ArenaKey, Malloc};\n\npub trait Look {\n    type Needs<'a>: Borrows<'a>;\n    fn look<'a>(&self) -> &'a u32 needs(Self::Needs<'a>);\n}\n\npub struct Peek<k: ArenaKey> {}\nimpl<k: ArenaKey> Look for Peek<k> {\n    type Needs<'a> = &'a mut Arena<k, Malloc>;\n    fn look<'a>(&self) -> &'a u32 needs(Self::Needs<'a>) { &7 }\n}\nfn change<k: ArenaKey>() needs(&mut Arena<k, Malloc>) {}\n\npub fn client<k: ArenaKey>(p: &Peek<k>) -> u32 needs(&mut Arena<k, Malloc>) {\n    let r = p.look();\n    let n = *r;\n    change<k>();\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

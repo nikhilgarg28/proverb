@@ -1,0 +1,17 @@
+{
+  "question": "May generic code call a method that needs an unknown group again and again?",
+  "spec": [
+    "perm.borrows.again",
+    "gen.trait.perm.one"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub trait Source {\n    type Needs<'a>: Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\npub fn total<S: Source>(s: &mut S) -> u32 needs(S::Needs<'_>) {\n    let mut sum = 0u32;\n    for i in 0u32..3 { sum = sum.wrapping_add(s.next()); }\n    sum\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
