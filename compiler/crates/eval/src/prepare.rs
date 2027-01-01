@@ -6,73 +6,106 @@ use super::{Run, Stop, stuck};
 use proverb_erase::{Function, GlobalRef, Operand, Program, Stmt, Type, TypeId, Value};
 use std::collections::BTreeSet;
 
-/// Walk *all* statements in each function, including untaken branches and
-/// address-taken functions. The erased program may also contain unrelated
-/// runtime functions. Reuse the eraser's exhaustive walk over global indices.
+#[derive(Default)]
+pub(super) struct Reach {
+    pub functions: BTreeSet<usize>,
+    pub statics: BTreeSet<usize>,
+    pub types: BTreeSet<usize>,
+}
+
+/// Walk every branch of direct callees. Only the runtime comparison
+/// (no admission policy) follows possible targets of indirect calls.
 pub(super) fn admit(
     p: &Program,
     entry: usize,
-    mut supplied: impl FnMut(usize) -> bool,
-) -> Run<BTreeSet<usize>> {
+    mut supplied: Option<&mut dyn FnMut(usize) -> bool>,
+) -> Run<Reach> {
+    let mut reach = Reach::default();
+    let mut addresses = Vec::new();
+    let mut indirect = false;
     let mut pending = vec![entry];
     // A program may supply many independent entries. Retaining one
     // dense bitmap per entry would be quadratic even for leaf entries.
-    let mut seen = BTreeSet::new();
-    let mut statics = BTreeSet::new();
     while let Some(index) = pending.pop() {
         let Some(f) = p.functions.get(index) else {
             return stuck("no such function");
         };
-        if !seen.insert(index) {
+        if !reach.functions.insert(index) {
             continue;
         }
-        if f.body.is_none() {
-            if machine_query(p, f) {
-                return stuck("a query about the running machine");
+        if let Some(allow) = &mut supplied {
+            if !f.linkage.is_internal() {
+                return stuck(format!("foreign function {}", f.name));
             }
-            if !supplied(index) {
+            if f.body.is_none() && !allow(index) {
                 return stuck(format!("no supplied implementation of {}", f.name));
             }
+        }
+        if f.body.is_none() {
             continue;
         }
-        if !f.linkage.is_internal() {
-            return stuck(format!("foreign function {}", f.name));
-        }
         for statement in &f.statements {
-            check(p, f, statement)?;
+            if supplied.is_some() {
+                check(p, f, statement)?;
+            }
+            match statement {
+                Stmt::Assign(_, Value::Call(g, _)) => pending.push(*g),
+                Stmt::Assign(_, Value::CallPtr(..)) => indirect = true,
+                _ => {}
+            }
             statement.try_for_each_global(|global| {
                 match global {
-                    GlobalRef::ForeignFn(_) => return stuck("foreign function"),
-                    GlobalRef::Function(i) => pending.push(*i),
+                    GlobalRef::ForeignFn(_) if supplied.is_some() => {
+                        return stuck("foreign function");
+                    }
+                    GlobalRef::Function(i) if supplied.is_none() => addresses.push(*i),
+                    GlobalRef::Type(t) => {
+                        reach.types.insert(t.0);
+                    }
                     GlobalRef::Static(i) => {
                         let mut todo = vec![*i];
                         while let Some(id) = todo.pop() {
-                            if !statics.insert(id) {
+                            if !reach.statics.insert(id) {
                                 continue;
                             }
                             let Some(s) = p.statics.get(id) else {
                                 return stuck("no such static");
                             };
-                            if writable(p, s.ty) {
+                            if supplied.is_some() && writable(p, s.ty) {
                                 return stuck("a writable static");
                             }
                             for op in &s.init {
                                 match op {
-                                    Operand::Function(g) => pending.push(*g),
-                                    Operand::ForeignFn(_) => return stuck("foreign function"),
+                                    Operand::Function(g) if supplied.is_none() => {
+                                        addresses.push(*g)
+                                    }
+                                    Operand::SizeOf(t)
+                                    | Operand::AlignOf(t)
+                                    | Operand::IsPointer(t) => {
+                                        reach.types.insert(t.0);
+                                    }
+                                    Operand::ForeignFn(_) if supplied.is_some() => {
+                                        return stuck("foreign function");
+                                    }
                                     Operand::Address(s) => todo.push(*s),
                                     _ => {}
                                 }
                             }
                         }
                     }
-                    GlobalRef::Type(_) | GlobalRef::Struct(_) | GlobalRef::Enum(_) => {}
+                    GlobalRef::Function(_)
+                    | GlobalRef::ForeignFn(_)
+                    | GlobalRef::Struct(_)
+                    | GlobalRef::Enum(_) => {}
                 }
                 Ok::<_, Stop>(())
             })?;
         }
+        if indirect {
+            pending.append(&mut addresses);
+        }
     }
-    Ok(seen)
+    Ok(reach)
 }
 
 /// Exhaustive matches force a decision whenever the eraser grows a new
@@ -151,13 +184,6 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
 pub(super) fn same_pointer(p: &Program, f: &Function, o: &Operand, to: TypeId) -> bool {
     matches!(o, Operand::Read(place)
         if matches!(p.types[to.0], Type::Pointer(_)) && p.place_ty(f, place) == to)
-}
-
-// CPU queries (asm.arch.has) are bodyless () -> bool after erasure.
-// Until IR distinguishes them, decline that entire supplied signature.
-// A function with a checked body of that type can still run normally.
-pub(super) fn machine_query(p: &Program, f: &Function) -> bool {
-    f.params.is_empty() && matches!(p.types[f.result.0], Type::Bool)
 }
 
 fn address_type(t: &Type) -> bool {

@@ -19,20 +19,23 @@
 //!
 //! # The bounds
 //!
-//! Charge calls, locals, statements, loop turns and nodes copied or
-//! initialized. Reserve space for every node in statics and live frames.
+//! Charge calls, loop turns, reached static storage and every node of
+//! copied aggregates. Between calls and loop turns, the function text
+//! bounds the number of instructions, locals and scalar reads. Each
+//! variable-size copy pays for its tree before it starts. Reserve space
+//! for every node in reached statics and live frames.
 //! The input must be checked specialized IR. Even so, check lifetimes on
 //! every indirect access, since a later call can reuse the same storage.
 
 mod prepare;
 mod prim;
 
-use proverb_codegen::native_layout::{self, Layout};
+use proverb_codegen::native_layout::{self, SelectedLayouts};
 use proverb_erase::{
     Arg, Index, IntegerValue, LocalId, Mode, Op, Operand, Overflow, Place, Program, Proj, Root,
     Stmt, StmtId, Type, TypeId, Value,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// One step of a path into a value.
@@ -154,7 +157,7 @@ fn nodes(v: &Val) -> u64 {
 
 // A target-independent allowance for a Val, cell identity and vector storage.
 const NODE_BYTES: u64 = 64;
-const MAX_NESTING: usize = 2048;
+const MAX_NESTING: usize = 16_384;
 
 /// What an operation needs to know of a scalar's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,13 +173,13 @@ enum Kind {
 fn shape(
     p: &Program,
     t: TypeId,
-    known: &mut [Option<(u64, usize)>],
+    known: &mut BTreeMap<usize, (u64, usize)>,
     level: usize,
 ) -> Run<(u64, usize)> {
     if level > 256 {
         return Err(Stop::Over(Bound::Depth));
     }
-    if let Some(pair) = known[t.0] {
+    if let Some(&pair) = known.get(&t.0) {
         return Ok(pair);
     }
     let mut depth = 1;
@@ -208,7 +211,7 @@ fn shape(
         return Err(Stop::Over(Bound::Depth));
     }
     let result = (n.saturating_add(1), depth);
-    known[t.0] = Some(result);
+    known.insert(t.0, result);
     Ok(result)
 }
 
@@ -243,8 +246,9 @@ enum Flow {
 struct Machine<'p, 'h> {
     p: &'p Program,
     host: &'h mut dyn Host,
-    layouts: &'p [Layout],
-    shapes: &'p [Shape],
+    layouts: &'p SelectedLayouts,
+    slots: &'p BTreeMap<usize, usize>,
+    shapes: &'p BTreeMap<usize, Shape>,
     allowed: Option<&'p BTreeSet<usize>>,
     /// The statics, then the locals of each call in progress.
     cells: Vec<Val>,
@@ -269,8 +273,9 @@ pub struct Prepared<'p> {
 /// Metadata for one immutable program. Per-entry authority and mutable
 /// machine state are kept separate from layout and initializer work.
 struct Plan {
-    layouts: Vec<Layout>,
-    shapes: Vec<Shape>,
+    layouts: SelectedLayouts,
+    slots: BTreeMap<usize, usize>,
+    shapes: BTreeMap<usize, Shape>,
     statics: Vec<Val>,
     static_nodes: u64,
 }
@@ -278,17 +283,23 @@ struct Plan {
 impl<'p> Prepared<'p> {
     /// The source checker must already have accepted the code and supplied
     /// the exact indices of authorized bodyless functions after erasure.
-    pub fn new(p: &'p Program, entry: usize, supplied: impl FnMut(usize) -> bool) -> Run<Self> {
-        let allowed = prepare::admit(p, entry, supplied)?;
-        Self::build(p, entry, Some(allowed))
+    pub fn new(p: &'p Program, entry: usize, mut supplied: impl FnMut(usize) -> bool) -> Run<Self> {
+        Self::build(p, entry, Some(&mut supplied))
     }
 
-    fn build(p: &'p Program, entry: usize, allowed: Option<BTreeSet<usize>>) -> Run<Self> {
+    fn build(
+        p: &'p Program,
+        entry: usize,
+        supplied: Option<&mut dyn FnMut(usize) -> bool>,
+    ) -> Run<Self> {
+        let checked = supplied.is_some();
+        let reach = prepare::admit(p, entry, supplied)?;
+        let plan = Plan::new(p, &reach)?;
         Ok(Self {
             p,
             entry,
-            allowed,
-            plan: Plan::new(p)?,
+            allowed: checked.then_some(reach.functions),
+            plan,
         })
     }
 
@@ -325,7 +336,7 @@ impl<'p> Prepared<'p> {
             m.left.bytes -= bytes;
             m.low.bytes = m.left.bytes;
             m.cells.clone_from(&self.plan.statics);
-            m.identities.extend(0..m.next);
+            m.identities.extend(self.plan.slots.keys().copied());
             m.call(self.entry, args)
         })();
         (result, m.used(budget))
@@ -333,46 +344,57 @@ impl<'p> Prepared<'p> {
 }
 
 impl Plan {
-    fn new(p: &Program) -> Run<Self> {
-        let mut known = vec![None; p.types.len()];
-        for i in 0..p.types.len() {
-            shape(p, TypeId(i), &mut known, 0)?;
-        }
-        let layouts = native_layout::layouts(p).map_err(Stop::Stuck)?;
-        let shapes = p
-            .functions
-            .iter()
-            .map(|f| {
-                let mut by_reference = vec![false; f.locals.len()];
-                for param in &f.params {
-                    by_reference[param.local.0] = param.mode != Mode::Value;
-                }
+    fn new(p: &Program, reach: &prepare::Reach) -> Run<Self> {
+        let mut known = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
+        for &i in &reach.functions {
+            let f = &p.functions[i];
+            if f.body.is_none() {
+                continue;
+            }
+            let mut by_reference = vec![false; f.locals.len()];
+            for param in &f.params {
+                by_reference[param.local.0] = param.mode != Mode::Value;
+            }
+            let mut bytes = 0u64;
+            for l in &f.locals {
+                let (n, _) = shape(p, l.ty, &mut known, 0)?;
+                bytes = bytes.saturating_add(n.saturating_mul(NODE_BYTES));
+            }
+            shapes.insert(
+                i,
                 Shape {
-                    bytes: f
-                        .locals
-                        .iter()
-                        .map(|l| known[l.ty.0].unwrap().0.saturating_mul(NODE_BYTES))
-                        .fold(0, u64::saturating_add),
+                    bytes,
                     by_reference,
-                }
-            })
-            .collect();
-        let mut prepared = Self {
-            layouts,
-            shapes,
-            statics: Vec::new(),
-            static_nodes: 0,
-        };
-        let mut host = NoHost;
-        let mut m = prepared.machine(p, None, Budget::default(), &mut host);
+                },
+            );
+        }
         let mut count = 0u64;
-        for s in &p.statics {
-            count = count.saturating_add(known[s.ty.0].unwrap().0);
+        let mut slots = BTreeMap::new();
+        for &i in &reach.statics {
+            let (n, _) = shape(p, p.statics[i].ty, &mut known, 0)?;
+            count = count.saturating_add(n);
             if count.saturating_mul(NODE_BYTES) > Budget::default().bytes {
                 return Err(Stop::Over(Bound::Bytes));
             }
+            slots.insert(i, slots.len());
         }
-        for s in &p.statics {
+        for &i in &reach.types {
+            shape(p, TypeId(i), &mut known, 0)?;
+        }
+        let layouts = native_layout::selected_layouts(p, reach.types.iter().copied().map(TypeId))
+            .map_err(Stop::Stuck)?;
+        let mut prepared = Self {
+            layouts,
+            slots,
+            shapes,
+            statics: Vec::new(),
+            static_nodes: count,
+        };
+        let mut host = NoHost;
+        let mut m = prepared.machine(p, None, Budget::default(), &mut host);
+        for &i in &reach.statics {
+            let s = &p.statics[i];
             let mut scalars = s.init.iter();
             let mut tags = s.variants.iter();
             let v = m.initial(s.ty, &mut scalars, &mut tags)?;
@@ -382,7 +404,6 @@ impl Plan {
             m.cells.push(v);
         }
         prepared.statics = m.cells;
-        prepared.static_nodes = count;
         Ok(prepared)
     }
 
@@ -397,11 +418,12 @@ impl Plan {
             p,
             host,
             layouts: &self.layouts,
+            slots: &self.slots,
             shapes: &self.shapes,
             allowed,
             cells: Vec::new(),
             identities: Vec::new(),
-            next: self.statics.len(),
+            next: p.statics.len(),
             nesting: MAX_NESTING,
             left: budget,
             low: budget,
@@ -512,7 +534,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Operand::Address(s) => (
                 Val::Ref(Arc::new(Ref {
                     cell: *s,
-                    slot: *s,
+                    slot: self.slots[s],
                     path: vec![],
                 })),
                 Kind::Other,
@@ -545,8 +567,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             Operand::Bool(b) => (Val::Bool(*b), Kind::Bool),
             Operand::Char(c) => (Val::Char(*c), Kind::Char),
             Operand::Unit => (Val::Unit, Kind::Other),
-            Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t.0].size)), usize),
-            Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t.0].align)), usize),
+            Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t].size)), usize),
+            Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t].align)), usize),
             Operand::IsPointer(t) => (Val::Bool(self.p.is_pointer(*t)), Kind::Bool),
             Operand::Read(_) => unreachable!("a read is not a constant"),
         })
@@ -615,11 +637,6 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Step::Field { index, of } => {
                     // The first write to a field of a struct makes its fields.
                     if matches!(v, Val::Empty) {
-                        self.left.steps = self
-                            .left
-                            .steps
-                            .checked_sub(u64::from(*of))
-                            .ok_or(Stop::Over(Bound::Steps))?;
                         *v = Val::Struct(vec![Val::Empty; *of as usize]);
                     }
                     let Val::Struct(vs) = v else {
@@ -660,7 +677,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// reference the caller's place.
     fn local(&self, fr: Frame, l: LocalId) -> Run<Ref> {
         let cell = fr.base + l.0;
-        if self.shapes[fr.function].by_reference[l.0] {
+        if self.shapes[&fr.function].by_reference[l.0] {
             match &self.cells[cell] {
                 Val::Ref(r) => Ok((**r).clone()),
                 _ => stuck("a parameter by reference that was not passed"),
@@ -729,7 +746,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Root::Static(s) => (
                 Ref {
                     cell: s,
-                    slot: s,
+                    slot: self.slots[&s],
                     path: Vec::new(),
                 },
                 self.p.statics[s].ty,
@@ -792,13 +809,12 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// Charge the full tree before cloning any part of it.
     fn operand(&mut self, fr: Frame, o: &Operand) -> Run<(Val, Kind)> {
         let Operand::Read(p) = o else {
-            self.spend(1)?;
             return self.constant(o);
         };
         // A read of a local that is not a parameter by reference, the
         // common case, makes no path.
         let (v, t) = match (p.root, p.path.is_empty()) {
-            (Root::Local(l), true) if !self.shapes[fr.function].by_reference[l.0] => {
+            (Root::Local(l), true) if !self.shapes[&fr.function].by_reference[l.0] => {
                 (&self.cells[fr.base + l.0], self.local_type(fr, l))
             }
             _ => {
@@ -806,11 +822,13 @@ impl<'p, 'h> Machine<'p, 'h> {
                 (Self::part_in(&self.cells, &self.identities, &r)?, t)
             }
         };
-        self.left.steps = self
-            .left
-            .steps
-            .checked_sub(nodes(v))
-            .ok_or(Stop::Over(Bound::Steps))?;
+        if matches!(v, Val::Array(_) | Val::Struct(_) | Val::Enum(..)) {
+            self.left.steps = self
+                .left
+                .steps
+                .checked_sub(nodes(v))
+                .ok_or(Stop::Over(Bound::Steps))?;
+        }
         Ok((v.clone(), self.kind(t)))
     }
 
@@ -971,9 +989,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         let Some(f) = p.functions.get(g) else {
             return stuck("no such function");
         };
-        if f.body.is_none() && prepare::machine_query(self.p, f) {
-            return stuck("a query about the running machine");
-        }
         if self.allowed.is_some_and(|seen| !seen.contains(&g)) {
             return stuck("call outside the admitted code");
         }
@@ -1019,8 +1034,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 None => stuck(format!("a call of {}, which has no body", f.name)),
             };
         };
-        self.spend(f.locals.len() as u64)?;
-        let bytes = self.shapes[g].bytes;
+        let bytes = self.shapes[&g].bytes;
         if self.left.depth == 0 {
             return Err(Stop::Over(Bound::Depth));
         }
@@ -1079,7 +1093,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         if self.nesting == 0 {
             return Err(Stop::Over(Bound::Depth));
         }
-        self.spend(1)?;
         self.nesting -= 1;
         let flow = self.exec_stmt(fr, id);
         self.nesting += 1;
@@ -1102,7 +1115,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // A whole local that is not a parameter by reference, the
                 // common case, makes no path.
                 if let Some(l) = place.as_local()
-                    && !self.shapes[fr.function].by_reference[l.0]
+                    && !self.shapes[&fr.function].by_reference[l.0]
                 {
                     let v = self.value(fr, self.local_type(fr, l), v)?;
                     self.cells[fr.base + l.0] = v;
@@ -1180,7 +1193,10 @@ impl<'p, 'h> Machine<'p, 'h> {
 }
 
 /// Live statements are bounded across all calls, including recursive ones.
-const STACK_BYTES: usize = 128 << 20;
+/// On unoptimized Linux aarch64, 512 calls with 30 nested statements
+/// used 83 MB and the first over-limit frame reached 86 MB. Allow room
+/// for larger frames on other hosts and for bounded value traversal.
+const STACK_BYTES: usize = 1 << 30;
 
 /// Run a function that takes no arguments on a thread of its own: its
 /// result, and what the run used.

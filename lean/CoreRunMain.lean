@@ -56,15 +56,16 @@ def main (args : List String) : IO UInt32 := do
     let erase := fun policy => match Erase.link P policy with
       | .ok ir => render (IRRun.run ir)
       | .error e => s!"not erased: {e.message}"
-    let (specialized, tree, whole, used, tight) := match Erase.link P .alwaysSpecialize with
+    let (specialized, tree, whole, used, tight, prepared) := match Erase.link P .alwaysSpecialize with
       | .ok ir =>
         let (out, used) := TreeRun.runCounted ir
         (render (IRRun.run ir), TreeRun.render out, TreeRun.result out, [used.steps, used.bytes, used.depth],
-          TreeRun.tight.map fun b => TreeRun.render (TreeRun.run ir b))
-      | .error e => (s!"not erased: {e.message}", s!"not erased: {e.message}", none, [], [])
+          TreeRun.tight.map (fun b => TreeRun.render (TreeRun.run ir b)),
+          TreeRun.render (TreeRun.runEntry ir "main" [] (prepared := true)).1)
+      | .error e => (s!"not erased: {e.message}", s!"not erased: {e.message}", none, [], [], "")
     let line := Json.mkObj [("name", f.name), ("outcome", render (run P "main")),
       ("erased", specialized), ("erasedShared", erase .alwaysShare),
-      ("treeProbe", toJson probe), ("tree", tree), ("treeResult", toJson whole), ("treeUsed", toJson used), ("treeTight", toJson tight),
+      ("treePrepared", toJson prepared), ("treeProbe", toJson probe), ("tree", tree), ("treeResult", toJson whole), ("treeUsed", toJson used), ("treeTight", toJson tight),
       ("erasedThreshold", erase (.threshold n))]
     IO.println line.compress
   return 0

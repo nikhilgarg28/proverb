@@ -428,17 +428,26 @@ fn compare_tree(
             .functions
             .iter()
             .any(|f| f.name == "aligned_alloc" && f.body.is_none()));
-    let admitted = prepared.is_ok();
+    let mut admitted = prepared.is_ok();
     match prepared {
         Ok(p) => {
             let (actual, cost) = p.evaluate(vec![], budget, &mut NoHost);
-            if refused || actual != raw || cost != used {
+            let rendered = proverb_eval::render(ir, entry, &actual);
+            if row["treePrepared"] != rendered {
+                return Err(format!(
+                    "{name}: Lean prepared {}, evaluator {rendered}",
+                    row["treePrepared"]
+                ));
+            }
+            if rendered == "stuck: call outside the admitted code" {
+                admitted = false;
+            } else if refused || actual != raw || cost != used {
                 return Err(format!(
                     "{name}: admitted entry gave {actual:?} at {cost:?}, direct run {raw:?} at {used:?}"
                 ));
             }
         }
-        // Admission visits even untaken branches and address-taken functions.
+        // Admission visits even untaken branches of direct callees.
         Err(proverb_eval::Stop::Stuck(reason))
             if refused
                 || reason.starts_with("unsupported compile-time operation ")
@@ -504,14 +513,15 @@ mod tests {
             ..Program::default()
         };
         let want = "returns 7";
-        let row = json!({"tree": want, "treeResult":"7", "treeUsed": [3, 0, 1], "treeTight": [want, want, want]});
+        let row = json!({"tree": want, "treeResult":"7", "treePrepared":want,"treeUsed": [1, 0, 1], "treeTight": [want, want, want]});
         assert_eq!(
             compare_tree("seven", &ir, want, &row),
             Ok(TreeRun::Prepared)
         );
         for (key, wrong) in [
             ("treeResult", json!("(7)")),
-            ("treeUsed", json!([3, 8, 1])),
+            ("treePrepared", json!("aborts")),
+            ("treeUsed", json!([1, 8, 1])),
             ("treeTight", json!([want, "aborts", want])),
             ("treeTight", json!([want, want])),
             ("tree", json!("stuck: free")),

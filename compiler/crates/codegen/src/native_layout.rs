@@ -359,7 +359,19 @@ impl LayoutCache for Vec<Option<Layout>> {
     }
 }
 
-pub(crate) type SelectedLayouts = std::collections::HashMap<TypeId, Layout>;
+pub type SelectedLayouts = std::collections::HashMap<TypeId, Layout>;
+
+/// Compute layouts only for the requested types and their by-value dependencies.
+pub fn selected_layouts(
+    p: &Program,
+    types: impl IntoIterator<Item = TypeId>,
+) -> Result<SelectedLayouts> {
+    let mut out = SelectedLayouts::new();
+    for t in types {
+        layout_for(t, p, &mut out)?;
+    }
+    Ok(out)
+}
 
 impl LayoutCache for SelectedLayouts {
     fn lookup(&self, ty: TypeId) -> Option<&Layout> {

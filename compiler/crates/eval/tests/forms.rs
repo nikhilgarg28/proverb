@@ -215,7 +215,7 @@ fn a_function_with_no_body_is_the_compilers() {
     let b = Budget::default();
     let (result, used) = run_with(&p, 0, vec![], b, &mut Make);
     assert_eq!(result, Ok(Val::Int(0)));
-    assert_eq!(used.steps, 17);
+    assert_eq!(used.steps, 8);
 }
 
 #[test]
@@ -246,13 +246,13 @@ fn charge_live_callers_and_aggregate_reads_at_the_boundary() {
     helper.name = "helper".into();
     p.functions.push(helper);
     let b = Budget {
-        steps: 18,
+        steps: 5,
         bytes: 256,
         depth: 2,
     };
     assert_eq!(run_main_counted(&p, b), ("returns 9".into(), b));
     assert_eq!(
-        run_main(&p, Budget { steps: 17, ..b }),
+        run_main(&p, Budget { steps: 4, ..b }),
         "over the bound on steps"
     );
     assert_eq!(
@@ -267,7 +267,7 @@ fn charge_live_callers_and_aggregate_reads_at_the_boundary() {
         run_main_counted(
             &p,
             Budget {
-                steps: 19,
+                steps: 6,
                 bytes: 257,
                 depth: 3
             }
@@ -360,7 +360,7 @@ fn raw_memory_operations_are_refused_before_access() {
 }
 
 #[test]
-fn admission_checks_every_arm_and_transitive_address_before_running() {
+fn admission_checks_direct_calls_in_every_arm() {
     use proverb_eval::{Prepared, Stop};
     let mut p = program(
         vec![],
@@ -376,7 +376,7 @@ fn admission_checks_every_arm_and_transitive_address_before_running() {
         vec![],
         vec![0],
         vec![
-            Stmt::Assign(local(0), Value::Use(Operand::Function(2))),
+            Stmt::Assign(local(0), Value::Call(2, vec![])),
             Stmt::Return(Operand::U32(0)),
         ],
     )
@@ -488,7 +488,7 @@ fn supplied_identities_are_checked_once_and_each_invocation_has_its_own_budget()
         }
     }
     let b = Budget {
-        steps: 7,
+        steps: 2,
         ..Budget::default()
     };
     assert_eq!(
@@ -500,7 +500,7 @@ fn supplied_identities_are_checked_once_and_each_invocation_has_its_own_budget()
     for i in 0..1024 {
         let (result, used) = prepared.evaluate(vec![], b, &mut Supply(i));
         assert_eq!(result, Ok(Val::Int(i)));
-        assert_eq!(used.steps, 7);
+        assert_eq!(used.steps, 2);
     }
     assert_eq!(checks, 1);
 }
@@ -593,7 +593,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
     let (r, cost) = run(&p, 0, b);
     assert!(r.is_ok());
     assert_eq!(cost.bytes, (1 + 101 + 10101) * 64);
-    assert_eq!(cost.steps, 1 + 3 + 5 + 1 + 100 + 101 + 10100 + 1);
+    assert_eq!(cost.steps, 1 + 1 + 100 + 101 + 10100);
     assert_eq!(
         run(
             &p,
@@ -625,6 +625,16 @@ fn a_static_is_bounded_before_building_and_before_copying() {
         init: vec![],
         variants: vec![],
     });
+    let plan = Prepared::new(&p, 0, |_| false).unwrap();
+    assert_eq!(
+        plan.evaluate(vec![], Budget::default(), &mut NoHost).1,
+        Budget {
+            steps: 1,
+            bytes: 0,
+            depth: 1
+        }
+    );
+    p.functions[0].statements[0] = Stmt::Return(Operand::Address(0));
     assert!(matches!(
         Prepared::new(&p, 0, |_| false),
         Err(Stop::Over(Bound::Bytes))
@@ -737,6 +747,8 @@ fn deeply_nested_statements_and_types_stop_at_the_limit() {
     for i in 0..3000 {
         p.types.push(Type::Array(TypeId(i), 1));
     }
+    assert!(Prepared::new(&p, 0, |_| false).is_ok());
+    p.functions[0].locals[0].ty = TypeId(3000);
     assert!(matches!(
         Prepared::new(&p, 0, |_| false),
         Err(Stop::Over(Bound::Depth))
@@ -782,7 +794,7 @@ fn admission_follows_addresses_to_writable_statics() {
 }
 
 #[test]
-fn machine_and_address_queries_fail_in_admission_and_at_execution() {
+fn address_queries_fail_in_admission_and_at_execution() {
     use proverb_erase::{Op, Overflow};
     use proverb_eval::{Host, Prepared, Stop, Val, run_with};
     struct Supply;
@@ -802,9 +814,8 @@ fn machine_and_address_queries_fail_in_admission_and_at_execution() {
         ),
         Value::Convert(Overflow::Proved, ptr, TypeId(0)),
         Value::Convert(Overflow::Proved, Operand::U32(1), TypeId(1)),
-        Value::Call(1, vec![]),
     ] {
-        let mut p = program(
+        let p = program(
             vec![Type::Pointer(TypeId(0))],
             vec![0, 1],
             vec![
@@ -813,18 +824,24 @@ fn machine_and_address_queries_fail_in_admission_and_at_execution() {
                 Stmt::Return(Operand::Read(local(0))),
             ],
         );
-        let mut query = p.functions[0].clone();
-        p.types.push(Type::Bool);
-        query.result = TypeId(2);
-        query.body = None;
-        query.name = "arch::x86_64::has_avx2".into();
-        p.functions.push(query);
         assert!(Prepared::new(&p, 0, |_| true).is_err());
         assert!(matches!(
             run_with(&p, 0, vec![], Budget::default(), &mut Supply).0,
             Err(Stop::Stuck(_))
         ));
     }
+    // Only the resolved identity in the caller's allow list matters.
+    let mut p = program(vec![Type::Bool], vec![], vec![]);
+    p.functions[0].body = None;
+    p.functions[0].result = TypeId(1);
+    p.functions[0].name = "arch::has_avx2".into();
+    assert!(Prepared::new(&p, 0, |_| false).is_err());
+    p.functions[0].name = "supplied_bool".into();
+    let plan = Prepared::new(&p, 0, |g| g == 0).unwrap();
+    assert_eq!(
+        plan.evaluate(vec![], Budget::default(), &mut Supply).0,
+        Ok(Val::Bool(true))
+    );
 }
 
 #[test]
@@ -925,4 +942,96 @@ fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
         .0,
         Err(Stop::Over(Bound::Steps))
     );
+}
+
+#[test]
+fn all_512_calls_fit_with_thirty_nested_statements_each() {
+    use proverb_eval::{Bound, NoHost, Prepared, Stop, Val};
+    let mut p = program(vec![], vec![0], vec![]);
+    for i in 0..512 {
+        let mut f = p.functions[0].clone();
+        f.name = format!("f{i}");
+        f.statements = vec![
+            if i == 511 {
+                Stmt::Return(Operand::U32(7))
+            } else {
+                Stmt::Assign(local(0), Value::Call(i + 1, vec![]))
+            },
+            Stmt::Return(Operand::Read(local(0))),
+            Stmt::Block(vec![StmtId(0), StmtId(1)]),
+        ];
+        for j in 2..31 {
+            f.statements.push(Stmt::Block(vec![StmtId(j)]));
+        }
+        f.body = Some(StmtId(31));
+        if i == 0 {
+            p.functions[0] = f;
+        } else {
+            p.functions.push(f);
+        }
+    }
+    let eval = |p: &Program| {
+        Prepared::new(p, 0, |_| false)
+            .unwrap()
+            .evaluate(vec![], Budget::default(), &mut NoHost)
+    };
+    let (answer, used) = eval(&p);
+    assert_eq!(answer, Ok(Val::Int(7)));
+    assert_eq!(used.depth, 512);
+    for f in p.functions.iter_mut() {
+        for j in 31..33 {
+            f.statements.push(Stmt::Block(vec![StmtId(j)]));
+        }
+        f.body = Some(StmtId(33));
+    }
+    assert_eq!(eval(&p).0, Err(Stop::Over(Bound::Depth)));
+}
+
+#[test]
+fn storing_a_callback_does_not_admit_its_body() {
+    use proverb_erase::Static;
+    use proverb_eval::{NoHost, Prepared, Stop, Val};
+    for source in [Operand::Function(1), Operand::Read(Place::static_(0))] {
+        let mut p = program(
+            vec![Type::FnPtr(vec![], TypeId(0))],
+            vec![1, 0],
+            vec![
+                Stmt::Assign(local(0), Value::Use(source)),
+                Stmt::Return(Operand::Read(local(0))),
+            ],
+        );
+        p.functions[0].result = TypeId(1);
+        p.statics.push(Static {
+            name: "cb".into(),
+            ty: TypeId(1),
+            init: vec![Operand::Function(1)],
+            variants: vec![],
+        });
+        let mut callback = program(
+            vec![],
+            vec![],
+            vec![
+                Stmt::Fence(proverb_erase::Order::SeqCst),
+                Stmt::Return(Operand::U32(7)),
+            ],
+        )
+        .functions[0]
+            .clone();
+        callback.name = "table".into();
+        p.functions.push(callback);
+        let eval = |p: &Program| {
+            Prepared::new(p, 0, |_| false)
+                .unwrap()
+                .evaluate(vec![], Budget::default(), &mut NoHost)
+                .0
+        };
+        assert_eq!(eval(&p), Ok(Val::Fn(1)));
+        p.functions[0].result = TypeId(0);
+        p.functions[0].statements[1] =
+            Stmt::Assign(local(1), Value::CallPtr(Operand::Read(local(0)), vec![]));
+        assert_eq!(
+            eval(&p),
+            Err(Stop::Stuck("call outside the admitted code".into()))
+        );
+    }
 }

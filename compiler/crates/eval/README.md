@@ -18,21 +18,23 @@ for callers that accept a result as data.
 
 This crate alone cannot establish the whole contract. Check permissions,
 proofs, dependencies and supplied function identities before erasure.
-Erase checked Core with `Specialization::AlwaysSpecialize`. Supply only
-deterministic, bounded implementations of authorized operations. For a
+Erase checked Core with `Specialization::AlwaysSpecialize`. The caller may
+supply only functions on the closed list in `core.check.run`, identified
+by their resolved indices. Their implementations must be deterministic
+and bounded. Never supply a CPU feature query such as `has_avx2`. For a
 closed entry, pass no arguments. A caller accepting bytes must validate
 the result shape, reject local addresses and check that every unwritten
 part is allowed by the type.
 
 ## Use
 
-`Prepared::new` checks the entry and follows function and static references
+`Prepared::new` checks the entry and follows direct calls and static references
 even in untaken branches. It rejects writable statics (including cells),
 atomic steps, allocation, foreign calls, address comparisons, conversions
 between addresses and numbers, and raw memory operations. Target layout
-queries are deterministic. CPU feature queries have no distinct opcode.
-Until they can be distinguished, both admission and execution refuse any
-bodyless function of the erased signature `() -> bool`.
+queries are deterministic. Taking a function address, including in a
+static, leaves its body out. A call through that address stops unless
+the target is already admitted.
 
 `Prepared::evaluate` uses a fresh worker and store. References carry
 monotonic cell identities so the reuse of a stack slot cannot revive a
@@ -43,8 +45,7 @@ tests and bypass admission. Do not use them to accept a constant.
 
 Every container, tag-only variant, unit and scalar counts as one node
 plus its children. Copies and repeats pay for the entire tree before
-allocation. Calls, locals, statements, loop turns and immediate operands
-also consume steps. A shared argument copied for a supplied function
+allocation. Calls and loop turns cost one step each. Scalar reads are free. A shared argument copied for a supplied function
 costs the same as a read.
 
 Reserve 64 bytes per possible node in the statics and live frames,
@@ -52,11 +53,10 @@ including the largest payload of each enum. These are portable evaluation
 units. Process memory also includes the IR, layouts, worker stack, allocator
 overhead and temporary values. Preparation checks the default limit before
 building any static. Each evaluation checks its own budget before copying
-the statics. Preparation still computes layouts and initializers for the
-whole program. Share that work before using many entries.
+the statics. Only reached statics and types contribute to the limits.
 
 In addition to the call budget, the evaluator limits live statement
-nesting across calls to 2,048 and aggregate depth to 256. Reaching a
+nesting across calls to 16,384 and aggregate depth to 256. Reaching a
 nesting limit stops the run with a depth error.
 
 ## Checks
