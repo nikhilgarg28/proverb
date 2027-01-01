@@ -39,7 +39,9 @@ logical values, proofs and permissions. Field shorthand supplies its named
 field. An explicit `_` in a proof field is a checked proof obligation;
 omission does not insert a hole. Permission fields receive owned
 permissions by the ordinary transfer rules. Erasure changes neither
-construction nor visibility requirements.
+construction nor visibility requirements. The one exception is a `..` at the end of a literal in a
+`trusted` implementation of `Global` ([static.shared.start](134-proposed-threads.md)), which leaves out
+fields without bytes.
 
 r[types.struct.dependent]
 A field's type may mention fields declared before it in the same struct, as

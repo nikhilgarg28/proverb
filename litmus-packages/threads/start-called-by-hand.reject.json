@@ -1,5 +1,5 @@
 {
-  "question": "Can the written value go to two fields?",
+  "question": "Can a program call `start` itself?",
   "spec": [
     "static.shared.start"
   ],
@@ -8,10 +8,10 @@
   "entry": "app",
   "error": {
     "path": "app/main.prvb",
-    "contains": "high"
+    "contains": "start"
   },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\npub struct Range {\n    #[attr(Start)]\n    low: Atomic<u64>,\n    #[attr(Start)]\n    high: Atomic<u64>,\n}\n\nimpl Global for Range { type Start = u64; }\n"
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\nfn second() -> Atomic<u64> { <Atomic<u64> as Global>::start(0) }\n"
   }
 }

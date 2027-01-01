@@ -1,7 +1,8 @@
 {
   "question": "Can a static bring a permission into being without anybody vouching for it?",
   "spec": [
-    "static.shared.start"
+    "static.shared.start",
+    "types.struct.literal"
   ],
   "rfc": "0241",
   "issue": "issues/shared-static-is-the-value.md",
@@ -10,8 +11,11 @@
     "path": "app/main.prvb",
     "contains": "trusted"
   },
+  "unparsed": {
+    "app/main.prvb": "RFC 0241: `..` in a struct literal is not parsed yet; this is paper source."
+  },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\npub struct Purse {\n    #[attr(Start)]\n    coins: Atomic<u64>,\n    heap: Heap,                         // where would this one come from?\n}\n\nimpl Global for Purse { type Start = u64; }\n"
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\n#[derive(Phantom)]\npub struct Permit {}\n\npub struct Purse { coins: Atomic<u64>, permit: Permit }\n\nimpl Global for Purse {\n    type Start = u64;\n    fn start(s: u64) -> Purse { Purse { coins: s, .. } }        // where would the `Permit` come from?\n}\n"
   }
 }

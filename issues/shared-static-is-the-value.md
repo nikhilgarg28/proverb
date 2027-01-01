@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** statics of `Atomic<T>`, `Mutex<T>`, `Once<T>` and `Lazy<T>`
-- **Rules:** `static.shared`, `static.shared.start`, `static.shared.globals`, `static.shared.class`
+- **Rules:** `static.shared`, `static.shared.start`, `static.shared.globals`, `static.shared.class`, `static.mut.init`, `types.struct.literal`
 
 ## Question
 
@@ -13,9 +13,11 @@ says that a static is the value. The rule of RFC 0134 still describes a handle a
 **Recommendation:** accept it. What a user writes stays the same, a struct with locks needs no implementation of its own, and
 less is trusted.
 
-Accepting also covers the expected message of two examples that test the parts that go away:
-`static-storage-of-ones-own-form` and `second-handle-to-a-storage`. Both stay refused.
+Accepting also covers changes to two accepted examples: the message of `static-storage-of-ones-own-form` and the spelling in
+`borrow-of-an-atomic-static`.
 
 ## Log
 
 - 2027-01-01: written after `Atomic` and `Mutex` in place were built.
+- 2027-01-01: a fresh review found that the first draft, with a marked field and zeros for the rest, could make values of
+  other authors' private types, and that its `trusted` claim was too weak. `Global::start` replaces both.

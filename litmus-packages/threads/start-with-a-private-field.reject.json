@@ -1,0 +1,17 @@
+{
+  "question": "Can `start` make a value of a type whose fields it cannot see?",
+  "spec": [
+    "static.shared.start"
+  ],
+  "rfc": "0241",
+  "issue": "issues/shared-static-is-the-value.md",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "serial"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::sync::Atomic;\n\nmod ticket {\n    pub struct Ticket { serial: u64 }       // never 0 when `issue` makes it\n    pub fn issue(n: u64) -> Ticket { Ticket { serial: n | 1 } }\n}\n\npub struct Desk { next: Atomic<u64>, last: ticket::Ticket }\n\nimpl Global for Desk {\n    type Start = u64;\n    fn start(s: u64) -> Desk { Desk { next: s, last: ticket::Ticket { serial: 0 } } }\n}\n"
+  }
+}
