@@ -38,3 +38,21 @@ Review found that an explicit `# (law)` can itself use an inferred
 proof. In particular the record Clone producer uses `prove!` for the
 field conjunction, and the Structural producer constructs `Arms`
 containing holes. No change to the trusted kernel is proposed.
+
+### Exact-only experiment, 2027-01-01
+
+In a separate build I routed the implicit proof requests of methods
+with a generated subject, including logic methods, to the same exact
+strategy used by module output. Of ten source-run probes, field-clone,
+static-handle-equality and trait-contract still checked. Seven rejected
+with P0312. Four (structural-array, structural-combined, structural-options,
+literal-struct) need the library Structural proof. The other three were
+snapshot-proof, snapshot-arms and snapshot-payload. This is an experiment,
+not a change to those programs or their required outcomes.
+
+The snapshot-proof obligation mentions no subject. Check it once at the
+definition, then reuse its proof. The Structural record case needs explicit
+projections of the conjunction for the field lemmas and reconstruction of
+the record equality. Enum arms also need to transport the equality through
+the two branch identities. Keep the existing source-run controls while
+making those proofs explicit, then turn on the placement restriction.
