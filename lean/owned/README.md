@@ -33,3 +33,9 @@ sample fails the run. The full comparison remains available without `--ci`.
 The Core checker accepts the swap of two valid drops. Its rules check
 ownership, but do not prescribe the order of independent drops. The
 mutation test therefore checks that the event trace reverses.
+
+For borrowed arguments the Lean caller exports the final values of its
+loaned slots alongside the result. Both interpreters use an explicit
+exchange for the imported u32 swap. C only compares destructor events.
+A loop that exhausts fuel on any input excludes the entire program from
+the C run, since executing that input could hang the comparison.

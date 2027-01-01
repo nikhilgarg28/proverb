@@ -38,7 +38,7 @@ def instrument(source, runs):
             else:
                 raise ValueError("unrecognized linear return")
         calls.append(f"""{{ let _ = putchar(60i32);
-            let {name} = {run['call']};
+            {run.get("setup", "")}let {name} = {run['call']};
             let _ = putchar(62i32); {cleanup} }}""")
 
     def log(match):

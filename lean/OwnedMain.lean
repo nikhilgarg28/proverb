@@ -63,21 +63,62 @@ def make (w : Shared.World) : Nat → Shared.Ty → Make (Op × String)
       bindValue t.core (.array u.core (vs.map Prod.fst))
         ("[" ++ String.intercalate ", " (vs.map Prod.snd) ++ "]")
 
+def witnesses (h : Shared.Header) : Except String (List (String × Nat)) := do
+  let mut choices := [[]]
+  for (x,_,_) in h.params do
+    let mut domain := []
+    for need in h.needs do
+      match need with
+      | .equal y n => if x == y then domain := [n]
+      | .bound y n => if x == y && domain.isEmpty then domain := List.range (min n 5)
+      | _ => pure ()
+    if !domain.isEmpty then
+      choices := choices.flatMap fun a => domain.map fun n => (x,n)::a
+  let some values := choices.find? (fun a => h.needs.all fun
+    | .equal x n => a.lookup x == some n
+    | .bound x n => (a.lookup x).any (· < n)
+    | .apart x y => (a.lookup x).any fun i => (a.lookup y).any (· != i)
+    | .lt x y => (a.lookup x).any fun i => (a.lookup y).any (i < ·))
+    | throw "entry precondition"
+  return values
+
+def outputTy (h : Shared.Header) : Ty :=
+  let ts := h.params.filterMap fun (_,m,t) => if m == .val then none else some t.core
+  if ts.isEmpty then h.result.core else .tuple (h.result.core::ts)
+
 def entry (w : Shared.World) (f : String) (h : Shared.Header) (seed : Nat) :
-    Except String (Owned.Body × String × Nat) := do
-  let mut required := []
-  for need in h.needs do
-    let .equal x n := need | throw "entry precondition"
-    required := (x,n)::required
-  let build : Make (List (Op × String)) := h.params.mapM fun (x,_,t) => do
-    let some k := required.lookup x | make w 16 t
+    Except String (Owned.Body × String × String × Nat) := do
+  let required ← witnesses h
+  let build : Make (List (Op × String)) := h.params.mapM fun (x,m,t) => do
+    let some k := required.lookup x | do
+      let (o,src) ← make w 16 t
+      if m == .val then return (o,src)
+      return ← bindValue t.core (.use o) src
     let .int width signed word := t | throw "entry precondition type"
     return (.const (.int k width signed word), toString k ++ (if word then "usize" else "u32"))
   let (vs,b) ← build.run {seed}
-  let args := vs.map fun (o,_) => Arg.val o
+  let mut args := []
+  let mut sources := []
+  let mut setup := ""
+  let mut outputs := []
+  for ((_,m,_),(o,src)) in h.params.zip vs do
+    if m == .val then
+      args := Arg.val o::args
+      sources := src::sources
+    else
+      let .move p := o | throw "borrow initializer"
+      let name := s!"input{args.length}"
+      let mode := if m == .mut then "mut " else ""
+      setup := setup ++ s!"let {mode}{name} = {src}; "
+      sources := ("&" ++ mode ++ name)::sources
+      args := (if m == .mut then Arg.mut p else Arg.shr p)::args
+      outputs := o::outputs
+  let finish : Owned.Body := if outputs.isEmpty then .ret (.move (.loc "$r")) [] else
+    .var "$out" (outputTy h) (.assign (.loc "$out")
+      (.tuple (.move (.loc "$r")::outputs.reverse)) (.ret (.move (.loc "$out")) []))
   let body := b.wrap (.var "$r" h.result.core (.assign (.loc "$r")
-    (.call {callee := .fn f} args [] [] []) (.ret (.move (.loc "$r")) [])))
-  return (body, f ++ "(" ++ String.intercalate ", " (vs.map Prod.snd) ++ ")", b.choices)
+    (.call {callee := .fn f} args.reverse [] [] []) finish))
+  return (body,setup,f ++ "(" ++ String.intercalate ", " sources.reverse ++ ")", b.choices)
 
 def cell : Run.Cell → String
   | .int v => toString v
@@ -99,7 +140,7 @@ def cells (P : Program) : Nat → Owned.Stored → Except String (List String)
   | _, _ => throw "missing result"
 
 def observe (P : Program) (h : Shared.Header) (b : Owned.Body) : Except String Lean.Json := do
-  let p := {P with fns := ("$entry",{ret := .owned h.result.core})::P.fns,
+  let p := {P with fns := ("$entry",{ret := .owned (outputTy h)})::P.fns,
                    bodies := ("$entry",b)::P.bodies}
   let outcome ← (Owned.run p {pc := .exec b} 10000).mapError (·.form)
   let ref := Run.run p "$entry"
@@ -125,10 +166,10 @@ def test (base : Program) (xs : List Shared.Input) : Except String Lean.Json := 
   let mut count := 1
   for i in [:32] do
     if i >= count then break
-    let (b,src,choices) ← entry x.world f h i
+    let (b,setup,src,choices) ← entry x.world f h i
     count := max count choices
     let r ← observe p h b
-    results := results.push (Lean.Json.mkObj [("call",.str src),("out",r)])
+    results := results.push (Lean.Json.mkObj [("setup",.str setup),("call",.str src),("out",r)])
   if count > 32 then throw "input combinations"
   return .arr results
 
@@ -140,7 +181,7 @@ def mutation (base : Program) (xs : List Shared.Input) (name : String) : Except 
     | _ => throw s!"unknown directed case {name}"
   let p ← Owned.Input.project base xs
   let some x := xs.getLast? | throw "empty mutation input"
-  let (b,_,_) ← entry x.world "f" x.header 1
+  let (b,_,_,_) ← entry x.world "f" x.header 1
   Owned.Mutations.exercise bug p x b
 
 open Lean in

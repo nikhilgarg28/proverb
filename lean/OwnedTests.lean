@@ -85,16 +85,37 @@ def checkAbort (p : Program) : IO Unit := do
   let .ok .aborted := Owned.run q {pc := .exec b} 100 | throw (IO.userError "expected abort")
   let .aborted := Run.run q "entry" | throw (IO.userError "Run did not abort")
 
+def loanCases : List (Fault × List Mode × Owned.Body) :=
+  [(.moveBorrowed,[.mut],.ret (.move (.loc "p")) []),
+   (.dropBorrowed,[.mut],dropAt "p" done),
+   (.returnOpen,[.mut],.unpack (.loc "p") done),
+   (.writeShared,[.shr],.clear (.loc "p") done),
+   (.overlap,[.mut,.shr],done)]
+
+def checkLoans (p : Program) : IO Unit := do
+  for (want,modes,body) in loanCases do
+    let params := (["p","q"].zip modes).map fun (x,m) => (x,m,guardTy)
+    let args := modes.map fun m =>
+      if m == .mut then Arg.mut (.loc "x") else Arg.shr (.loc "x")
+    let q := {p with fns := ("use",{params,ret := .owned unitTy})::p.fns
+                     bodies := ("use",body)::p.bodies}
+    let caller := start guardTy (.var "r" unitTy (.assign (.loc "r")
+      (.call {callee := .fn "use"} args [] [] []) (dropAt "x" done)))
+    let .ok (.stuck f) := Owned.run q {pc := .exec caller} 100
+      | throw (IO.userError s!"missed {repr want}")
+    unless f.fault == want do throw (IO.userError s!"expected {repr want}, got {repr f}")
+
 end OwnedTests
 
 def main : IO Unit := do
   let p := OwnedTests.base (← Proverb.ProofKernel.initial)
   OwnedTests.checkNested p
   OwnedTests.checkAbort p
+  OwnedTests.checkLoans p
   for (want,b) in OwnedTests.failures do
     match Owned.run p {pc := .exec b} 100 with
     | .ok (.stuck f) =>
       unless f.fault == want do throw (IO.userError s!"expected {repr want}, got {repr f}")
     | .error g => throw (IO.userError s!"gap at {repr want}: {g.form}")
     | _ => throw (IO.userError s!"missed {repr want}")
-  IO.println s!"{OwnedTests.failures.length} distinct ownership faults detected"
+  IO.println s!"{OwnedTests.failures.length + OwnedTests.loanCases.length} distinct ownership faults detected"

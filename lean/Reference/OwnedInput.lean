@@ -3,7 +3,7 @@ import Reference.Owned
 
 /-! Share one runtime projection of the checked, emitted Core body between
 the ownership machine and CoreSpec.Run. Proof terms are not evaluated.
-Only monomorphic owned functions and drop receivers are admitted here. -/
+Parameters may refer to caller slots for the duration of a call. -/
 namespace Reference.Owned.Input
 open Proverb.CoreSpec Kernel
 open Reference.Shared.Sample
@@ -40,7 +40,9 @@ end
 
 def arg : Arg Term SortOf → Result (Arg KTm KTy)
   | .val o => do return .val (← op o)
-  | _ => throw "borrowed argument"
+  | .shr p => do return .shr (← place p)
+  | .mut p => do return .mut (← place p)
+  | _ => throw "grouped argument"
 
 def rhs : RVal Term SortOf → Result (RVal KTm KTy)
   | .use o => do return .use (← op o)
@@ -91,12 +93,22 @@ def project (base : Program) (inputs : List Shared.Input) : Result Program := do
   let w := p.world
   let fns := (w.functions.take inputs.length).reverse
   let mut bodies := []
-  for ((name,h),input) in fns.zip inputs do
-    if !h.dropDef && h.params.any (fun (_,m,_) => m != .val) then throw "borrowed parameter"
+  for ((name,_),input) in fns.zip inputs do
     let task := Shared.program (logicFor w) search input
     if (checkedCore input task).isSome then throw "not accepted"
     let .accept b := task.result | throw "no emitted body"
     bodies := (name,← body 1000 b)::bodies
+  -- The only supported import is std::mem::swap specialized to u32.
+  -- Execute its exchange in both interpreters, including both final cells.
+  let mut imports := []
+  if let some h := (w.functions.drop inputs.length).lookup "swap" then
+    imports := [("swap",signature h)]
+    let t := (Shared.Ty.int 32 false).core
+    let swap : Owned.Body := .var "tmp" t
+      (.assign (.loc "tmp") (.use (.copy (.loc "a")))
+      (.assign (.loc "a") (.use (.copy (.loc "b")))
+      (.assign (.loc "b") (.use (.copy (.loc "tmp"))) (.ret (.const .unit) []))))
+    bodies := ("swap",swap)::bodies
   let structs := w.records.map fun (n,d) =>
     { name := n, fields := d.fields.map fun (f,t) => (f,t.core)
       linear := w.linearNames.contains n, copy := d.copy
@@ -105,6 +117,6 @@ def project (base : Program) (inputs : List Shared.Input) : Result Program := do
     { name := n, variants := d.variants.map fun (v,ts) => (v,ts.map Shared.Ty.core)
       linear := w.linearNames.contains n, copy := d.copy : EnumDecl }
   let glue := w.glueSigs.map fun (n,h) => (n,{signature h with intrinsic := some .drop})
-  return {base with structs, enums, bodies, fns := glue ++ fns.map fun (n,h) => (n,signature h)}
+  return {base with structs, enums, bodies, fns := glue ++ imports ++ fns.map fun (n,h) => (n,signature h)}
 
 end Reference.Owned.Input

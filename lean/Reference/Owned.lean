@@ -37,6 +37,7 @@ inductive Event where
   | exportValue (id : Identity)
 
 inductive Fault where
+  | moveBorrowed | dropBorrowed | returnOpen | writeShared | overlap
   | readMoved | readDropped | dropMoved | doubleDrop
   | lostLinear (id : Identity) | missingDrop (id : Identity) | duplicateOwner (id : Identity)
   | emptyRead | badProjection | freedStorage | badTag | absurdReached
@@ -121,7 +122,8 @@ structure Destination where
 structure Frame where
   locals : List (String × Nat) := []
   targets : List Destination := []
-  loans : Unit := ()
+  loans : List (String × Slot × Bool) := []
+  opened : List Slot := []
 
 inductive Control where
   | exec (body : Body)
@@ -194,11 +196,22 @@ def change (s : Slot) (op : Stored → Except Failure (α × Stored)) : Action �
 def peek (s : Slot) : Action Stored :=
   change s (alter s false (fun v => do v.available s false; return (v,v)) s.path)
 
-def write (s : Slot) (v : Stored) : Action Unit :=
+def covers (a b : Slot) : Bool := a.block == b.block && a.path.isPrefixOf b.path
+
+def access (s : Slot) (taking : Option Fault := none) : Action Unit := do
+  for (_,base,exclusive) in (← get).frame.loans do
+    if covers base s then
+      if let some fault := taking then
+        if base == s || !exclusive then throw (.fault ⟨s,fault⟩)
+      unless exclusive do throw (.fault ⟨s,.writeShared⟩)
+
+def write (s : Slot) (v : Stored) : Action Unit := do
+  access s
   change s fun root => do return ((), ← writeAt s v root)
 
 def localSlot (x : String) : Action Slot := do
   let m ← get
+  if let some (s,_) := m.frame.loans.lookup x then return s
   let some b := m.frame.locals.lookup x | throw (.fault ⟨⟨m.nextBlock,[]⟩,.freedStorage⟩)
   return ⟨b,[]⟩
 
@@ -234,6 +247,7 @@ mutual
       change s (readAt s none)
     | .move p => do
       let s ← slot p
+      access s (some .moveBorrowed)
       change s (readAt s (some .moved))
     | .param .. => gap "const parameter"
     | .fnAddr .. => gap "function address"
@@ -294,13 +308,14 @@ def value (P : Program) : RVal KTm KTy → Action Stored
 def emit (e : Event) : Action Unit := modify fun m => {m with trace := e::m.trace}
 
 def invoke (P : Program) (name : String) (args : List Stored) (dest : Option Slot)
-    (next : Control) : Action Control := do
+    (next : Control) (loans : List (String × Slot × Bool) := []) : Action Control := do
   let some sig := P.fns.lookup name | gap ("signature " ++ name)
   let some body := P.bodies.lookup name | gap ("body " ++ name)
-  if args.length != sig.params.length then gap "call arity"
+  let owned := sig.params.filter fun (x,_,_) => (loans.lookup x).isNone
+  if args.length != owned.length then gap "call arity"
   let m ← get
-  set {m with frame := {}, stack := ⟨m.frame,dest,next⟩::m.stack}
-  for ((x,_,_),v) in sig.params.zip args do modify (·.alloc x v)
+  set {m with frame := {loans}, stack := ⟨m.frame,dest,next⟩::m.stack}
+  for ((x,_,_),v) in owned.zip args do modify (·.alloc x v)
   return .exec body
 
 /-- Only an explicit Core drop starts glue. A user destructor receives
@@ -339,18 +354,33 @@ def call (P : Program) (f : Target KTm KTy) (args : List (Arg KTm KTy))
   if sig.intrinsic == some .drop then
     let [.val (.move p)] := args | gap "drop argument"
     let s ← slot p
+    access s (some .dropBorrowed)
     let v ← change s (readAt s (some .dropped))
     let m ← get
     set {m with frame := {}, stack := ⟨m.frame,some dest,.exec next⟩::m.stack}
     return .glue [v]
-  let vs ← args.mapM fun
-    | .val o => operand o
-    | _ => gap "borrowed argument"
+  if sig.params.length != args.length then gap "call arity"
+  let mut vs := []
+  let mut loans : List (String × Slot × Bool) := []
+  for ((x,mode,_),a) in sig.params.zip args do
+    match mode,a with
+    | .val,.val o => vs := (← operand o)::vs
+    | .mut,.mut p | .shr,.shr p =>
+      let s ← slot p
+      let exclusive := mode == .mut
+      if exclusive then access s
+      for (_,other,mutualExclusion) in loans do
+        if (exclusive || mutualExclusion) && (covers s other || covers other s) then
+          throw (.fault ⟨s,.overlap⟩)
+      loans := (x,s,exclusive)::loans
+    | _,_ => gap "argument mode"
+  for (_,s,_) in loans do checked ((← peek s).whole s false)
+  vs := vs.reverse
   if let some i := sig.intrinsic then
     let .owned ret := sig.ret | gap "primitive result"
     write dest (← primitive i ret vs)
     return .exec next
-  invoke P name vs (some dest) (.exec next)
+  invoke P name vs (some dest) (.exec next) loans
 
 def tagOf (s : Slot) : Stored → Action String
   | .node _ _ (some v) _ => pure v
@@ -398,14 +428,21 @@ def exec (P : Program) : Body → Action Control
   | .clear p k => do write (← slot p) .empty; return .exec k
   | .destruct p k => do
     let s ← slot p
+    access s (some .moveBorrowed)
     let .node name id tag parts ← peek s | throw (.fault ⟨s,.badProjection⟩)
     consume s id
     change s (alter s false (fun _ => .ok ((),.node name none tag parts)) s.path)
     return .exec k
-  | .unpack p k => do discard (peek (← slot p)); return .exec k
+  | .unpack p k => do
+    let s ← slot p
+    discard (peek s)
+    if (← get).frame.loans.any (fun (_,base,_) => covers base s) then
+      modify fun m => {m with frame := {m.frame with opened := s::m.frame.opened}}
+    return .exec k
   | .pack p _ k => do
     let s ← slot p
     checked ((← peek s).whole s false)
+    modify fun m => {m with frame := {m.frame with opened := m.frame.opened.erase s}}
     return .exec k
   | .case o _ arms => byValue o arms
   | .casePlace false p _ arms => do
@@ -436,6 +473,12 @@ def advance (P : Program) : Action (Option Stored) := do
     | .glue (v::vs) => glueStep P v vs
     | .glue [] => pure (.deliver (anonymous []))
     | .deliver v => do
+      let frame := (← get).frame
+      if let s::_ := frame.opened then throw (.fault ⟨s,.returnOpen⟩)
+      for (_,s,_) in frame.loans do
+        let some v := (← get).heap.lookup s.block | throw (.fault ⟨s,.freedStorage⟩)
+        if (alter s false (fun t => do t.whole s false; return ((),t)) s.path v).isOk == false then
+          throw (.fault ⟨s,.returnOpen⟩)
       for (x,_) in (← get).frame.locals do set (← checked ((← get).free x))
       let m ← get
       let r::rs := m.stack | return some v
