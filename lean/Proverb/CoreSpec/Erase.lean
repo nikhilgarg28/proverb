@@ -1409,6 +1409,9 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
         let sig ← runtimeSig P g
         let s ← (bindTypes' sig.typeParams ts).toOption
         pure (some g, ts, sig.typeParams, s, evidenceFor sig.typeParams es, false)
+  (match f.callee with
+    | .member _ args .. => (args.head? matches some (.param _)) && (f.evidence.head? matches some (.impl ..))
+    | _ => false) ||
   match called with
   | none => false
   | some (g, ts, params, s, evs, apart) =>
@@ -1419,8 +1422,10 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
     apart ||
     (dynamic && (atomic || g.any forced.contains || ts.any (·.unsized))) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
-      !(u matches .param _) &&
-        (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
+      (boundRefs P p).any fun b =>
+        if u matches .param _ then
+          broughtEv P p ((evs.lookup p.name).getD []) b matches some (.impl ..)
+        else mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
 
 /-- The functions of the `Drop` implementations that ending a value of type
 `t` calls: its type's own, or else those of its parts (`glueDyn`). -/
@@ -1486,6 +1491,32 @@ def callsDynamicPointer (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Bool :=
         types.isEmpty || types.any (mentionsParam ·.2)
     | _ => false
 
+/-- The type parameters `t`'s declaration gives its arguments, with their
+bounds: a struct's or an enum's; none for a tuple. -/
+def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
+  match t with
+  | .named n _ _ _ =>
+    match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+    | some d, _ => d.typeParams
+    | none, some d => d.typeParams
+    | none, none => []
+  | _ => []
+
+/-- A constructor record supplies the tables its shared drop glue
+will read. A named implementation requires its own table. -/
+def needsRecordTable (t : Kernel.Ty) : Bool :=
+  anyComponent (fun part => match part with
+    | .named _ ts _ es =>
+      !es.isEmpty && ts.any mentionsParam && Id.run do
+        let ps := declParams P part
+        let evs := evidenceFor ps es
+        let some s := (bindTypes' ps ts).toOption | return false
+        return (ps.zip ts).any fun (p, u) => (boundRefs P p).any fun b =>
+          if u matches .param _ then
+            broughtEv P p ((evs.lookup p.name).getD []) b matches some (.impl ..)
+          else mentionsParam u || (boundAt P b ps s evs).args.any mentionsParam
+    | _ => false) t
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A C-ABI function is specialized always. What a type's `drop` asks and gives is known only at the
@@ -1516,7 +1547,7 @@ partial def forcedSpecialize : List String :=
     else match P.bodies.lookup n with
       | none => some n
       | some b =>
-        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        if (sigTys sig ++ stmtTys b).any (fun t => misaligned P t || needsRecordTable P t) || callsDynamicPointer sig b then some n
         else none
   go required
 
@@ -2072,17 +2103,6 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
   | .tuple es .. =>
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
   | _ => throw (unsupported "the drop of a value of this generic type")
-
-/-- The type parameters `t`'s declaration gives its arguments, with their
-bounds: a struct's or an enum's; none for a tuple. -/
-def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
-  match t with
-  | .named n _ _ _ =>
-    match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
-    | some d, _ => d.typeParams
-    | none, some d => d.typeParams
-    | none, none => []
-  | _ => []
 
 /-- The member table of `I` at `u`, as a byte pointer made on entry: a type
 parameter's from its bound; a concrete type's static. -/
@@ -3348,6 +3368,8 @@ def staticRecord (t : Kernel.Ty) : LM IOperand := do
 /-- The record of `t` for a call: a concrete type's static in a body at
 closed types; else as a shared body has it (`record`). -/
 def recordOf (t : Kernel.Ty) : LM IOperand := do
+  if let .param n := t then
+    if let some w := (← getThe Fx).opened.lookup n then return .read ⟨w.record, []⟩
   if (← getThe Fx).shared.isNone then
     if mentionsParam t then throwE (unsupported "a trait value")
     return ← staticRecord P t
@@ -3358,18 +3380,117 @@ def boundTable (name I : String) (args : List Kernel.Ty) : LM (Option Nat) := do
   if let some w := fx.opened.lookup name then return if args.isEmpty then w.tables.lookup I else none
   pure (fx.shared.bind fun sh => sh.tables.lookup (name, I, args))
 
-/-- The member table of the bound `b` at `u` for a call: a type parameter's
-from its bound; a concrete type's static. -/
-def tableOf (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none) : LM IOperand := do
-  match u with
-  | .param name =>
-    let some table ← boundTable name b.trait b.args
-      | throwE (unsupported "a bound the caller does not have")
-    pure (.read ⟨table, []⟩)
-  | _ =>
+/-- What the shared body `g` needs as the member `m` of `I`. -/
+def givenTo (I m g : String) : Except String Given := do
+  pure (if (← traitDecl P I).defaults.lookup m == some g then .receiver else .implementation)
+
+/-- The field of the member tables of `I` that leads to those arguments. -/
+def Given.field (I : String) (need : Given) : Except String Nat := do
+  let records := 4 * (← traitDecl P I).assocs.length
+  pure ((← runtimeMembers P I).length + records + (if need == .receiver then 1 else 0))
+
+/-- The shared body that implements the member `m` of `I` at a receiver of
+evidence `e` and the trait's arguments `args`, if one entry can call it at
+every type of that implementation, and what it needs: a default can ask more of its receiver than the trait
+does, and whether a type meets that is known only there. -/
+def commonEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (I m : String)
+    (args : List Kernel.Ty) (e : Kernel.Ev) : Option (String × Option Given) := do
+  let .impl name types _ reqs := e | none
+  let d ← (traitDecl P I).toOption
+  let (_, msig) ← d.members.find? (·.1 == m)
+  let i ← P.implNamed name
+  let (g, lead, given, evs) ← match i.members.lookup m with
+    | some g => pure (g, i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
+    | none => do pure (← d.defaults.lookup m, d.lead, args, [e])
+  let sig ← runtimeSig P g
+  let own := msig.typeParams
+  if sig.typeParams.length != lead.length + own.length || !shares g given evs then none
+  -- One body can't borrow a `Merged` whose parts lie apart.
+  if borrowsMerged P sig then none
+  let tables := fun p => (boundRefs P p).map fun b => (b.trait, b.args)
+  let same := fun (a, b) => TyParam.name a == TyParam.name b && tables a == tables b
+  -- Each table is passed on in the place of the same trait's.
+  let fits := fun (a, b) =>
+    let of := (tables a).map (·.1)
+    of.eraseDups.length == of.length && of == (tables b).map (·.1)
+  if ((sig.typeParams.take lead.length).zip lead).all same &&
+      ((sig.typeParams.drop lead.length).zip own).all fits then
+    if lead.isEmpty then pure (g, none) else pure (g, some (← (givenTo P I m g).toOption))
+  else none
+
+/-- What the block of type arguments of the member table of `b` at `t` leads
+to: the records of the types, then the member tables of their bounds, which
+is how the shared bodies take them. `evs` is the evidence of the table. -/
+def blockOf (b : Kernel.Bound) (t : Kernel.Ty) (evs : List Kernel.Ev) (need : Given) :
+    Except String (List (Table × Kernel.Ty × List Kernel.Ev)) := do
+  let (params, types, es) ← match need, evs with
+    | .receiver, _ => do pure ((← traitDecl P b.trait).lead, t :: b.args, evs)
+    | .implementation, .impl name types _ reqs :: _ => do
+      let some i := P.implNamed name
+        | throw (unsupported "a table of an implementation that is not declared")
+      pure (i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
+    | .implementation, _ => throw (unsupported "a table without its implementation")
+  let s ← bindTypes' params types
+  let byParam := evidenceFor params es
+  let tables := (params.zip types).flatMap fun (p, u) => (boundRefs P p).map fun r =>
+    let e := broughtEv P p ((byParam.lookup p.name).getD []) r
+    let r := boundAt P r params s byParam
+    -- The table that leads here: its bound may be written with other indices.
+    if need == .receiver && r.trait == b.trait && r.args == b.args then (Table.members b, u, evs)
+    else (.members r, u, e.toList)
+  pure (types.map (Table.record, ·, []) ++ tables)
+
+/-- Like a static member table, except that an open witness supplies the
+records and premises here. The table lives only for this call. -/
+partial def tableOf (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none) : LM IOperand := do
+  let .param name := u | do
     if mentionsParam u || b.args.any mentionsParam then
       throwE (unsupported "a bound at a type argument that is not a parameter")
-    tableAddress P b u e
+    return ← tableAddress P b u e
+  if let some table ← boundTable name b.trait b.args then return .read ⟨table, []⟩
+  let some ev := e | throwE (unsupported "a bound the caller does not have")
+  let I := b.trait
+  let rt := RTy.table I
+  let table ← liftM (temp rt)
+  let addr ← addressOf ⟨table, []⟩ rt
+  let members ← liftE (runtimeMembers P I)
+  let mut used := []
+  for ((m, _), k) in members.zipIdx do
+    let some (g, need) := commonEntry P (fun g _ _ => !(forcedSpecialize P).contains g) I m (u :: b.args) ev
+      | throwE (unsupported "a member that needs the concrete type of an opened witness")
+    used := need.toList ++ used
+    let key := s!"{I}.{m}<{g}><entry>"
+    modifyThe Fx fun fx => if fx.callees.any (·.key == key) then fx else
+      { fx with callees := fx.callees.push { name := g, types := [], key, kind := .entry I m } }
+    emit (.assign ⟨table, [.field k]⟩ (.use (.function key)))
+  let assocs := (← liftE (traitDecl P I)).assocs
+  for (a, k) in assocs.zipIdx do
+    let t := normTy P (.assoc I a (u :: b.args) [] [ev])
+    let r ← recordOf P t
+    let rp ← liftM (temp (.ptr (.record 0)))
+    emit (.assign ⟨rp, []⟩ (.pointerCast r (← liftM (typeOf P (.ptr (.record 0))))))
+    for j in [:4] do
+      emit (.assign ⟨table, [.field (members.length + 4*k+j)]⟩ (.use (.read ⟨rp, [.deref, .field j]⟩)))
+  for given in [Given.implementation, .receiver] do
+    let mut words := #[]
+    if used.contains given then
+      for (kind, t, es) in ← liftE (blockOf P b u [ev] given) do
+        match kind with
+        | .record => words := words.push (← recordOf P t)
+        | .members goal =>
+          let arg ← if given == .receiver && goal == b && t == u then pure (.read addr)
+            else tableOf goal t es.head?
+          let x ← liftM (temp bytePtr)
+          emit (.assign ⟨x, []⟩ (.pointerCast arg (← liftM (typeOf P bytePtr))))
+          words := words.push (.read ⟨x, []⟩)
+    let word ← if words.isEmpty then noBytes P else do
+      let block := RTy.array bytePtr words.size
+      let tmp ← liftM (temp block)
+      for (w, k) in words.toList.zipIdx do
+        emit (.assign ⟨tmp, [.element (.literal k)]⟩ (.use w))
+      byteAddress P (← addressOf ⟨tmp, []⟩ block)
+    emit (.assign ⟨table, [.field (← liftE (Given.field P I given))]⟩ (.use word))
+  pure (.read addr)
 
 /-- What a call of the shared ABI passes: its arguments, and each lent place
 with the part of a tuple made for the call that it gets its value from
@@ -3796,7 +3917,8 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let targs ← targs.mapM fun t => liftM (closeTy P t)
     let some (.param name) := targs.head? | return none
     if fx.shared.isNone && !types.isEmpty then throwE (unsupported "a trait value")
-    let some table ← boundTable name I targs.tail
+    let ev ← f.evidence.head?.mapM fun e => liftM (closeEv P e)
+    let .read ⟨.local table, []⟩ ← tableOf P {trait := I, args := targs.tail} (.param name) ev
       | throwE (unsupported "a member call through a bound not declared")
     let members ← liftE (runtimeMembers P I)
     let some k := members.findIdx? (·.1 == m)
@@ -4091,6 +4213,8 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         let e := match binders[k]?, perBinder[k]? with
           | some p, some es => broughtEv P p es { trait := i }
           | _, _ => none
+        if let .param n := u then
+          if (← boundTable n i []).isNone then throwE (unsupported "repacking an opened witness with a new bound")
         fields := fields ++ [← tableOf P { trait := i } u e]
     return some (.struct rt.show fields)
 
@@ -5217,66 +5341,6 @@ def givenWitnesses (table field : Nat) (need : List Kernel.TyParam) : LM Unit :=
   for ((p, b), i) in bounds.zipIdx do
     let l ← liftM (do cast (← word (need.length + i)) (.table b.trait))
     liftM (modifySh fun s => { s with tables := s.tables ++ [((p, b.trait, b.args), l)] })
-
-/-- What the shared body `g` needs as the member `m` of `I`. -/
-def givenTo (I m g : String) : Except String Given := do
-  pure (if (← traitDecl P I).defaults.lookup m == some g then .receiver else .implementation)
-
-/-- The field of the member tables of `I` that leads to those arguments. -/
-def Given.field (I : String) (need : Given) : Except String Nat := do
-  let records := 4 * (← traitDecl P I).assocs.length
-  pure ((← runtimeMembers P I).length + records + (if need == .receiver then 1 else 0))
-
-/-- The shared body that implements the member `m` of `I` at a receiver of
-evidence `e` and the trait's arguments `args`, if one entry can call it at
-every type of that implementation, and what it needs: a default can ask more of its receiver than the trait
-does, and whether a type meets that is known only there. -/
-def commonEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (I m : String)
-    (args : List Kernel.Ty) (e : Kernel.Ev) : Option (String × Option Given) := do
-  let .impl name types _ reqs := e | none
-  let d ← (traitDecl P I).toOption
-  let (_, msig) ← d.members.find? (·.1 == m)
-  let i ← P.implNamed name
-  let (g, lead, given, evs) ← match i.members.lookup m with
-    | some g => pure (g, i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
-    | none => do pure (← d.defaults.lookup m, d.lead, args, [e])
-  let sig ← runtimeSig P g
-  let own := msig.typeParams
-  if sig.typeParams.length != lead.length + own.length || !shares g given evs then none
-  -- One body can't borrow a `Merged` whose parts lie apart.
-  if borrowsMerged P sig then none
-  let tables := fun p => (boundRefs P p).map fun b => (b.trait, b.args)
-  let same := fun (a, b) => TyParam.name a == TyParam.name b && tables a == tables b
-  -- Each table is passed on in the place of the same trait's.
-  let fits := fun (a, b) =>
-    let of := (tables a).map (·.1)
-    of.eraseDups.length == of.length && of == (tables b).map (·.1)
-  if ((sig.typeParams.take lead.length).zip lead).all same &&
-      ((sig.typeParams.drop lead.length).zip own).all fits then
-    if lead.isEmpty then pure (g, none) else pure (g, some (← (givenTo P I m g).toOption))
-  else none
-
-/-- What the block of type arguments of the member table of `b` at `t` leads
-to: the records of the types, then the member tables of their bounds, which
-is how the shared bodies take them. `evs` is the evidence of the table. -/
-def blockOf (b : Kernel.Bound) (t : Kernel.Ty) (evs : List Kernel.Ev) (need : Given) :
-    Except String (List (Table × Kernel.Ty × List Kernel.Ev)) := do
-  let (params, types, es) ← match need, evs with
-    | .receiver, _ => do pure ((← traitDecl P b.trait).lead, t :: b.args, evs)
-    | .implementation, .impl name types _ reqs :: _ => do
-      let some i := P.implNamed name
-        | throw (unsupported "a table of an implementation that is not declared")
-      pure (i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
-    | .implementation, _ => throw (unsupported "a table without its implementation")
-  let s ← bindTypes' params types
-  let byParam := evidenceFor params es
-  let tables := (params.zip types).flatMap fun (p, u) => (boundRefs P p).map fun r =>
-    let e := broughtEv P p ((byParam.lookup p.name).getD []) r
-    let r := boundAt P r params s byParam
-    -- The table that leads here: its bound may be written with other indices.
-    if need == .receiver && r.trait == b.trait && r.args == b.args then (Table.members b, u, evs)
-    else (.members r, u, e.toList)
-  pure (types.map (Table.record, ·, []) ++ tables)
 
 /-- The entry of member tables that runs the shared body of `inst`'s
 function, at any type: it finds the type arguments of the implementation in

@@ -5929,6 +5929,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unknownArgs n
               return .error
           let candidates ← boundMembers receiver (f.text last)
+          if candidates.isEmpty then
+            let extra := (← concreteMembers receiver (f.text last) #[] #[] true).filter fun (_, j) =>
+              j.any fun j => w.instances[j]!.application.receiver matches .param _
+            if let #[choice] := extra then return ← associatedConcreteCall n last receiver choice exp
+            report (if extra.isEmpty then "P0203" else "P0219") last
+            unknownArgs n
+            return .error
           if candidates.size != 1 then
             report (if candidates.isEmpty then "P0203" else "P0219") last
             unknownArgs n
