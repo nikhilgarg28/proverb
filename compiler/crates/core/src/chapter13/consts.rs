@@ -172,7 +172,7 @@ pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
             target(callee, f);
             arguments(args, f);
         }
-        Stmt::Ret { o, .. } => operand(o, f),
+        Stmt::Ret { o, .. } | Stmt::RetPlaces { value: Some(o), .. } => operand(o, f),
         _ => {}
     }
 }
