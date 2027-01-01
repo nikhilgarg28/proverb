@@ -1,0 +1,278 @@
+diff --git a/compiler/crates/elab/src/diagnostics.rs b/compiler/crates/elab/src/diagnostics.rs
+index 4b03c60f12..68f7b8f2a1 100644
+--- a/compiler/crates/elab/src/diagnostics.rs
++++ b/compiler/crates/elab/src/diagnostics.rs
+@@ -82,6 +82,12 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
+     if let Some(by) = used {
+         d = d.also(tree.node(by.0).span(), "this used the permission up");
+     }
++    if let SourceMessage::LaterHeadPermission { by, .. } = error.message {
++        d = d.also(
++            tree.node(by.0).span(),
++            "this later head takes the permission",
++        );
++    }
+     d.help(error.help.clone())
+ }
+ 
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index d927a84c8b..a989e48971 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -3060,6 +3060,11 @@ pub enum SourceMessage {
+     /// another one (`fn.contract.find.choice`).
+     TakenEntry(Box<str>),
+     HeldByBlock(Box<str>),
++    /// A later head consumes the permission a scope selects before entry.
++    LaterHeadPermission {
++        by: t::NodeId,
++        missing_at_selection: bool,
++    },
+     /// What a call takes from a `Merged`, a permission of this type among it,
+     /// is in no one of its sides (`perm.merged`).
+     SidesApart(Box<str>),
+@@ -3126,6 +3131,16 @@ impl SourceMessage {
+             Self::NoHeldAtExit(_) => {
+                 "the `using` block is left here without the permission its scope takes back".into()
+             }
++            Self::LaterHeadPermission {
++                missing_at_selection,
++                ..
++            } => {
++                if *missing_at_selection {
++                    "a later head uses up the permission this scope needs".into()
++                } else {
++                    "a later head used up the permission this scope needs".into()
++                }
++            }
+             Self::HeldByBlock(ty) => {
+                 format!("`{ty}` is held by the `using` block until it ends")
+             }
+@@ -11660,6 +11675,8 @@ struct Body<'a> {
+     exits: BTreeMap<String, ScopeExit>,
+     /// The node that last emptied each entered scope's place.
+     used_up: BTreeMap<String, t::NodeId>,
++    /// Moves made while evaluating heads, in evaluation order.
++    head_moves: Vec<(String, t::NodeId)>,
+     /// Core sees these moves as a read followed by a clear. Preserve
+     /// the distinction for diagnosing a later use of the local.
+     opaque_moves: BTreeSet<String>,
+@@ -12654,6 +12671,7 @@ impl<'a> Body<'a> {
+             lent: vec![],
+             exits: BTreeMap::new(),
+             used_up: BTreeMap::new(),
++            head_moves: Vec::new(),
+             opaque_moves: BTreeSet::new(),
+             opaque_parameters: BTreeSet::new(),
+             opaque_fields: BTreeMap::new(),
+@@ -15093,6 +15111,9 @@ impl<'a> Body<'a> {
+         let Some((last, inner)) = fs.split_last() else {
+             self.seg.flow.whole.remove(&x);
+             self.seg.flow.open.remove(&x);
++            if self.in_head {
++                self.head_moves.push((x.clone(), node));
++            }
+             if self.exits.values().any(|e| e.keeps(&x)) {
+                 self.used_up.insert(x, node);
+             }
+@@ -15735,17 +15756,30 @@ impl<'a> Body<'a> {
+         // evaluation can leave before any scope has been entered.
+         let outer_holds = self.alias_holds.len();
+         let mut places = Vec::with_capacity(heads.len());
+-        for head in heads {
+-            places.push(self.hold_scope(head, level)?);
++        let first_move = self.head_moves.len();
++        for (i, head) in heads.iter().enumerate() {
++            let held = self
++                .hold_scope(head, level)
++                .map_err(|err| self.explain_missing_head_permission(err, head, &heads[i + 1..]))?;
++            places.push((held, self.head_moves.len()));
+             if self.ended() {
+                 self.alias_holds.truncate(outer_holds);
++                if !self.in_head {
++                    self.head_moves.truncate(first_move);
++                }
+                 return Ok(());
+             }
+         }
++        for (head, (held, moves)) in heads.iter().zip(&places) {
++            self.check_head_permissions(head.place.node, held, *moves)?;
++        }
++        if !self.in_head {
++            self.head_moves.truncate(first_move);
++        }
+         let ends = periods.iter().map(|period| self.begin_period(period));
+         let ends: std::sync::Arc<[PeriodEnd]> = ends.collect::<R<Vec<_>>>()?.into();
+         let mut entered = Vec::with_capacity(heads.len());
+-        for (head, held) in heads.iter().zip(places) {
++        for (head, (held, _)) in heads.iter().zip(places) {
+             let mut held = held.into_iter();
+             entered.push(self.enter_head(head, &mut held, &ends)?);
+         }
+@@ -15794,6 +15828,130 @@ impl<'a> Body<'a> {
+         Ok(())
+     }
+ 
++    /// A permission chosen for an earlier head stays its permission at
++    /// entry, even if a later head returns an equal permission.
++    fn check_head_permissions(
++        &self,
++        node: t::NodeId,
++        scopes: &[HeldScope],
++        after_selection: usize,
++    ) -> R<()> {
++        if after_selection == self.head_moves.len() {
++            return Ok(());
++        }
++        for scope in scopes {
++            for part in scope.lent.iter().flat_map(|one| one.parts.held()) {
++                let place = self.held_place(part);
++                let Some(root) = root(&place) else { continue };
++                if self.seg.flow.whole.contains(root) || self.seg.flow.open.contains_key(root) {
++                    continue;
++                }
++                if let Some((_, by)) = self.head_moves[after_selection..]
++                    .iter()
++                    .rev()
++                    .find(|(moved, _)| moved == root)
++                {
++                    let mut error = self.no_held(root);
++                    error.node = node;
++                    if let Some(diagnostic) = &mut error.diagnostic {
++                        diagnostic.message = SourceMessage::LaterHeadPermission {
++                            by: *by,
++                            missing_at_selection: false,
++                        };
++                        diagnostic.help = "Run the consuming head first, or keep the selected permission in its binding.".into();
++                    }
++                    return Err(error);
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// A common missing permission case: an owned binding could serve a call
++    /// by value, but the earlier head needs to borrow it. A later head's
++    /// call consumes that binding and can return a different one.
++    fn explain_missing_head_permission(
++        &mut self,
++        mut error: Unsupported,
++        head: &t::UsingHead,
++        later: &[t::UsingHead],
++    ) -> Unsupported {
++        let Some(diagnostic) = &mut error.diagnostic else {
++            return error;
++        };
++        let SourceMessage::MissingEntry(mode, missing) = &diagnostic.message else {
++            return error;
++        };
++        if error.node != head.place.node {
++            return error;
++        }
++        let wanted = match mode {
++            t::Mode::Shr => [head.needs, head.needs],
++            t::Mode::Mut => [head.needs_mut, head.holds],
++            t::Mode::Val => return error,
++        };
++        for later in later {
++            if let Some(by) = self.consuming_head_call(&later.place, &wanted, missing) {
++                diagnostic.message = SourceMessage::LaterHeadPermission {
++                    by,
++                    missing_at_selection: true,
++                };
++                diagnostic.help = "Run the consuming head first so the scope can choose the permission it gives back.".into();
++                return error;
++            }
++        }
++        error
++    }
++
++    fn consuming_head_call(
++        &mut self,
++        expr: &t::Expr,
++        wanted: &[t::TyId],
++        missing: &str,
++    ) -> Option<t::NodeId> {
++        match &expr.kind {
++            // A postfix `?` branches on a call of Try::branch. Its operand
++            // is the first argument and is evaluated before the match.
++            t::ExprKind::Match { scrutinee, .. } => {
++                self.consuming_head_call(scrutinee, wanted, missing)
++            }
++            t::ExprKind::Call {
++                callee,
++                args,
++                needs,
++            } => {
++                for need in needs {
++                    let t::Entry::Perm {
++                        ty,
++                        mode: t::Mode::Val,
++                        explicit,
++                    } = need
++                    else {
++                        continue;
++                    };
++                    if !wanted.iter().any(|&w| self.tys.same_ty(w, *ty))
++                        || self.tys.written(*ty) != missing
++                        || !callee
++                            .outputs
++                            .iter()
++                            .any(|(_, give)| self.tys.same_ty(give.ty, *ty))
++                    {
++                        continue;
++                    }
++                    if let Ok(Some(bound)) =
++                        self.find_entry(expr.node, *ty, t::Mode::Val, &Reserved::default())
++                        && explicit.is_none_or(|local| local == bound.local)
++                    {
++                        return Some(expr.node);
++                    }
++                }
++                args.iter()
++                    .find_map(|arg| self.consuming_head_call(arg, wanted, missing))
++            }
++            _ => None,
++        }
++    }
++
+     /// Enter the scope of `head`, or each of a tuple's in turn, through the
+     /// holds of their places (`gen.scope.tuple`).
+     fn enter_head(
+@@ -15914,6 +16072,7 @@ impl<'a> Body<'a> {
+     /// released on each way out.
+     fn hold_scope(&mut self, head: &t::UsingHead, level: usize) -> R<Vec<HeldScope>> {
+         let at = mem::replace(&mut self.at, head.place.node);
++        let first_local = self.seg.flow.scope.len();
+         let held = self.holds.len();
+         let outer = mem::replace(&mut self.in_head, true);
+         // A computed head gets its own storage via the ordinary value
+@@ -15930,6 +16089,27 @@ impl<'a> Body<'a> {
+         if self.ended() {
+             return Ok(vec![]);
+         }
++        if let Some(x) = root(&p)
++            && self
++                .seg
++                .flow
++                .scope
++                .get(first_local..)
++                .is_some_and(|locals| locals.iter().any(|local| local == x))
++            && self.owned.get(x).is_some_and(|ty| self.linear(ty))
++        {
++            let mut error = self.unconsumed_linear();
++            error.node = head.place.node;
++            if let Some(diagnostic) = &mut error.diagnostic {
++                diagnostic.message = SourceMessage::Plain(
++                    "a linear value cannot be an owned head of a `using` block",
++                );
++                diagnostic.help =
++                    "Bind the scope to a local with `let` first, then consume it after the block."
++                        .into();
++            }
++            return Err(error);
++        }
+         self.at = head.place.node;
+         // the accessor calls the place is reached through are held as
+         // long as the scope is, and let go after it
