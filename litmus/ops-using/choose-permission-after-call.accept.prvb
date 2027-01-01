@@ -18,5 +18,5 @@ fn turn<R>(scope: R) -> Option<R> needs(w: Wait) gives(Wait) { ready(scope) # (w
 fn read<L: Scope<Inside = u32, Needs = (), NeedsMut = Wait, Holds = ()>,
         R: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>
         (scope: &L, other: R) -> Option<u32> needs(w: Wait) gives(Wait) {
-    using (turn(other)?, scope) as (_, x) { Some(x) }
+    using (turn(other)?, scope) as (_, x) { return ready(x) # (_); }
 }
