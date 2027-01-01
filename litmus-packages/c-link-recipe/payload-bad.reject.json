@@ -7,12 +7,15 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern fn probe() -> u32 { internal() }\n",
+    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern \"C\" fn probe() -> u32 { internal() }\n",
     "app/request.txt": "The only unit probe.c includes private.h. Check its inventory.\n",
     "app/candidate.txt": "probe.c only\n"
   },
   "error": {
     "path": "app/candidate.txt",
     "contains": "private.h"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
   }
 }

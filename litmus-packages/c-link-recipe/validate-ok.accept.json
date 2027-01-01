@@ -7,7 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern fn probe() -> u32 { internal() }\n",
+    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern \"C\" fn probe() -> u32 { internal() }\n",
     "app/candidate.txt": "Reference probe and reject the archive.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
   }
 }

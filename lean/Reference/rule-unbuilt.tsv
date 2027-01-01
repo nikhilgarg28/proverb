@@ -27,12 +27,14 @@ cpack.form	0253	C publication and final link validation remain unbuilt.
 cpack.graph	0253	C publication and final link validation remain unbuilt.
 cpack.host	0253	C publication and final link validation remain unbuilt.
 cpack.inventory	0253	C publication and final link validation remain unbuilt.
+cpack.metadata	0253	C publication and final link validation remain unbuilt.
 cpack.payload	0253	C publication and final link validation remain unbuilt.
 cpack.providers	0253	C publication and final link validation remain unbuilt.
 cpack.publish	0253	C publication and final link validation remain unbuilt.
 cpack.recipe	0253	C publication and final link validation remain unbuilt.
 cpack.runtime	0253	C publication and final link validation remain unbuilt.
 cpack.sources	0253	C publication and final link validation remain unbuilt.
+cpack.target	0253	C publication and final link validation remain unbuilt.
 cpack.validate	0253	C publication and final link validation remain unbuilt.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.

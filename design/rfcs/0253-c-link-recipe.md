@@ -6,6 +6,41 @@
 
 ## Summary
 
+Give a C project one directory with the public header, code and exact
+compiler arguments. Here the publisher includes a static library they
+may redistribute.
+
+```sh
+proverb build pkg --emit c-bundle --form single --include-native answer -o dist
+```
+
+```text
+dist/
+  include/api.h
+  include/answer.h
+  src/program.c
+  lib/libanswer.a
+  link.json
+  link.rsp
+```
+
+From `dist/` the C project runs two commands on this Mac.
+
+```sh
+cc -std=c11 -Iinclude -c ../caller.c -o caller.o
+cc caller.o @link.rsp -o host
+```
+
+The driver reads `@link.rsp` as arguments, in this example
+`-std=c11 -Iinclude src/program.c lib/libanswer.a`. The C project
+supplies `main`. It needs no Proverb installation or build cache.
+
+## Motivation
+
+The examples use `extern "C"` from [RFC 0248](https://github.com/nikhilgarg28/proverb/pull/1337).
+That spelling is their only dependency on it. For the commands measured
+on the earlier compiler, omit `"C"`.
+
 `pkg/src/main.prvb`
 
 ```proverb
@@ -13,7 +48,7 @@ import c "answer.h" {
     trusted "returns a number" fn native_answer() -> u32;
 }
 
-pub extern fn probe() -> u32 { native_answer() }
+pub extern "C" fn probe() -> u32 { native_answer() }
 fn main() -> u32 { if probe() == 42 { 0 } else { 1 } }
 ```
 
@@ -32,8 +67,6 @@ search = ["."]
 #include "api.h"
 int main(void) { return probe() == 42 ? 0 : 1; }
 ```
-
-## Motivation
 
 Today `proverb build pkg --backend c` builds a working executable if
 `pkg/libanswer.a` is present. To give the same code to a C project on
@@ -67,43 +100,60 @@ the object and Rust archive together currently takes another tool.
 
 ### Publish both C forms with a link recipe
 
-Build `libanswer.a` as above. Then give the C project `dist/`.
+[The command](../../spec/253-proposed-c-link-recipe.md) creates local
+files. Existing `--emit c` and `--emit header` keep their meanings.
+`link.json` lists the payload, its digests and what the recipient must
+supply. `link.rsp` preserves the target driver's argument order.
 
-```sh
-proverb build pkg --emit c-bundle --form modules --include-native answer -o dist
-cd dist
-cc -std=c11 -Iinclude -c ../caller.c -o caller.o
-cc caller.o @link.rsp -o host
-./host
-```
+| Option | When omitted |
+|---|---|
+| `--form single`, `modules` or `archive` | Write modules and internal headers, as for `--emit c` to a directory. |
+| `--include-native ID` | Leave package libraries and their headers with the publisher. Record where the recipient must install them. |
+| `--host SYMBOL` | Fail if an import needs a definition that no selected provider supplies. |
+| Existing `--lib` or `--bin NAME` | Select each package's sole library or binary. Ask for a selector on ambiguity. |
 
-The [proposed command](../../spec/253-proposed-c-link-recipe.md)
-includes the same public header, generated C files and `lib/libanswer.a`.
-`link.json` identifies the files and prerequisites. `link.rsp` supplies
-the ordered arguments for the Mac compiler driver. Use `--form single`
-for one C file. Its response file could read
-`-std=c11 src/program.c lib/libanswer.a`. Use `--form archive` to
-supply compiled code. All three keep `main` in the C project.
+Use the existing `-p` and `--workspace` selection. A target selector
+applies to every selected package. Repeat `--include-native` or `--host`
+for more than one input. A package may vendor a third-party archive.
+Its location cannot tell the publisher whether they may distribute it.
+Require an explicit request to copy it and report what was copied.
 
 ### One final link
 
-If two libraries use Rust, build them together from their sources.
+For two libraries that use Rust, publish from their sources together.
 
 ```sh
 proverb build . -p left -p right --emit c-bundle --form archive -o dist
 ```
 
-Resolve both roots in one workspace. Recheck their combined dependencies
-and build one Rust bridge. Ship one archive with a recipe for the
-remaining native link. Refuse two independently finished archives
-containing Rust. A linker can accept both without establishing that
-the program has one compatible runtime.
+Check one workspace lock and build one Rust bridge. Put the compiled
+objects and bridge members in a single indexed archive. Leave external
+libraries and runtime flags in the recipe.
+
+If a package selects two finished archives as native libraries, Proverb
+can read their accompanying `link.json` files. When both identify a
+separate Rust build, it rejects the pair and suggests the joint command.
+It cannot see an extra archive added later by `cc`. If a host copies an archive
+without its inventory, Proverb reports the Rust contents as unknown.
+The C project must check the complete link.
+
+### Build order
+
+Start after steps 1 and 2 of RFC 0248's build.
+
+1. Publish both C source forms for the package above with one static
+   library. Move the directory, compile the C caller and check it exits 0.
+2. Add host symbols, other native providers and the Rust bridge.
+   Check callbacks, C++ runtimes and panics against the driver.
+3. Publish archives and build multiple roots together. Check shared
+   state and reject a pair of known independent Rust builds.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `cpack.command` | `litmus-packages/c-link-recipe/command-ok.accept.json`, `litmus-packages/c-link-recipe/command-bad.reject.json` |
+| `cpack.command` | `litmus-packages/c-link-recipe/default-ok.accept.json`, `litmus-packages/c-link-recipe/command-ok.accept.json`, `litmus-packages/c-link-recipe/command-bad.reject.json`, `litmus-packages/c-link-recipe/default-bad.reject.json` |
+| `cpack.target` | `litmus-packages/c-link-recipe/target-ok.accept.json`, `litmus-packages/c-link-recipe/target-bad.reject.json` |
 | `cpack.publish` | `litmus-packages/c-link-recipe/publish-ok.accept.json`, `litmus-packages/c-link-recipe/publish-bad.reject.json` |
 | `cpack.form` | `litmus-packages/c-link-recipe/header-ok.accept.json`, `litmus-packages/c-link-recipe/header-bad.reject.json` |
 | `cpack.payload` | `litmus-packages/c-link-recipe/payload-ok.accept.json`, `litmus-packages/c-link-recipe/payload-bad.reject.json` |
@@ -118,18 +168,16 @@ the program has one compatible runtime.
 | `cpack.graph` | `litmus-packages/c-link-recipe/graph-ok.accept.json`, `litmus-packages/c-link-recipe/graph-bad.reject.json` |
 | `cpack.runtime` | `litmus-packages/c-link-recipe/runtime-ok.accept.json`, `litmus-packages/c-link-recipe/runtime-bad.reject.json` |
 | `cpack.archive` | `litmus-packages/c-link-recipe/members-ok.accept.json`, `litmus-packages/c-link-recipe/members-bad.reject.json` |
+| `cpack.metadata` | `litmus-packages/c-link-recipe/metadata-ok.accept.json`, `litmus-packages/c-link-recipe/metadata-bad.reject.json` |
 | `cpack.final` | `litmus-packages/c-link-recipe/combine-ok.accept.json`, `litmus-packages/c-link-recipe/combine-bad.reject.json` |
 
 ## Interactions
 
 Keep [manifest provider identities](../decisions/native-libraries-are-named-in-the-manifest.md),
 RFC 0115's headers, exports and foreign caller obligations, and RFC 0228's
-one Rust resolution. Assume distinct bridge names and enforced target abort.
-Rust selection follows RFC 0249. The examples use today's C spelling.
-RFC 0248's syntax migration would insert `"C"`. Neither the printer
-nor the bridge fixes are part of this design.
-The [issue](../../issues/c-link-recipe.md) describes the proposed trust
-change and checks. No core change.
+one Rust resolution. Rust selection follows RFC 0249. Assume distinct
+bridge names and enforced target abort. The [issue](../../issues/c-link-recipe.md)
+describes the trust changes and proposed checks.
 
 ## Alternatives
 
@@ -149,5 +197,5 @@ selection and target compiler flags should feed publication too.
 [Three choices](../../issues/c-link-recipe.md) await Nikhil.
 
 1. Use `build --emit c-bundle` and offer one final archive plus a recipe.
-2. Refuse separately finished Rust archives and offer the joint build.
+2. Refuse known independent Rust builds in one link and offer a joint build.
 3. Keep C and C++ compilation outside the package manifest.

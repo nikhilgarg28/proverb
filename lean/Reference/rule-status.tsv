@@ -259,12 +259,14 @@ cpack.form	outside the fragment
 cpack.graph	outside the fragment
 cpack.host	outside the fragment
 cpack.inventory	outside the fragment
+cpack.metadata	outside the fragment
 cpack.payload	outside the fragment
 cpack.providers	outside the fragment
 cpack.publish	outside the fragment
 cpack.recipe	outside the fragment
 cpack.runtime	outside the fragment
 cpack.sources	outside the fragment
+cpack.target	outside the fragment
 cpack.validate	outside the fragment
 drop.waits	outside the fragment
 elab.accessor-extent	outside the fragment

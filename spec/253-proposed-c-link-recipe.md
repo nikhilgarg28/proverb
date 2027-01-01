@@ -5,17 +5,23 @@
 ## What the command writes
 
 r[cpack.command]
-`proverb build ROOT --emit c-bundle --form single|modules|archive -o DIR` publishes the selected targets for one target platform, profile and configuration.
+`proverb build ROOT --emit c-bundle -o DIR` publishes modules unless `--form` selects `single`, `modules` or `archive`.
 
 ```sh
-proverb build pkg --emit c-bundle --form modules --include-native answer -o dist
+proverb build pkg --emit c-bundle --include-native answer -o dist
 ```
 
-Use `pkg.workspace.selection`. Choose the only library or binary where
-unambiguous. Otherwise require `--lib NAME` or `--bin NAME:TARGET` for
-that member. Keep each target's visibility, features and trust approvals.
-Use a new or empty directory. Leave it unchanged on failure. The command
-creates local files. Plain `--emit c` still writes raw C.
+Use a new or empty directory. Leave it unchanged on failure.
+The command creates local files for one platform and profile.
+Plain `--emit c` still writes raw C.
+
+r[cpack.target]
+Each package selected under `pkg.workspace.selection` must have exactly one library or binary matching the existing target selector.
+
+With no selector, count all its libraries and binaries. For a package
+with both, use `--lib` or `--bin NAME`. The selector applies to every
+selected member. Two members with just a library each need only
+`-p left -p right`. Preserve each target's features and trust approvals.
 
 r[cpack.publish]
 Reject a selected root with `publish = false` under `pkg.metadata`.
@@ -86,14 +92,17 @@ and RFC 0115. Reject conflicting providers before linking.
 r[cpack.copy]
 Copy a package provider and its required headers only when the publisher names it with `--include-native ID`.
 
-Repeat the option for more providers. Otherwise identify the exact
-inputs, digests and installation slots. Never copy a system library.
-For example, record `-lz` for the system zlib.
+Repeat the option for more providers. Record every copy in `link.json`.
+Without it, list the required files, digests and relative locations.
+For example, tell the recipient to put the selected archive at
+`lib/libanswer.a` before invoking the recipe. Never copy a system
+library. Record `-lz` for the system zlib.
 
 r[cpack.host]
 An imported symbol without a selected provider requires an explicit `--host SYMBOL` and a checked prototype.
 
-`--host native_answer` says the C project defines it. A declaration in
+Repeat the option for each such symbol. Without it an unresolved
+import is an error. `--host native_answer` says the C project defines it. A declaration in
 `answer.h` alone supplies no definition. Check the references from
 generated wrappers for macros and inline functions. They may require
 no external symbol of their own.
@@ -115,7 +124,7 @@ package once so a shared static has one address. Refuse independent
 locks. Preserve the normal locked and offline modes.
 
 r[cpack.runtime]
-When the selected program uses Rust, build one target bridge from the combined Rust resolution.
+When the selected Proverb sources require Rust, build one target bridge from the combined Rust resolution.
 
 Under `rust.resolve` recheck versions, features, layouts and contracts
 against `Proverb.lock`. Require abort and one compatible runtime, panic
@@ -130,15 +139,46 @@ arguments. For `archive` include its members alongside the Proverb
 objects. A nested archive is invalid. Preserve symbol resolution and
 required members. Keep host, native and system requirements in the recipe.
 
+r[cpack.metadata]
+For each shipped Proverb archive, `link.json` identifies its relative path, digest, target, roots and whether it contains the final Rust bridge.
+
+For example, `left/link.json` identifies `left/lib/libleft.a` by
+`lib/libleft.a` and its digest. Retain this information when copying
+a known provider into another bundle.
+
 r[cpack.final]
-Refuse to combine two separately finished Proverb archives that both contain Rust.
+Before the validation link, reject a second known Rust bridge among the selected providers and the current build.
+
+Count the current build's bridge, if any. For a selected static provider
+at `DIR/lib/FILE` within a package, read `DIR/link.json` if present.
+Count the archive if a matching record says it contains the bridge.
+Check the recorded path, target and digest before using the record.
+Reject a conflicting record. Count repeated references to the same
+provider only once. Apply the check even when the recipient supplies
+the file. No command from an input recipe runs.
+
+For example, a package lists both providers below. Each directory
+contains a complete archive publication with its own Rust bridge.
+
+```toml
+[native.left]
+link = "left"
+kind = "static"
+search = ["left/lib"]
+
+[native.right]
+link = "right"
+kind = "static"
+search = ["right/lib"]
+```
 
 ```text
-left.a and right.a both contain Rust. Rebuild from both roots together.
+left/lib/libleft.a and right/lib/libright.a both contain Rust.
+Build left and right together in their source workspace.
 proverb build . -p left -p right --emit c-bundle --form archive -o dist
 ```
 
-Identify the root set and runtime in each publication. The publisher
-can reject known conflicts. A C linker need not detect them. The host
-must disclose a second runtime or incompatible allocator. If the
-original roots are unavailable, the joint build cannot proceed.
+Without a matching publication record, report the provider's Rust
+contents as unknown. A bare archive can contain Rust. Proverb cannot
+see extra files supplied later to a C linker. The C project is
+responsible for those inputs and the final runtime and allocator.

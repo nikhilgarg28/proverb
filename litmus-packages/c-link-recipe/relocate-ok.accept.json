@@ -7,8 +7,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub extern fn probe() -> u32 { 42 }\n",
+    "app/src/lib.prvb": "pub extern \"C\" fn probe() -> u32 { 42 }\n",
     "app/request.txt": "Publish single C. The bundle contains src/program.c. Compare just its path in otherwise identical argument lists.\n",
     "app/path.txt": "src/program.c\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
   }
 }

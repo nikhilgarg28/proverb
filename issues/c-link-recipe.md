@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** accepting RFC 0253 and publishing linkable C packages
-- **Rules:** `cpack.command`, `cpack.publish`, `cpack.form`, `cpack.payload`, `cpack.recipe`, `cpack.arguments`, `cpack.inventory`, `cpack.validate`, `cpack.providers`, `cpack.copy`, `cpack.host`, `cpack.sources`, `cpack.graph`, `cpack.runtime`, `cpack.archive`, `cpack.final`
+- **Rules:** `cpack.command`, `cpack.target`, `cpack.publish`, `cpack.form`, `cpack.payload`, `cpack.recipe`, `cpack.arguments`, `cpack.inventory`, `cpack.validate`, `cpack.providers`, `cpack.copy`, `cpack.host`, `cpack.sources`, `cpack.graph`, `cpack.runtime`, `cpack.archive`, `cpack.metadata`, `cpack.final`
 
 ## Question
 
@@ -26,7 +26,19 @@ move the final Rust build and its trusted inputs to the recipient.
 selection and parallels `build --emit rust`. A separate `bundle-c`
 would signal publication but duplicate those options. Keep raw
 `--emit c` for callers relying on its current files. Honor `publish = false`
-and require permission to copy a package library.
+and use the existing `--lib` and `--bin NAME` target selectors.
+
+Default to modules, matching a directory from `--emit c`. A single
+file is easier to copy into a small project. An archive saves
+the consumer all compilation of generated C but hides its source.
+
+**Keep copying opt-in.** Copying a package's own archive by default
+would save one option. A package directory can also contain a vendor
+library. Reporting the copy afterwards cannot establish permission.
+Require `--include-native answer` to copy it. Otherwise give the recipient
+the required path and digest. Require `--host native_answer` when the
+host supplies that symbol. Inferring this from a missing library could
+hide a packaging mistake.
 
 ### 2. What if both libraries use Rust?
 
@@ -34,13 +46,17 @@ and require permission to copy a package library.
 proverb build . -p left -p right --emit c-bundle --form archive -o dist
 ```
 
-**For the first release refuse two separately finished archives with
-Rust and offer this joint build.** It needs both sources and one
-workspace lock. A C project with only the archives must ask the
-publisher for a joint build. Combining archives by hand can duplicate
-panic handlers, allocators and globals. Unique bridge names do not
-resolve those conflicts. A new manifest for combining workspaces
-would require another resolution format.
+**For the first release reject two known independent Rust builds and
+offer this joint build.** For example, `[native.left]` and `[native.right]`
+can select two finished archives. Their `link.json` files identify each
+archive by path and digest and say whether it contains Rust. Proverb
+can diagnose this pair before linking. Only the host sees a second
+archive added to its own link command.
+
+The joint build needs both sources and one workspace lock. Refusing
+any second root would also rule out a compatible joint build. Trusting
+the linker alone risks duplicate panic handlers, allocators and globals.
+Combining independent workspaces would require another resolution format.
 
 ### 3. Should a manifest name C or C++ source files?
 
@@ -85,7 +101,9 @@ Include system, static, dynamic and C++ providers, Rust calls, callbacks
 and worker aborts. Delete a module, substitute an archive, omit a runtime
 flag, change the target and try conflicting providers. Each must fail
 at validation or link. Check both root orders with compatible identities for `11 22`, one shared
-static and one selected Rust runtime. Refuse two finished Rust archives.
+static and one selected Rust runtime. Try two finished Rust archives as
+native providers with matching records. Check that the error names both.
+Remove one record and check that its archive is reported as unknown.
 These are proposed checks. No bundle command exists.
 
 ## Log

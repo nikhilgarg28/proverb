@@ -7,10 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "import c \"answer.h\" {\n    trusted \"returns a number\" fn native_answer() -> u32;\n}\npub extern fn probe() -> u32 { native_answer() }\n",
+    "app/src/lib.prvb": "import c \"answer.h\" {\n    trusted \"returns a number\" fn native_answer() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { native_answer() }\n",
     "app/src/answer.h": "#include <stdint.h>\nuint32_t native_answer(void);\n",
     "app/src/unrelated.c": "int unrelated(void) { return 1; }\n",
     "app/request.txt": "The C host will supply native_answer. No package or system library supplies it.\n",
     "app/candidate.txt": "--host native_answer\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
   }
 }
