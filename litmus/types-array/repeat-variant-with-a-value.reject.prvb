@@ -1,0 +1,9 @@
+//~ question: Can a variant that holds a value that is not `Copy` be repeated?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+fn names(n: Name) -> [Option<Name>; 2] {
+    [Some(n); 2] //~ error[P0225]: a repeated value must be Copy
+}
