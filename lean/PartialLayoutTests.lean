@@ -46,6 +46,14 @@ def main : IO Unit := do
              { companion with coerceField := some 0 },
              { companion with proofs := ["x"] } ] do
     check (program original d) false
+  let nested (arg : Ty) : Program := { p with structs := [
+    {original with typeParams := [{name := "T"}]},
+    {companion with typeParams := [{name := "T"}]},
+    {original with name := "Outer", fields := [("inner", .named "S" [.bool] [] [])]},
+    {companion with name := "OuterPartial", partialOf := some "Outer",
+      fields := [("inner", .named "P" [arg] [] [])]}] }
+  check (nested .bool) true
+  check (nested .char) false
   let params : List Kernel.TyParam := [{name := "N", const := true}]
   let aligned := {original with typeParams := params, align := some (.param "N")}
   let other := {companion with typeParams := params, align := some (.param "N")}

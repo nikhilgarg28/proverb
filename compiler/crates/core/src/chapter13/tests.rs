@@ -2769,6 +2769,41 @@ fn partial_layout_declarations() {
         p.structs.push(a);
         assert!(!super::protection::link_ok(&st, &p, &b));
     }
+    // A nested link preserves every argument, even unused ones.
+    let instance = |name: &str, arg| Ty::Named {
+        name: name.to_owned().into(),
+        args: vec![arg].into(),
+        indices: vec![].into(),
+        evidence: Default::default(),
+    };
+    for arg in [Ty::Bool, Ty::Char] {
+        let mut input = Program::default();
+        input.enums.push(slot.clone());
+        for d in [&s, &companion] {
+            input.structs.push(StructDecl {
+                type_params: slot.type_params.clone(),
+                ..d.clone()
+            });
+        }
+        input.structs.push(StructDecl {
+            name: "Outer".into(),
+            fields: vec![("inner".into(), instance("S", Ty::Bool))],
+            ..s.clone()
+        });
+        input.structs.push(StructDecl {
+            name: "OuterPartial".into(),
+            partial_of: Some("Outer".into()),
+            fields: vec![("inner".into(), instance("P", arg.clone()))],
+            ..s.clone()
+        });
+        let program = input.complete_after(&mut st, super::prelude());
+        let result = super::check::check_program(&mut st, &program);
+        if arg == Ty::Bool {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().detail, "invalid partial struct layout");
+        }
+    }
     let mut check = |a: StructDecl, b: StructDecl, e: super::EnumDecl, ok: bool| {
         let mut input = Program::default();
         input.structs.push(a);
