@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2027-01-01
 
+### Stored values change type in place, for any `Corp` (RFC 0247, accepted)
+
+One trusted function, `convert_at`, changes the type of a run of cells that a
+claim of any `Corp` covers. Before, only `Heap` had one, and only for newtypes
+and regrouped arrays. `Box` and `Vec` get `reinterpret_inner(map)` over it.
+`corp.trait` names conversion as a way for a claim to change. A call of
+`size_of` or `align_of` also proves that its type fits. Not built yet.
+
 ### Logic methods on the runtime type come first (RFC 0246, accepted)
 
 A plain or final dot receiver can now supply a snapshot when the selected

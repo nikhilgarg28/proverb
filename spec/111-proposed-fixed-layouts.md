@@ -864,7 +864,7 @@ impl<T: ?Discard, A> Box<T, A> {
 ```
 
 `elems` is the list of the elements and `value` the content, as std's contracts name them. It cannot
-fail. The compiler knows nothing of these types: they are built on one function of `std::heap`, on
+fail. The compiler knows nothing of these types: they are built on one function of `std::heap`, which rests on `corp.convert`, on
 the permission to `n` cells, and on `coerces_layout`:
 
 ```
