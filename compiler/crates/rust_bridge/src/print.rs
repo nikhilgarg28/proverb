@@ -284,6 +284,7 @@ fn uses(text: &str) -> String {
         ("ffi", &["c_void"]),
         ("lifetime", &["Alive", "Lifetime", "Ref", "RefMut"]),
         ("marker", &["Closed"]),
+        ("logical", &["ModelOf"]),
         ("mem", &["Ptr"]),
         ("perm", &["Abort", "Globals", "Heap"]),
         ("thread", &["Deadlock", "Spawn", "Suspend"]),
@@ -419,6 +420,51 @@ impl{declared} Drop for {me} {{
         if !methods.is_empty() {
             let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
         }
+        self.iterates(h, &declared, &me);
+    }
+
+    /// An iterator of Rust is one in Proverb, so a `for` loop takes it. What it
+    /// gives is known only to Rust, so `step` says nothing.
+    fn iterates(&mut self, h: &Handle, declared: &str, me: &str) {
+        let Some(next) = h.functions.iter().find(|f| f.next) else {
+            return;
+        };
+        let Form::Option(item) = &next.ret else {
+            unreachable!("`next` gives an `Option`")
+        };
+        let item = item.proverb();
+        let alive: String = h.keys.iter().map(|k| format!("Alive<{k}>, ")).collect();
+        let needs = match alive.is_empty() {
+            true => "Rust".into(),
+            false => format!("({alive}Rust)"),
+        };
+        let _ = write!(
+            self.api,
+            "
+impl{declared} std::iter::Iterator for {me} {{
+    type Item = {item};
+    type Needs = {needs};
+    type NeedsMut = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<{item}>>, a: ModelOf<Self>) -> Prop {{ true }}
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {{ true }}
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {{ _ }}
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<{item}>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {{ _ }}
+    fn next(&mut self) -> (item: Option<{item}>)
+        needs(&{needs}, &mut ())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {{
+        self.next()
+    }}
+}}
+"
+        );
     }
 
     /// A Rust type with type parameters. Only rustc knows how large its
@@ -510,6 +556,9 @@ impl{declared} Drop for {me} {{
             let declared = applied("", &all(on));
             let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
         }
+        let on = h.functions.iter().find(|f| f.next).map(|f| &f.on);
+        let on = on.filter(|on| !on.is_empty()).unwrap_or(&h.types);
+        self.iterates(h, &applied("", &all(on)), &me);
     }
 
     /// The module for generic code, and what it needs on Rust's side.
@@ -1813,6 +1862,8 @@ unsafe fn from_bytes<T, B>(x: B) -> T {
     const { assert!(size_of::<T>() == size_of::<B>()) }
     unsafe { std::mem::transmute_copy(&ManuallyDrop::new(x)) }
 }
+/// Makes a value of Rust from another, as `BigUint::from(12u32)` does.
+fn from_value<P, T: Into<P>>(value: T) -> P { value.into() }
 /// Stands where there is no value. Nobody looks at it.
 fn absent<B>() -> B { unsafe { MaybeUninit::zeroed().assume_init() } }
 
