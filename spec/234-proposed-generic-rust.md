@@ -19,21 +19,24 @@ r[rust.generic.types]
 `rust::prelude` is a module that the compiler makes. It has `Type`, `Rust` and the traits of Rust's own prelude. Only the compiler implements `Type`. It is implemented for Rust's types and for the types that are the same in both languages, if their arguments have it. It
 is implemented for a program type if
 
-- neither it nor an argument of it, at any depth, has a logical argument, and it is no `Any` type;
+- it mentions no logical value ([gen.any.closed](23-trait-values.md)) other than lifetimes, also where that is in a field, in what a closure captures or has in its body, or behind the opaque type of a `Some`, and it is no `Any` type and no proof or permission;
 - its values may be lost: it isn't linear, and its `Drop`, if it has one, needs at most `&Rust`, needs nothing with `&mut` and gives nothing;
 - it has no lifetime, or [rust.generic.implement.lifetimes] holds for it.
 
+A copied struct (`rust.types.copied`) has `Type`, and so has a copied enum whose variants have no fields. Another copied enum has not, and crosses only by value.
+
 r[rust.generic.instances]
-The program's Rust code has one instance for each choice of type arguments that the program uses, in packages it depends on too, in every build mode. `proverb check` of a program has rustc check them.
-If rustc refuses one, that is an error at a call that uses it, and it names the function and the types. A type that a program gets by taking an `Any` apart is no argument.
+The program's Rust code has one instance for each choice of type arguments that the program uses, in packages it depends on too, in every build mode. `proverb check` of a program has rustc check them, as `cargo check` does. What rustc finds only when it generates
+code, as a `const` assertion on the size of `T`, is an error of a build. If rustc refuses an instance, that is an error at a call that uses it, and it names the function and the types. A type that a program gets by taking an `Any` apart is no argument.
 
 ## Values
 
 r[rust.generic.bytes]
 A type argument has the same size, alignment and bytes in both languages. So `T`, `&T`, `&mut T`, `&[T]` and `&mut [T]` cross as they are, in parameters and results and with their lifetimes, and a value may be moved, swapped or dropped on either side. In Rust, a program type is
-a type of its own, which has `Send` and `Sync` if the program type has `Send`, and `Copy` if it is `Copy`. Its bytes lie in an `UnsafeCell` if it holds a cell ([cell.holds](217-proposed-cells.md)).
+a type of its own, which has `Send` and `Sync` if the program type has `Send`, and `Copy` if it is `Copy`. Its bytes may be uninitialized for Rust, which moves each of them as it is, and they lie in an `UnsafeCell` if it holds a cell ([cell.holds](217-proposed-cells.md)).
 
-An `Option`, `Result` or tuple in a signature crosses by conversion, as `rust.types` says, and what lies in it crosses by this rule. Behind a reference, in a slice or as a type argument, it is Rust's type: `rust_std::option::Option<T>`. So is a `String`: a function that returns a
+An `Option`, `Result` or tuple in a signature crosses by conversion, as `rust.types` says, and what lies in it crosses by this rule. Behind a reference, in a slice or as a type argument, it is Rust's type: `rust_std::option::Option<T>`, and `rust::prelude::Tuple2<A, B>` and so on for tuples. What is converted is what the signature writes, with each `Option`, `Result` and tuple that lies directly in another.
+A type argument or an associated type isn't looked into. Each of Rust's types has functions to convert it. So is a `String` Rust's own there: a function that returns a
 `HashMap<String, u32>` in Rust returns a `HashMap<rust_std::string::String, u32>`, and a program's own `HashMap<String, u32>` is another type, whose keys are Proverb's strings. Both kinds of string have functions to convert them.
 
 r[rust.generic.values]
@@ -41,7 +44,8 @@ A value of a Rust type lies in the program's place itself, and no longer behind 
 A type that is pinned in Rust is moved only before it is pinned, since safe Rust code has only a `Pin` to it afterwards.
 
 r[rust.generic.sizes]
-The compiler and rustc work out the sizes together. Each starts with no size for the other's types, and they exchange what they found until nothing changes. A type that holds itself without a pointer is an error. The bridge has a check of each size and alignment that both used, which rustc evaluates.
+The compiler and rustc work out the sizes together. Each starts with no size for the other's types, and they exchange what they found until nothing changes. A type that holds itself without a pointer is an error. A copied struct has the field offsets that rustc gives it, and a copied enum without fields
+has rustc's size and numbers. The bridge has a check of each size, alignment, offset and number that both used, which rustc evaluates.
 
 ## Traits
 
@@ -52,31 +56,38 @@ that has no form in Proverb is stated without that member.
 
 r[rust.generic.implement]
 A program may implement a Rust trait for its own types, if the trait isn't `unsafe` to implement, isn't `Copy` or `Drop`, and each member without a default has a form in Proverb. rustc checks the same implementation for the type's Rust form, so one that overlaps one of Rust's is an error.
-A method needs at most `&Rust`, which Rust lends whenever it calls one. Such a method counts as Rust code: it may run wherever Rust code may, on any thread if the type has `Send`, and after the call that gave Rust the value.
+A method needs at most `&Rust`, which Rust lends whenever it calls one, and the `Needs` of its own type parameters, which are `()` when Rust calls it. Such a method counts as Rust code: it may run wherever Rust code may, on any thread if the type has `Send`, and after the call that gave Rust the value.
 Proverb's `std` implements the traits of Rust's prelude, `Hash`, `Ord`, `Debug`, `Display` and `Borrow<str>` for its own types where Rust has them for the like.
 
 r[rust.generic.implement.lifetimes]
-An implementation that names a lifetime, in the type or in an argument of the trait, can be used by Rust only if each of its methods has a parameter, by value or by reference, whose type names all of them. While Rust has such a value, rustc ensures that the lifetime hasn't
-ended. So the method has what [refs.alive](https://github.com/nikhilgarg28/proverb/pull/1192) asks for. A type with a lifetime and an implementation without this has no `Type`.
+An implementation can be used by Rust for a type with lifetimes only if each of its methods has a parameter that is exactly `Self`, `&Self` or `&mut Self`, and each lifetime in the arguments of the trait also occurs in `Self`. While Rust has such a value, rustc ensures that its lifetimes haven't
+ended. So the method has what [refs.alive](https://github.com/nikhilgarg28/proverb/pull/1192) asks for. This is asked of each instance, and counts the lifetimes that come in by a type argument, as in `Pair<&'a u32>`. An `Option<Self>` or `&[Self]` doesn't count, since there may be no value in it.
+A type with a lifetime and an implementation without this has no `Type`.
 
 r[rust.generic.picked]
-Where Rust chooses a type parameter of a method that the program implements, as `H` in `hash<H: Hasher>`, the program's method is compiled once. It gets a value of one type, made by the compiler, that stands for every choice. It holds a pointer to the
-value and to a table of the methods that the program uses. Rust fills the table for each `H`. Types that belong to `H`, as `S::Ok`, are such types too. The program can't tell which type it was. If a member of the bound has no form in Proverb, it isn't there.
+Where Rust chooses a type parameter `S` of a method that the program implements, as `H` in `hash<H: Hasher>`, the program's method is compiled once, for one *stand-in* type made by the compiler. With each call Rust also passes a table of the members that the program uses, filled for its `S`, so `S::new()` works
+without a value. Types that belong to `S`, as `S::Ok`, are stand-ins too. The stand-in's `Needs` is `()`.
+
+- A stand-in has a hidden lifetime that ends with the call. So neither it nor a type that mentions it is `Closed`, also if the trait bounds `S` by `'static`. It has `Send` where the trait asks for it.
+- An `S` that Rust gives by value is owned by the stand-in. An `&S` is lent to one that doesn't drop it. For an `&mut S`, the value moves into a stand-in for the call, and after the call the place has the value that this stand-in then holds. So the program may write or swap it.
+- A member has a form only if `S` and the types that belong to it occur as `S`, `&S` or `&mut S`, or as `S` in an `Option`, `Result` or tuple that is converted, and if the lifetime of an `&S` or `&mut S` occurs nowhere else in it. A member of the trait `S` is bounded by that has no form isn't there. If the method itself has none, the
+  program can't implement the trait, unless it has a default.
+- In the method, `S` is an argument only of Rust functions that could take any type with the bounds that the trait states. The program can't tell which type it was.
 
 ## Lifetimes, keeping and threads
 
 r[rust.generic.lifetimes]
 `rust.references.checked` holds for each generic function with its type parameters, and not only for its instances. If rustc accepts the function when nothing is known of `T` but its bounds and what the types of the signature say, `T` may have
-lifetimes. If it asks for more, as `T: 'static` or `T: 'a`, also by a supertrait such as `Any`, `T` has the bound `Closed`, and rustc is told `T: 'static`. If it still refuses, the function is left out.
+lifetimes. If it asks for more, `T: 'a` is a bound of the same form in Proverb, which borrows `Outlasts` for the `Live` of `T`, and `T: 'static`, also by a supertrait such as `Any`, is the bound `Closed`. rustc is told the same. If it still refuses, the function is left out.
 
 r[rust.generic.kept]
-Rust may keep a closure or a value that implements a trait, and may use it on other threads. So `Fn`, `FnMut` and `FnOnce` parameters are type parameters as others are, and the argument is a `move` closure ([fn.closure.move](04-functions.md)) that needs at most `&Rust`. A closure without `move` can be given too, if the result doesn't mention its type and Rust asks for neither `Send`, `Sync` nor `'static`. It then is a borrow for the call, as `rust.callbacks` says. A Rust bound `Send` or `Sync` is the bound `Send`. What Rust may keep without a
-lifetime has the bound `Closed`, by [rust.generic.lifetimes]. A `Box<dyn Trait>` parameter takes any value with the trait and those bounds.
+Rust may keep a closure or a value that implements a trait, and may use it on other threads. So `Fn`, `FnMut` and `FnOnce` parameters are type parameters as others are. The argument is a closure, as a value of its own type, that needs at most `&Rust`. If it borrows, its type has the lifetime
+([refs.closure](https://github.com/nikhilgarg28/proverb/pull/1192)), and [rust.generic.lifetimes] says what it may be given to. Nothing is lent for the call only. A Rust bound `Send` or `Sync` is the bound `Send`. A `Box<dyn Trait + 'a>` parameter takes any value with the trait and those bounds.
 
 r[rust.generic.needs]
 `Type` has an associated type `Needs: Fungible + ?Discard`, which is what using and dropping a value of the type needs besides `&Rust` and its lifetimes: `Current<t>` for a Rust type that stays on its thread
 (`rust.threads.stay`), and `()` otherwise. For a type with arguments it is that of all of them. A generic Rust function needs `&T::Needs` for each parameter `T`, and a method also for those of its type. A generic function that returns a future or states `Suspend` has the bound `Send` on each parameter. It is left out if rustc can't show that the future is
-then `Send`. A generic Rust type that isn't `Send` even where its arguments are, as `Rc<T>`, has the parameter `t` of `rust.threads.stay` after its own. An instance that lacks `Send` for another reason isn't allowed.
+then `Send`. A generic Rust type that isn't `Send` even where its arguments are, as `Rc<T>`, has the parameter `t` of `rust.threads.stay` after its own. Here `Send` is Proverb's, which a Rust type has by `rust.threads`. An instance that lacks it though each argument has it, and whose type has no such `t`, isn't allowed.
 
 r[rust.generic.stated]
 A function or method with a type parameter, its own or its type's, needs `&Rust`, whatever it states with `#[proverb::needs(..)]`, and `&mut Suspend` if it states `Suspend`. For other functions a list also covers
@@ -84,11 +95,12 @@ the code that is reached through a `dyn` value or a pointer to a function, a pro
 
 ## Existing rules that this chapter revises
 
-`foreign.borrow`, as RFC 0217 changes it, has one exception: a function that the bridge declares may use the content of a cell that holds a Rust value without a right in its declaration. The others are in RFC 0228's chapter.
+`foreign.borrow`, as RFC 0217 changes it, has one exception: a function that the bridge declares may use the content of a cell that holds a Rust value without a right in its declaration. And `cell.bytes` has another: such a function may take `&mut T` also where `T` holds cells of the program. It moves the whole value, and uses the content only by calling the program's functions. The others are in RFC 0228's chapter.
 
 | Rule | Change |
 |---|---|
 | `rust.types` and the rules on handles | A Rust value lies in place, as `rust.generic.values` says. Where the chapter says "handle", read "value of a Rust type" |
+| `rust.types.copied` | The type has rustc's layout, by `rust.generic.sizes` |
 | `rust.types.slices` | A slice of any type crosses, by `rust.generic.bytes` |
 | `rust.instances` | Goes |
 | `rust.names`, `rust.rights` | `prelude` is no crate, and `Rust` is in it |

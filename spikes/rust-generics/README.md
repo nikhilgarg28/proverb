@@ -11,6 +11,8 @@ Spikes of 2027-01-01 for RFC 0234. Each does by hand what the bridge would print
 | `serde` | Can a program implement `Serialize`, where Rust picks `S`? | Yes, with the real `serde_json` and three serializers. Proverb compiles `serialize` once. Rust hands it a table of `S`'s methods, which rustc makes for each `S`. Only in release builds, see below |
 | `sizes.py` | Can two compilers that know only their own layouts find all sizes? | Yes, in rounds: 4 for types that contain each other, 0.7 s with a new rustc for each. A type that holds itself never settles, and is an error in Rust as well. Proverb's half is this script, not its compiler |
 | `dyn.rs` | What does one `dyn` type for all program types cost? | 1,000,000 values: sorting 166 to 175 ms instead of 25 to 28, a map 330 to 349 ms instead of 104 to 110. And `Any` can't tell two program types apart, so a program could get a `Name` as an `Account` |
+| `picked-by-mut.rs` | May a program write to an `&mut S`, where Rust picks `S`? | Yes, if the value moves into the stand-in and back. Writing, swapping and `S::fresh()` gave the right values, and each was dropped once. Rust only |
+| `picked-and-any.rs` | Can a stand-in be kept and come back as another type? | Yes, if it is one plain type (`--cfg one`). With a lifetime for the call, rustc refuses it |
 | `lifetimes.rs` | Does rustc catch a program type with a lifetime that outlives its borrow? | It refused 3 of 3 wrong uses, and accepted the 3 right ones. It also accepts a function without a value, such as `T::default`, that is kept for later. Rust half only |
 | `cell` | Does a cell (RFC 0217) stop a false proof about a Rust value? | Yes, if no right to the cell is left. See below |
 

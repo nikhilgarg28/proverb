@@ -1,5 +1,5 @@
 {
-  "question": "Is an instance that only rustc can refuse an error at the call?",
+  "question": "Is an instance that only rustc can refuse an error of a build, at the call?",
   "spec": [
     "rust.generic.instances"
   ],

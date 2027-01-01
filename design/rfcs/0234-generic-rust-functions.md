@@ -56,10 +56,10 @@ Rust hands it a table of `S`'s methods. This is how `dyn` works, but also for tr
 
 ### What stays out
 
-- **A type with a logical argument**, as `Below<10>`. Rust's `Any` sees one type for `Below<10>` and `Below<5>`, and could give back one for the other, with a false proof. *Alternative:* a Rust type for each choice of closed arguments. It can be added later.
+- **A type that mentions a logical value**, as `Below<10>`, or a closure that captures one. Rust's `Any` sees one type for `Below<10>` and `Below<5>`, and could give back one for the other, with a false proof. *Alternative:* a Rust type for each choice of closed arguments. It can be added later.
 - **Linear values**, since Rust may lose any value.
 - **Traits that are `unsafe` to implement.**
-- **A type that borrows, if a trait method takes no value.** Rust can keep `T::default` as a function pointer after the borrow has ended. rustc accepts that.
+- **A type that borrows, if a trait method takes no value of it.** Rust can keep `T::default` as a function pointer after the borrow has ended. rustc accepts that.
 
 ### What was tried
 
@@ -76,7 +76,9 @@ Rust hands it a table of `S`'s methods. This is how `dyn` works, but also for tr
 | Sizes in rounds | 4 rounds, 0.7 s. A script stood in for Proverb's compiler |
 | Lifetimes | rustc refused each of 3 wrong uses. Only the Rust side was tried |
 
-Nothing of this is in the compiler. `Deserialize` and async traits weren't tried. An associated type's bound with an equality, as in `SerializeStruct<Ok = Self::Ok>`, is accepted but not used by the compiler today, and serde needs it.
+| `&mut S` for a type that Rust picks | A program wrote to it and swapped two, in Rust only. Each value was dropped once |
+
+The `serde` spike used only methods that take `S` by value, and boxed it. Nothing of this is in the compiler. `Deserialize` and async traits weren't tried. An associated type's bound with an equality, as in `SerializeStruct<Ok = Self::Ok>`, is accepted but not used by the compiler today, and serde needs it.
 
 ## Rules
 
@@ -84,17 +86,17 @@ Nothing of this is in the compiler. `Deserialize` and async traits weren't tried
 |---|---|
 | `rust.generic` | `litmus-packages/generic-rust/bound-not-met.reject.json`, `litmus-packages/generic-rust/own-generic-function.accept.json` |
 | `rust.generic.type` | `litmus-packages/generic-rust/argument-not-known.reject.json`, `litmus-packages/generic-rust/map-of-numbers.accept.json` |
-| `rust.generic.types` | `litmus-packages/generic-rust/logical-argument.reject.json`, `litmus-packages/generic-rust/program-type-as-argument.accept.json`, `litmus-packages/generic-rust/rust-type-as-argument.accept.json` |
-| `rust.generic.instances` | `litmus-packages/generic-rust/nested-instances.accept.json`, `litmus-packages/generic-rust/refused-by-rustc.reject.json` |
+| `rust.generic.types` | `litmus-packages/generic-rust/closure-with-a-logical-value.reject.json`, `litmus-packages/generic-rust/linear-argument.reject.json`, `litmus-packages/generic-rust/logical-argument.reject.json`, `litmus-packages/generic-rust/program-type-as-argument.accept.json`, `litmus-packages/generic-rust/rust-type-as-argument.accept.json` |
+| `rust.generic.instances` | `litmus-packages/generic-rust/nested-instances.accept.json`, `litmus-packages/generic-rust/refused-in-a-build.reject.json` |
 | `rust.generic.bytes` | `litmus-packages/generic-rust/set-through-entry.accept.json`, `litmus-packages/generic-rust/swap-in-rust.accept.json`, `litmus-packages/generic-rust/two-strings.reject.json` |
-| `rust.generic.values` | `litmus-packages/generic-rust/replace-a-rust-value.accept.json`, `litmus-packages/generic-rust/same-answer-twice.reject.json` |
+| `rust.generic.values` | `litmus-packages/generic-rust/replace-a-rust-value.accept.json`, `litmus-packages/generic-rust/two-values-differ.reject.json` |
 | `rust.generic.sizes` | `litmus-packages/generic-rust/each-inside-the-other.accept.json`, `litmus-packages/generic-rust/holds-itself.reject.json` |
 | `rust.generic.bounds` | `litmus-packages/generic-rust/no-promise-of-equality.reject.json`, `litmus-packages/generic-rust/two-equalities.accept.json` |
 | `rust.generic.implement` | `litmus-packages/generic-rust/implement-a-rust-trait.accept.json`, `litmus-packages/generic-rust/implementation-that-waits.reject.json` |
-| `rust.generic.implement.lifetimes` | `litmus-packages/generic-rust/implementation-with-a-lifetime.accept.json`, `litmus-packages/generic-rust/lifetime-without-a-value.reject.json` |
-| `rust.generic.picked` | `litmus-packages/generic-rust/picked-type-by-name.reject.json`, `litmus-packages/generic-rust/type-that-rust-picks.accept.json` |
-| `rust.generic.lifetimes` | `litmus-packages/generic-rust/kept-argument.reject.json`, `litmus-packages/generic-rust/kept-borrow.reject.json`, `litmus-packages/generic-rust/lent-from-argument.accept.json` |
-| `rust.generic.kept` | `litmus-packages/generic-rust/closure-on-a-thread.accept.json`, `litmus-packages/generic-rust/kept-closure-that-borrows.reject.json` |
+| `rust.generic.implement.lifetimes` | `litmus-packages/generic-rust/implementation-with-a-lifetime.accept.json`, `litmus-packages/generic-rust/lifetime-without-a-value.reject.json`, `litmus-packages/generic-rust/maybe-a-value.reject.json` |
+| `rust.generic.picked` | `litmus-packages/generic-rust/keep-a-picked-type.reject.json`, `litmus-packages/generic-rust/picked-type-by-name.reject.json`, `litmus-packages/generic-rust/type-that-rust-picks.accept.json`, `litmus-packages/generic-rust/write-to-a-picked-type.accept.json` |
+| `rust.generic.lifetimes` | `litmus-packages/generic-rust/change-while-a-closure-is-kept.reject.json`, `litmus-packages/generic-rust/kept-borrow.reject.json`, `litmus-packages/generic-rust/lent-from-argument.accept.json` |
+| `rust.generic.kept` | `litmus-packages/generic-rust/borrowing-closure-on-a-thread.reject.json`, `litmus-packages/generic-rust/closure-on-a-thread.accept.json`, `litmus-packages/generic-rust/closure-that-borrows.accept.json` |
 | `rust.generic.needs` | `litmus-packages/generic-rust/two-types.accept.json`, `litmus-packages/generic-rust/waits-with-a-type-of-one-thread.reject.json` |
 | `rust.generic.stated` | `litmus-packages/generic-rust/stated-with-type-parameter.reject.json`, `litmus-packages/generic-rust/without-type-parameter.accept.json` |
 
@@ -109,7 +111,7 @@ Nothing of this is in the compiler. `Deserialize` and async traits weren't tried
 | Ownership and permissions | A method that Rust calls gets `&Rust` from Rust, at a time that the program doesn't choose |
 | Erasure and runtime behavior | A Rust value no longer needs a box. One Rust function for each choice of types, as in Rust |
 | References | Needs RFC 0227 and RFC 0229 built |
-| Closures | Rust can keep only `move` closures. They are in the specification, and the compiler doesn't read them yet |
+| Closures | A closure that borrows needs `refs.closure` of RFC 0227 |
 | Cells | Needs RFC 0217 built (PR 1180) |
 | Modules, compilation and caching | The bridge's Rust code depends on the program's instances. If these are the same as before, nothing is compiled again |
 | C interoperability | None |
