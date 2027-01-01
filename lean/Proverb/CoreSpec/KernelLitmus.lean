@@ -2252,7 +2252,12 @@ def blanketCases : List TraitCase :=
   let projection (name : String) (scope : List TyParam) (rs : List Ev) (want := "core.check.return") : TraitCase :=
     {test name [a, source] [{concrete with typeParams := [{name := "T", bounds := ["A"]}]}] want with
      sig := {callerSig with typeParams := scope, ret := .owned (.assoc "Source" "Item" [u] [] [.impl "all" [u] [] rs])}}
-  [projection "projection with premise" ps [.bound u 0 []] "ok",
+  let n : TyParam := {name := "N", const := true}
+  let tag := {over with params := ["N"], paramDecls := [n]}
+  let tagged := {fromT with args := [.const (.param "N")], typeParams := [{name := "T"}, n]}
+  [test "const argument" [tag] [tagged],
+   test "type in const position" [tag] [{tagged with args := [t]}] "core.check.const",
+   projection "projection with premise" ps [.bound u 0 []] "ok",
    projection "projection missing" ps [],
    projection "projection invented" [{name := "U"}] [.bound u 0 []],
    projection "projection misplaced" (ps ++ [{name := "V", bounds := ["A"]}]) [.bound (.param "V") 0 []],

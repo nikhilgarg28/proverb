@@ -240,7 +240,11 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g =>
+    -- An illegal structural replacement is refused before indexing.
+    let illegal := fun (g : ImplHead) => (g.parts.head? matches some (.variable _)) &&
+      structuralTrait w g.traitId
+    if illegal h then continue
+    if (heads.toList.take i).any (fun g => !illegal g &&
         (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && shareAType w g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)

@@ -1569,8 +1569,10 @@ def boundIndices (n : Nat) : List KTm := (List.range n).reverse.map .bound
 `Self` may be linear: any type may implement a trait, so a default body
 never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
+  let args : List Ty := t.params.map fun n =>
+    if t.paramDecls.any (fun q => q.name == n && q.const) then .const (.param n) else .param n
   { name := "Self", anyLevel := t.markedParams.contains "Self",
-    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
+    bounds := [{ trait := t.name, args, indices := t.indices.map (.var ·.1) }],
     maybeLinear := true, maybeLocal := t.maybeLocal } ::
     t.params.map fun n =>
       let q := (t.paramDecls.find? (·.name == n)).getD { name := n, maybeLinear := t.maybeLinearParams.contains n, maybeLocal := t.maybeLocalParams.contains n }
@@ -6787,7 +6789,12 @@ private partial def dependencies : Ev → List String
 
 private def Program.requirementsGrounded (P : Program) : Bool :=
   let edges := P.impls.flatMap fun i =>
-    ((i.supers ++ i.argumentEvidence).flatMap dependencies).map fun name =>
+    -- Naming the impl itself as the root of a different trait's proof
+    -- is malformed evidence. Preserve the specific error in implOk.
+    let supers := i.supers.filter fun e => match e with
+      | .impl m .. => m != i.name
+      | _ => true
+    ((supers ++ i.argumentEvidence).flatMap dependencies).map fun name =>
       Blanket.Edge.mk i.name name true
   Blanket.accepts edges
 
@@ -7425,6 +7432,11 @@ where
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
+  let traitArgs (scope : List TyParam) (key : String) (args : List Ty) :=
+    constArgsOk.argsOk P scope args &&
+      (if let some t := P.traits.find? (·.name == key) then
+        (!args.any (·.isConst) || args.length == t.params.length) && kindsMatch t.lead.tail args
+       else !args.any (·.isConst))
   let ok (decl : String) (scope : List TyParam) (indices : List (String × KTy)) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
       (record? : Option StructDecl := none) : Chk Unit := do
@@ -7433,7 +7445,9 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
     unless levels do
       if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
         bad "a const parameter with a bound or a mark"
-      unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
+      let valid := scope.all fun q => q.bounds.all fun b =>
+        traitArgs scope b.trait b.args && b.bindings.all fun pair => constArgsOk P scope pair.2
+      unless valid && tys.all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
@@ -7476,7 +7490,10 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
       if !levels && sig.typeParams.any (·.const) then
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
-    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.args ++ i.assocTys.map (·.2))
+    let decl := (i.members.head?.map (·.2)).getD i.trait
+    if !levels && !traitArgs i.typeParams i.trait i.args then
+      throw {decl, rule := "core.check.const", detail := "a trait argument has the wrong kind"}
+    ok decl i.typeParams i.indices (i.ty :: i.assocTys.map (·.2)) i.args
   for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do

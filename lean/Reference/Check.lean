@@ -9009,6 +9009,8 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
         rejected := i.application.key :: rejected
     groups := groups.push (i.file, i.node, edges)
   if !Proverb.Blanket.accepts edges then
+    -- Disable marked steps before checking bodies in a rejected graph.
+    rejected := (edges.filter (·.marked)).map (·.src) ++ rejected
     -- Only failing builds need to locate the first closing declaration.
     for (fi, n, prefixEdges) in groups do
       unless Proverb.Blanket.accepts prefixEdges do
@@ -9060,6 +9062,7 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
     for r in required do
+      if (w.invalidAssociated.getD []).contains r.key then continue
       let (result, st) := (search (fun _ _ => true) w tb s assumed none
         (substApp head r)).run.run {used := some []}
       match result.toOption with
@@ -9985,8 +9988,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if (source.children h.node).any (fun c => source.kind c == "Ident" && source.text c == "derive") then continue
       let sameModule := (w.locate h.traitId).any fun (fi, _) =>
         w.files[fi]!.pkg == w.files[h.file]!.pkg && w.files[fi]!.src.dirs == source.dirs
-      let builtin := isTyped w h.traitId || ["model", "drop", "scope", "scope_mut", "fungible"].any
-        (fun name => w.lang.get? name == some h.traitId)
+      let builtin := structuralTrait w h.traitId
       unless sameModule && !builtin do
         out := out.modify h.file fun r => {r with errors := r.errors.push ("P0238", source.line h.node)}
   let (headErrors, headSkipped) := coherenceErrors w
@@ -10008,12 +10010,9 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  -- A rejected growth cycle must never reach unbounded plain search.
-  if !founded.isEmpty && w.instances.any (fun i => i.application.receiver matches .param _) then
-    for (fi, code, pos) in founded do
-      out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
-    let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
-    return (keep.toArray.map (out[·]!), #[])
+  -- A refused declaration cannot supply evidence. Keep checking the
+  -- functions so the type comparison still sees their signatures.
+  let tb := {tb with byTrait := (w.invalidAssociated.getD []).foldl (fun m k => m.erase k) tb.byTrait}
   for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) ++
