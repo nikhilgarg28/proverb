@@ -20086,12 +20086,20 @@ impl<'a> Body<'a> {
         entries.into_iter().map(entry).collect()
     }
 
+    /// Check implicit runtime obligations after splicing. A derive must
+    /// supply its own proof unless an exact fact is already in scope.
+    fn generated_runtime(&self) -> bool {
+        self.module_output
+            || matches!(&self.tys.d.kind, t::DeclKind::Fn(f) if f.attrs.derived_method)
+    }
+
     /// Evaluate explicit evidence only after the operands it refers to.
     /// The checker supplies the goal at the use site for a pending proof.
     fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
         let hole = match proof {
             Some(t::PrimProof::Term(p)) => return self.logic_id(p),
             Some(t::PrimProof::By(node)) => self.hole_at(*node)?,
+            None if self.generated_runtime() => strategy::exact_request(self.next()),
             None => c::TmTree::Hole { id: self.next() },
         };
         Ok(self.id(&hole))
@@ -20781,7 +20789,7 @@ impl<'a> Body<'a> {
                 },
                 t::Entry::Hole => {
                     let hole = self.hole();
-                    let t = if self.module_output {
+                    let t = if self.generated_runtime() {
                         strategy::exact_entry(self.st, hole)
                     } else {
                         hole

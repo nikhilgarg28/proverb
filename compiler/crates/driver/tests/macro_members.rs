@@ -2924,3 +2924,38 @@ fn placed_overflow_reports_the_call_and_the_template() {
         Some(("template of macro `inc`", "main.prvb:2:5")),
     );
 }
+
+#[test]
+fn generated_calls_require_an_exact_precondition() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-proof-parameter.prvb");
+    let source = format!(
+        "fn require(x: bool) needs(@(x)) {{}}\n{}",
+        src.replace("let q: @(a) = k;", "require(a);")
+    );
+    let run = program_runner();
+    run(&source, 43, None);
+    // Ordinary search can derive x || x from x. Placement cannot.
+    run(
+        "fn require(x: bool) needs(@(x || x)) {}\n         fn check(a: bool, k: @(a)) { require(a); }\n         fn main() -> u32 { check(true, _); 43u32 }",
+        43,
+        None,
+    );
+    run(
+        &source.replace("needs(@(x))", "needs(@(x || x))"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}
+
+#[test]
+fn generated_arithmetic_cannot_search_for_a_bounds_proof() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-proof-parameter.prvb");
+    let src = src
+        .replace("y: bool", "y: u32")
+        .replace("b: bool", "b: u32")
+        .replace("true, false", "true, 43u32")
+        .replace("if b { 7u32 } else { $(43u32) }", "b + 0u32");
+    let run = program_runner();
+    run(&src.replace("b + 0u32", "b.wrapping_add(0u32)"), 43, None);
+    run(&src, 1, Some(("error[P0312]", "matching fact in scope")));
+}

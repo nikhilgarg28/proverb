@@ -296,6 +296,9 @@ pub struct FnAttrs {
     /// implicit contract proofs can only use matching facts in scope.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub module_output: bool,
+    /// This method belongs to an implementation emitted by a derive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_method: bool,
     /// Generated definition of a structural model comparison. This is
     /// provenance from derive expansion, never a source attribute.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

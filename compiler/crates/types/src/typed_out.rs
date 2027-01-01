@@ -3214,6 +3214,7 @@ impl<'a> Emit<'a> {
             attrs: t::FnAttrs {
                 module_output: !f.logic
                     && self.resolved.world.module_output(self.file, decl.span()),
+                derived_method: self.sigs.generated_subject(f.owner).is_some(),
                 structural_comparison: structural_comparison(self.resolved, f),
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
