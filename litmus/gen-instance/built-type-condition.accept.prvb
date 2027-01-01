@@ -1,0 +1,9 @@
+//~ question: May a signature name a type that needs a `where` condition on a type built from a parameter?
+//~ spec: core.check.instance
+
+struct Held<T> { x: T }
+struct Wrap<T: ?Discard> { x: T }
+
+fn look<T: ?Discard>(_x: &Held<Wrap<T>>) -> bool where Wrap<T>: Discard { true }
+
+fn main() {}
