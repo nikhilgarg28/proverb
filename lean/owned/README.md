@@ -1,0 +1,26 @@
+# Owned Core execution tests
+
+From lean/ run `python3 owned-runs.py` with Cargo and Lake on PATH. On
+the queue-managed Mac use the local wrappers for this cross-tool run so
+the compiler and Lean share the generated files.
+
+```sh
+JOB_LOCAL=1 python3 owned-runs.py --cargo /Users/nikhil/.local/bin/qcargo --lake /Users/nikhil/.local/bin/qlake
+```
+
+The script writes under .lake/owned. Use --reuse to repeat the C comparisons
+without rebuilding the inputs, and --start and --limit to select a range of
+completed programs. Regenerate after changing Lean, the sources or the generator.
+
+The shared checker selects accepted programs. OwnedMain invokes the last
+ordinary function with bounded samples of booleans, enum cases and numbered
+payloads. A program counts as complete only if all sampled calls complete.
+The first unsupported form accounts for each excluded program. The two Lean
+executors compare return cells and termination on the same emitted body.
+OwnedTests also exercises abort, nested cleanup and each named fault.
+
+For C, each empty destructor prints a byte keyed by type and payload.
+Angle brackets delimit the observation, excluding cleanup of exported
+values in the caller. Any difference in dev or release fails the comparison.
+The three source files here run unmodified first. OwnedMutations changes
+their emitted Core separately and records both execution and checker results.

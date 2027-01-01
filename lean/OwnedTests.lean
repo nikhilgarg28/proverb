@@ -1,4 +1,5 @@
 import Reference.Owned
+import Proverb.CoreSpec.Shares
 import Proverb.CoreSpec.Exact
 
 open Reference Proverb.CoreSpec Proverb.CoreSpec.Kernel Reference.Owned
@@ -46,10 +47,49 @@ def base (env : Lean.Environment) : Program :=
             ("destroy",{params := [("self",.mut,guardTy)],ret := .owned unitTy,dropDef := true})]
     bodies := [("destroy", done)]}
 
+def boxTy : Ty := .named "Box" [] [] []
+
+def nested (p : Program) (cleanup : Owned.Body) : Program :=
+  {p with
+    structs := {name := "Box", fields := [("child",guardTy)], drop := some "outer"}::p.structs
+    fns := ("outer",{params := [("self",.mut,boxTy)],ret := .owned unitTy,dropDef := true})::p.fns
+    bodies := ("outer",cleanup)::p.bodies}
+
+def dropBox : Owned.Body :=
+  start guardTy (.var "b" boxTy (.assign (.loc "b")
+    (.struct boxTy [("child",.move (.loc "x"))] [])
+    (.var "u" unitTy (.assign (.loc "u") (.call {callee := .fn "drop", types := [boxTy]}
+      [.val (.move (.loc "b"))] [] [] []) done))))
+
+def cleanupChild : Owned.Body :=
+  .unpack (.loc "self") (.var "u" unitTy (.assign (.loc "u")
+    (.call {callee := .fn "drop", types := [guardTy]}
+      [.val (.move (.field (.loc "self") "child"))] [] [] []) done))
+
+def checkNested (p : Program) : IO Unit := do
+  let initial : Machine := {pc := .exec dropBox}
+  let .ok (.returned _ events) := Owned.run (nested p cleanupChild) initial 100
+    | throw (IO.userError "nested drop failed")
+  let drops := events.filterMap fun | .drop _ n _ => some n | _ => none
+  unless drops == ["Box","Guard"] do throw (IO.userError "nested drop order")
+  let .ok (.stuck ⟨_,.missingDrop _⟩) := Owned.run (nested p done) initial 100
+    | throw (IO.userError "machine supplied the missing child cleanup")
+
+def checkAbort (p : Program) : IO Unit := do
+  let b : Owned.Body := .var "ab" Shares.abortTy (Shares.abortCall "ab")
+  let q := {p with structs := Shares.abortDecl::p.structs
+                   fns := [("abort",Shares.abortSig),
+                     ("entry",{ret := .owned .never})] ++ p.fns
+                   bodies := ("entry",b)::p.bodies}
+  let .ok .aborted := Owned.run q {pc := .exec b} 100 | throw (IO.userError "expected abort")
+  let .aborted := Run.run q "entry" | throw (IO.userError "Run did not abort")
+
 end OwnedTests
 
 def main : IO Unit := do
   let p := OwnedTests.base (← Proverb.ProofKernel.initial)
+  OwnedTests.checkNested p
+  OwnedTests.checkAbort p
   for (want,b) in OwnedTests.failures do
     match Owned.run p {pc := .exec b} 100 with
     | .ok (.stuck f) =>
