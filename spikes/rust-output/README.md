@@ -1,5 +1,9 @@
 # Can we print a checked package as readable Rust?
 
+The [outside Rust client trials](cross/README.md) test the revised
+one-crate-per-crate design. They supersede the earlier sharing and panic
+recommendations below. The original samples still show the earlier design.
+
 Yes for these six packages, with some hand-written adapters. The source
 tree keeps the names and loops. It does **not** tell us enough on its own
 to publish a safe API or to tell that the Rust means the same thing.
