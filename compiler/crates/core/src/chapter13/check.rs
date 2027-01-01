@@ -4934,17 +4934,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     if actual == expected {
                         continue;
                     }
-                    if matches!(expected, Ty::Logical { .. }) {
-                        fail!(
-                            Rule::CheckPack,
-                            Cause::BindingType,
-                            "a logical field no longer has its declared type"
-                        );
-                    }
-                    fail!(
+                    let mut error = CoreError::new(
                         Rule::CheckPack,
-                        "a field's type is not its declared type at the fields' values"
+                        "a field's type is not its declared type at the fields' values",
                     );
+                    if matches!(expected, Ty::Logical { .. }) {
+                        error = error.because(Cause::BindingType);
+                    }
+                    return Err(error);
                 }
                 need!(
                     self.can_write(&s, &rp),
