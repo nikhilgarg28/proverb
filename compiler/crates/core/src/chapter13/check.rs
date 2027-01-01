@@ -9396,6 +9396,10 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
             CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
         );
     }
+    if let Some(d) = p.statics.iter().find(|d| p.repeats_static(&d.name)) {
+        let detail = "duplicate static declaration";
+        return Err(CoreError::new(Rule::SyntaxDecls, detail).in_decl(&d.name));
+    }
     let checked = base.map_or((0, 0, 0), |b| {
         (b.fns.len(), b.erased_fns.len(), b.traits.len())
     });
@@ -10623,6 +10627,13 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
         ty = k.norm_ty(st, &stored);
     }
     let refuse = |detail| CoreError::new(Rule::CheckStatic, detail).in_decl(&d.name);
+    // every thread may use its place at once (`static.shared.class`)
+    if d.shared && !k.holds_cell(st, &ty) {
+        return Err(refuse("it is shared, and its type holds no cell"));
+    }
+    if d.shared && !k.send(st, &ty) {
+        return Err(refuse("it is shared, and its type must stay on one thread"));
+    }
     if !k.discard(st, 64, &ty) {
         return Err(refuse("its value would never be consumed"));
     }
@@ -11172,6 +11183,9 @@ impl Session {
                 }
                 Table::Static => {
                     if let Some(d) = p.statics.get(i) {
+                        if p.repeats_static(&d.name) {
+                            return None;
+                        }
                         static_levels(&k, st, d).ok()?;
                         static_ok(&k, st, d).ok()?;
                     }

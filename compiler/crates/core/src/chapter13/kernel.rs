@@ -10425,6 +10425,23 @@ impl<'p> Kernel<'p> {
         Some(content.clone())
     }
 
+    /// Whether a value of type `t` has a cell in it (`cell.holds`), not
+    /// behind a pointer (`Kernel.holdsCell`).
+    pub fn holds_cell(&self, st: &mut Store, t: &Ty) -> bool {
+        match t {
+            Ty::Tuple { elems, .. } => elems.iter().any(|t| self.holds_cell(st, t)),
+            Ty::Array { elem, .. } => self.holds_cell(st, elem),
+            Ty::Named { .. } => {
+                let fields = self.fields_of(st, t).unwrap_or_default();
+                let variants = self.variants(st, t).unwrap_or_default();
+                self.cell_of(t).is_some()
+                    || fields.iter().any(|(_, t)| self.holds_cell(st, t))
+                    || (variants.iter().flat_map(|(_, ts)| ts)).any(|t| self.holds_cell(st, t))
+            }
+            _ => false,
+        }
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
     /// the static's key, a logical number, its storage, a `Slot<T>`, and the
     /// mark that says whether the storage is held, a `Slot<bool>`

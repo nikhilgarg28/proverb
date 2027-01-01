@@ -5927,6 +5927,17 @@ def variantsOf (P : Program) : Ty → Option (List (String × List Ty))
     d.variantsAt P (image P) (modelImage P) (modelFn P) ts es
   | _ => none
 
+/-- Whether a value of the type has a cell in it (`cell.holds`), not behind a
+pointer. -/
+partial def holdsCell (P : Program) (T : Ty) : Bool :=
+  match T with
+  | .tuple ts .. => ts.any (holdsCell P)
+  | .array u _ => holdsCell P u
+  | .named .. =>
+    (cellOf P T).isSome || ((fieldsOf P T).getD []).any (holdsCell P ·.2) ||
+      ((variantsOf P T).getD []).any (·.2.any (holdsCell P))
+  | _ => false
+
 /-! Byte offsets must be the same in the source interpreter and in
 the check for a common range of a union. -/
 namespace Storage
@@ -8733,6 +8744,11 @@ def Program.check (P : Program) : Chk Unit := do
     if bodies.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
     bodies := bodies.insert name
+  let mut staticNames : Std.HashSet String := {}
+  for d in P.statics do
+    if staticNames.contains d.name then
+      throw { decl := d.name, rule := "core.syntax.decls", detail := "duplicate static declaration" }
+    staticNames := staticNames.insert d.name
   -- `final x` and a field as its siblings call it are no program's names
   for (decl, xs) in P.names do
     if let some x := xs.find? reservedName then
@@ -8931,6 +8947,11 @@ def Program.check (P : Program) : Chk Unit := do
       | throw { decl := d.name, rule := "core.check.static-mut", detail := "its place is not a `StaticMut`" }
     if d.mutable && d.shared then
       throw { decl := d.name, rule := "core.check.static", detail := "it is both shared and mutable" }
+    -- every thread may use its place at once (`static.shared.class`)
+    if d.shared && !holdsCell P ty then
+      throw { decl := d.name, rule := "core.check.static", detail := "it is shared, and its type holds no cell" }
+    if d.shared && !isSend P ty then
+      throw { decl := d.name, rule := "core.check.static", detail := "it is shared, and its type must stay on one thread" }
     -- a copy would be another static with the same value
     if d.mutable && isCopy P ty then
       throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }
