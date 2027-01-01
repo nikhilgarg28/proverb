@@ -13580,7 +13580,7 @@ fn fallible_using_head_diagnostics() {
                  using (first, second?) as (_, _) { Some(redeem(ticket)) }
              }",
             "P0311",
-            "would return with ticket unconsumed",
+            "a linear value would be discarded here",
         ),
         (
             "fn run<S: std::lifetime::ScopeMut<Needs = (), NeedsMut = (), Holds = ()>>
