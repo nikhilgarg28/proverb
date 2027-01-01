@@ -391,6 +391,9 @@ pub struct Reader<'tcx> {
     more: Vec<Ty<'tcx>>,
     /// The associated types that bounds say something of, for each trait.
     equal: RefCell<BTreeMap<String, BTreeMap<String, DefId>>>,
+    /// Generic types at known arguments, such as `UInt<UTerm, B1>`, that another
+    /// type with a bound has as its argument, with their names in Proverb.
+    within: BTreeMap<String, Ty<'tcx>>,
     /// Traits with type parameters in bounds.
     open: RefCell<BTreeMap<String, DefId>>,
 }
@@ -433,6 +436,7 @@ impl<'tcx> Reader<'tcx> {
             with: None,
             more: vec![],
             equal: RefCell::default(),
+            within: BTreeMap::new(),
             open: RefCell::default(),
             everything: used_show || std::env::var_os("PROVERB_BRIDGE_SURVEY").is_some(),
         }
@@ -873,8 +877,12 @@ impl<'tcx> Reader<'tcx> {
                 ty::Param(p) => Some(self.bounds(&clauses, x, p.name.as_str(), true)),
                 _ => None,
             })
-            .collect();
+            .collect::<Answer<Vec<_>>>();
         self.env = before;
+        // every use of the type would have to show that `N: ArrayLength<T>`
+        if (found.iter().flatten()).any(|one| one.traits.iter().any(|x| x.0.contains("_of<"))) {
+            return Err("a bound by a trait with a type parameter".into());
+        }
         found
     }
 
@@ -1243,7 +1251,17 @@ impl<'tcx> Reader<'tcx> {
                 continue;
             }
             let clauses = tcx.clauses_of(imp).instantiate(tcx, own);
-            let clauses: Vec<_> = (clauses.into_iter()).map(|c| c.0.skip_norm_wip()).collect();
+            let mut clauses: Vec<_> = (clauses.into_iter()).map(|c| c.0.skip_norm_wip()).collect();
+            // the `T` of `impl<T, N: ArrayLength<T>> ArrayLength<T> for UInt<N, B0>`
+            for (old, new) in &known {
+                if let (Some(old), Some(new)) = (old.as_type(), new.as_type())
+                    && matches!(old.kind(), ty::Param(p) if p.index < OWN)
+                {
+                    clauses = (clauses.into_iter())
+                        .map(|c| self.replaced(c, old, new))
+                        .collect();
+                }
+            }
             if clauses.iter().all(|c| free(*c).all(|r| r.is_static())) {
                 all.push((clauses, known));
             }
@@ -1701,6 +1719,7 @@ impl<'tcx> Reader<'tcx> {
                     }
                 }
             }
+            let before = self.facts.implement.len();
             for (id, shown) in &generic {
                 let (t, keys) = self.for_each_lifetime(self.identity(*id));
                 let ty::Adt(_, args) = t.kind() else {
@@ -1765,6 +1784,14 @@ impl<'tcx> Reader<'tcx> {
                         .filter(|((x, _), _)| open(x))
                         .map(|((x, name), own)| {
                             let mut one = self.bounds(&clauses, *x, name.as_str(), true)?;
+                            // a `UTerm` is `Copy` in Rust only, and so is a `UInt<UTerm, B1>`
+                            let copy = ty::TraitRef::new(tcx, of.def_id, [*x]);
+                            if tcx.lang_items().copy_trait() == Some(of.def_id)
+                                && let Some(copies) = self.bound(copy, *x)
+                            {
+                                one.copy = false;
+                                one.traits.push(copies);
+                            }
                             // and what the type asks itself
                             one.and(own);
                             Ok(one)
@@ -1788,6 +1815,30 @@ impl<'tcx> Reader<'tcx> {
                         let names: Vec<_> = keys.iter().cloned().chain(names).collect();
                         let shown = crate::form::applied(shown, &names);
                         let one = (name.clone(), keys.clone(), asked, shown, belongs);
+                        self.facts.implement.push(one);
+                    }
+                }
+            }
+            let generic_too: BTreeSet<_> = (self.facts.implement[before..].iter())
+                .map(|x| x.3.split('<').next().unwrap_or(&x.3).to_string())
+                .collect();
+            // what follows from arithmetic in types, as `U64: IsLess<U256>`, is said of
+            // the types that need it
+            for (shown, t) in self.within.clone() {
+                if generic_too.contains(shown.split('<').next().unwrap_or(&shown)) {
+                    continue;
+                }
+                let (infcx, env) = tcx
+                    .infer_ctxt()
+                    .build_with_typing_env(ty::TypingEnv::fully_monomorphized());
+                if infcx
+                    .type_implements_trait(of.def_id, at(t), env)
+                    .must_apply_modulo_regions()
+                    && parts.iter().all(|c| self.holds(self.for_self(*c, t)))
+                {
+                    self.env = ty::ParamEnv::empty();
+                    if let Some(belongs) = self.belonging(&belongs, at(t)) {
+                        let one = (name.clone(), vec![], vec![], shown, belongs);
                         self.facts.implement.push(one);
                     }
                 }
@@ -2391,6 +2442,9 @@ impl<'tcx> Reader<'tcx> {
                         keys: inside,
                         ..
                     } => {
+                        if bound.is_some_and(|p| !p.traits.is_empty()) && closed(x) {
+                            self.within.insert(proverb.clone(), x);
+                        }
                         shown.push(proverb);
                         inner.extend(inside);
                     }
@@ -5257,11 +5311,19 @@ fn needs_value(form: &Form) -> bool {
 
 /// Whether a type is one of a row that may have no end, as `Rev<Rev<Rev<I>>>`:
 /// more than four types with arguments lie in each other, or three of one kind. The
-/// crate `typenum` writes a number as a type, one digit in another.
+/// crate `typenum` writes a number as a type, one binary digit in another: those up to
+/// 4095 are fine.
 fn grows<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> bool {
     fn deeper<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, around: &mut Vec<DefId>) -> bool {
         match t.kind() {
-            ty::Adt(def, _) if tcx.crate_name(def.did().krate).as_str() == "typenum" => false,
+            ty::Adt(def, _) if tcx.crate_name(def.did().krate).as_str() == "typenum" => {
+                let digits = t.walk().filter_map(|x| x.as_type());
+                let digits = digits.filter(|x| match x.kind() {
+                    ty::Adt(_, args) => args.types().next().is_some(),
+                    _ => false,
+                });
+                digits.count() > 12
+            }
             ty::Adt(def, args) if args.types().next().is_some() => {
                 let id = def.did();
                 if around.len() == 4 || around.iter().filter(|a| **a == id).count() == 2 {
