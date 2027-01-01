@@ -3296,6 +3296,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         &mut self,
         ty: &Ty,
         target: &mut Content,
+        original: Option<(&Ty, &Content)>,
         arrivals: &[(&Content, &Jump)],
     ) -> Chk<()> {
         let Content::Opened(out, _) = target else {
@@ -3303,6 +3304,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         let Some(declared) = self.k.fields_of(self.st, ty) else {
             fail!(Rule::CheckJoin, "no fields for a partly moved local");
+        };
+        // Compare with the statement, never with a preferred arrival.
+        // Project a whole record once, or reuse its already-open fields.
+        let projected;
+        let originals = match original {
+            Some((t, Content::Whole(w))) => {
+                projected = self
+                    .k
+                    .fields_of(self.st, t)
+                    .map(|fs| self.opened_whole(w, t, &fs));
+                projected.as_ref()
+            }
+            Some((_, c)) => Some(c),
+            None => None,
         };
         let mut rows = vec![];
         for (c, jump) in arrivals {
@@ -3350,10 +3365,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } else {
                 fail!(Rule::CheckJoin, "no common field type at partial join");
             }
+            let old = match originals {
+                Some(Content::Opened(fs, _)) => fs.get(i).filter(|e| e.0 == out[i].0),
+                _ => None,
+            };
+            if let Some((_, original_ty, Content::Whole(term))) = old
+                && matches!(out[i].2, Content::Whole(_))
+                && *original_ty == out[i].1
+                && rows.iter().all(|(fs, _)| fs[i].2 == Content::Whole(*term))
+            {
+                out[i].2 = Content::Whole(*term);
+            }
             if matches!(out[i].2, Content::Opened(..)) {
                 let nested: Vec<_> = rows.iter().map(|(fs, l)| (&fs[i].2, *l)).collect();
                 let (_, t, c) = &mut out[i];
-                self.join_fields(t, c, &nested)?;
+                self.join_fields(t, c, old.map(|(_, t, c)| (t, c)), &nested)?;
             }
         }
         Ok(())
@@ -3384,7 +3410,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             let mut name = |p: &[String]| var(self.st, &Self::leaf_name(s, x, p));
             *c = c.rename_leaves(&mut name, &mut vec![]);
-            self.join_fields(&local.ty, c, &rows)?;
+            self.join_fields(&local.ty, c, Some((&local.ty, &local.content)), &rows)?;
         }
         Ok(())
     }
@@ -3404,11 +3430,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for e in shaped {
             let mut paths = vec![];
             e.1.whole_paths(&Ty::Bool, &mut vec![], &mut paths);
-            shape_vars.extend(
-                paths
-                    .into_iter()
-                    .map(|(p, t)| (Self::leaf_name(base, &e.0, &p), k.snap(self.st, &t))),
-            );
+            shape_vars.extend(paths.into_iter().filter_map(|(p, t, term)| {
+                let name = Self::leaf_name(base, &e.0, &p);
+                (term == var(self.st, &name)).then(|| (name, k.snap(self.st, &t)))
+            }));
         }
         need!(
             shaped.iter().all(|e| e.1.partly_moved()
