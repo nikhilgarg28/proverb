@@ -1,0 +1,14 @@
+//~ question: Can receive borrow Suspend after the lock head holds it?
+//~ spec: ops.using.order.holds
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+fn receive<R>(scope: R) -> Option<R> needs(&mut Suspend) { Some(scope) }
+
+fn read<L: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = Suspend>,
+        R: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>
+        (lock: &L, scope: R) -> Option<u32> needs(&mut Suspend) {
+    using (lock, receive(scope)?) as (_, x) { Some(x) } //~ error[P0224]: is held by the `using` block
+}
+//~ if-run: receive borrows Suspend while it is held by the lock head

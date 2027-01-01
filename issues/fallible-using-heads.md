@@ -1,15 +1,19 @@
-# Which places may later `using` heads change?
+# Should `using` take owned heads and hold each head early?
 
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance and landing of RFC 0233
 - **Rules:** `ops.using`, `ops.using.head`, `ops.using.order`, `ops.try`, `ops.try.linear`
 
-## Question
+## Owned heads
 
-Nikhil chose propagation from the head operand before scope entry. Please accept or decline the separate proposal to store owned calls and parenthesized struct literals through scope exit. An owned success payload from `?` itself needs the same storage.
+Should `using` accept owned calls and parenthesized struct literals as heads? **Recommendation to Nikhil: yes.** They can use the storage an owned success payload already needs and follow the cleanup order of an explicit `let`. A `!Discard` value still needs a binding so the program can consume it.
 
-How much protection does an earlier **existing place** get while a later head runs? Today the compiler selects and holds the first place before evaluating the second, though all entries wait. Chapter 6 requires left-to-right component evaluation and holds before entry. It does not say what happens if the second evaluation replaces the contents of the first place. See the [open example](../litmus/ops-using/change-first-place-in-second-head.open.prvb).
+## Early holds
+
+Should each component hold its place and `Holds` and choose `Needs` and `NeedsMut` before the next head runs? **Recommendation to Nikhil: yes.** This preserves the trial's interleaving and avoids a rule for places a later head invalidates. The [open example](../litmus/ops-using/change-first-place-in-second-head.open.prvb) distinguishes the choices for places.
+
+[A lock holding `Suspend`](../litmus/ops-using/suspend-head-after-lock.reject.prvb) blocks a later receive that needs `&mut Suspend`. [Swapping the heads](../litmus/ops-using/suspend-head-before-lock.accept.prvb) lets the receive finish before the lock holds it. A later head cannot use up a permission already selected for entry and exit.
 
 | Choice | Effect |
 |---|---|
@@ -19,7 +23,7 @@ How much protection does an earlier **existing place** get while a later head ru
 
 The choices preserve reverse exit order, the requirement to restore permissions on exit, and the facts supplied by entry. They differ on when a competing write is legal and on what the failure path needs to release.
 
-The cost of early holds is that a later head cannot access an overlapping place in a way that conflicts with the hold, even if it eventually fails. Releasing an unentered hold adds no scope call that the program can observe. The trial follows early holds while the owner decision stays open.
+The cost of early holds is that a later head cannot access an overlapping place in a way that conflicts with the hold, even if it eventually fails. Releasing an unentered hold adds no scope call that the program can observe. The trial follows early holds while Nikhil’s decision stays open.
 
 ## Log
 
@@ -29,4 +33,4 @@ The requested failure ordering and the current place evaluation and hold orderin
 
 ### 2026-12-31, design review
 
-The overseeing thread recommended early holds and authorized a reversible trial. The owner choice remains open.
+The overseeing thread recommended early holds and authorized a reversible trial. Nikhil’s choice remains open.

@@ -1,6 +1,6 @@
 # RFC 0233: Fallible `using` heads
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/fallible-using-heads.md
 - **Supersedes:** none
 
@@ -18,7 +18,7 @@ For an owned scope, the proposed meaning is `{ let s = HEAD; using s as PAT { bo
 
 | Area | Effect |
 |---|---|
-| Several heads | Evaluate and hold each component from left to right, then enter them all. If a head fails, release the earlier holds and skip every entry. |
+| Several heads | Evaluate each component, choose its permissions, and hold its place and `Holds` before the next. If a head fails, release the earlier holds and skip every entry. |
 | Obligations and cleanup | Ordinary linear obligations apply on both head and body exits. Drop owned heads after the holds have been released. |
 | Proofs | The compiler uses the usual initializer, branch and entry facts. Source proofs that need a name for the owner can bind it explicitly. |
 | References | Head borrows follow [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), including uses in `enter`, `exit` and `Drop`. An unnamed owner lives through cleanup, and references into it cannot outlive it. |
@@ -31,7 +31,9 @@ The [proposed chapter](../../spec/233-proposed-fallible-using-heads.md) lists th
 | Rule | Examples |
 |---|---|
 | `ops.using.head.try` | `litmus/ops-using/fallible-head.accept.prvb`, `litmus/ops-using/fallible-entry.reject.prvb` |
-| `ops.using.head.owned` | `litmus/ops-using/owned-head.accept.prvb`, `litmus/ops-using/owned-block-head.reject.prvb`, `litmus/ops-using/linear-owned-head.reject.prvb` |
+| `ops.using.head.owned` | `litmus/ops-using/owned-head.accept.prvb`, `litmus/ops-using/owned-block-head.reject.prvb`, `litmus/ops-using/linear-owned-head.reject.prvb`, `litmus/ops-using/linear-owned-call.reject.prvb`, `litmus/ops-using/linear-fallible-head.reject.prvb` |
+| `ops.using.order.holds` | `litmus/ops-using/suspend-head-before-lock.accept.prvb`, `litmus/ops-using/suspend-head-after-lock.reject.prvb` |
+| `ops.using.head.permissions` | `litmus/ops-using/choose-permission-after-call.accept.prvb`, `litmus/ops-using/choose-permission-before-call.reject.prvb`, `litmus/ops-using/use-chosen-head-permission.reject.prvb` |
 
 ## Alternatives and prior art
 
@@ -39,6 +41,6 @@ Keep requiring `let s = receive()?;` at every call site, or allow only the succe
 
 ## Unresolved questions
 
-Ask Nikhil separately to accept owned calls and parenthesized struct literals, and to decide when each head is held. The [decision issue](../../issues/fallible-using-heads.md) recommends preserving early holds. A later head can then conflict with an earlier hold, as in a Rust tuple expression such as `(&mut a, f(&mut a)?)`.
+There are [two open choices for Nikhil](../../issues/fallible-using-heads.md). The recommendation is yes to owned calls and parenthesized struct literals, and yes to early holds and permission selection. A lock that holds `Suspend` can prevent a later head from borrowing it.
 
 The [compiler trial](https://github.com/nikhilgarg28/proverb/pull/1231) follows PR 1195 and tests that recommendation while the decision stays open. It ran on C, Cranelift and LLVM in dev and release without changing Core.

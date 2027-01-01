@@ -1,0 +1,22 @@
+//~ question: Can a scope choose a binding supplied by a later head?
+//~ spec: ops.using.head.permissions
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+use std::marker::Phantom;
+
+#[derive(!Discard, Phantom)]
+pub struct Wait { _seal: () }
+
+impl std::perm::Fungible for Wait {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn turn<R>(scope: R) -> Option<R> needs(w: Wait) gives(Wait) { Some(scope) # (w) }
+
+fn read<L: Scope<Inside = u32, Needs = (), NeedsMut = Wait, Holds = ()>,
+        R: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>
+        (scope: &L, other: R) -> Option<u32> needs(w: Wait) gives(Wait) {
+    using (scope, turn(other)?) as (x, _) { Some(x) } //~ error[P0224]: a later head uses up the permission
+}
+//~ if-run: selects the replacement before the later head supplies it
