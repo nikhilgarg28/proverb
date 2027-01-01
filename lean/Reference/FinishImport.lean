@@ -137,7 +137,14 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     if args.any (fun a => f.kind a == "RefExpr") then
       let actuals ← args.toList.mapM fun a => do
         if f.kind a == "RefExpr" then
-          return (if f.has a "Mut" then Mode.mut else Mode.shr,← atom f (← node f a 0))
+          let m := if f.has a "Mut" then Mode.mut else Mode.shr
+          let e ← node f a 0
+          if f.kind e == "IndexExpr" then
+            let i ← node f e 1
+            let idx ← if f.kind i == "PathExpr" then ArrayIndex.localVar <$> simplePath f i
+              else ArrayIndex.literal <$> lengthAtom f [] i
+            return (m,Atom.indexed (← simplePath f (← node f e 0)) idx)
+          return (m,← atom f e)
         return (Mode.val,← atom f a)
       return .passing name (actuals.map Prod.fst) (actuals.map Prod.snd)
     let #[arg] := args | throw "call arity outside fragment"
@@ -156,6 +163,15 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       let v ← if f.has part "Colon" then atom f (← node f part 0) else pure (.localVar field)
       return (field,v)
     return .record name fields.toList
+  | "Block" =>
+    let #[first,last] := f.nodes n | throw "expected assignment and result"
+    unless f.kind first == "ExprStmt" && f.has first "Semi" &&
+        f.kind last == "ExprStmt" && !f.has last "Semi" do throw "unsupported argument block"
+    let assign ← child f first "AssignExpr"
+    unless f.has assign "Eq" do throw "expected simple assignment"
+    let x ← simplePath f (← node f assign 0)
+    let n ← literalNat (f.text (← child f (← node f assign 1) "Int"))
+    return .writeIndex x n (← atom f (← node f last 0))
   | "IndexExpr" =>
     let idx ← node f n 1
     return .element (← simplePath f (← node f n 0)) (← lengthAtom f [] idx)
@@ -313,9 +329,12 @@ where
           let b ← node f paren 0
           unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
             throw "expected equality proof statement"
-          let (x,[field]) ← assignmentPlace f (← node f b 0) | throw "expected a field"
-          let value ← literalNat (f.text (← child f (← node f b 1) "Int"))
-          return .statement (.proveField x field value) (← next ())
+          let (x,fields) ← assignmentPlace f (← node f b 0)
+          unless fields.length ≤ 1 do throw "expected a local or field"
+          let r ← node f b 1
+          let value ← if f.kind r == "PathExpr" then ProofValue.localVar <$> simplePath f r
+            else ProofValue.literal <$> literalNat (f.text (← child f r "Int"))
+          return .statement (.proveEq x fields.head? value) (← next ())
         | "CallExpr" =>
           if (variantPath f (← node f e 0)).isSome then
             let a ← atom f e
@@ -324,8 +343,7 @@ where
           let (name,args) ← callParts f e
           if let #[a,b] := args then
             if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
-              unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
-              return .elements name x i j (← next ())
+              if x == y && f.has st "Semi" then return .elements name x i j (← next ())
           if args.any (fun a => f.kind a == "RefExpr") then
             let a ← atom f e
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
