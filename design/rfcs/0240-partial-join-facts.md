@@ -1,6 +1,7 @@
 # RFC 0240: Keep unchanged field terms at partial joins
 
-- **Status:** draft
+- **Status:** accepted
+- **Accepted:** 2027-01-01 UTC, [Nikhil's decision](https://github.com/nikhilgarg28/proverb/pull/1296#issuecomment-8284700514)
 - **Issue:** issues/partial-join-facts.md
 - **Supersedes:** none
 
@@ -94,10 +95,10 @@ Incoming shapes, holds and obligations must still agree.
 
 ### Boundary programs
 
-The two proposed acceptances prove that n still equals 3 after a
+The two accepted programs prove that n still equals 3 after a
 conditional move or after two breaks that leave n untouched. A branch
 or break writing 4 to n defeats that proof. Reading a before restoring
-it still fails. These five design fixtures await Nikhil's decision.
+it still fails.
 
 ## Rules
 
@@ -136,15 +137,5 @@ explains why the proposal introduces no conditional equation.
 
 ## Unresolved questions
 
-[Nikhil's decision](../../issues/partial-join-facts.md) is whether to
-keep the original terms under the structural comparison above.
-I recommend adoption if both checkers can validate the five examples
-independently of jump order and reject stale evidence in hand-written
-Core. Until then the existing rules govern.
-
-After acceptance, specify retention in Lean's Arrives and Enters, prove
-the executable check, then implement the Rust checker and elaboration. Add
-the Core case above where d.p must be freshened. Test both jump orders, a
-single break, repeated joins, shadowed names, a changed dependency and a
-missing obligation. Compare both checkers on those Core programs before
-lifting the source restriction.
+None. Nikhil accepted this RFC on 2027-01-01 UTC, closing the
+[decision issue](../../issues/partial-join-facts.md).
