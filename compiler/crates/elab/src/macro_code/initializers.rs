@@ -169,20 +169,21 @@ impl Compiled {
         budget: Budget,
         mut visits: usize,
     ) -> Result<(Vec<SelectedMember>, Vec<Effect>), ExpansionFailure> {
-        let (subject, view) = inputs.fields.as_ref().ok_or("expected a struct view")?;
-        if self.member_views.get(name) != Some(subject) {
+        let subject = inputs.fields.as_ref().map(|(slot, _)| *slot);
+        let count = inputs.fields.as_ref().map_or(0, |(_, view)| view.fields);
+        if self.member_views.get(name) != Some(&subject) {
             return Err("expected an item sequence for this declaration view".into());
         }
         let out = self.guest.evaluate(name, inputs, budget)?;
         let mut selected = Outputs::default();
-        let members = self.outputs(&out, inputs, view.fields, &mut visits, &mut selected)?;
+        let members = self.outputs(&out, inputs, count, &mut visits, &mut selected)?;
         let owners = selected
             .methods
             .iter()
             .map(|m| m.record)
             .collect::<std::collections::HashSet<_>>();
         let mut effects = Vec::new();
-        for (_, target, req) in self.requirements(&out, view.fields, &mut visits)? {
+        for (_, target, req) in self.requirements(&out, count, &mut visits)? {
             // A returned implementation will check its own requirements
             // with its actual evidence after all headers are installed.
             let name = if let Some(record) = target {
@@ -291,10 +292,10 @@ impl Compiled {
         visits: &mut usize,
         selected: &mut Outputs,
     ) -> Result<Vec<SelectedMember>, ExpansionFailure> {
-        let (_, view) = inputs.fields.as_ref().ok_or("missing input view")?;
         let choices = inputs
             .choices
             .map(|len| {
+                let (_, view) = inputs.fields.as_ref()?;
                 let first = out
                     .inputs
                     .checked_sub(view.fields)?
@@ -371,7 +372,9 @@ impl Compiled {
         let first = out
             .inputs
             .checked_sub(count)
-            .filter(|&v| v > 0)
+            // A nullary producer has neither a receiver nor field
+            // handles. Its empty range cannot authorize any projection.
+            .filter(|&v| v > 0 || (count == 0 && !matches!(context, Context::Top)))
             .ok_or("missing field handles")?;
         let mut pending = Sequence::new(list);
         let mut result = Vec::new();

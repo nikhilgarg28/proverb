@@ -916,7 +916,7 @@ impl Sigs {
                         })
                     })
             } else {
-                Some(req.subject)
+                req.subject
             };
             let field = &demand.requirement;
             let Some((adt, slot)) = key

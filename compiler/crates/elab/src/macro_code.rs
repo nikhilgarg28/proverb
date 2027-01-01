@@ -30,7 +30,7 @@ pub struct Compiled {
     declarations: HashMap<String, proverb_typed::TypedDecl>,
     primitives: Vec<DeclarationOp>,
     views: HashMap<String, Vec<(u32, u32)>>,
-    member_views: HashMap<String, u32>,
+    member_views: HashMap<String, Option<u32>>,
     parameter_views: HashMap<String, u32>,
 }
 

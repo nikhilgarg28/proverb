@@ -54,7 +54,7 @@ pub struct Program {
     pub initializer_inputs: std::collections::HashMap<String, Vec<(u32, u32)>>,
     /// The checked view parameter of each member-list helper.
     #[serde(serialize_with = "crate::record::sorted_map")]
-    pub member_inputs: std::collections::HashMap<String, u32>,
+    pub member_inputs: std::collections::HashMap<String, Option<u32>>,
     #[serde(default, serialize_with = "crate::record::sorted_map")]
     pub parameter_inputs: std::collections::HashMap<String, u32>,
     /// Resolved Ok and Err tags, only for fallible macro entries.
@@ -2964,19 +2964,21 @@ impl Program {
                 .find_map(|tag| argument(p.ty, tag))
                 .map(|ty| (i as u32, ty))
         });
-        let Some((index, subject)) = views.next() else {
-            return;
-        };
-        // The current calling convention supplies one view per execution.
+        let view = views.next();
+        // The current calling convention supplies at most one view.
         if views.next().is_some() {
             return;
         }
-        if world.is_lang(category, "macros.generic") {
-            self.parameter_inputs.insert(path.to_owned(), index);
+        if world.is_lang(category, "macros.fn") || world.is_lang(category, "macros.record") {
+            self.member_inputs
+                .insert(path.to_owned(), view.map(|(index, _)| index));
             return;
         }
-        if world.is_lang(category, "macros.fn") || world.is_lang(category, "macros.record") {
-            self.member_inputs.insert(path.to_owned(), index);
+        let Some((index, subject)) = view else {
+            return;
+        };
+        if world.is_lang(category, "macros.generic") {
+            self.parameter_inputs.insert(path.to_owned(), index);
             return;
         }
         if !world.is_lang(category, "macros.init") {

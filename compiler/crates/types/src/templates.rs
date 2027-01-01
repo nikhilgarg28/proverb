@@ -2285,16 +2285,19 @@ impl Sigs {
             .fn_of_item
             .get(&request.entry)
             .ok_or("unknown declaration producer")?;
-        let declaration = self.adts.get(&request.subject).ok_or("unknown subject")?;
-        let view = subject_view(resolved, self, declaration, true, true, true)?;
-        Ok((
-            fn_path(resolved, self, id),
-            Inputs {
-                fields: Some((0, view)),
-                choices: request.choices,
-                ..Default::default()
-            },
-        ))
+        let mut input = Inputs::default();
+        if let Some(subject) = request.subject {
+            let declaration = self.adts.get(&subject).ok_or("unknown subject")?;
+            let view = subject_view(resolved, self, declaration, true, true, true)?;
+            input.fields = Some((0, view));
+            input.choices = request.choices;
+        } else if !self.fns[id.0 as usize].params.is_empty() {
+            let name = request
+                .name_argument(&resolved.world)
+                .ok_or("expected a name argument")?;
+            input.names.push((0, name.into()));
+        }
+        Ok((fn_path(resolved, self, id), input))
     }
 }
 

@@ -309,10 +309,23 @@ impl FieldSite {
 #[derive(Clone, Copy, Debug)]
 pub struct Invocation {
     pub entry: ItemId,
-    pub subject: ItemId,
+    pub subject: Option<ItemId>,
     pub file: FileId,
     pub bound: u32,
     pub choices: Option<u32>,
+}
+
+impl Invocation {
+    /// Read the validated literal from the written invocation again on
+    /// replay. No syntax node or guest value survives across revisions.
+    pub fn name_argument(self, world: &World) -> Option<String> {
+        let source = world.file(self.file);
+        let call = source.parsed.tree.node(self.bound).child(K::BangExpr)?;
+        literal(
+            call.children().filter(|c| !c.is_token()).nth(1)?,
+            &source.text,
+        )
+    }
 }
 
 /// Selection is per written invocation. An empty result still owns the
@@ -626,10 +639,11 @@ fn mark_inputs(world: &mut World, done: usize) {
             if matches!(
                 entry.result,
                 ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
-            ) && matches!(
-                parameter(world, &plan.names, decl),
-                Some(Input::Subject { .. })
-            ) {
+            ) && match parameter(world, &plan.names, decl) {
+                Some(Input::Subject { .. }) => true,
+                Some(Input::Name(_) | Input::None) => matches!(entry.result, ResultKind::One(_)),
+                _ => false,
+            } {
                 // Only a direct quotation can be published without running
                 // the computation. Never select a different interpreter
                 // because a helper, binding or loop has a familiar shape.

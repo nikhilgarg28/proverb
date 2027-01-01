@@ -819,14 +819,14 @@ impl Scope {
     pub(crate) fn renumber(&mut self, number: impl Fn(ItemId) -> ItemId) {
         for demand in &mut self.demands {
             demand.request.entry = number(demand.request.entry);
-            demand.request.subject = number(demand.request.subject);
+            demand.request.subject = demand.request.subject.map(&number);
             for tr in &mut std::sync::Arc::make_mut(&mut demand.requirement.site).traits {
                 *tr = number(*tr);
             }
         }
         for output in &mut self.attached {
             output.request.entry = number(output.request.entry);
-            output.request.subject = number(output.request.subject);
+            output.request.subject = output.request.subject.map(&number);
         }
         for (_, owner) in &mut self.selectors {
             *owner = owner.map(&number);
@@ -990,7 +990,8 @@ fn prepare(
                     result,
                     ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
                 )
-                && let Some(input @ Input::Subject { .. }) = parameter(w, names, n)
+                && let Some(input @ (Input::Subject { .. } | Input::Name(_) | Input::None)) =
+                    parameter(w, names, n)
             {
                 evaluated.insert(id, result);
                 defs.insert(
@@ -1110,14 +1111,12 @@ fn prepare(
             }
             let results;
             let outputs = if let Some(kind) = evaluated.get(&id) {
-                let subject = subject_id
-                    .ok_or_else(|| invalid(site.span(), "expected a declaration subject"))?;
                 results = records::selected(
                     w,
                     evaluator.as_deref_mut().expect("evaluated entry"),
                     records::Invocation {
                         entry: id,
-                        subject,
+                        subject: subject_id,
                         file,
                         bound: site.index(),
                         choices: matches!(def.input, Input::Subject { choices: true, .. }).then(

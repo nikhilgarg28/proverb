@@ -3123,3 +3123,27 @@ fn main() -> u32 {
         None,
     );
 }
+
+#[test]
+fn free_generators_compute_names_with_the_guest_evaluator() {
+    let src = r#"use std::macros::{Fn, Name, Struct, concat};
+fn prefix(n: Name) -> Name { concat("new_", n) }
+macro fn make(n: Name) -> Fn {
+    let name = prefix(n);
+    `fn $name() -> u32 { 43u32 }`
+}
+macro fn tag() -> Struct {
+    let name = concat("My", "Tag");
+    `struct $name {}`
+}
+make!("answer");
+tag!();
+fn main() -> u32 { let _tag = MyTag {}; new_answer() }"#;
+    let run = program_runner();
+    run(src, 43, None);
+    run(
+        &src.replace("answer", "count").replace("43u32", "42u32"),
+        42,
+        None,
+    );
+}
