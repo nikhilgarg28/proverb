@@ -48,7 +48,7 @@ fn try_compile(
         // The source fixture gives the synthetic function a placeholder
         // body. Only its signature exists in the checked helper program.
         assert!(p.bodies.names().any(|n| n == name));
-        p.bodies.retain(|(n, _)| n != name);
+        p.bodies.retain(|row| row.name() != name);
     }
     let mut program = p.after(&prelude);
     let checked = Checked13::filling(st, &mut program, &FactSearch)?;
@@ -1461,7 +1461,7 @@ fn private_replay_rebuilds_the_program_from_current_bodies() {
         );
         let (resolved, _) = session.resolve(&std, live_macro_module(&text), 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        cache.1.as_mut().unwrap().advance(&resolved, |_| false);
+        cache.1.as_mut().unwrap().advance(&resolved, 1, |_| false);
         let check = |memory| {
             check_for_export_using(
                 &prefix,
