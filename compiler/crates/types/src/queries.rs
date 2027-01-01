@@ -956,8 +956,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         catalog.require(self.reader, self.sigs, &self.needs)?;
         Ok(catalog)
     }
-    /// The same without a check of what implementations define: for a query
-    /// whose answer is an error of one of those.
+    /// The same without a check of what types hold and implementations
+    /// define: for a query whose answer is an error of one of those.
     fn finish_unchecked(&self) -> Result<&'a Catalog> {
         let catalog = &self.sigs.solver;
         catalog.require_unchecked(self.reader, self.sigs, &self.needs)?;
@@ -1921,7 +1921,24 @@ pub(crate) fn parameter_requirements(
             b.bounds(required, trait_scope)?
         };
         b.scope_opaques(&mut context)?;
-        let mut env = Environment::new(b.finish()?, &context);
+        let catalog = match b.finish() {
+            Ok(catalog) => catalog,
+            // The declaration in error may be one that holds this very
+            // application (`struct Tree { inside: Dir<Tree> }`). An argument
+            // lacks its class whatever else is wrong.
+            Err(error) => {
+                let mut env = Environment::new(b.finish_unchecked()?, &context);
+                for (i, t, p) in &args {
+                    if let Some(class) = env.missing_class(asked(p), t)?
+                        && !env.too_large()
+                    {
+                        return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let mut env = Environment::new(catalog, &context);
         for (i, t, p) in &args {
             if env.well_formed(t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
@@ -2018,6 +2035,81 @@ pub(crate) fn asked(p: &Generic) -> Asked {
         phantom: p.phantom,
         logical: p.logical,
     }
+}
+
+/// Whether an argument of a type among `types`, which the function `f`
+/// writes, has a class only by a condition that the core doesn't record: one
+/// on a type that is no parameter (`where L<T>: Discard`), or one of a
+/// trait's member without a default on `Self` or the trait's parameters.
+pub(crate) fn needs_unrecorded_class(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    f: &FnSig,
+    types: impl IntoIterator<Item = Ty>,
+) -> bool {
+    let node = reader.node(f.file, f.node);
+    let mut generics = f.generics.clone();
+    let mut unrecorded = Builder::new(reader, sigs, store)
+        .function_where_bounds(f)
+        .is_err();
+    if f.owner.is_none()
+        && node.child(K::Block).is_none()
+        && let Some(of) = f.trait_owner.and_then(|id| sigs.traits.get(&id))
+    {
+        // the trait's own marks
+        let own = std::iter::once(crate::items::self_generic(of.local));
+        for (g, own) in generics
+            .iter_mut()
+            .zip(own.chain(of.generics.iter().cloned()))
+        {
+            unrecorded |= asked(g) != asked(&own);
+            (g.copy, g.maybe_linear, g.maybe_local) = (own.copy, own.maybe_linear, own.maybe_local);
+        }
+    }
+    if !unrecorded {
+        return false;
+    }
+    let lacks = |ty, asked| {
+        let found = associated_value_classes(
+            reader,
+            sigs,
+            store,
+            (f.file, &generics, &f.bounds),
+            ty,
+            asked,
+        );
+        matches!(found, Ok(Some(_)))
+    };
+    let (mut todo, mut seen) = (types.into_iter().collect::<Vec<_>>(), Vec::new());
+    while let Some(ty) = todo.pop() {
+        if seen.contains(&ty) {
+            continue;
+        }
+        seen.push(ty);
+        let list = match store.kind(ty) {
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                todo.push(t);
+                continue;
+            }
+            Kind::FnPtr(l, result, _) => {
+                todo.push(result);
+                l
+            }
+            _ => continue,
+        };
+        let arguments = (0..store.len(list)).map(|i| store.at(list, i));
+        todo.extend(arguments.clone());
+        if let Kind::Adt(id, _) = store.kind(ty)
+            && let Some(data) = sigs.adts.get(&id)
+            && (data.generics.iter().zip(arguments))
+                .any(|(g, t)| g.kind == GenericKind::Type && lacks(t, asked(g)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The class an implementation's associated value `ty` lacks of those its

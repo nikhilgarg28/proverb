@@ -39,7 +39,7 @@ been confirmed.
 | `ops.index` | The shape of `Index`: a permission parameter and a logic member for the bound |
 | `ops.for.kept` | A `for` keeps no fact about its loop variable (pending O-1) |
 | `mem.lend.slice` | `with_raw` for slices |
-| `mem.inline.forget` | `forget_empty` as a primitive |
+| `mem.inline.forget` | `forget_empty` for unions other than `Slot`. For arrays of slots it is [a trusted function of `std`](../design/decisions/forget-empty-is-trusted.md) |
 | `core.*`, `elab.*` | Chapters 13 and 14 are a first statement of the core and the elaboration. The checking rules are given for the main forms, not all; the soundness statement is unproved |
 | `mem.abandon` | The argument that leaving out the read is sound has not been written against the memory model |
 | `mem.containers.release` | `Book<a>` and the block-counting convention are named, not defined |

@@ -1,0 +1,12 @@
+{
+  "question": "May a `let` keep what a computed value leads to?",
+  "spec": [
+    "ops.deref.coerce"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Point { pub x: u32, pub y: u32 }\n\npub struct Named { pub id: u32, pub at: Point }\n\nimpl Deref for Named {\n    type Target = Point;\n    type Needs = ();\n    fn deref(&self) -> &Point { &self.at }\n}\n\nfn make() -> Named { Named { id: 1, at: Point { x: 2, y: 3 } } }\n\nfn f() -> u32 {\n    let p: &Point = &make();\n    p.x\n}\n\n// f() => 2\n"
+  }
+}

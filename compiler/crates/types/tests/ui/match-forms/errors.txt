@@ -172,21 +172,12 @@ error[P0244]: this arm's pattern cannot fail, so a name proves nothing
     = `h: p =>` names a proof that the scrutinee has the shape `p`, which needs a place
 help: remove the name
 
-error[P0245]: `b` is linear, and the pattern would drop it
-   --> app/main.prvb:157:19
-    |
-157 |     let Pair { a, .. } = p;
-    |                   ^^ left unbound here
-    |
-    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
-help: bind it and use it, or match by `&` to leave it in place
-
 error[P0245]: the `Ticket` is linear, and the pattern would drop it
    --> app/main.prvb:172:20
     |
 172 |     match { t } { (_, n) => n }
     |                    ^ left unbound here
     |
-    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+    = a value of a `!Discard` type must be used exactly once, and this part will no longer be available
 help: bind it and use it, or match by `&` to leave it in place
 

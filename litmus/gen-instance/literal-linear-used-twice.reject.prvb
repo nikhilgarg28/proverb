@@ -1,0 +1,29 @@
+//~ question: Does a struct literal demand the class that the struct asks of its parameter, so that the struct's drop can't use a linear value twice?
+//~ spec: core.check.instance
+
+trait Eat { fn eat(self); }
+
+#[derive(!Discard)]
+struct Once { n: u32 }
+
+impl Eat for Once {
+    fn eat(self) { let Once { n: _n } = self; }
+}
+
+struct Pair<T: Copy + Eat> { x: T }
+
+impl<T: Copy + Eat> Drop for Pair<T> {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        let a = self.x;
+        a.eat();
+        a.eat();
+    }
+}
+
+fn main() {
+    let _s = Pair { x: Once { n: 1 } }; //~ error[P0225]: Once is not Copy
+}

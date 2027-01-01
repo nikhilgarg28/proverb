@@ -1,0 +1,27 @@
+use std::cell::PrimitiveCell;
+import c "t.h" {
+    trusted "changes it through &" fn rc_set(c: &RCell, n: u32);
+    trusted "reads it" fn rc_get(c: &RCell) -> u32;
+}
+struct RCell { b: PrimitiveCell<u32> }
+struct Pair { a: RCell, n: u32 }
+fn change(c: &RCell) { rc_set(&c, 2); }
+fn main() -> u32 {
+    let p = Pair { a: rc_make(1), n: 5 };
+    change(&p.a);
+    let _kept: @(p.n === 5u32) = _;      // what lies outside the cell stays known
+    let first = rc_get(&p.a);
+    rc_set(&p.a, 7);
+    let second = rc_get(&p.a);
+    let moved = p;
+    let third = rc_get(&moved.a);
+    if first != 2 { return 1; }
+    if second != 7 { return 2; }
+    if third != 7 { return 3; }
+    42
+}
+
+fn rc_make(n: u32) -> RCell {
+    let (_, b, _right) = PrimitiveCell::new(n);
+    RCell { b }
+}

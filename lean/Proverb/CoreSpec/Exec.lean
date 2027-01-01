@@ -71,11 +71,12 @@ deriving instance BEq for Hold
 structure Oracle (Tm LT : Type) where
   /-- Both images of each argument fit its parameter (core.level.check). -/
   writtenLevelsOk : List (String × LT) → Stmt Tm LT → Bool
+  /-- Each argument of a type that the statement writes has the classes its
+  parameter asks for (`core.check.instance`). -/
+  writtenClassesOk : Stmt Tm LT → Bool := fun _ => true
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
-  /-- `Decls.misgiven`. -/
-  misgiven : CTy Tm LT → Bool := fun _ => false
   memberBounds : List (String × LT) → Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
@@ -1376,8 +1377,6 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
-    need (!O.misgiven ty)
-      (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1397,8 +1396,6 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (ty, K.struct ty ((rf.map Prod.fst).zip ts ++ lf), S1)
   | .variant ty v os lts => do
     need (ty != .bool) (err "core.syntax.statements" "a bool is a constant")
-    need (!O.misgiven ty)
-      (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
     let some Us := payloadOf D ty v | throw (err "core.syntax.statements" s!"no variant {v}")
     let (Ts, ts, S1) ← operands K D O S os
     let runtime := Us.filter fun U => !U.isLogical
@@ -1774,12 +1771,14 @@ def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => t
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
     need (O.writtenLevelsOk S.logic (.var x T s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.var x T s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!O.unsized T) (err "core.ctx.unsized" "a local of an unsized type")
     need (!O.lentOnly T) (err "core.check.merged" "a local of a type that is only lent")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
     need (O.writtenLevelsOk S.logic (.assign p r s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.assign p r s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
@@ -1881,6 +1880,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       inRest <| checkStmt sig J S1 s
   | .openAny p T names lnames body => do
     need (O.writtenLevelsOk S.logic (.openAny p T names lnames body)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.openAny p T names lnames body)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (rp, T', c) ← place K D O S p
     let .whole t := c | throw (err "core.any.open" "the place is not whole")
     need (O.convTy S.logic [] T' T) (err "core.any.open" "the place is not of the type the open writes")
@@ -2031,6 +2031,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     arrives K D O S (l ++ ".exit") js as
   | .ret o gs => do
     need (O.writtenLevelsOk S.logic (.ret o gs)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.ret o gs)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
     -- the logical results come first, and the result's type names them
@@ -2102,6 +2103,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
     need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.holdCall x f as ls ys us s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
@@ -2125,6 +2127,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J S1 s
   | .enter v f x as bs s => do
     need (O.writtenLevelsOk S.logic (.enter v f x as bs s)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.enter v f x as bs s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let some fs := D.sig f.callee f.evidence | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement a scope trait's enter")
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")

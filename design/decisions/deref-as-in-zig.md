@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0148, issue deref
 - **Audit:** Replaces the prefix `*r` of `ops.deref` and DECISIONS.md. A dot follows one type and no longer any number, as in Zig. That an argument and an operand do not follow stays. Replaces the answer of 22:04Z the same day, that `&x` follows where the parameter's type asks for it, and the exception for `Static` that RFC 0138 had proposed
+- **Superseded by:** [deref-as-in-rust](deref-as-in-rust.md)

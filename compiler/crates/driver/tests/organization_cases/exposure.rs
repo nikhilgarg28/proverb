@@ -1,6 +1,6 @@
 //! Compare the manifest compiler with Lean for public dependency rules.
 
-use super::{Scratch, check, package, proverb, reference, rustc, write};
+use super::{Scratch, check, every, package, proverb, reference, rustc, write};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -281,9 +281,11 @@ fn cases() -> Vec<ExposureCase> {
 #[test]
 fn public_dependency_paths_and_exposure_are_enforced() {
     let scratch = Scratch::new();
-    for (index, case) in cases().iter().enumerate() {
-        case.execute(&scratch.0.join(index.to_string()));
-    }
+    every(
+        &cases(),
+        |case| &case.label,
+        |index, case| case.execute(&scratch.0.join(index.to_string())),
+    );
 }
 
 #[test]

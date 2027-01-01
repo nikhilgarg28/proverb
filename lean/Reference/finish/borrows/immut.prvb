@@ -1,0 +1,13 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(n: N) {
+    let n = n;
+    set(&mut n.x, 1);
+}

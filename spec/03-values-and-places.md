@@ -109,6 +109,23 @@ An access lasts as long as the call it is an argument to, the accessor
 access it belongs to, or the alias that names it. A read of a `Copy` value ends with its expression, so
 `v.push(v.len())` is accepted.
 
+Evaluate arguments from left to right, counting a method receiver as
+the first argument. When an argument borrows a
+place, fix the place then, including the values of its indices. All
+`&` and `&mut` argument accesses begin together at call entry. Reads
+of `Copy` values and moves in other arguments have finished by then.
+At entry each borrowed place must be whole and available, and the
+accesses must satisfy `values.exclusive`. The callee and its contract
+see the values in those places at entry, including writes by later
+arguments.
+
+An accessor used to select an argument place runs when evaluation
+reaches it. Its own arguments are borrowed from that inner call until
+the outer call returns. Thus a mutable accessor on `p` in the first
+argument excludes a read of `p.b` in the second, even if the accessor
+returns only `p.a`. A lending block around a call still holds its owner while
+evaluating all arguments (`elab.receiver.order`).
+
 r[values.exclusive.fields]
 Accesses to distinct fields of one struct do not conflict.
 
@@ -196,8 +213,20 @@ assigning a whole value. Where the shapes agree, the local retains the
 common shape under the ordinary join rules. An owned local that is not plain, with no outstanding
 borrow, may also be whole on some paths and moved-out on others: each
 path that has it whole drops it at its end, before the paths meet, and it
-is unavailable after the merge. Other nonplain places, and borrowed
-places, still require agreement. There are no run-time drop flags.
+is unavailable after the merge.
+
+At the same merges, this path-end drop also applies to a whole field
+of an owned struct or tuple that may be opened, including a nested
+field. Drop only the parts whole on this path and moved out on another.
+Visit them in declaration order within each local, descending into each
+product before its next sibling. Other fields retain their common state.
+Every such drop must be permitted there, with its permissions available
+and no conflicting borrow. A remaining linear field cannot be discarded.
+Every `break` and implicit exit to the same loop exit merges this way,
+as do normal completion and early exits from a `try` block. Entry, a
+back edge and `continue` must still satisfy the loop head. Other nonplain
+places and borrowed places, including fields behind `&mut`, still
+require agreement. There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
@@ -227,11 +256,18 @@ For a temporary struct or tuple scrutinee, the ignored parts remain in
 the temporary. When the match exits, ordinary cleanup drops any parts
 left in that temporary before the enclosing computation continues.
 
-For an enum scrutinee, a by-value arm that binds a payload field may
-take the variant apart. A by-value match on a nonplain enum consumes it
-in every arm when any arm moves out of a variant. In other matches, a
-tag-only arm retains its place. An arm that takes an enum variant apart
-drops the unbound payload when the arm ends.
+In a by-value match whose scrutinee is an enum, if any arm moves out
+a payload field or binds a payload field of a `!Discard` enum whose
+payload fields are all plain, every arm that names a variant takes the
+enum apart and consumes it. An arm with only `_` or a name for the
+whole value keeps the enum whole. If no arm moves or binds such a
+field, the enum stays in place with one exception. A by-value match
+of a payload-free `!Discard` enum consumes it before the selected arm
+body runs if every variant is named by an unguarded arm.
+An irrefutable `let` naming the sole variant also
+consumes it. A wildcard names no variant. A borrowed match leaves
+the obligation with the owner. An arm that takes an enum variant
+apart drops the unbound payload when the arm ends.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole
@@ -279,7 +315,8 @@ method would never run.
 
 r[values.drop.union]
 A union value cannot be dropped implicitly unless its variant is known at
-that point ([ops.union](06-operations.md)).
+that point, or dropping does nothing in every variant
+([ops.union](06-operations.md)).
 
 ## Naming a place
 
