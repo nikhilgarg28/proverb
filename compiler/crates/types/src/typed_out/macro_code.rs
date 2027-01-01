@@ -943,7 +943,11 @@ impl<'a> Emit<'a> {
             node: t::NodeId(call.index()),
             ty: self.ty(call, ty)?,
             role: t::Role::Runtime,
-            kind: t::ExprKind::Struct { fields, base: None },
+            kind: t::ExprKind::Struct {
+                fields,
+                definition: None,
+                base: None,
+            },
         })
     }
 

@@ -769,6 +769,7 @@ fn a_struct_value_lists_its_fields_in_declaration_order() {
         point,
         K::Struct {
             fields: vec![("y".into(), ya), ("x".into(), zero)],
+            definition: None,
             base: None,
         },
     );
@@ -3447,6 +3448,7 @@ fn a_logical_field_is_its_recursors_projection() {
         Role::Term,
         K::Struct {
             fields: vec![("n".into(), four)],
+            definition: None,
             base: None,
         },
     );
@@ -3763,6 +3765,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         Role::Term,
         K::Struct {
             fields: vec![("n".into(), three)],
+            definition: None,
             base: None,
         },
     );
@@ -3771,6 +3774,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         account,
         K::Struct {
             fields: vec![("bal".into(), bal), ("credits".into(), made)],
+            definition: None,
             base: None,
         },
     );

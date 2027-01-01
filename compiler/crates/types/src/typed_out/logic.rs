@@ -1524,7 +1524,11 @@ impl<'a> Emit<'a> {
             };
             fields.push((name.text(self.text).to_string(), value));
         }
-        Ok(t::ExprKind::Struct { fields, base: None })
+        Ok(t::ExprKind::Struct {
+            fields,
+            definition: None,
+            base: None,
+        })
     }
 
     /// `S { x }` in logical code: the local `x`, read as its model when

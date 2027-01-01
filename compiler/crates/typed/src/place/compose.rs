@@ -508,7 +508,11 @@ impl Placer<'_> {
                 layout[i].0
             ));
         }
-        Ok(ExprKind::Struct { fields, base: None })
+        Ok(ExprKind::Struct {
+            fields,
+            definition: None,
+            base: None,
+        })
     }
 
     fn plain_expression<'a>(&self, d: &'a TypedDecl) -> R<&'a FnDecl> {
@@ -881,6 +885,7 @@ impl Placer<'_> {
         } else {
             ExprKind::Struct {
                 fields: members.iter().map(|f| f.name.clone()).zip(values).collect(),
+                definition: None,
                 base: None,
             }
         })

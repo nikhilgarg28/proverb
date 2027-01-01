@@ -3330,6 +3330,10 @@ impl Elaborated {
         match self {
             Elaborated::Fn(f) => {
                 f.sig.ids(m);
+                for (signature, body) in &mut f.constructors {
+                    signature.ids(m);
+                    body.ids(m);
+                }
                 if let Some(pair) = &mut f.adapter {
                     pair.sig.ids(m);
                     pair.body.ids(m);
@@ -3499,6 +3503,7 @@ impl PendingDecider {
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElabFn {
+    constructors: Vec<(c::FnSig, c::SharedBody)>,
     adapter: Option<Box<restate::Adapter>>,
     pub name: String,
     pub sig: c::FnSig,
@@ -3690,10 +3695,12 @@ fn elaborate_with_reads(
             let mut strings = BTreeMap::new();
             let mut placed = Vec::new();
             let mut pointers = BTreeMap::new();
+            let mut constructors = Vec::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
+                    constructors = body.constructors;
                     strings = body.strings;
                     placed = body.constants;
                     pointers = body.pointers;
@@ -3734,6 +3741,7 @@ fn elaborate_with_reads(
                 None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
+                constructors,
                 adapter,
                 sig,
                 body: body.map(|body| c::SharedBody::new(name.clone(), &body)),
@@ -8458,7 +8466,9 @@ impl Types<'_> {
             },
             K::Tuple(es) if es.is_empty() => c::Datum::Const { c: c::Const::Unit },
             K::Tuple(es) => c::Datum::Fields { xs: all(st, es)? },
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let declared = match self.ty(st, e.node, e.ty)? {
                     c::Ty::Named { name, .. } => self.env.structs.get(&*name),
                     _ => None,
@@ -11518,6 +11528,7 @@ enum WrappedValue {
 }
 
 struct Body<'a> {
+    constructors: Vec<(c::FnSig, c::SharedBody)>,
     st: &'a mut Store,
     tys: Types<'a>,
     /// The logical locals the body defines (`let x = t`), with their
@@ -12070,6 +12081,85 @@ fn lent_roots(a: &c::Arg) -> Vec<String> {
 }
 
 impl<'a> Body<'a> {
+    /// A private constructor is an ordinary checked function, local to
+    /// this expansion. The kernel checks the module on its body and checks
+    /// the caller's moves independently. No source path can name it.
+    fn quoted_constructor(
+        &mut self,
+        home: &str,
+        ty: c::Ty,
+        fields: Vec<(usize, String, c::Ty, c::Operand)>,
+    ) -> c::RVal {
+        let name = format!(
+            "{}$constructor{}",
+            self.tys.d.path_of(self.tys.d.path),
+            self.constructors.len()
+        );
+        let take = |x: String, ty: &c::Ty| {
+            let p = c::Place::Loc { x };
+            if self.copy(ty) {
+                c::Operand::Copy { p }
+            } else {
+                c::Operand::Move { p }
+            }
+        };
+        let mut params = vec![];
+        let mut args = vec![];
+        let mut members = vec![];
+        for (i, field, field_ty, value) in fields {
+            let x = format!("p{i}");
+            members.push((field, take(x.clone(), &field_ty)));
+            params.push((x, (c::Mode::Val, field_ty)));
+            args.push(c::Arg::Val { o: value });
+        }
+        let sig = c::FnSig {
+            type_params: vec![],
+            generic: vec![],
+            params,
+            needs: vec![],
+            ret: c::FnResult::Owned { ty: ty.clone() },
+            result: "result".into(),
+            gives: vec![],
+            results: 0,
+            c_abi: false,
+            drop_def: false,
+            erased: false,
+            intrinsic: None,
+            closed: vec![],
+            module: Some(home.to_owned()),
+        };
+        let body = c::Stmt::Var {
+            x: "r".into(),
+            ty: ty.clone(),
+            rest: Box::new(c::Stmt::Assign {
+                p: c::Place::Loc { x: "r".into() },
+                r: c::RVal::Struct {
+                    ty: ty.clone(),
+                    fields: members,
+                    logical: vec![],
+                },
+                rest: Box::new(c::Stmt::Ret {
+                    o: take("r".into(), &ty),
+                    gives: vec![],
+                }),
+            }),
+        };
+        self.constructors
+            .push((sig, c::SharedBody::new(name.clone(), &body)));
+        c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn { g: name.into() },
+                types: List::new(),
+                indices: List::new(),
+                evidence: List::new(),
+            },
+            args,
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        }
+    }
+
     /// `t` interned in the program's store.
     fn id(&mut self, t: &c::TmTree) -> c::Tm {
         c::tree::id(self.st, t)
@@ -12675,6 +12765,7 @@ impl<'a> Body<'a> {
             elements: vec![],
             covering: vec![],
             gives: &f.gives,
+            constructors: vec![],
             module_output: f.attrs.module_output,
             result_gives,
             result_temp: None,
@@ -13613,7 +13704,10 @@ impl<'a> Body<'a> {
     /// value's type has where the struct declares that field's type with
     /// the index (`Raw { bytes, .. }` with `bytes: Bytes<a, n>`).
     fn struct_literal_ty(&mut self, e: &t::Expr) -> R<Option<c::Ty>> {
-        let t::ExprKind::Struct { fields, base: None } = &e.kind else {
+        let t::ExprKind::Struct {
+            fields, base: None, ..
+        } = &e.kind
+        else {
             return Ok(None);
         };
         let t::Ty::Adt {
@@ -22058,7 +22152,11 @@ impl<'a> Body<'a> {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
             },
-            K::Struct { fields, base } => {
+            K::Struct {
+                fields,
+                base,
+                definition,
+            } => {
                 if base.is_some() {
                     return unsupported(e.node, "struct update syntax");
                 }
@@ -22069,6 +22167,23 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(&**name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
+                // Move only the construction into the defining module.
+                // Evaluate every argument in the caller, including splices.
+                let home = definition.as_deref().filter(|home| {
+                    let Some(scope) = decl.sealed.as_deref().filter(|s| !s.is_empty()) else {
+                        return false;
+                    };
+                    let in_scope = |module: &str| {
+                        module
+                            .strip_prefix(scope)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+                    };
+                    in_scope(home)
+                        && !in_scope(&self.tys.d.module)
+                        && decl.fields.iter().all(|(_, logical)| !logical)
+                        && matches!(&ty, c::Ty::Named { args, indices, .. }
+                            if args.is_empty() && indices.is_empty())
+                });
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
                 // Logical fields emit no statements. In particular, reading
@@ -22081,6 +22196,7 @@ impl<'a> Body<'a> {
                     })
                     .unwrap_or(0);
                 let mut runtime = vec![];
+                let mut params = vec![];
                 let mut logical = vec![];
                 if fields.len() != decl.fields.len() {
                     return unsupported(e.node, "a struct with a field left out");
@@ -22096,11 +22212,20 @@ impl<'a> Body<'a> {
                     } else {
                         let early = i < last
                             || Self::copied_before_move(v, fields[i + 1..].iter().map(|(_, v)| v));
-                        runtime.push((index, (f.clone(), self.operand_before(v, early)?)));
+                        let value = self.operand_before(v, early)?;
+                        if home.is_some() {
+                            params.push((index, f.clone(), self.ty(v)?, value));
+                        } else {
+                            runtime.push((index, (f.clone(), value)));
+                        }
                     }
                 }
                 runtime.sort_unstable_by_key(|(index, _)| *index);
                 logical.sort_unstable_by_key(|(index, _)| *index);
+                if let Some(home) = home {
+                    params.sort_unstable_by_key(|(index, ..)| *index);
+                    return Ok(self.quoted_constructor(home, ty, params));
+                }
                 c::RVal::Struct {
                     ty,
                     fields: runtime.into_iter().map(|(_, field)| field).collect(),

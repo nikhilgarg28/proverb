@@ -1078,6 +1078,10 @@ pub enum ExprKind {
         len: LenKey,
     },
     Struct {
+        /// Only an explicit constructor in a checked template carries its
+        /// definition module. A splice keeps the origin of its own code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        definition: Option<Box<str>>,
         fields: Vec<(String, Expr)>,
         base: Option<Box<Expr>>,
     },

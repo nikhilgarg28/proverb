@@ -43,7 +43,7 @@ fn opens(e: &t::Expr) -> bool {
         | K::Call { args, .. }
         | K::Tuple(args)
         | K::Variant { fields: args, .. } => args.iter().any(opens),
-        K::Struct { fields, base } => {
+        K::Struct { fields, base, .. } => {
             fields.iter().any(|(_, e)| opens(e)) || base.as_deref().is_some_and(opens)
         }
         K::Model(e) | K::Field { base: e, .. } | K::Use { place: e, .. } => opens(e),

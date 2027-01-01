@@ -183,7 +183,7 @@ pub(super) trait Visit<'a> {
             }
             K::Use { place, .. } | K::Borrow { place, .. } => self.expr(place),
             K::Tuple(es) | K::Array(es) => self.exprs(es),
-            K::Struct { fields, base } => {
+            K::Struct { fields, base, .. } => {
                 self.exprs(fields.iter().map(|(_, e)| e));
                 self.exprs(base.as_deref());
             }

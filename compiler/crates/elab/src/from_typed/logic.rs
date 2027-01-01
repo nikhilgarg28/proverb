@@ -5821,7 +5821,9 @@ impl Types<'_> {
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
             // fields the logical values given, in declaration order
             // (`types.logical.snapshot`)
-            K::Struct { fields, base: None } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
+            K::Struct {
+                fields, base: None, ..
+            } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
                 let shape = self.snapshot_shape(e.node, *u)?;
                 let Some(decl) = self.env.fields_of(&shape) else {
                     return unsupported(e.node, "this logical form");
@@ -5842,7 +5844,9 @@ impl Types<'_> {
             K::Struct { base: None, .. } | K::Variant { .. } if self.holds_snapshots(e.ty) => {
                 self.snapshot(e, s)
             }
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
                     return unsupported(e.node, "this logical form");
@@ -8586,7 +8590,9 @@ impl Types<'_> {
                 s: Arc::new(shape()?),
                 values: es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             },
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let s = shape()?;
                 let Some(parts) = self.env.fields_of(&s) else {
                     return unsupported(e.node, "a struct of this type");

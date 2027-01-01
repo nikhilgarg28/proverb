@@ -5345,7 +5345,11 @@ impl<'a> Emit<'a> {
                             let v = self.constant_expr(at, v, field.ty, Some(&applied))?;
                             fields.push((name.clone(), v));
                         }
-                        t::ExprKind::Struct { fields, base: None }
+                        t::ExprKind::Struct {
+                            fields,
+                            definition: None,
+                            base: None,
+                        }
                     }
                     _ => return Err(wrong()),
                 }
@@ -6972,6 +6976,7 @@ impl<'a> Emit<'a> {
                         ("start".to_string(), self.value(start)?),
                         ("end".to_string(), self.value(end)?),
                     ],
+                    definition: None,
                     base: None,
                 }
             }
@@ -8783,6 +8788,7 @@ impl<'a> Emit<'a> {
                     .iter()
                     .map(|(n, f)| Ok((n.clone(), self.pattern_term(f)?)))
                     .collect::<R<Vec<_>>>()?,
+                definition: None,
                 base: None,
             },
             t::PatKind::Wild | t::PatKind::Struct { rest: true, .. } => {
@@ -9531,7 +9537,11 @@ impl<'a> Emit<'a> {
                 .enumerate()
                 .map(|(i, a)| Ok((i.to_string(), self.value(a)?)))
                 .collect::<R<Vec<_>>>()?;
-            return Ok(t::ExprKind::Struct { fields, base: None });
+            return Ok(t::ExprKind::Struct {
+                fields,
+                definition: None,
+                base: None,
+            });
         }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
@@ -10302,7 +10312,15 @@ impl<'a> Emit<'a> {
                 rest: false,
             },
         };
-        let tail = self.node_expr(at, ty, t::ExprKind::Struct { fields, base: None });
+        let tail = self.node_expr(
+            at,
+            ty,
+            t::ExprKind::Struct {
+                fields,
+                definition: None,
+                base: None,
+            },
+        );
         Ok(t::ExprKind::Block(t::Block {
             node,
             ty,
@@ -10331,6 +10349,7 @@ impl<'a> Emit<'a> {
         {
             return Ok(t::ExprKind::Struct {
                 fields: vec![(String::new(), self.value(hole)?)],
+                definition: None,
                 base: None,
             });
         }
@@ -10374,7 +10393,11 @@ impl<'a> Emit<'a> {
         if n.children().any(|c| c.kind() == K::DotDot) {
             return unsupported(n, "a struct literal with `..`");
         }
-        Ok(t::ExprKind::Struct { fields, base: None })
+        Ok(t::ExprKind::Struct {
+            fields,
+            definition: None,
+            base: None,
+        })
     }
 }
 

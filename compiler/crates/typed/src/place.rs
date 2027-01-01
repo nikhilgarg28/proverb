@@ -1239,12 +1239,22 @@ impl<'f> Placer<'f> {
                 value: self.boxed(c, value)?,
                 len: len.clone(),
             },
-            K::Struct { fields, base: None } if matches!(fields.as_slice(),[(name,_)] if name.is_empty()) =>
-            {
+            K::Struct {
+                fields, base: None, ..
+            } if matches!(fields.as_slice(),[(name,_)] if name.is_empty()) => {
                 let expected = self.ty(c, e.ty)?;
                 self.initializers(c, &fields[0].1, expected)?
             }
-            K::Struct { fields, base } => K::Struct {
+            K::Struct {
+                fields,
+                base,
+                definition,
+            } => K::Struct {
+                definition: definition.clone().or_else(|| {
+                    let template = c.template?;
+                    matches!(template.ty(e.ty), Ty::Adt { .. })
+                        .then(|| template.module.as_str().into())
+                }),
                 fields: fields
                     .iter()
                     .map(|(n, v)| Ok((n.clone(), self.expr(c, v)?)))

@@ -1048,7 +1048,10 @@ fn tuple_parts(value: &Expr, parts: &mut Vec<Scalar>) -> Result<(), String> {
 /// The emitter has canonicalized the field order and supplied any
 /// missing optional fields. An omitted value differs from false or zero.
 fn option_values(record: &Expr, optional: &[bool]) -> Result<Vec<Option<RecordValue>>, String> {
-    let ExprKind::Struct { fields, base: None } = &record.kind else {
+    let ExprKind::Struct {
+        fields, base: None, ..
+    } = &record.kind
+    else {
         return Err("expected an options record".into());
     };
     if fields.len() != optional.len() {
@@ -1076,7 +1079,9 @@ fn option_values(record: &Expr, optional: &[bool]) -> Result<Vec<Option<RecordVa
                         variant.clone(),
                         fields.iter().map(value).collect::<Result<_, _>>()?,
                     )),
-                    ExprKind::Struct { fields, base: None } => {
+                    ExprKind::Struct {
+                        fields, base: None, ..
+                    } => {
                         let mut parts = fields
                             .iter()
                             .map(|(name, v)| value(v).map(|x| (name.clone(), x)))
