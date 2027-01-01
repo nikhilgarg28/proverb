@@ -1,0 +1,14 @@
+{
+  "question": "Does a slice of a type parameter cross for numbers?",
+  "spec": [
+    "rust.generic.borrows.slices"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn first<T: Copy>(xs: &[T]) -> T { xs[0] }\n",
+    "app/src/main.prvb": "use rust::helpers::first;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let xs = [5u32, 6];\n    if first(&xs[..]) == 5 { 0 } else { 1 }\n}\n"
+  }
+}

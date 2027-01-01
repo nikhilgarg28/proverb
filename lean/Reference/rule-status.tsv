@@ -978,6 +978,8 @@ rust.claims	outside the fragment
 rust.drop	outside the fragment
 rust.generic	outside the fragment
 rust.generic.borrows	outside the fragment
+rust.generic.borrows.handles	outside the fragment
+rust.generic.borrows.slices	outside the fragment
 rust.generic.bounds	outside the fragment
 rust.generic.instances	outside the fragment
 rust.generic.lifetimes	outside the fragment

@@ -1,6 +1,6 @@
 # RFC 0234: Generic Rust functions and types are generic in Proverb
 
-- **Status:** proposed
+- **Status:** draft
 - **Issue:** issues/rust-type-parameters.md
 - **Supersedes:** none
 
@@ -29,7 +29,7 @@ use rust::rand::{Rng, StdRng};
 use rust::rust_std::collections::HashMap;
 
 // Generic code of the program can use it as well.
-fn roll<R: Type + ?Discard + Rng>(r: &mut R) -> u32 needs(&Rust, &R::Needs) { rust::dice::pick(&mut r) }
+fn roll<R: Type + ?Discard + Rng>(r: &mut R) -> u32 needs(&Rust, &R::Needs) { rust::dice::pick(r) }
 
 let mut ages: HashMap<String, u32> = HashMap::new();    // the third parameter has a default in Rust
 ages.insert(name, 41);
@@ -49,12 +49,13 @@ bounds, in the program's own generic code too, and reports an error in the progr
 **Values and handles.** A type argument is either a value that is copied at the boundary, as `u32` or `Option<String>`, or a handle. An `Option<Regex>` is neither, since in Rust the regex lies inside it, and in
 Proverb a pointer does.
 
-**References to `T` that Rust returns** have a form that depends on `T`, as without this RFC: `get` of a map gives an `Option<u32>` for numbers and an `Option<Ref<k, V>>` for a handle. `Type` has an associated type for it,
-`Lent<k>`. A `&mut T` is a `rust::prelude::RefMut<k, T>`, which has `set` for a new value, so a program can count with `entry`:
+**References to `T` that Rust returns** have a form that depends on `T`, as without this RFC: `get` of a map gives an `Option<&'a u32>` for numbers, an `Option<&'a str>` for text and an `Option<Ref<'a, V>>` for a handle. `Type` has an associated type for it,
+`Lent<'a>`. A number has the same layout in both languages, so a program can count as in Rust. A handle in Proverb is a pointer to the Rust value, and a `&'a V` of Rust leads to the value itself. So a small type stands between the two, which
+`Deref` follows:
 
 ```proverb-loose
-let mut n = counts.entry(word).or_insert(0u32);
-n.set(n.get() + 1);
+*counts.entry(word).or_insert(0u32) += 1;
+let n = names.get(&3u32)?.len();      // through a `Ref<'a, Name>`
 ```
 
 **The second step.** Today the bridge is built before Proverb checks the program. With this RFC its declarations are still made before. Its Rust code is compiled after, when the
@@ -70,7 +71,8 @@ compiler knows each type that a generic function is called with. `proverb check`
 - These kinds of bounds were written in Proverb by hand, and each works: a trait with parameters, as `SampleRange<T>`; an associated type that is given, as `Item = X` or `Item = (X, Y)`, or bounded, as `I::Item: Into<Id>`;
   a generic method, a method without `self`, and a trait that builds on another. With `Item = (X, Y)` the call has to write `X` and `Y`, since Proverb doesn't infer them.
   Two things can't be written: a trait with a constant that each type gives, and `&X` as a type argument, since a borrow is no type in Proverb.
-- An associated type with a key, as `Lent<k>`, is in the specification (`gen.assoc`), but the compiler doesn't support one in a signature yet.
+- These trials used today's references, before RFC 0227. Nothing of `Lent`, `Ref` and `RefMut` was tried with the new ones.
+- An associated type with a lifetime, as `Lent<'a>`, is in the specification (`gen.assoc`), but the compiler doesn't support one in a signature yet.
 - Nothing of the second step is built, nor is moving a value in and out for `&mut T` tried.
 - A changed bridge tried the functions that are left out for a type parameter, now with types of the crates, `Vec` and `char`, in 15 popular crates.
   110 of 236 have at least one type that works. Another 47 have two open parameters, which the trial didn't try. `random_range` of `rand` is one of them. Its argument is a `Range<u32>`, so it needs
@@ -83,14 +85,16 @@ compiler knows each type that a generic function is called with. `proverb check`
 | `rust.generic` | `litmus-packages/generic-rust/own-generic-function.accept.json`, `litmus-packages/generic-rust/bound-not-met.reject.json` |
 | `rust.generic.types` | `litmus-packages/generic-rust/rust-type-as-argument.accept.json`, `litmus-packages/generic-rust/type-of-the-program.reject.json` |
 | `rust.generic.type` | `litmus-packages/generic-rust/map-of-numbers.accept.json`, `litmus-packages/generic-rust/argument-not-known.reject.json` |
-| `rust.generic.borrows` | `litmus-packages/generic-rust/set-through-entry.accept.json`, `litmus-packages/generic-rust/set-while-lent.reject.json` |
+| `rust.generic.borrows` | `litmus-packages/generic-rust/set-through-entry.accept.json`, `litmus-packages/generic-rust/kept-by-rust.reject.json` |
+| `rust.generic.borrows.handles` | `litmus-packages/generic-rust/set-a-handle.accept.json`, `litmus-packages/generic-rust/set-while-lent.reject.json` |
+| `rust.generic.borrows.slices` | `litmus-packages/generic-rust/slice-of-numbers.accept.json`, `litmus-packages/generic-rust/slice-of-handles.reject.json` |
 | `rust.generic.lifetimes` | `litmus-packages/generic-rust/lent-from-argument.accept.json`, `litmus-packages/generic-rust/kept-argument.reject.json` |
 | `rust.generic.bounds` | `litmus-packages/generic-rust/two-equalities.accept.json`, `litmus-packages/generic-rust/no-promise-of-equality.reject.json` |
 | `rust.generic.needs` | `litmus-packages/generic-rust/two-types.accept.json`, `litmus-packages/generic-rust/waits-with-a-type-of-one-thread.reject.json` |
 | `rust.generic.instances` | `litmus-packages/generic-rust/nested-instances.accept.json`, `litmus-packages/generic-rust/refused-by-rustc.reject.json` |
 | `rust.generic.stated` | `litmus-packages/generic-rust/without-type-parameter.accept.json`, `litmus-packages/generic-rust/stated-with-type-parameter.reject.json` |
 
-[Chapter 234](../../spec/234-proposed-generic-rust.md) has the rules, and ends with the changes to those of RFC 0228.
+[Chapter 234](../../spec/234-proposed-generic-rust.md) has the rules, and ends with the changes to those of RFC 0228. The examples are written with references as in RFC 0227.
 
 ## Interactions
 
@@ -100,6 +104,7 @@ compiler knows each type that a generic function is called with. `proverb check`
 | Contracts, logic and proofs | None. A trait that the bridge declares has no laws |
 | Ownership and permissions | `Needs` keeps a handle on its thread in generic code |
 | Erasure and runtime behavior | One Rust function for each choice of types, as in Rust |
+| References | The rules assume RFC 0227 and RFC 0229. Until these are built, only functions that return no reference to a `T` can be built as written here |
 | Modules, compilation and caching | The bridge's Rust code depends on the lowered program. If the list of instances is the same as before, nothing is compiled again |
 | C interoperability | None |
 | Diagnostics | Bounds are reported by Proverb. What only rustc can see is reported at the call |

@@ -37,3 +37,8 @@ Details and a draft are in [RFC 0234](../design/rfcs/0234-generic-rust-functions
 
 Generic types are part of RFC 0234 ("Yep I agree"). Nikhil also proposed that Rust's traits are available in Proverb, that Proverb types can implement them, and that `RustType` gets a name
 under `rust`, perhaps in a prelude. The draft has this as `rust::prelude::Type`. Rust's traits aren't the same as Proverb's, since Proverb's have contracts.
+
+### 2027-01-01 00:45Z, Nikhil on the order
+
+The draft had left Proverb types as arguments to a second RFC. Nikhil wants both solved before anything is built
+([decision](../design/decisions/proverb-types-in-rust-first.md)). So RFC 0234 is a draft again.

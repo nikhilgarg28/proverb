@@ -345,6 +345,7 @@ when it is out of date.
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
 | [Each release of Proverb works with one fixed version of Rust, which its bridge to Rust crates uses](proverb-fixes-the-rust-version.md) | 2026-12-31 19:35Z | `rust.package` (proposed) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
+| [Generics and Proverb types that implement Rust traits are designed before either is built](proverb-types-in-rust-first.md) | 2027-01-01 00:45Z | RFC 0234, which is a draft | — |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
