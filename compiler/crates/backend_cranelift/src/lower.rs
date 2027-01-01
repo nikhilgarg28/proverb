@@ -986,6 +986,7 @@ impl Lower<'_, '_> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (value, ty) = self.place(p);
                     Value { ty, value }
@@ -1017,7 +1018,7 @@ impl Lower<'_, '_> {
                 };
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
                     self.store(ptr, elem);
                     let mut filled = 1;
@@ -1253,6 +1254,7 @@ impl Lower<'_, '_> {
                     .iter()
                     .map(|a| match a {
                         Arg::Value(o) => self.operand(o),
+                        Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                         Arg::Shared(p) | Arg::Mutable(p) => {
                             let (value, ty) = self.place(p);
                             Value { ty, value }
@@ -1701,7 +1703,7 @@ impl Lower<'_, '_> {
                 self.abort(4);
                 return Ok(false);
             }
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => {
                 let value = self.operand(o);
                 self.require(value.value, 3);

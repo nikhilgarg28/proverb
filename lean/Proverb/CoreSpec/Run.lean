@@ -693,7 +693,8 @@ value is left (`core.check.drop-def`); else the end of each field or
 element, in order, and for an enum of the fields of the variant it holds. -/
 partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   let .at l T _ := b | stuck "a drop of a tuple of places"
-  if isPlain P T || (← sizeM P T) == 0 then return
+  -- A zero-cell value may have its own destructor or contain one.
+  if isPlain P T then return
   if let some (f, ts, es) := dropFnOf P T then
     -- what it borrows has no parts, so nothing is there to lend
     let lent := ((P.fns.lookup f).map (·.params.length - 1)).getD 0
@@ -972,6 +973,12 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
+  | .repeatedVariant ty v n => do
+    let ty := close P fr ty
+    let some vs := variantsOf P ty | stuck "a variant of a type that is not an enum"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let one := .tag i :: List.replicate ((← sizeM P ty) - 1) .empty
+    pure ((List.replicate (← constValue fr n) one).flatten)
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]
@@ -1001,7 +1008,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     if !cs.isEmpty then write P b cs
     exec P fr s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s => exec P fr s
+  | .pack _ _ s | .select _ _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s

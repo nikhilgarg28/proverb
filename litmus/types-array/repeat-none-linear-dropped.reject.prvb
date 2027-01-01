@@ -1,0 +1,7 @@
+//~ question: Can an array of `None` be dropped where the payload must be used up?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+fn empty<T: ?Discard>() { //~ error[P0311]: this value cannot be discarded
+    let a: [Option<T>; 2] = [None; 2];
+}

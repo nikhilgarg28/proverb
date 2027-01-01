@@ -22,6 +22,9 @@ impl Spelled<'_> {
         let mut args = vec![];
         for &param in interner.global_list(params) {
             match interner.global_kind(param) {
+                // C passes nothing for what the callback needs
+                // (`foreign.callback.pointer`)
+                Kind::Entry(..) => {}
                 Kind::Lent(lent, exclusive) => self.lent(lent, exclusive, &mut args),
                 _ => args.push(self.value(param)),
             }

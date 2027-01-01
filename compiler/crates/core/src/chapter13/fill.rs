@@ -215,6 +215,7 @@ impl RVal {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
+            RVal::RepeatedVariant { ty, .. } => m.ty(ty),
             RVal::Len { p } => p.map(m),
             RVal::Replace { p, o } => {
                 p.map(m);

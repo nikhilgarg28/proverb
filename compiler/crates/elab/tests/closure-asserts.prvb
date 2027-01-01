@@ -3,7 +3,7 @@
 use std::perm::Abort;
 
 fn large(end: u32) -> usize needs(&Abort) {
-    (0u32..end).filter(|x| { assert!(x < 9); x > 2 }).count()
+    (0u32..end).filter(|x| needs(&Abort) { assert!(x < 9); x > 2 }).count()
 }
 
 fn main() -> u32 needs(Abort) {

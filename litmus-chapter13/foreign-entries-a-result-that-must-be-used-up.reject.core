@@ -34,6 +34,9 @@ struct Abort { _seal: () }
 struct Heap { _seal: () }
 
 #[plain]
+struct Here<; t: Nat> { _seal: () }
+
+#[plain]
 struct Open { _open: () }
 
 #[plain]
@@ -45,10 +48,10 @@ struct Generic<T> { value: T }
 
 enum Opt { None, Some(bool) }
 
-enum Maybe<T> { Some(T), None }
+enum Maybe<T: ?Discard> { Some(T), None }
 
 #[linear]
-enum Either<T, E> { Ok(T), Err(E) }
+enum Either<T: ?Discard, E> { Ok(T), Err(E) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;

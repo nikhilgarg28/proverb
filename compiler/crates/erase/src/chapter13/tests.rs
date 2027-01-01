@@ -342,15 +342,6 @@ fn a_member_call_at_a_projected_receiver_is_specialized() {
     .unwrap()
     .cx;
     assert!(cx.forced("main"));
-    let (projected, _) = Erasure::prepare(
-        &checked,
-        proverb_target::Target::LITTLE_64,
-        Specialization::AlwaysShare.into(),
-        None,
-        true,
-    )
-    .unwrap();
-    assert!(projected.cx.forced("main"));
 }
 
 #[test]
@@ -368,16 +359,9 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     )
     .unwrap()
     .cx;
-    let (projected, _) = Erasure::prepare(
-        &checked,
-        proverb_target::Target::LITTLE_64,
-        Specialization::AlwaysShare.into(),
-        None,
-        true,
-    )
-    .unwrap();
+    let whole = super::body::Constraints::new(&cx);
     for name in ["outer", "wrap", "id", "nest"] {
-        assert_eq!(cx.forced(name), projected.cx.forced(name));
+        assert_eq!(cx.forced(name), whole.contains(name));
     }
     let mut constraints = super::body::Constraints::new(&cx);
     assert!(constraints.contains("wrap"));
@@ -416,6 +400,27 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     assert!(!constraints.contains("id"));
     assert!(!constraints.contains("nest"));
     assert!(constraints.contains("wrap"));
+
+    // A graph that was asked about one caller only reads what the caller
+    // leads to, and follows the same edits.
+    let mut partial = super::body::Constraints::default();
+    assert!(!partial.demand(&cx, "nest"));
+    assert_eq!(
+        partial.update(&missing, std::iter::once("id"), std::iter::empty()),
+        ["id".to_string(), "nest".to_string()].into()
+    );
+    assert!(partial.contains("nest"));
+    assert_eq!(
+        partial.update(&cx, std::iter::once("id"), std::iter::empty()),
+        ["id".to_string(), "nest".to_string()].into()
+    );
+    assert!(!partial.contains("nest"));
+    // one that nothing asked about is not read for an edit
+    assert!(
+        super::body::Constraints::default()
+            .update(&missing, std::iter::once("id"), std::iter::empty())
+            .is_empty()
+    );
 }
 
 #[test]

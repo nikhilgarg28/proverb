@@ -1,0 +1,37 @@
+//~ question: Is a fact about an array element used when it is one part of an `&&`?
+//~ spec: logic.hole.fact, ops.union, core.check.select
+// A fact about an element may be one part of an `&&`. Its right side is stated
+// under the left one, which may be what puts the index in bounds.
+union Slot { Empty, Full(u32) }
+struct Row { slot: Slot, n: u32 }
+
+fn element(a: &[Slot; 4], i: usize, j: usize) -> u32
+    needs(@(i < 4 && j < 4 && matches!(a[i], Slot::Full(_)) && matches!(a[j], Slot::Empty)))
+{
+    match a[j] {
+        Slot::Full(_) => unreachable(_),
+        Slot::Empty => {}
+    }
+    match a[i] {
+        Slot::Full(v) => v,
+        Slot::Empty => unreachable(_),
+    }
+}
+
+fn first(a: &[Slot; 4], c: bool) -> u32
+    needs(@(c === true && a[0] === Slot::Full(3)))
+{
+    match a[0] {
+        Slot::Full(v) => v,
+        Slot::Empty => unreachable(_),
+    }
+}
+
+fn field(a: &[Row; 4], i: usize) -> u32
+    needs(@(i < 4 && (a[i].n === 2 && matches!(a[i].slot, Slot::Full(_)))))
+{
+    match a[i].slot {
+        Slot::Full(v) => v,
+        Slot::Empty => unreachable(_),
+    }
+}

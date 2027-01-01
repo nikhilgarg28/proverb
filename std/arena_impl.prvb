@@ -747,7 +747,7 @@ struct Page {
     ptr: Ptr<u8>,
     here: @(ptr.loc() === at),
     ticket: Receipt<at, len>,
-    names: @(ticket.issuer() === source && ticket.align() === align),
+    names: @(snap!(ticket).issuer() === source && snap!(ticket).align() === align),
     some: @(len > 0 && is_pow2(align)),
 }
 
@@ -1278,7 +1278,7 @@ struct Given {
     ptr: Ptr<u8>,
     here: @(ptr.loc() === at),
     ticket: Receipt<at, len>,
-    names: @(ticket.issuer() === source && ticket.align() === align),
+    names: @(snap!(ticket).issuer() === source && snap!(ticket).align() === align),
     some: @(len > 0 && is_pow2(align)),
 }
 
@@ -1640,9 +1640,9 @@ fn lend_bytes<k: Asset<Loans>, out: Out>(
 )
     gives(
         @(a === g.rest.at.byte(pad) && n === size),
-        @(ticket.issuer() === Issuer::Ledger(k)),
-        @(ticket.align() === bytes.block_align()),
-        @(bytes.align() === first_align(part(g.rest, pad, size))),
+        @(snap!(ticket).issuer() === Issuer::Ledger(k)),
+        @(snap!(ticket).align() === snap!(bytes).block_align()),
+        @(snap!(bytes).align() === first_align(part(g.rest, pad, size))),
     )
 {
     let x: Span = part(g.rest, pad, size);
@@ -1773,7 +1773,7 @@ fn settle_bytes<k: Asset<Loans>, out: Out, a: Loc, n: Nat, i: Nat, al: Nat>(
     new: @(next === out_of(mark(g.l, i))),
     bytes: Bytes<a, n>,
     some: @(n > 0),
-    paired: @(al === bytes.block_align()),
+    paired: @(al === snap!(bytes).block_align()),
     entry: Lent<k, i, a, n, al>,
     free: Holding<
         HeapStake,
@@ -1925,9 +1925,9 @@ fn page_from<a: Loc, n: Nat>(
     raw: Raw<a, n>,
     x: Span,
     from: Issuer,
-    is: @(x === spans(a, n, raw.bytes.block_align())),
+    is: @(x === spans(a, n, snap!(raw.bytes).block_align())),
     some: @(n > 0),
-    issued: @(raw.ticket.issuer() === from),
+    issued: @(snap!(raw.ticket).issuer() === from),
 ) -> (
     start: Ptr<u8>,
     page: Page,
@@ -1941,7 +1941,7 @@ fn page_from<a: Loc, n: Nat>(
 )
     gives(
         @(start.loc() === x.at && x.len === n),
-        @(is_pow2(x.align) && first_align(x) === raw.bytes.align()),
+        @(is_pow2(x.align) && first_align(x) === snap!(raw.bytes).align()),
         @(x === place(snap!(page)) && page.source === from),
     )
 {
@@ -1952,7 +1952,7 @@ fn page_from<a: Loc, n: Nat>(
     let mine = bytes.into_holding(x);
     let claim = restate(mine, bytes_of(x), _);
     let even = power_of(x, al, _, _);
-    let names: @(ticket.issuer() === from && ticket.align() === al) = _;
+    let names: @(snap!(ticket).issuer() === from && snap!(ticket).align() === al) = _;
     let page = Page {
         at: a,
         len: n,
@@ -1980,18 +1980,18 @@ fn page_into(
             bytes_of(x)
         },
     >,
-) -> (a: Loc, n: Nat, raw: Raw<a, n>, h: @(n > 0 && raw.ticket.issuer() === from)) {
+) -> (a: Loc, n: Nat, raw: Raw<a, n>, h: @(n > 0 && snap!(raw.ticket).issuer() === from)) {
     let seen = place_is(snap!(page));
     let own: @(page.source === from) = _;
     let Page { at: b, len: m, align: al, source, ptr, here, ticket, names, some } = page;
     let mine: @(source === from) = own;
-    let taker: @(ticket.issuer() === source) = _;
-    let back: @(ticket.issuer() === from) = logical::trans(taker, mine);
+    let taker: @(snap!(ticket).issuer() === source) = _;
+    let back: @(snap!(ticket).issuer() === from) = logical::trans(taker, mine);
     let shape = spans_is(x, b, m, al, _);
     let bytes: Bytes<b, m> = Bytes::from_holding(x, claim);
     let even: @(x.align === al) = _;
-    let whole: @(bytes.block_align() === al) = _;
-    let paired: @(ticket.align() === bytes.block_align()) = _;
+    let whole: @(snap!(bytes).block_align() === al) = _;
+    let paired: @(snap!(ticket).align() === snap!(bytes).block_align()) = _;
     let block: Raw<b, m> = Raw { ptr, at: here, bytes, ticket, paired };
     (b, m, block, _)
 }
@@ -2806,7 +2806,7 @@ logic fn ended(
 fn first_given<a: Loc, n: Nat, c: HeapStake>(
     first: Raw<a, n>,
     al: Nat,
-    al_is: @(al === first.bytes.block_align()),
+    al_is: @(al === snap!(first.bytes).block_align()),
     x: Span,
     is: @(x === spans(a, n, al)),
     some: @(n > 0),
@@ -2814,8 +2814,8 @@ fn first_given<a: Loc, n: Nat, c: HeapStake>(
 ) -> (given: Given, claim: Holding<HeapStake, Heap, c>)
     gives(
         @(given.at === a && given.len === n),
-        @(given.source === first.ticket.issuer() && given.align === al),
-        @(is_pow2(x.align) && first_align(x) === first.bytes.align()),
+        @(given.source === snap!(first.ticket).issuer() && given.align === al),
+        @(is_pow2(x.align) && first_align(x) === snap!(first.bytes).align()),
     )
 {
     let shape = spans_is(x, a, n, al, is);
@@ -2843,7 +2843,7 @@ fn first_raw<a: Loc, n: Nat>(
     here: @(given.at === a),
     size: @(given.len === n),
     x: Span,
-    is: @(x === given.root()),
+    is: @(x === snap!(given).root()),
     claim: Holding<
         HeapStake,
         Heap,
@@ -2852,7 +2852,10 @@ fn first_raw<a: Loc, n: Nat>(
         },
     >,
 ) -> (raw: Raw<a, n>)
-    gives(@(raw.ticket.issuer() === given.source), @(raw.bytes.block_align() === given.align))
+    gives(
+        @(snap!(raw.ticket).issuer() === given.source),
+        @(snap!(raw.bytes).block_align() === given.align),
+    )
 {
     let x_is: @(x === spans(given.at, given.len, given.align)) = _;
     let Given { at: b, len: m, align: al, source, ptr, here: at, ticket: old, names, some } = given;
@@ -2861,10 +2864,10 @@ fn first_raw<a: Loc, n: Nat>(
     let was: Snap<Receipt<b, m>> = snap!(old);
     let lent: @(Receipt::issuer(was) === source) = _;
     let ticket = old.renamed(here, size);
-    let same: @(ticket.issuer() === Receipt::issuer(was)) = _;
-    let from: @(ticket.issuer() === source) = logical::trans(same, lent);
-    let level: @(ticket.align() === al) = _;
-    let whole: @(bytes.block_align() === al) = _;
+    let same: @(snap!(ticket).issuer() === Receipt::issuer(was)) = _;
+    let from: @(snap!(ticket).issuer() === source) = logical::trans(same, lent);
+    let level: @(snap!(ticket).align() === al) = _;
+    let whole: @(snap!(bytes).block_align() === al) = _;
     let raw: Raw<a, n> = Raw { ptr, at: logical::trans(at, here), bytes, ticket, paired: _ };
     raw
 }
@@ -2923,8 +2926,8 @@ impl Body {
         next: Body,
         raw: Raw<lead, many>,
         h: @(
-            many === size && raw.ticket.issuer() === Issuer::Ledger(self.loans)
-                && raw.bytes.align() >= align
+            many === size && snap!(raw.ticket).issuer() === Issuer::Ledger(self.loans)
+                && snap!(raw.bytes).align() >= align
         ),
     )
         needs(
@@ -3033,7 +3036,7 @@ impl Body {
 
     // Takes a loan back.
     fn settle<a: Loc, n: Nat>(self, raw: Raw<a, n>) -> (next: Body)
-        needs(some: @(n > 0), mine: @(raw.ticket.issuer() === Issuer::Ledger(self.loans)))
+        needs(some: @(n > 0), mine: @(snap!(raw.ticket).issuer() === Issuer::Ledger(self.loans)))
         gives(@(next.says.root === self.says.root && next.loans === self.loans))
     {
         let Body {
@@ -3164,8 +3167,8 @@ impl Body {
             &B::Needs,
             &mut B::NeedsMut,
             some: @(len > 0 && n === len),
-            mine: @(raw.ticket.issuer() === B::id()),
-            least: @(al <= raw.bytes.align()),
+            mine: @(snap!(raw.ticket).issuer() === B::id()),
+            least: @(al <= snap!(raw.bytes).align()),
         )
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
@@ -3246,7 +3249,7 @@ impl Body {
         let first: Nat = as_nat(Bytes::align(snap!(raw.bytes)));
         let first_is = as_nat_is(Bytes::align(snap!(raw.bytes)));
         let low: @(al <= first) = _;
-        let issued: @(raw.ticket.issuer() === from) = logical::trans(mine, named);
+        let issued: @(snap!(raw.ticket).issuer() === from) = logical::trans(mine, named);
         let (start, page, claim) = page_from(raw, x, from, _, _, issued);
         let here: @(start.loc() === x.at && len === x.len) = _;
         let even: @(is_pow2(x.align)) = _;
@@ -3932,7 +3935,10 @@ struct Lease<loans: Asset<Loans>, size: Nat, align: Nat> {
     a: Loc,
     n: Nat,
     raw: Raw<a, n>,
-    h: @(n === size && raw.ticket.issuer() === Issuer::Ledger(loans) && raw.bytes.align() >= align),
+    h: @(
+        n === size && snap!(raw.ticket).issuer() === Issuer::Ledger(loans)
+            && snap!(raw.bytes).align() >= align
+    ),
 }
 
 // What a loan says, in the names its lease has for the size, the alignment
@@ -4293,7 +4299,7 @@ fn go_on<k: ArenaKey, B: ?Discard + ?Send + Allocator, s: ArenaBook>(
     ledger: @(next.loans === k.loans),
     root: @(next.says.root === home(first_page(k), B::id())),
 ) -> (arena: Arena<k, B>)
-    gives(@(arena.live() === next.says.busy))
+    gives(@(snap!(arena).live() === next.says.busy))
 {
     let keeps = next.says_is();
     let kept: @(next.says.loans === next.loans) = _;
@@ -4339,7 +4345,7 @@ fn start<B: ?Discard + ?Send + Allocator, c: HeapStake>(
     gives(
         @(key.page === x.at && key.room === x.len),
         @(key.source === source && key.align === x.align),
-        @(arena.live() === 0),
+        @(snap!(arena).live() === 0),
     )
 {
     let body = Body::open(x, B::id(), base, size, align, claim, of, here, wide);
@@ -4383,7 +4389,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
-        gives(@(key.room === 0), @(arena.live() === 0))
+        gives(@(key.room === 0), @(snap!(arena).live() === 0))
     {
         let even = sixteen();
         let (a, base, bytes, ticket) = nothing(16);
@@ -4404,11 +4410,14 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         align: usize,
         pages: B,
     ) -> (key: ArenaKey, arena: Arena<key, B>)
-        needs(some: @(room > 0 && size === room), least: @(align <= first.bytes.align()))
+        needs(some: @(room > 0 && size === room), least: @(align <= snap!(first.bytes).align()))
         gives(
             @(key.page === page && key.room === room),
-            @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
-            @(arena.live() === 0),
+            @(
+                key.source === snap!(first.ticket).issuer()
+                    && key.align === snap!(first.bytes).block_align()
+            ),
+            @(snap!(arena).live() === 0),
         )
     {
         let al: Nat = as_nat(Bytes::block_align(snap!(first.bytes)));
@@ -4437,7 +4446,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         start(x, source, given, claim, of, held, base, size, align, pages, here, wide)
     }
 
-    fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> self.live() === 0)) {
+    fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> snap!(self).live() === 0)) {
         let live = Self::live_is(snap!(self));
         let alike = says_same(self.body.says, self.says, self.same);
         let said = self.body.says_is();
@@ -4449,15 +4458,15 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn reset(&mut self)
-        needs(&B::Needs, &mut B::NeedsMut, none: @(self.live() === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(snap!(self).live() === 0))
         gives(@(Self::live(snap!(final!(self))) === 0))
     {
         self = self.cleared(none);
     }
 
-    fn cleared(self, none: @(self.live() === 0)) -> (next: Self)
+    fn cleared(self, none: @(snap!(self).live() === 0)) -> (next: Self)
         needs(&B::Needs, &mut B::NeedsMut)
-        gives(@(next.live() === 0))
+        gives(@(snap!(next).live() === 0))
     {
         let live = Self::live_is(snap!(self));
         let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
@@ -4486,7 +4495,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
 
     // Ends it: the page it was made with, if it was given one, the claim to
     // that, and the allocator the others came from.
-    fn ended(self, none: @(self.live() === 0)) -> (
+    fn ended(self, none: @(snap!(self).live() === 0)) -> (
         given: Option<Given>,
         claim: Holding<
             HeapStake,
@@ -4532,7 +4541,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn finish(self) -> (pages: B)
-        needs(&B::Needs, &mut B::NeedsMut, own: @(k.room === 0), none: @(self.live() === 0))
+        needs(&B::Needs, &mut B::NeedsMut, own: @(k.room === 0), none: @(snap!(self).live() === 0))
     {
         let (given, claim, pages) = self.ended(none);
         let x: Span = first_page(k);
@@ -4565,9 +4574,14 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
             &B::Needs,
             &mut B::NeedsMut,
             here: @(k.page === page && k.room === room && room > 0),
-            none: @(self.live() === 0),
+            none: @(snap!(self).live() === 0),
         )
-        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
+        gives(
+            @(
+                snap!(first.ticket).issuer() === k.source
+                    && snap!(first.bytes).block_align() === k.align
+            ),
+        )
     {
         let (given, claim, pages) = self.ended(none);
         let x: Span = first_page(k);
@@ -4592,10 +4606,12 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
                 let wide: @(p.len === room) = logical::trans(wide, of_room);
                 let whole = root_is(p, x, _, _, _);
                 let first: Raw<page, room> = first_raw(given, starts, wide, x, whole, claim);
-                let from: @(first.ticket.issuer() === p.source) = _;
-                let even: @(first.bytes.block_align() === p.align) = _;
-                let named: @(first.ticket.issuer() === k.source) = logical::trans(from, back);
-                let whole: @(first.bytes.block_align() === k.align) = logical::trans(even, level);
+                let from: @(snap!(first.ticket).issuer() === p.source) = _;
+                let even: @(snap!(first.bytes).block_align() === p.align) = _;
+                let named: @(snap!(first.ticket).issuer() === k.source) =
+                    logical::trans(from, back);
+                let whole: @(snap!(first.bytes).block_align() === k.align) =
+                    logical::trans(even, level);
                 (first, pages)
             },
         }
@@ -4645,7 +4661,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn settle_from<a: Loc, n: Nat>(self, raw: Raw<a, n>) -> Self
-        needs(some: @(n > 0), mine: @(raw.ticket.issuer() === Issuer::Ledger(k.loans)))
+        needs(some: @(n > 0), mine: @(snap!(raw.ticket).issuer() === Issuer::Ledger(k.loans)))
     {
         let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
         let known = belongs_parts(k, B::id(), says, owned);
@@ -4654,7 +4670,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         let said = body.says_is();
         let ledger: @(k.loans === body.loans) =
             same_ledger(body.says, says, k.loans, body.loans, same, _, _);
-        let named: @(raw.ticket.issuer() === Issuer::Ledger(body.loans)) =
+        let named: @(snap!(raw.ticket).issuer() === Issuer::Ledger(body.loans)) =
             ledger_named(Receipt::issuer(snap!(raw.ticket)), k.loans, body.loans, mine, ledger);
         let h: Home = home(first_page(k), B::id());
         let root: Home = body.says.root;
@@ -4765,7 +4781,10 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -4784,7 +4803,11 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        )
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         self = self.settle_from(raw);
