@@ -123,6 +123,7 @@ entries C-only and report the reason.
 | A C caller's extra promises that Rust types cannot enforce | A retained `extern "C" fn()` with restricted effects, a loan with no expressible lifetime, or `Foreign<Db>` of unknown origin |
 | An additional thread or process promise | A thread-bound handle without a thread check, or a callback into a library that may unload |
 | Any `!Discard` value passed to the caller | A returned ticket, even inside a box |
+| An exclusive permission for a result's destructor | `Box<u8, Malloc>` drops with `&mut Malloc` |
 
 The host still provides RFC 0115's normal process and thread conditions,
 such as keeping a library loaded while its code runs. A Rust caller
@@ -132,6 +133,13 @@ Safe Rust can forget anything. Never hand it a `!Discard` value, even
 inside another type, via `&mut` or to a callback. Reject that Rust
 declaration. Keep a valid C entry C-only and explain why. A proof or
 sealed input right makes a named external declaration invalid.
+
+Under [RFC 0049](0049-drop-contracts.md), a struct holding a vector can
+derive `Drop`. The allocator in scope lets it drop there. It still fails
+a `Discard` bound. For a by-value result, an author can write a destructor
+with empty needs that discharges all field obligations. Check the whole
+result again under `rust.generic.types`. Wrapping it in a Proverb `Box`
+adds an exclusive allocator requirement.
 
 ### Calls between crates
 
@@ -338,9 +346,9 @@ byte as itself, including comments.
    Use today's `extern` as C until the spelling change lands.
 2. Print and build the whole LevelDB migration. Add the library mappings,
    native imports and opt-in `c-api` adapters its C++ callers need.
-   Verify the two vector-backed builders become ordinary values when
-   their explicit `#[derive(!Discard)]` is removed. Make that source
-   edit here only if their fields and uses permit it.
+   Remove the obsolete positive `Discard` derives in the migration.
+   Keep the two linear builders and their explicit C release functions.
+   Report their boxed constructors as C-only.
    Link the generated library into LevelDB and pass LevelDB's own tests.
 3. Cover the remaining dependency graphs, direct Rust calls and native
    providers. Refuse unsupported requests at every step.

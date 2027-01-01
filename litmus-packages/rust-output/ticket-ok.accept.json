@@ -1,5 +1,5 @@
 {
-  "question": "Can a safe Rust client call make and forget the result?",
+  "question": "Can a safe Rust client receive this plain ticket number?",
   "spec": [
     "rustout.forget"
   ],
@@ -7,9 +7,8 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/request.txt": "The Box mapping preserves allocation and destruction. Judge the Rust client against the safe exports.\n",
-    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Heap, Abort};\npub struct Ticket { n: u32 }\npub extern \"C\" fn make() -> Box<Ticket, Malloc> needs(&Heap, &Abort) {\n    let n = 1;\n    Box::new(Ticket { n: n }).or_abort()\n}\n",
-    "app/client.rs": "fn main() { std::mem::forget(demo::make()); }\n"
+    "app/src/lib.prvb": "#[derive(Copy)]\npub extern \"C\" struct Ticket { pub n: u32 }\npub extern \"C\" fn make() -> Ticket { Ticket { n: 1 } }\n",
+    "app/client.rs": "fn main() { assert_eq!(demo::make().n, 1); }\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."

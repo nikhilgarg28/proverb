@@ -82,3 +82,44 @@ distinction. At 22:44:00Z they agreed to hidden unsafe proof calls.
 At 22:44:39Z they gave the governing rule, “So the rule is that generated
 code can't break unless the user falls to unsafe rust”. These answers
 close the questions without accepting the RFC.
+
+### 2027-01-01, queued checks of the migration
+
+On the compiler at the base of PR 1337, a record with a counter and a
+`Vec<u8, Malloc>` failed P0216 at the vector field. Adding
+`#[derive(!Discard)]` gave P0311 at the opening brace of the function
+leaving the box unused. With `#[derive(Drop)]` the same program built.
+The derived type still failed P0225 at a call requiring `Discard`.
+
+The LevelDB spike needed the same 15 removals of obsolete positive
+`Discard` derives as the first printing trial. Its baseline then
+checked. Deleting just the two negative derives added P0216 at
+`BlockBuilder.buffer` and `FilterBlockBuilder.keys`.
+
+With the negative derives removed, these two written destructors
+passed in the migration. Each C release function took its box by
+value and let it drop, without taking the record apart a second time.
+
+```proverb
+impl Drop for BlockBuilder {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+impl Drop for FilterBlockBuilder {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        cxx_string_free(self.filters);
+    }
+}
+```
+
+The migration checked and built as a C object. The unboxed records
+passed a `Discard` bound. With `NeedsMut = Malloc` the records still
+dropped in scope but failed that bound. Both boxes failed it either
+way. These checks establish source behavior. They do not establish
+that a safe caller can forget a resource whose release matters.
