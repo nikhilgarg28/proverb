@@ -46,3 +46,9 @@ always there, and `rust.rights.stated` counts only for types that the author can
 [Nikhil said yes](../design/decisions/rfc-0232-accepted.md) to all four. For type parameters they proposed
 [a generic function with a `RustType` bound](rust-type-parameters.md) in the same message. So RFC 0232 has the first three, and type parameters get an RFC of their own.
 The draft of their rules by names such as `pick_Counter` is in [commit 8a49f2376c](https://github.com/nikhilgarg28/proverb/commit/8a49f2376c).
+
+### 2027-01-01, `!` inside another type needs work in the compiler
+
+`Result<u32, !>` can't be used in Proverb yet, also without Rust. The core refuses `!` as an argument of a type ("an argument of a type has the wrong level"). And a `match` on
+`Option<!>` without an arm for `Some(_)` is an error, as is one with that arm. By `rust.never` the arm isn't needed. Until both are fixed, the bridge leaves
+such functions out.

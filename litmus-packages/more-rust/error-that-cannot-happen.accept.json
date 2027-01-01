@@ -9,6 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub fn next() -> Result<u32, !> { Ok(7) }\n",
-    "app/src/main.prvb": "use rust::helpers::next;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    match next() {\n        Ok(n) => if n == 7 { 0 } else { 1 },\n        Err(_) => 2,\n    }\n}\n"
+    "app/src/main.prvb": "use rust::helpers::next;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    match next() {\n        Ok(n) => if n == 7 { 0 } else { 1 },\n    }\n}\n"
   }
 }

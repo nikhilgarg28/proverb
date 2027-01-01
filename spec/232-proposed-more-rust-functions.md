@@ -1,7 +1,7 @@
 # 232. Proposed: more Rust functions cross (RFC 0232)
 
 **This chapter is from [RFC 0232](../design/rfcs/0232-more-rust-functions.md), which Nikhil
-accepted on 2027-01-01. It isn't built yet.** It adds to [chapter 228](228-proposed-rust-crates.md).
+accepted on 2027-01-01. It is being built: `!` inside another type isn't.** It adds to [chapter 228](228-proposed-rust-crates.md).
 
 r[rust.types.wide]
 `i128` and `u128` cross as the types of the same name, as a parameter, as a result, and in a tuple, an `Option`, a `Result` or an array there. A slice of them doesn't
