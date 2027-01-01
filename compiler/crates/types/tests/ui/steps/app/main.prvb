@@ -1,4 +1,4 @@
-// `x.*`, and the step that a dot or an index leaves out (`ops.deref`).
+// `x.*`, and the steps that a dot or an index leaves out (`ops.deref`).
 use std::boxed::Box;
 use std::logical::Snap;
 use std::ops::{Deref, DerefMut};
@@ -71,4 +71,34 @@ fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
 // One error, and none about what follows from it.
 fn after_an_error(p: Point) {
     match p.nope() { None => {}, Some(b) => { let _c = b.x; let _d = b.get(); } }
+}
+
+// A way without an end (`ops.deref.limit`).
+pub struct Loop { pub n: u32 }
+impl Deref for Loop {
+    type Target = Loop;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<Loop>) -> Prop { v === p }
+    fn deref(&self) -> (r: &Loop)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    { self }
+}
+pub struct Grow<T> { pub inner: T }
+impl<T> Deref for Grow<T> {
+    type Target = Grow<Option<T>>;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<Grow<Option<T>>>) -> Prop { true }
+    fn deref(&self) -> (r: &Grow<Option<T>>)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    { self.deref() }
+}
+fn endless(l: &Loop, g: &Grow<u32>, b: &Box<Loop, Malloc>) {
+    let _n = l.n;
+    let _a = l.missing;
+    let _b = l.missing();
+    let _c = l[0];
+    let _d = b.missing;
+    let _e = g.missing;
 }
