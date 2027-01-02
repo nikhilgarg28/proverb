@@ -11,6 +11,8 @@ deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for ArrayIndex
 deriving instance Lean.ToExpr for ProofValue
+deriving instance Lean.ToExpr for Contract.Slots
+deriving instance Lean.ToExpr for Contract.Arguments
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
@@ -18,6 +20,7 @@ deriving instance Lean.ToExpr for EnumPattern
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
 deriving instance Lean.ToExpr for EnumDecl
+deriving instance Lean.ToExpr for CmpOp
 deriving instance Lean.ToExpr for Header
 deriving instance Lean.ToExpr for World
 deriving instance Lean.ToExpr for Input
@@ -396,7 +399,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
     | t => throw s!"unsupported item {t}"
   if fs.isEmpty then throw "no functions"
   w := {w with functions := (fs.map fun (x,h,_) => (x,h)) ++ w.functions}
-  return fs.reverse.map fun (_,h,b) => ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
+  return fs.reverse.map fun (_,h,b) => ⟨w,h,b.fold resolve "body" h.bindings⟩
 
 def read (text : String) : Except String (List Input) := do
   let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)
