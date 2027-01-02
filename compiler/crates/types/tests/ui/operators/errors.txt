@@ -86,7 +86,7 @@ error[P0206]: `<` is not defined for `T`
 31 | fn equality_only<T: CanCompare>(a: T, b: T) -> bool { a < b }
    |                                                         ^ `<` on `T`
    |
-   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+   = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
 
 error[P0206]: `==` is not defined for `T`
   --> app/main.prvb:32:51
@@ -156,7 +156,7 @@ error[P0206]: `>=` is not defined for `Wrapper<bool>`
 55 | fn unranked(a: Wrapper<bool>, b: Wrapper<bool>) -> bool { a >= b }
    |                                                             ^^ `>=` on `Wrapper<bool>`
    |
-   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+   = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
 help: check the bounds on the `PartialOrd` implementation for `Wrapper`
 
 error[P0206]: `==` is not defined for `Conditional<Missing>`

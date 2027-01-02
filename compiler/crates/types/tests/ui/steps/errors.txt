@@ -132,7 +132,7 @@ error[P0206]: `+=` is not defined for `Box<u32, Malloc>`
    |        ^^ `+=` on `Box<u32, Malloc>`
    |
    = the arithmetic operators are defined on integers and floats of one type
-help: write `**b`, which is a `u32`
+help: write `**b`, which has type `u32`
 
 error[P0200]: expected `Box<u32, Malloc>`, found `u8`
   --> app/main.prvb:62:11
@@ -309,7 +309,7 @@ error[P0206]: `+` is not defined for `Box<u32, Malloc>`
     |                                             - `+` needs the value
     |
     = the arithmetic operators are defined on integers and floats of one type
-help: write `**b`, which is a `u32`
+help: write `**b`, which has type `u32`
     |
 137 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
 
@@ -321,7 +321,7 @@ error[P0206]: `==` is not defined for `Box<u32, Malloc>`
     |                                                  -- `==` needs the value
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
-help: write `**b`, which is a `u32`
+help: write `**b`, which has type `u32`
     |
 138 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
 
@@ -329,7 +329,7 @@ error[P0206]: `-` is not defined for `Box<u32, Malloc>`
    --> app/main.prvb:141:49
     |
 141 | fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
-    |                                                - `Box<u32, Malloc>` leads to a `u32`
+    |                                                - `Box<u32, Malloc>` leads to `u32`
     |                                                 ^ this borrows a `Box<u32, Malloc>`
     |
     = negation is defined on signed integers and floats
@@ -339,7 +339,7 @@ error[P0206]: `+` is not defined for `Box<u32, Malloc>`
     |
 142 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
     |                                            ^ this borrows a `Box<u32, Malloc>`
-    |                                              - `Box<u32, Malloc>` leads to a `u32`
+    |                                              - `Box<u32, Malloc>` leads to `u32`
     |
     = the arithmetic operators are defined on integers and floats of one type
 
@@ -355,7 +355,7 @@ error[P0206]: `==` is not defined for `Box<u32, Malloc>`
     |
 143 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
     |                                                 ^ this borrows a `Box<u32, Malloc>`
-    |                                                   -- `Box<u32, Malloc>` leads to a `u32`
+    |                                                   -- `Box<u32, Malloc>` leads to `u32`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 
@@ -371,7 +371,7 @@ error[P0206]: `+` is not defined for `Box<u32, Malloc>`
     |
 144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
     |                                               ^ this borrows a `Box<u32, Malloc>`
-    |                                                 - `Box<u32, Malloc>` leads to a `u32`
+    |                                                 - `Box<u32, Malloc>` leads to `u32`
     |
     = the arithmetic operators are defined on integers and floats of one type
 
@@ -381,4 +381,68 @@ error[P0200]: expected `Box<u32, Malloc>`, found `u8`
 144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
     |                                               - this side determines the expected type
     |                                                   ^^^ this is `u8`
+
+error[P0206]: `^` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:145:55
+    |
+145 | fn shared_rhs(b: &Box<u32, Malloc>, x: &u32) -> u32 { b ^ x }
+    |                                                       ^^^^^ only the left operand needs dereferencing
+    |                                                         - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u32`
+    |
+145 | fn shared_rhs(b: &Box<u32, Malloc>, x: &u32) -> u32 { **b ^ x }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:146:45
+    |
+146 | fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1) }
+    |                                             ^ this borrows a `Box<u8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+146 | fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ (1) }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:147:44
+    |
+147 | fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { b ^ -1 }
+    |                                            ^ this borrows a `Box<i8, Malloc>`
+    |                                              - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+147 | fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { **b ^ -1 }
+
+error[P0206]: `<` is not defined for `Box<bool, Malloc>`
+   --> app/main.prvb:148:49
+    |
+148 | fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { b < true }
+    |                                                 ^ this borrows a `Box<bool, Malloc>`
+    |                                                   - `<` needs the value
+    |
+    = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
+help: write `**b`, which has type `bool`
+    |
+148 | fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { **b < true }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:149:46
+    |
+149 | fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `Box<i8, Malloc>` leads to `i8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<i8, Malloc>`, found `{integer}`
+   --> app/main.prvb:149:51
+    |
+149 | fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }
+    |                                              - this side determines the expected type
+    |                                                   ^^^^ this is `{integer}`
 

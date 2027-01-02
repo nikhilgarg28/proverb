@@ -1220,7 +1220,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let to = self.led(ty)?;
         let shown = self.show(to);
         let value = self.stepped(n, 1);
-        Some((to, format!("write `{value}`, which is a `{shown}`"), value))
+        Some((
+            to,
+            format!("write `{value}`, which has type `{shown}`"),
+            value,
+        ))
     }
 
     /// Whether one of two types is a number the other one leaves open.

@@ -8885,15 +8885,23 @@ def operandRepairFits (n : Nat) (op : String) (target : Ty) : B Bool := do
     return f.has n "Minus" && signed name
   if f.kind n != "BinExpr" then return false
   let some rhs := (f.nodes n)[1]? | return false
+  let rhs := throughParens f rhs
   let shift := op == "<<" || op == ">>"
-  let allowed := if ["&", "|", "^", "==", "!="].contains op then isInt target || target == .bool
-    else ["+", "-", "*", "/", "%", "<<", ">>", "<", "<=", ">", ">="].contains op && isInt target
-  if !allowed || (← borrowedMode rhs).isSome then return false
-  if let some tok := f.child rhs "Int" then
-    if (suffix (f.text tok)).isNone then
-      let some magnitude := intValue (f.text tok) | return false
-      let .int name := target | return false
-      return literalFits (if shift then "u32" else name) magnitude false (← read).w.pointerBits
+  let comparison := ["==", "!=", "<", "<=", ">", ">="].contains op
+  let allowed := if comparison then isInt target || target == .bool || target == .char
+    else if ["&", "|", "^"].contains op then isInt target || target == .bool
+    else ["+", "-", "*", "/", "%", "<<", ">>"].contains op && isInt target
+  if !allowed || (← borrowedMode rhs).any (fun m => comparison || m != .shr) then return false
+  let negative := f.kind rhs == "PrefixExpr" && f.has rhs "Minus"
+  let literal := if negative then throughParens f ((f.nodes rhs)[0]?.getD rhs) else rhs
+  if let some tok := f.child literal "Int" then
+    let some magnitude := intValue (f.text tok) | return false
+    let .int name := target | return false
+    let ty := (suffix (f.text tok)).getD (if shift then "u32" else name)
+    if shift then
+      if !ty.startsWith "u" then return false
+    else if ty != name then return false
+    return (!negative || signed ty) && literalFits ty magnitude negative (← read).w.pointerBits
   let some other ← recorded rhs | return false
   if shift then
     let .int name := other | return false
@@ -8903,20 +8911,26 @@ def operandRepairFits (n : Nat) (op : String) (target : Ty) : B Bool := do
 /-- The operator error on a borrowed handle explains both steps to the
 value. Discard mismatches caused by expecting the result type on the
 handle or its type on the right. Shift counts have their own type. -/
-def explainedOperand (n c : Nat) (op : String) : B Bool := do
+def explainedOperand (n c : Nat) (op : String) : B (Bool × Bool) := do
   let st ← get
   let errors := st.errorNodes.zip st.errors
-  unless errors.any (fun (at_, e) => at_ == n && e.1 == "P0206") do return false
-  let some t ← recorded c | return false
-  let .to member application target ← leadOf t | return false
+  unless errors.any (fun (at_, e) => at_ == n && e.1 == "P0206") do return (false, false)
+  let some t ← recorded c | return (false, false)
+  let .to member application target ← leadOf t | return (false, false)
   let sig := (← read).w.fns[member]!
   let to ← zonk (← resolvedType (target.getD (sig.ret.subst application)))
   let fits ← operandRepairFits n op to
   let f ← file
   let rhs := if fits && f.kind n == "BinExpr" && op != "<<" && op != ">>" then (f.nodes n)[1]? else none
-  let keep := errors.filter fun (at_, e) => e.1 != "P0200" || (at_ != c && rhs != some at_)
+  -- A prefix checks its inner expression against the expectation. In
+  -- particular, a negative literal reports the mismatch on its digits.
+  let dependent := rhs.map fun r =>
+    let r := throughParens f r
+    if f.kind r == "PrefixExpr" then throughParens f ((f.nodes r)[0]?.getD r) else r
+  let keep := errors.filter fun (at_, e) => e.1 != "P0200" ||
+    (at_ != c && dependent != some (throughParens f at_))
   modify fun s => {s with errorNodes := keep.map Prod.fst, errors := keep.map Prod.snd}
-  return true
+  return (true, fits)
 
 /-- The errors for a borrow where the value is needed, for the value where a
 borrow is, and for a borrow of a borrow, in the run-time code `n`. `returns`
@@ -9031,10 +9045,14 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
         match ← recorded c with
         | some (.int _) | some .bool => pure ()
         | _ => primitive := false
+    let mut repaired := false
     for (c, i) in parts.toList.zipIdx do
-      let operand := primitive && (!assignment || i != 0)
+      let operand := (primitive || repaired) && (!assignment || i != 0)
       let mode ← borrowedMode c
-      let explained ← if i == 0 && mode.isSome && !primitive then explainedOperand n c op else pure false
+      let (explained, fits) ← if i == 0 && mode.isSome && !primitive then
+          explainedOperand n c op
+        else pure (false, false)
+      repaired := fits
       go c (if explained || (operand && mode == some .shr) then .either else .value)
   | "FieldInit" =>
     match parts[0]? with

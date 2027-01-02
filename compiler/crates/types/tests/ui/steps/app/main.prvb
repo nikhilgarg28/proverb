@@ -142,3 +142,8 @@ fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
 fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
 fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
 fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+fn shared_rhs(b: &Box<u32, Malloc>, x: &u32) -> u32 { b ^ x }
+fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1) }
+fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { b ^ -1 }
+fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { b < true }
+fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }

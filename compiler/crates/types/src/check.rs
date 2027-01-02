@@ -5551,7 +5551,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let what = if matches!(self.kind(self.shallow(ty)), Kind::FnPtr(..)) {
                     "function pointers are not compared"
                 } else if ordered {
-                    "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
+                    "ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`"
                 } else {
                     "equality is defined on primitive types, and on types that implement `PartialEq`"
                 };
@@ -16557,23 +16557,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(rhs) = exprs(parent).get(1).copied() else {
             return false;
         };
+        let rhs = unparen(rhs);
         let shift = matches!(op, "<<" | ">>");
+        let comparison = matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=");
         let allowed = match op {
             "+" | "-" | "*" | "/" | "%" | "<<" | ">>" => matches!(kind, Kind::Int(_)),
-            "&" | "|" | "^" | "==" | "!=" => matches!(kind, Kind::Int(_) | Kind::Bool),
-            "<" | "<=" | ">" | ">=" => matches!(kind, Kind::Int(_)),
+            "&" | "|" | "^" => matches!(kind, Kind::Int(_) | Kind::Bool),
+            _ if comparison => matches!(kind, Kind::Int(_) | Kind::Bool | Kind::Char),
             _ => false,
         };
-        if !allowed || self.borrowed(rhs).is_some() {
+        // Built-in arithmetic can read a shared operand directly.
+        // Comparisons and exclusive references do not get this reading.
+        if !allowed
+            || self
+                .borrowed(rhs)
+                .is_some_and(|m| comparison || m != Mode::Shr)
+        {
             return false;
         }
-        if let Some(tok) = rhs.child(K::Int)
-            && let Some((value, None)) = int_value(tok.text(self.text))
-        {
-            if shift {
-                return value <= u128::from(u32::MAX);
+        let negative = rhs.kind() == K::PrefixExpr && rhs.child(K::Minus).is_some();
+        let literal = if negative {
+            first_expr(rhs).map(unparen)
+        } else {
+            Some(rhs)
+        };
+        if let Some(tok) = literal.and_then(|n| n.child(K::Int)) {
+            let Some((value, suffix)) = int_value(tok.text(self.text)) else {
+                return false;
+            };
+            let Kind::Int(target) = kind else {
+                return false;
+            };
+            let ty = match suffix {
+                Some(Suffix::Int(i)) => i,
+                Some(_) => return false,
+                None if shift => IntTy::U32,
+                None => target,
+            };
+            if (shift && ty.signed()) || (!shift && ty != target) {
+                return false;
             }
-            return matches!(kind, Kind::Int(i) if i.fits_literal(value, false, self.cx.sigs.target));
+            return (!negative || ty.signed())
+                && ty.fits_literal(value, negative, self.cx.sigs.target);
         }
         let Some((_, ty)) = self.exprs.iter().rev().find(|(id, _)| *id == rhs.index()) else {
             return false;
@@ -16606,7 +16631,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 d.primary.text = format!("this borrows a `{shown}`");
                 if !self.operand_repair_fits(e, op, target) {
                     let target = self.show(target);
-                    self.report(d.also(span, format!("`{shown}` leads to a `{target}`")));
+                    self.report(d.also(span, format!("`{shown}` leads to `{target}`")));
                     return;
                 }
                 d = d
@@ -16617,10 +16642,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(binary) = e.parent().filter(|p| p.kind() == K::BinExpr)
                     && let Some(rhs) = exprs(binary).get(1)
                 {
+                    // Reading a shared right operand is valid after this
+                    // edit. Cover it too, so the borrow check does not
+                    // suggest a separate star on the right.
+                    if self.borrowed(*rhs) == Some(Mode::Shr) {
+                        d.primary.span = binary.span();
+                        d.primary.text = "only the left operand needs dereferencing".to_string();
+                    }
                     self.diags.retain(|(file, error)| {
                         *file != self.file
                             || error.code != codes::MISMATCH
-                            || error.primary.span != rhs.span()
+                            || !(rhs.span().start <= error.primary.span.start
+                                && error.primary.span.end <= rhs.span().end)
                             || !error.secondary.iter().any(|why| why.span == e.span())
                     });
                 }

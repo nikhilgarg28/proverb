@@ -14725,6 +14725,43 @@ fn borrowed_handle_edits_must_fit_the_operator() {
     }
 }
 
+/// Grouping, shared arithmetic operands and a literal's sign all matter
+/// when testing whether changing only the left side fixes the expression.
+#[test]
+fn borrowed_handle_repairs_check_the_original_right_operand() {
+    let w = Workspace::new();
+    for (ty, other, op, result, fits) in [
+        ("u32", ", x: &u32", "^ x", "u32", true),
+        ("u32", ", x: &u32", "^ (x)", "u32", true),
+        ("u32", ", x: &mut u32", "^ x", "u32", false),
+        ("u32", ", x: &u32", "== x", "bool", false),
+        ("u8", "", "^ (1)", "u8", true),
+        ("u8", "", "^ ((256))", "u8", false),
+        ("i8", "", "^ -1", "i8", true),
+        ("i8", "", "^ (-128)", "i8", true),
+        ("i8", "", "^ (-129)", "i8", false),
+        ("u8", "", "^ -1", "u8", false),
+        ("bool", "", "< true", "bool", true),
+    ] {
+        let source = format!(
+            "use std::boxed::Box;\nfn f(b: &Box<{ty}, Malloc>{other}) -> {result} {{ b {op} }}"
+        );
+        w.write("main.prvb", &source);
+        let out = w.run(&["check", "main.prvb"]);
+        let message = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{message}");
+        assert!(message.contains("error[P0206]"), "{message}");
+        assert_eq!(message.contains("**b"), fits, "{message}");
+        if fits {
+            assert_eq!(message.matches("error[").count(), 1, "{message}");
+            w.write("main.prvb", source.replace("{ b ", "{ **b "));
+            success(w.run(&["check", "main.prvb"]));
+        } else {
+            assert!(message.contains("error[P0200]"), "{message}");
+        }
+    }
+}
+
 /// The examples of RFC 0229. Those pending need the part of it that is not
 /// built, or a reference as a type (RFC 0227).
 #[test]
