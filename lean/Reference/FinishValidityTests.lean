@@ -219,7 +219,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
   let ret : Stmt Term SortOf := .ret (.const .unit) []
   have lowered : LoweringStage.CleanupValid logic "body" ["r"] cs ret (bodyOf withDrop) :=
     .drop rfl (by decide) .done
-  apply (coreAtEntry logic withDrop.world withDrop.header _ rfl).mpr
+  apply (coreAtEntry logic withDrop.world withDrop.header _ rfl rfl).mpr
   refine LoweringStage.cleanup_agrees logic fragmentLogicLaws withDrop.world lowered plan
     (relatedEntry logic withDrop.header) rfl rfl rfl ?_ ?_
   · intro name inBody _
@@ -245,7 +245,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
 
 example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const .unit) []) := by
   intro checked
-  cases checked.2 with
+  cases checked.2.2.2.2 with
   | ret _ _ _ _ operand _ _ discarded _ _ _ _ _ =>
     cases operand with
     | const valid =>
@@ -264,7 +264,7 @@ example : linearTuple.world.nonPlain (T := Term) (L := SortOf)
 
 example : ¬ CoreStage.Valid logic linearTuple.world linearTuple.header (.ret (.const .unit) []) := by
   intro checked
-  cases checked.2 with
+  cases checked.2.2.2.2 with
   | ret _ _ _ _ operand _ _ discarded _ _ _ _ _ =>
     cases operand with
     | const valid =>
@@ -359,7 +359,7 @@ theorem preCoreAcceptsWithoutConversion :
 theorem coreNeedsConversion :
     ¬ CoreStage.Valid nonreflexive unitInput.world unitInput.header (.ret (.const .unit) []) := by
   intro h
-  cases h.2
+  cases h.2.2.2.2
   assumption
 
 end Reference.Shared.Sample

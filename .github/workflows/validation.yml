@@ -346,6 +346,8 @@ jobs:
         id: validation
         with:
           base: ${{ inputs.base }}
+      - name: Install ARM64 and RISC-V instruction test dependencies
+        run: sudo apt-get update && sudo apt-get install -y lld qemu-user libc6-dev-{arm64,riscv64}-cross libgcc-13-dev-{arm64,riscv64}-cross
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
@@ -355,6 +357,7 @@ jobs:
           cargo xtask diff-store --fuzz 2000
           cargo xtask diff-frames --fuzz 4000
           cargo xtask diff-library
+          cargo xtask diff-instructions
           cargo xtask diff-programs
       - name: Shared fragment agreement on generated programs
         working-directory: ${{ steps.validation.outputs.root }}

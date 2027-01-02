@@ -614,6 +614,15 @@ impl<'a> Walk<'a, '_> {
     }
 }
 
+impl<'a> Walk<'a, '_> {
+    fn address(&mut self, a: &'a t::Address) {
+        self.expr(&a.base);
+        if let Some((index, _)) = &a.index {
+            self.expr(index);
+        }
+    }
+}
+
 impl<'a> Visit<'a> for Walk<'a, '_> {
     fn at(&mut self, node: t::NodeId) {
         self.node = node;
@@ -764,6 +773,29 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
             }
             K::Return(value) => self.exprs(value.as_deref()),
             K::Continue { .. } | K::Continued(_) => {}
+            K::Asm(a) => {
+                for (_, v) in &a.inputs {
+                    self.expr(v);
+                }
+                self.block(&a.body);
+            }
+            K::Jump(j) => {
+                self.expr(&j.call);
+                self.entries(&j.entries);
+            }
+            K::Held { register } | K::Part { register, .. } => self.expr(register),
+            K::Address { place } => self.expr(place),
+            K::PointerAddress { pointer } => self.expr(pointer),
+            K::PointerAt { register, pointer } => {
+                self.expr(register);
+                self.expr(pointer);
+            }
+            K::Memory(m) => {
+                self.address(&m.address);
+                self.expr(&m.operand);
+            }
+            K::Sum(a) => self.address(a),
+            K::Pointer(x) | K::Form(x) => self.expr(x),
             _ => unreachable!(),
         }
     }

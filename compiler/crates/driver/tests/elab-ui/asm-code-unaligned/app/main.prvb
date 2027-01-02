@@ -1,0 +1,4 @@
+// What proofs do not know of an address (`asm.mem.address`).
+
+fn may_be_empty(xs: &[u64]) { prove!(xs.ptr().register_address() % 8 === 0); }
+fn main() {}

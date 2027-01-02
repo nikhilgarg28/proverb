@@ -1,0 +1,6 @@
+// What proofs do not know of an address (`asm.mem.address`).
+
+fn wide(xs: &[u64]) needs(@(xs.ptr().register_address() % 32 === 0)) {}
+
+fn not_asked(xs: &[u64]) { wide(&xs); }
+fn main() {}

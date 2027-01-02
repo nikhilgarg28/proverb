@@ -1,0 +1,9 @@
+// What proofs do not know of an address (`asm.mem.address`).
+use std::mem::aligned;
+
+fn bytes(xs: &[u8]) needs(@(aligned(xs.ptr(), 32))) {}
+
+fn other_part(xs: &[u8], i: usize, j: usize) needs(@(i <= xs.len()), @(j <= xs.len())) {
+    if xs[i..].is_aligned(32) { bytes(&xs[j..]); }
+}
+fn main() {}

@@ -89,6 +89,8 @@ fn grammar_examples_cover_clean_syntax() {
             Error,
             // made by configuration, never by the parser
             LeftOut,
+            BranchOpen,
+            BranchClose,
         ],
         "add a formatted example for each uncovered kind to syntax/GRAMMAR.md"
     );

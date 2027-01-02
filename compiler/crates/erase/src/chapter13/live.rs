@@ -1172,6 +1172,7 @@ fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
         drop_def,
         erased,
         intrinsic,
+        instruction,
         closed,
         module
     ) || old.needs.len() != new.needs.len()
@@ -1183,8 +1184,13 @@ fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
         matches!((x, y), (c::LogicalTy::Ty { .. }, c::LogicalTy::Ty { .. }))
     };
     old.needs.iter().zip(&new.needs).all(|(a, b)| {
-        let c::NeedsParam { name, ty } = a;
-        a == b || (name == &b.name && terms(ty, &b.ty))
+        let c::NeedsParam {
+            name,
+            ty,
+            place,
+            form,
+        } = a;
+        a == b || (name == &b.name && place == &b.place && form == &b.form && terms(ty, &b.ty))
     }) && old
         .gives
         .iter()

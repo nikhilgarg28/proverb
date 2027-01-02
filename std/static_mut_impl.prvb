@@ -102,7 +102,7 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
         gives(
             Fresh<a, N, ALIGN, INLINE>,
             @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
-            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+            @(loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
         )
     {
         let StaticCell { ptr, a, claim, at: here } = cell;
@@ -113,7 +113,7 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
     fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
         needs(
             block: Fresh<a, N, ALIGN, INLINE>,
-            at: @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            at: @(q.loc() === a && loc_aligned(a, ALIGN) && N > 0),
             @(layout_size<Self>() === N),
             @(layout_align<Self>() === ALIGN),
         )
@@ -179,7 +179,7 @@ fn inline_bytes<a: Loc, const N: usize, const ALIGN: usize>(
     claim: Claim<MemBlock<N, ALIGN>, a>,
 ) -> (q: Ptr<u8>, block: Fresh<a, N, ALIGN, INLINE>)
     needs(@(ptr.loc() === a), @(layout_size<MemBlock<N, ALIGN>>() === N))
-    gives(@(q.loc() === a), @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
+    gives(@(q.loc() === a), @(loc_aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
 
 // The block that the bytes are.
 #[attr(Lang { item: "mem.inline_block" })]
@@ -188,7 +188,7 @@ fn inline_block<a: Loc, const N: usize, const ALIGN: usize>(
     block: Fresh<a, N, ALIGN, INLINE>,
 ) -> (ptr: Ptr<MemBlock<N, ALIGN>>, claim: Claim<MemBlock<N, ALIGN>, a>)
     needs(
-        @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+        @(q.loc() === a && loc_aligned(a, ALIGN) && N > 0),
         @(layout_size<MemBlock<N, ALIGN>>() === N),
         @(layout_align<MemBlock<N, ALIGN>>() === ALIGN),
     )

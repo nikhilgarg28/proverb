@@ -21,6 +21,7 @@ fn place_ok(p: &Place) -> bool {
         Place::Loc { .. } => true,
         Place::Stat { .. } => false,
         Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
+        Place::ElemAt { p, .. } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
         Place::Fixed { p, .. } => place_ok(p),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
@@ -38,7 +39,12 @@ fn operand_ok(o: &Operand) -> bool {
 fn arg_ok(a: &Arg) -> bool {
     match a {
         Arg::Val { o } => operand_ok(o),
-        Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
+        Arg::Shr { p }
+        | Arg::Mut { p }
+        | Arg::Mem { p, .. }
+        | Arg::MemAt { p, .. }
+        | Arg::Part { p, .. } => place_ok(p),
+        Arg::Addr { sum } => sum.registers().all(operand_ok),
         Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps, .. } => ps.iter().all(place_ok),
     }
 }
@@ -106,7 +112,8 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         | RVal::Tuple { elems: os, .. }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
-        RVal::Len { p } => no_static(place_ok(p)),
+        RVal::Len { p } | RVal::AddrOf { p } | RVal::Ptr { p, .. } => no_static(place_ok(p)),
+        RVal::Addr { .. } => Ok(()),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
         RVal::AnyMk { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -142,6 +149,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         | Stmt::Destruct { p, rest }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
+        | Stmt::Address { p, rest, .. }
         | Stmt::Hold { p, rest, .. } => {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
@@ -177,6 +185,14 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             Rule::FnEraseBody,
             "an accessor call in an erased body",
         )),
+        Stmt::Asm { .. }
+        | Stmt::EndAsm { .. }
+        | Stmt::Labels { .. }
+        | Stmt::Branch { .. }
+        | Stmt::Goto { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "asm code in an erased body",
+        )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
         Stmt::OpenAny { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -205,7 +221,10 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Destruct { rest, .. }
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
+                | Stmt::Address { rest, .. }
                 | Stmt::SelectVal { rest, .. }
+                | Stmt::Asm { rest, .. }
+                | Stmt::EndAsm { rest, .. }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
                 | Stmt::Bind { rest, .. }
@@ -234,6 +253,21 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                     branch(1, rest);
                     break;
                 }
+                Stmt::Labels { points, rest } => {
+                    for (i, (_, body)) in points.iter().enumerate() {
+                        branch(i + 1, body);
+                    }
+                    branch(0, rest);
+                    break;
+                }
+                Stmt::Branch { taken, rest, .. } => {
+                    branch(0, taken);
+                    rest
+                }
+                Stmt::Goto { taken, .. } => {
+                    branch(0, taken);
+                    break;
+                }
                 Stmt::Jump { .. }
                 | Stmt::Continue { .. }
                 | Stmt::Break { .. }
@@ -251,6 +285,14 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
 pub fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
         Stmt::Assign {
+            r: RVal::Call { f, .. },
+            ..
+        }
+        | Stmt::Branch {
+            r: RVal::Call { f, .. },
+            ..
+        }
+        | Stmt::Goto {
             r: RVal::Call { f, .. },
             ..
         }

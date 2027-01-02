@@ -912,6 +912,17 @@ impl Verify<'_> {
                 self.pointer(o)?;
                 self.ty(Type::Bool)
             }
+            Value::AddressPointer(o) => {
+                let word = Type::Integer {
+                    bits: 64,
+                    signed: false,
+                };
+                self.expect(self.operand(o)?, self.ty(word)?)?;
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("an address assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
             Value::StartThread(run, arg) => {
                 if !matches!(run, Operand::Read(_)) {
                     return Err("a thread runs a function pointer that a place holds".into());
@@ -1157,6 +1168,40 @@ impl Verify<'_> {
                         self.pointer(at)?;
                     }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
+                    Stmt::Asm(asm) => {
+                        for r in &asm.registers {
+                            if r.output.is_some() && !r.changed {
+                                return Err("an asm block stores a register it leaves alone".into());
+                            }
+                            // The frame pointer: LLVM and Cranelift can't give
+                            // it up, and C compilers crash on it or lose what
+                            // they keep in it.
+                            if ["rbp", "x29", "s0"].contains(&r.name.as_str()) {
+                                return Err(format!("asm code can't use {} yet", r.name));
+                            }
+                            for p in r.input.iter().chain(&r.output) {
+                                let ty = self.place(p)?;
+                                if !matches!(self.p.types[ty.0], Type::Integer { bits: 64, .. }) {
+                                    return Err("a register holds no 8-byte integer".into());
+                                }
+                            }
+                        }
+                        if asm.arch == "riscv64"
+                            && let Some(line) = too_far(&asm.lines)
+                        {
+                            return Err(format!("the label of `{line}` is too far away"));
+                        }
+                        for m in &asm.memory {
+                            match m {
+                                AsmMemory::Place { place, .. } => {
+                                    self.place(place)?;
+                                }
+                                AsmMemory::Address { ty, .. } => {
+                                    self.p.types.get(ty.0).ok_or("unknown type")?;
+                                }
+                            }
+                        }
+                    }
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;
@@ -1552,7 +1597,8 @@ fn value_uses(v: &Value, out: &mut Vec<LocalId>) {
         | Value::PointerAddress(o)
         | Value::IsNull(o)
         | Value::JoinThread(o)
-        | Value::ArrayRepeat(o) => operand_uses(o, out),
+        | Value::ArrayRepeat(o)
+        | Value::AddressPointer(o) => operand_uses(o, out),
         Value::Prim(_, _, a, b)
         | Value::PointerTag(a, b)
         | Value::PointerClear(a, b)
@@ -1598,5 +1644,54 @@ fn step_order(op: AtomicOp, order: Order) -> bool {
         AtomicOp::Load => !matches!(order, Order::Release | Order::AcqRel),
         AtomicOp::Store => !matches!(order, Order::Acquire | Order::AcqRel),
         _ => true,
+    }
+}
+
+/// A jump of riscv64 code whose label could be out of its reach. The assembler
+/// would write more than one instruction for it. Each instruction counts 4
+/// bytes, though it can have 2 (`asm.exact`).
+fn too_far(lines: &[String]) -> Option<&str> {
+    // how many instructions stand before each line
+    let mut before = vec![];
+    let mut labels = HashMap::new();
+    for line in lines {
+        before.push(before.len() as i64 - labels.len() as i64);
+        if let Some(label) = line.strip_suffix(':') {
+            labels.insert(label, before[before.len() - 1]);
+        }
+    }
+    let far = lines.iter().zip(&before).find(|(line, at)| {
+        let last = line.split([' ', ',']).next_back().unwrap_or_default();
+        let target = last.strip_suffix(['b', 'f']).and_then(|l| labels.get(l));
+        let reach = if line.starts_with("j ") {
+            1 << 20
+        } else {
+            1 << 12
+        };
+        target.is_some_and(|to| !(-reach..reach).contains(&(4 * (to - *at))))
+    });
+    far.map(|(line, _)| line.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::too_far;
+
+    #[test]
+    fn a_jump_of_riscv64_has_a_reach() {
+        let block = |first: &str, between: usize, last: &str| {
+            let mut lines = vec![first.to_owned()];
+            lines.extend(vec!["nop".to_owned(); between]);
+            lines.push(last.to_owned());
+            too_far(&lines).map(str::to_owned)
+        };
+        let forward = "beqz a0, 20001f";
+        assert_eq!(block(forward, 1022, "20001:"), None);
+        assert_eq!(block(forward, 1023, "20001:").as_deref(), Some(forward));
+        let back = "bne a0, a1, 20001b";
+        assert_eq!(block("20001:", 1024, back), None);
+        assert_eq!(block("20001:", 1025, back).as_deref(), Some(back));
+        assert_eq!(block("j 20001f", 1023, "20001:"), None);
+        assert!(block("j 20001f", 1 << 18, "20001:").is_some());
     }
 }

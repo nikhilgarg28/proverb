@@ -1,0 +1,23 @@
+fn named_like_a_keyword() {
+    asm x86_64 { 'loop: nop(); jne('_); }
+}
+fn misplaced() {
+    asm x86_64 {
+        let l = 'next;
+        mov(&mut rax, 'next + 1);
+        'next
+        nop();
+    }
+}
+fn outside() {
+    'rows: loop { break 'rows; }
+}
+fn characters() -> (char, char) { ('n', 'x') }
+
+fn missing(x: u64) {
+    asm x86_64 [rax = x] {
+        je('end 'end);
+        nop()
+    'end:
+    }
+}

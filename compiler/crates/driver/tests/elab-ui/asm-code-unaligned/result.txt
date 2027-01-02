@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove `(xs.ptr().register_address() % 8 === 0)`
+ --> app/main.prvb:3:31
+  |
+3 | fn may_be_empty(xs: &[u64]) { prove!(xs.ptr().register_address() % 8 === 0); }
+  |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = `linear` read 2 products, quotients or remainders of non-numeral terms as unknowns; state the step with `by` or as a named fact
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

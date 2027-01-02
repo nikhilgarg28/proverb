@@ -447,6 +447,7 @@ fn granting(
         erased: false,
         intrinsic: None,
         closed: vec![],
+        instruction: None,
         module: module.map(str::to_owned),
     };
     Some((entry, body))

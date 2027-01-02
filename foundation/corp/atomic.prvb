@@ -161,7 +161,7 @@ pub logic fn steps_at<K: ?Send + Corp, T: Typed>(x: <K as Corp>::Stake, a: Loc) 
                 forall |rest: <K as Corp>::Stake|
                     K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
                         ==> (
-                            matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                            matches!((v.blocks)(a.block_addr().blk), Option::Some(_))
                                 && (v.recs)(a) === Option::Some(atomic_rec<T>())
                         )
         )
@@ -321,7 +321,7 @@ pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
             forall |rest: <K as Corp>::Stake|
                 K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                        matches!((v.blocks)(a.block_addr().blk), Option::Some(_))
                             && (v.recs)(a) === Option::Some(atomic_rec<T>())
                     )
     ),
@@ -1075,7 +1075,7 @@ pub logic fn begins<K: ?Send + Corp, T: Typed>(
                 forall |rest: <K as Corp>::Stake|
                     K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                         ==> (
-                            (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                            (m.tags)(a.block_addr().blk) === typeid<K>() && fits<T>(m, a)
                                 && clearable(m, a, layout_size<T>())
                                 && K::books(
                                     view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
@@ -1102,7 +1102,7 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
             forall |rest: <K as Corp>::Stake|
                 K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
                     ==> (
-                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                        (m.tags)(a.block_addr().blk) === typeid<K>() && fits<T>(m, a)
                             && clearable(m, a, layout_size<T>())
                             && K::books(
                                 view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
@@ -1140,7 +1140,8 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
                                     ),
                                 )
                                     ==> (
-                                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                        (m.tags)(a.block_addr().blk) === typeid<K>()
+                                            && fits<T>(m, a)
                                             && (m.recs)(a) === Option::Some(atomic_rec<T>())
                                             && K::books(
                                                 view(with_rec(m, a, Option::None), typeid<K>()),
@@ -1172,7 +1173,7 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
                                 ),
                             )
                                 ==> (
-                                    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                    (m.tags)(a.block_addr().blk) === typeid<K>() && fits<T>(m, a)
                                         && (m.recs)(a) === Option::Some(atomic_rec<T>())
                                         && K::books(
                                             view(with_rec(m, a, Option::None), typeid<K>()),

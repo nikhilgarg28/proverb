@@ -223,7 +223,7 @@ pub fn rejection<'a>(
                 crate::codes::COMPILER_BUG_HELP,
             );
         }
-        Some(Why::Strategy(_)) | None => {}
+        Some(Why::Strategy(_) | Why::False) | None => {}
     }
     let decl = match &e.cause {
         Some(Cause::ErasedCycle(caller)) => caller,
@@ -309,6 +309,139 @@ pub fn rejection<'a>(
             d = d.note(note);
         }
         let d = d.help(failure.help);
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(node) = f.origins.registers.get(id)
+    {
+        let at = tree.node(node.0);
+        let register = at.text(text);
+        let d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{register}` holds a value here"),
+            at.span(),
+            "read here",
+        )
+        .help(
+            "Set it before this read: name the register in the block's inputs, as in `[rax = 0]`, or write it with an instruction.",
+        );
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some((register, pointer)) = f.origins.pointers.get(id)
+    {
+        let register = tree.node(register.0);
+        let named = tree.node(pointer.0);
+        let pointer = named.text(text);
+        let pointer = pointer
+            .strip_prefix("snap!(")
+            .and_then(|p| p.strip_suffix(')'))
+            .unwrap_or(pointer);
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!(
+                "nothing here proves `{} === Set({pointer}.addr())`",
+                register.text(text)
+            ),
+            named.span(),
+            "not known to have this address",
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "a number becomes a pointer only where the program can name that pointer and prove its address",
+        );
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some((node, bits)) = f.origins.parts.get(id)
+    {
+        let at = tree.node(node.0);
+        let register = at.text(text);
+        let call = at.parent().and_then(|args| args.parent());
+        let callee = call.and_then(|call| call.children().find(|c| !c.is_token()));
+        let instruction = callee.map_or("this instruction", |f| f.text(text));
+        let limit = 1u128 << bits;
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!(
+                "`{instruction}` reads a `u{bits}`, and nothing here proves `{register}.get() < {limit}`"
+            ),
+            at.span(),
+            format!("may hold more than {bits} bits"),
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(format!(
+            "write `{register}.u{bits}()` to take its lowest {bits} bits"
+        ));
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(asked) = f.origins.forms.get(id)
+    {
+        let at = tree.node(asked.node.0);
+        let Some(operand) = &asked.operand else {
+            let d = Diagnostic::new(
+                crate::codes::PROOF_NOT_FOUND,
+                format!("nothing here proves `{}`", asked.condition),
+                at.span(),
+                "not every CPU has this instruction",
+            )
+            .help(format!(
+                "Ask the caller for the proof, with `needs(@{})`.",
+                asked.condition
+            ));
+            return Ok((f.file, d));
+        };
+        let call = at.parent().and_then(|args| args.parent());
+        let callee = call.and_then(|call| call.children().find(|c| !c.is_token()));
+        let instruction = callee.map_or("this instruction", |f| f.text(text));
+        // a condition that no constant meets says nothing about this one
+        let number = match operand.constant {
+            Some(n) if !matches!(e.why.as_deref(), Some(Why::False)) => {
+                format!(", and {n} does not fit")
+            }
+            _ => String::new(),
+        };
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("`{instruction}` needs `{}`{number}", asked.condition),
+            at.span(),
+            operand.is,
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "Pass an operand that the instruction has an encoding for, such as a register that holds the value.",
+        );
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(node) = f.origins.addresses.get(id)
+    {
+        let at = tree.node(node.0);
+        let operand = at.text(text);
+        let (address, lent) = operand.rsplit_once(".mem(").unwrap_or((operand, operand));
+        let place = lent
+            .trim_end_matches(')')
+            .trim_start_matches('&')
+            .trim_start_matches("mut ");
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{address}` is the address of `{place}`"),
+            at.span(),
+            "not known to be at that address",
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "Name the pointer in the block's inputs, as in `[rdi = xs.ptr()]`, and add the place's distance from it with `.at(n)` or `.index(r, size)`.",
+        );
         return Ok((f.file, d));
     }
     if matches!(e.cause, Some(Cause::BindingType))

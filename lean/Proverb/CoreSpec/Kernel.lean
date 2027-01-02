@@ -682,7 +682,7 @@ def eq (A a b : KTm) : KTm := apps (c "Eq" [1]) [A, a, b]
 def refl (A a : KTm) : KTm := apps (c "Eq.refl" [1]) [A, a]
 
 private def kc (name : String) (levels : List ProofKernel.Univ := []) : KTerm := .constant name levels
-private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
+def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
 
 /-- The prelude's name for the range of an integer type, `u8.fits` to
 `i128.fits` (`Integers.fits`): `v <= 2^W - 1`, or the magnitude of `v`
@@ -825,6 +825,33 @@ def exactVarType : KTm := .pi (.sort 1) (c "ExactType")
 number, fits `usize` (`core.check.const`). -/
 def fitsVar (n : String) : String := n ++ "::fits"
 
+/-- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+`e` bound once by a `let` (its fit mentions it twice more): `pf` has no
+loose bound variables. -/
+def fitting (w : Nat) (e pf : KTm) : KTm :=
+  let (domain, range) := intParts w false
+  let lim := 2 ^ w
+  let fits := apps (c "Nat.ble.sound") [.bound 0, .nat (lim - 1),
+    apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 0), .nat lim, pf]]
+  .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
+
+/-- `fitting`, as a function applied to `e` and `pf`: its body is checked
+with neither known, so a large constant in `e` is never counted down. -/
+def fittingAny (w : Nat) (e pf : KTm) : KTm :=
+  let (domain, range) := intParts w false
+  let lim := 2 ^ w
+  let fits := apps (c "Nat.ble.sound") [.bound 1, .nat (lim - 1),
+    apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 1), .nat lim, .bound 0]]
+  apps (.lam (c "Nat") (.lam (natLt (.bound 0) (.nat lim))
+    (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 1, fits]))) [e, pf]
+
+/-- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided. -/
+def lowBits (w : Nat) (s : KTm) (fits : Nat → KTm → KTm → KTm := fitting) : KTm :=
+  let lim : KTm := .nat (2 ^ w)
+  let positive := apps (c "Nat.ble.sound")
+    [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+  fits w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
+
 /-- A comparison's decider over its operands' models (`core.check.prim`):
 `Nat.beq` and `Nat.ble` on unsigned operands, `Int.beq`, `Int.ble` and
 `Int.blt` on signed ones, with `<` on `Nat` as `a + 1 <= b`, `>` and `>=`
@@ -857,12 +884,6 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     let fits := lowered (.bound 0) (2 ^ w - 1) pf
     .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
   let exactly (w : Nat) (e : KTm) (pf : String) : KTm := fitting w e (.var pf)
-  -- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
-  let wrapped (w : Nat) (s : KTm) : KTm :=
-    let lim : KTm := .nat (2 ^ w)
-    let positive := apps (c "Nat.ble.sound")
-      [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
-    fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
   -- `f x y` for a bit operation `f`, below `2^W` by `lemma` as `x` and `y` are.
   let bitwise (w : Nat) (f lemma a b : String) : KTm :=
     let below (v : String) : KTm :=
@@ -968,7 +989,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     -- the source fits the target, that is the value itself, stated as such.
     let wrapping : KTm :=
       if st then signedWrapped wt (if sa then x else .app (c "Int.ofNat") x)
-      else wrapped wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
+      else lowBits wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
     match sa, st, mode, proofs with
     | false, false, .wrapping, _ =>
       if wt < ws then some wrapping else
@@ -1091,7 +1112,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
       | .shl => some <| let s := apps (c "Nat.mul") [x, two y]; (s, past s)
       | _ => none
     parts.map fun (s, over) =>
-      let value := wrapped w s
+      let value := lowBits w s
       if mode == .wrapping then value else
       .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
         (.ofList [value, over])
@@ -1409,6 +1430,12 @@ structure EnumDecl where
   of its snapshot, the offset and the length, over the declaration's
   type parameters. It need not inspect a run-time tag. -/
   storage : Option KTm := none
+  /-- A register's type (`asm.reg`): in asm code a value is in the register
+  that its first type argument names. -/
+  inRegister : Bool := false
+  /-- The type of an operand in memory (`core.asm.mem`): a union of nothing
+  and of a value of its one type parameter. -/
+  inMemory : Bool := false
   /-- The type of an enum with a declared tag's tag, an integer (`layout.repr.tag`): a
   value is a struct of C of the tag and a union of the payloads. Any other enum
   has a tag of the compiler's choice, or none. -/
@@ -1531,6 +1558,10 @@ structure StructDecl where
   (`gen.any.closed`). -/
   closed : List String := []
   cAbi : Bool := false
+  /-- The register the struct names (`asm.reg`). -/
+  register : Option Register := none
+  /-- `Address`, which stands for an address as a number (`core.asm.addr`). -/
+  address : Bool := false
   name : String
   typeParams : List TyParam := []
   /-- Its logical parameters, each with its type over the type parameters
@@ -5582,9 +5613,154 @@ def indexNumeral : KTm → KTm
       (.app (.app (.app (.app (.const "PSigma.mk" _) _) _) n) _) => n
   | t => t
 
+/-- What an operand in memory of the type holds, and the variant that says
+so (`core.asm.mem`). -/
+def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
+  let .named n [U] [] _ := normTy P T | none
+  let d ← P.enums.find? (·.name == n)
+  guard (d.inMemory && d.union)
+  let [q] := d.typeParams | none
+  let [(_, []), (V, [.param x])] := d.variants | none
+  guard (x == q.name)
+  pure (U, V)
+
+/-- The virtual address of a pointer, as a number (`mem.addr`). -/
+def virtualOf (q : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, .app (c "Ptr.virtual") q]
+
+/-- `q.addr()` for a value `q` of a pointer type: `Ptr<T>`, or an enum of
+nothing and one `Ptr`, whose address is 0 where it has none
+(`core.asm.mem.ptr`). -/
+def pointerAddress (P : Program) (T : Ty) (q : KTm) : Option KTm := do
+  let virtual (q : KTm) : KTm := .app (c "Ptr.virtual") q
+  match normTy P T with
+  | .ptr _ => some (virtual q)
+  | .named n Ts ts es =>
+    let d ← P.enums.find? (·.name == n)
+    guard (!d.union)
+    let [(_, F), (_, G)] := d.variants | none
+    let inst (Fs : List Ty) : List Ty := Fs.map fun F => normTy P (P.partTyAt d.typeParams Ts es F)
+    let stored : Bool := match inst F, inst G with
+      | [], [.ptr _] | [.ptr _], [] => true
+      | _, _ => false
+    guard stored
+    let s ← shapeOfTy P fuel (.named n Ts ts es)
+    let (_, vs) ← (P.types.variantsOf s "").toOption
+    let arms ← vs.mapM fun (_, fs) => match fs.toList with
+      | [] => some (intConst 0 64 false)
+      | [(_, f)] => some (.lam (.shapeTy f) (virtual (.bound 0)))
+      | _ => none
+    some (.cases s q (.lam (.shapeTy s) (intTy 64 false)) 1 (.ofList arms))
+  | _ => none
+
+/-- `b + i * k + n`, where a negative `n` counts as `2^64 + n`
+(`core.asm.mem.at`). -/
+def sumOf (b : KTm) (i : Option (KTm × Nat)) (disp : Int) : KTm :=
+  let t := match i with
+    | some (i, k) => apps (c "Nat.add") [b, apps (c "Nat.mul") [i, .nat k]]
+    | none => b
+  if disp == 0 then t else apps (c "Nat.add") [t, .nat (disp % 2 ^ 64).toNat]
+
+/-- The number that a `u64` is. -/
+def numberOf (t : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, t]
+
+/-- The field of `Address` (`core.asm.addr`). -/
+def addressOf (P : Program) (T : Ty) : Option String := do
+  let .named n [] [] _ := normTy P T | none
+  let d ← P.structs.find? (·.name == n)
+  guard d.address
+  let [(f, .int 64 false false)] := d.fields | none
+  pure f
+
+/-- `size_of<T>()` and `align_of<T>()`. -/
+def sizeOf (P : Program) (T : Ty) : KTm := apps (c "Layout.size") [.nat P.maxSize, layoutTerm P T]
+def alignOf (P : Program) (T : Ty) : KTm := apps (c "Layout.align") [.nat P.maxSize, layoutTerm P T]
+
+/-- The type of the elements of an array or a slice. -/
+def elementOf : Ty → Option Ty
+  | .array U _ | .slice U => some U
+  | .str => some (.int 8 false false)
+  | _ => none
+
+/-- `Logic.stepWay` (`core.place.offset`). An offset is an opaque function of
+the layouts of the fields that take bytes, in order, and of the field's
+number among them: nothing evaluates it. -/
+def stepWay (P : Program) (T : Ty) : RProj KTm → Option (KTm × List KTy)
+  | .elem i | .range i _ => (elementOf (normTy P T)).map fun U => (apps (c "Nat.mul") [i, sizeOf P U], [])
+  | .field f => do
+    let fields ← fieldsOf P T
+    let fields := fields.filter fun e => !e.2.isLogical
+    let k ← fields.findIdx? (·.1 == f)
+    let U ← fields.lookup f
+    let max := KTm.nat P.maxSize
+    let shape := fields.foldl (fun s e => apps (c "Offset.field") [max, s, layoutTerm P e.2]) (.nat 0)
+    let way := apps (c "Offset.of") [shape, .nat k]
+    pure (way,
+      [.ty (natLe (apps (c "Nat.add") [way, sizeOf P U]) (sizeOf P T)),
+       .ty (eq (c "Nat") (apps (c "Nat.mod") [way, alignOf P U]) (.nat 0))])
+  | _ => none
+
+/-- A type that is known to have no bytes (`core.place.ptr`): a logical one, a
+tuple or a struct of only such. A block of memory that is counted in bytes
+has none of its own fields. -/
+partial def knownEmpty (P : Program) (T : Ty) : Bool :=
+  let T := normTy P T
+  T.isLogical || ((memoryOf P T).isNone && match fieldsOf P T with
+    | some fs => fs.all (knownEmpty P ·.2)
+    | none => false)
+
+/-- `Logic.addressFacts` for a place of `n` bytes that is aligned to `a`. -/
+def addressFactsAt (n a q : KTm) (named : List (KTm × Option (List KTm))) (ways : List KTm) : Option KTy :=
+  let add (a b : KTm) := apps (c "Nat.add") [a, b]
+  let at_ := virtualOf q
+  let ofPointer := named.map fun (r, way) =>
+    match way with
+    | none => eq (c "Ptr") q r
+    | some ks => eq (c "Nat") at_ (ks.foldl add (virtualOf r))
+  let aligned := andProp (natLe (.nat 4096) at_) (eq (c "Nat") (apps (c "Nat.mod") [at_, a]) (.nat 0))
+  let facts := ofPointer ++
+    [natLt (.nat 0) at_, natLe (add (add at_ n) (.nat 4096)) ((.nat (2 ^ 64))), .pi (natLt (.nat 0) n) (aligned.lift 1 0)]
+  match (facts ++ ways).reverse with
+  | last :: rest => pure (.ty (rest.foldl (fun A B => andProp B A) last))
+  | [] => none
+
+/-- `Logic.addressFacts` (`core.place.ptr`), as one conjunction to the right. -/
+def addressFacts (P : Program) (T : Ty) (content : Option KTm) (q : KTm)
+    (named : List (KTm × Option (List KTm))) (ways : List KTy) : Option KTy := do
+  let (n, a) ← match elementOf (normTy P T) with
+    | some U => do
+      let len ← match normTy P T with
+        | .array _ n => pure (lenTm n)
+        | T => do
+          let (u, E, R, _, _) ← seqParts P T
+          pure (listLen u E (seqList u E R (← content)))
+      pure (apps (c "Nat.mul") [len, sizeOf P U], alignOf P U)
+    | none => do
+      guard !(knownEmpty P T)
+      pure (sizeOf P T, if (memoryOf P T).isSome then .nat 1 else alignOf P T)
+  addressFactsAt n a q named (← ways.mapM fun
+    | .ty A => some A
+    | _ => none)
+
 /-- `Logic.covers`: `lo` is the numeral 0 and `hi` is `n`, by their form. -/
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
+
+/-- `Logic.form`: the type is an inductive one of the constructors `Register`,
+`Memory` and `Constant`, in this order and each of one `Nat`. -/
+def formAt (P : Program) (A : KTy) (f : OperandForm KTm) : Option KTm := do
+  let .ty (.const X []) := A | none
+  let ind ← P.inductives.find? (·.name == X)
+  let of (k : String) := X ++ "." ++ k
+  guard (ind.params == 0 && ind.ctors.map (·.name) == [of "Register", of "Memory", of "Constant"] &&
+    ind.ctors.all fun k => match k.type with
+      | .pi (.constant "Nat" []) (.constant Y []) => Y == X
+      | _ => false)
+  pure (match f with
+    | .register n => .app (.const (of "Register") []) (.nat n)
+    | .memory a => .app (.const (of "Memory") []) a
+    | .constant n => .app (.const (of "Constant") []) (.nat n))
 
 def baseLogic (P : Program) : Logic KTm KTy where
   var := .var
@@ -5791,6 +5967,20 @@ def baseLogic (P : Program) : Logic KTm KTy where
   falseProp := .ty (c "False")
   primValue := primValue
   defined := .defined
+  virtual q := some (.app (c "Ptr.virtual") q)
+  pointerAddress := pointerAddress P
+  form := formAt P
+  ptrTy := some (.ty (c "Ptr"))
+  stepWay := stepWay P
+  addressFacts := addressFacts P
+  addressIs b i disp q :=
+    some (.ty (eq (c "Nat") (apps (c "Nat.mod") [sumOf b i disp, (.nat (2 ^ 64))]) (virtualOf q)))
+  sameAddress t a := some (.ty (apps (c "Eq" [1]) [c "Nat", numberOf t, numberOf a]))
+  addressSum b i disp := some (lowBits 64 (sumOf b i disp) fittingAny)
+  fitsPart b t := some (.ty (natLt (numberOf t) (.nat (2 ^ b))))
+  partOf b t h := match h with
+    | some h => some (fittingAny b (numberOf t) h)
+    | none => some (if b == 64 then t else lowBits b (numberOf t) fittingAny)
   nextIndex i := some (.app (c "Nat.succ") i)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
@@ -7076,7 +7266,8 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   { sig with
     typeParams := sig.typeParams.map fun q =>
       { q with name := rename q.name, bounds := q.bounds.map bound }
-    needs := sig.needs.map fun n => { n with name := rename n.name, ty := lt n.ty }
+    needs := sig.needs.map fun n =>
+      { name := rename n.name, ty := lt n.ty, place := n.place.map fun (x, w) => (rename x, w) }
     generic := sig.generic.map fun e => (rename e.1, lt e.2)
     params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
@@ -7556,6 +7747,13 @@ def staticValue (P : Program) (d : StaticDecl) : KTm :=
   | .ok t => t
   | .error why => .unrepresented why
 
+/-- The register that a value of the type is in, in asm code (`asm.reg`):
+the one that the first type argument of a register's type names. -/
+def registerOf (P : Program) (T : Ty) : Option Register := do
+  let .named n (.named r .. :: _) .. := normTy P T | none
+  guard (P.enums.any fun d => d.name == n && d.inRegister)
+  (← P.structs.find? (·.name == r)).register
+
 /-- The function that gives the place of a shared static names one, and has
 its type (`static.shared`). -/
 def sharedPlaceOk (P : Program) (sig : FnSig KTm KTy) : Bool :=
@@ -7610,6 +7808,9 @@ def decls (P : Program) : Decls KTm KTy where
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  register := registerOf P
+  memory := memoryOf P
+  address := addressOf P
   unsized := isUnsized P
   merged := mergedOf P
   sides := sidesOf P
@@ -7644,7 +7845,8 @@ def rvalTys (argsOf : String → List Ty → List Ty) : RVal KTm KTy → List Ty
   | .repeated o n => .const n :: operandTys argsOf o
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys argsOf o
   | .transport o T _ => T :: operandTys argsOf o
-  | .term _ | .len _ => []
+  | .ptr T .. => [T]
+  | .term _ | .len _ | .addr _ | .addrOf _ => []
 
 /-- Applications inside declarations and written types, including an
 argument that never occurs in the fields of the resulting type. -/
@@ -8088,6 +8290,10 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     rename := (r.1, .var q.1) :: rename
   for (n, m) in sig.needs.zip other.needs do
     unless conv L n.ty (m.ty.subst rename) do return false
+    -- the pointer of the same field of the same parameter
+    let place := m.place.map fun (x, w) =>
+      (((other.params.zip sig.params).findSome? fun (r, q) => if r.1 == x then some q.1 else none).getD x, w)
+    unless n.place == place do return false
     L := L ++ [(n.name, n.ty)]
     rename := (m.name, .var n.name) :: rename
   -- the result's type also names the logical results, the first `gives`
@@ -8584,6 +8790,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+          if fs.instruction.isSome then
+            throw (err "asm.instr" s!"{f} is an instruction, which implements no member")
           : Chk Unit).mapError (·.orDecl f)
       : Chk Unit).mapError (·.orDecl owner)
 
@@ -8631,8 +8839,11 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
   | .var _ T s => T :: stmtTysWith argsOf s
   | .assign _ r s => rvalTys argsOf r ++ stmtTysWith argsOf s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
-  | .release _ _ s => stmtTysWith argsOf s
+  | .select _ _ _ _ s | .address _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .release _ _ s | .asm _ _ _ s | .endAsm _ s => stmtTysWith argsOf s
+  | .labels ls s => (ls.flatMap fun l => stmtTysWith argsOf l.2) ++ stmtTysWith argsOf s
+  | .branch r _ a s => rvalTys argsOf r ++ stmtTysWith argsOf a ++ stmtTysWith argsOf s
+  | .goto r a => rvalTys argsOf r ++ stmtTysWith argsOf a
   | .holdCall _ f args _ _ _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .enter _ f _ args _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .ret o _ => operandTys argsOf o
@@ -8648,9 +8859,9 @@ def stmtTys : Stmt KTm KTy → List Ty := stmtTysWith fun _ Ts => Ts
 /-- Every name a statement binds. -/
 partial def stmtNames : Stmt KTm KTy → List String
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
-  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .endE _ s | .clear _ s => stmtNames s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .endE _ s | .clear _ s | .asm _ _ _ s | .endAsm _ s => stmtNames s
   | .select _ _ _ h s => h :: stmtNames s
+  | .address q h _ s => q :: h :: stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
@@ -8660,6 +8871,10 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
   | .loop _ xs ps _ ys qs b s =>
     (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ stmtNames b ++ stmtNames s
+  | .labels ls s =>
+    (ls.flatMap fun (l, b) => l.listed.map (·.var) ++ l.params.map (·.1) ++ stmtNames b) ++ stmtNames s
+  | .branch _ h a s => h :: stmtNames a ++ stmtNames s
+  | .goto _ a => stmtNames a
   | .openAny _ _ xs ys b => xs ++ ys ++ stmtNames b
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 
@@ -9287,6 +9502,30 @@ def Program.check (P : Program) : Chk Unit := do
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
+  for (name, sig) in P.sigs do
+    if let some i := sig.instruction then
+      unless (P.bodies.lookup name).isNone && sig.intrinsic.isNone && !sig.erased && !sig.cAbi && !sig.dropDef
+          && (match i.jump, sig.ret with
+            | none, .owned (.tuple []) | some _, .owned .bool | some _, .owned .never => true
+            | _, _ => false) do
+        throw { decl := name, rule := "asm.instr", detail := "an instruction has no body, no other marking, and no result but whether it jumps" }
+    -- `core.asm.form`
+    let formed := sig.needs.filterMap fun q => q.form.map (q.ty, ·)
+    unless formed.isEmpty do
+      let fail := fun (detail : String) => throw { decl := name, rule := "core.asm.form", detail }
+      if sig.instruction.isNone then fail "the form of an operand for a function that is no instruction"
+      if !(decide (formed.map (·.2)).Nodup) then fail "two entries for the form of one operand"
+      for (A, x) in formed do
+        if (formAt P A (.register 0)).isNone then fail s!"the form of {x} is of another type"
+        let some (m, T) := sig.params.lookup x | fail s!"no operand {x}"
+        let inRegister := match T with
+          | .named n .. => P.enums.any fun d => d.name == n && d.inRegister
+          | _ => false
+        unless m == .val || (m == .mut && inRegister) || (memoryOf P T).isSome do
+          fail s!"{x} is no operand in a register or in memory"
+  for t in P.traits do
+    if t.members.any (·.2.instruction.isSome) then
+      throw { decl := t.name, rule := "asm.instr", detail := "a member of a trait is an instruction" }
   for (name, sig) in P.fns do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results > sig.gives.length then

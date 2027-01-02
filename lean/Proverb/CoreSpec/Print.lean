@@ -190,6 +190,7 @@ partial def place : Place KTm KTy → String
   | .loc x => x
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
+  | .elemAt p i t => place p ++ "[" ++ term i ++ "; " ++ term t ++ "]"
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
   | .fixed p n t => place p ++ "[; " ++ len n ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
@@ -212,6 +213,14 @@ partial def grouped : Grouped KTm String → String
   | .node parts es =>
     "(" ++ commas (parts.map grouped) ++ (if es.isEmpty then "" else "; " ++ commas (es.map term)) ++ ")"
 
+def addrSum (a : AddrSum KTm KTy) : String :=
+  let index := match a.index with
+    | some (i, k) => " + " ++ operand i ++ " * " ++ toString k
+    | none => ""
+  let disp := if a.disp == 0 then "" else if a.disp < 0 then " - " ++ toString a.disp.natAbs
+    else " + " ++ toString a.disp
+  operand a.base ++ index ++ disp
+
 def arg : Arg KTm KTy → String
   | .val o => operand o
   | .shr p => "&" ++ place p
@@ -222,6 +231,14 @@ def arg : Arg KTm KTy → String
   | .muts ps shape =>
     "&mut " ++ (groupFold (fun j as => some <|
       (if j = .merged then "merged" else "") ++ "(" ++ commas as ++ ")") shape (ps.map place)).getD "?"
+  | .part U p h => "part " ++ ty U ++ " " ++ place p ++ (h.map (" # " ++ term ·)).getD ""
+  | .addr a => "addr " ++ addrSum a
+  | .memAt m p a =>
+    "mem " ++ (match m with | .val => "" | .shr => "&" | .mut => "&mut ") ++ place p ++ " at " ++
+      addrSum a.toAddrSum ++ " # " ++ term a.proof
+  | .mem .val p => "mem " ++ place p
+  | .mem .shr p => "mem &" ++ place p
+  | .mem .mut p => "mem &mut " ++ place p
 
 def larg : LArg KTm KTy → String
   | .term t => term t
@@ -262,6 +279,9 @@ def rval : RVal KTm KTy → String
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
+  | .addr q => "addr " ++ q
+  | .addrOf p => "addr copy " ++ place p
+  | .ptr T p q h => "ptr " ++ ty T ++ " " ++ place p ++ " as " ++ term q ++ " # " ++ term h
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
@@ -301,6 +321,19 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
+  | .asm arch xs ys s =>
+    line ("asm " ++ arch ++ " [" ++ commas xs ++ "] new [" ++ commas ys ++ "];") s
+  | .endAsm gone s => line ("end asm [" ++ commas gone ++ "];") s
+  | .labels ls s =>
+      indent d ++ "labels {\n" ++ String.join (ls.map fun (l, b) =>
+        indent (d + 1) ++ toString l.order ++ ": " ++ l.name ++ listed l.listed
+          ++ (if l.gone.isEmpty then "" else " gone [" ++ commas l.gone ++ "]") ++ params l.params ++ " = {\n"
+          ++ stmt (d + 2) b ++ indent (d + 1) ++ "}\n")
+        ++ indent d ++ "} in\n" ++ stmt d s
+  | .branch r h a s =>
+      indent d ++ "branch " ++ rval r ++ " as " ++ h ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "};\n" ++ stmt d s
+  | .goto r a => indent d ++ "goto " ++ rval r ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "}\n"
+  | .address q h p s => line ("let " ++ q ++ ", " ++ h ++ " = address " ++ place p ++ ";") s
   | .select p v t h s =>
     line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
@@ -348,7 +381,9 @@ def tyParam (p : Kernel.TyParam) : String :=
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
 
 def needs (n : NeedsParam KTy) : String :=
-  n.name ++ ": " ++ kty n.ty
+  n.name ++ ": " ++ kty n.ty ++ match n.place with
+    | some (x, w) => " = ptr " ++ ".".intercalate (x :: w)
+    | none => n.form.elim "" (" = form " ++ ·)
 
 def result : CoreSpec.Result KTm KTy → String
   | .owned t => "val " ++ ty t
@@ -412,6 +447,8 @@ def flags (s : CoreSpec.FnSig KTm KTy) : String :=
   String.join ([
     (s.erased, "#[erased]"),
     (s.intrinsic.isSome, "#[intrinsic(" ++ (s.intrinsic.map intrinsic).getD "" ++ ")]"),
+    (s.instruction.isSome, (s.instruction.map fun i => "#[instruction(" ++ i.arch ++ ", " ++ i.text.quote
+      ++ ((i.jump.map (", jump " ++ ·)).getD "") ++ ")]").getD ""),
     (s.cAbi, "#[c_abi]"),
     (s.dropDef, "#[drop_def]")].filterMap fun (b, a) => if b then some (a ++ "\n") else none)
 

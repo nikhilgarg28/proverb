@@ -22,6 +22,16 @@ fn sorted(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The package's report: the exit status, then what the compiler wrote.
+/// The cases of asm code are x86-64's, whatever machine runs the test.
+fn target_of(case: &Path) -> &'static [&'static str] {
+    let name = case.file_name().unwrap().to_str().unwrap();
+    if name.starts_with("asm-") || name == "integer-read-back" {
+        &["--target", "x86_64-unknown-linux-gnu"]
+    } else {
+        &[]
+    }
+}
+
 fn check(case: &Path) -> String {
     let package = sorted(case)
         .into_iter()
@@ -32,12 +42,15 @@ fn check(case: &Path) -> String {
     let (output, directory) = if manifest {
         // A package writes its build output beside its manifest.
         copy(&package, &work.0);
-        (work.run(&["check", "--threads", "1"]), &*work.0)
+        let mut args = vec!["check", "--threads", "1"];
+        args.extend_from_slice(target_of(case));
+        (work.run(&args), &*work.0)
     } else {
         let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
             .current_dir(case)
             .env("PROVERB_CACHE_DIR", &work.0)
             .args(["check", "--threads", "1"])
+            .args(target_of(case))
             .arg(package.strip_prefix(case).unwrap().join("main.prvb"))
             .output()
             .unwrap();
@@ -85,6 +98,27 @@ fn packages_check_as_recorded() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_stale_proof_at_an_asm_label_reports_p0292() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/asm-code/label-with-a-stale-kept-fact.reject.json"
+    ))
+    .unwrap();
+    let work = workspace::Workspace::new();
+    work.write(
+        "main.prvb",
+        fixture["files"]["app/src/lib.prvb"].as_str().unwrap(),
+    );
+    let output = work.run(&["check", "--target", "x86_64-unknown-linux-gnu", "main.prvb"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = fixture["error"]["contains"].as_str().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("error[P0292]: {expected}")),
+        "{stderr}"
+    );
 }
 
 /// An editor applies a suggested change by its byte offsets. Expansion

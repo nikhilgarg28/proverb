@@ -640,13 +640,63 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Rc::clone(found);
         }
         let mut found = vec![];
-        for (h, p) in self.read.facts(st, 0) {
+        let mut facts = self.read.facts(st, 0).to_vec();
+        // `C(n) = C(m)` states `n = m`, as where a match reads back a value
+        // that the code has just built.
+        let integers = super::search::integers_of_equations(self.k, st, self.l, &facts);
+        facts.extend(integers);
+        self.address_facts(st, &mut facts);
+        for (h, p) in facts {
             found.extend(self.premise(st, h, p));
         }
         self.left = vec![false; found.len()];
         let found: Rc<[Premise]> = found.into();
         self.premises = Some(Rc::clone(&found));
         found
+    }
+
+    /// Adds what is known of the address of a place that has bytes, where
+    /// `linear` proves that it has some without what is known of any address
+    /// (`asm.mem.address`), and that two pointers named for one place have
+    /// one address.
+    fn address_facts(&self, st: &mut Store, facts: &mut Vec<(Tm, Tm)>) {
+        let address = |x: &str| super::addresses::is_address(x);
+        if !self.l.iter().any(|(x, _)| address(x)) {
+            return;
+        }
+        let l = super::search::without_facts(st, self.l, address);
+        let mut found = vec![];
+        for &(h, p) in facts.iter() {
+            let mut root = h;
+            while let View::App { args, .. } = st.tm_view(root) {
+                match st.args_items(args).last() {
+                    Some(&last) => root = last,
+                    None => break,
+                }
+            }
+            if !mk::as_var(st, root).is_some_and(address) {
+                continue;
+            }
+            if let Some([ty, q, r]) = term::eq_parts(st, p)
+                && is_const(st, ty, "Ptr")
+            {
+                let from = self.k.address_number(st, q);
+                let moved = mk::bound(st, 1);
+                let to = self.k.address_number(st, moved);
+                let body = tm!(st, ["Eq" @[1] ["Nat"] from to]);
+                let refl = refl_nat(st, from);
+                let same = Along::new(ty, q, r, h).forward(st, body, refl);
+                let to = self.k.address_number(st, r);
+                found.push((same, tm!(st, ["Eq" @[1] ["Nat"] from to])));
+            }
+            if let Some((some, then)) = super::search::implication(st, p)
+                && let Ok(some) = prove(self.k, st, &l, some)
+            {
+                let known = mk::app(st, h, some);
+                super::search::split_fact(self.k, st, known, then, &mut found);
+            }
+        }
+        facts.extend(found);
     }
 
     /// What the fact `h` of `p` states, where that is a comparison.
@@ -857,8 +907,8 @@ impl<'a, 'k> Scope<'a, 'k> {
             // (`core.model`): the kernel computes each to that form, so
             // atoms that differ only so are one atom. So does a model that
             // is a number, as a generic contract writes it: a goal states
-            // the number itself. Any other model stays as written: the
-            // facts in scope state models so, and the kernel's form of one
+            // the number itself. The model of a struct stays as written:
+            // the facts in scope state it so, and the kernel's form of one
             // unfolds the fields under it.
             View::Field { .. } | View::ShapeTy { .. } => self.as_read(st, t),
             // A function reads so too, its redexes reduced: a contract
@@ -876,6 +926,19 @@ impl<'a, 'k> Scope<'a, 'k> {
                 }
             }
             View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
+            // The model of a written variant is that variant's case.
+            View::Model { t: value, .. }
+                if matches!(st.tm_view(term::head(st, value)), View::Variant { .. }) =>
+            {
+                match self.k.reduce_head(st, self.l, &t) {
+                    Some(r) => self.normal(st, r),
+                    None => t,
+                }
+            }
+            View::Cases { .. } => match self.k.reduce_head(st, self.l, &t) {
+                Some(r) => self.normal(st, r),
+                None => t,
+            },
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
             // name one atom.
@@ -921,6 +984,12 @@ impl<'a, 'k> Scope<'a, 'k> {
             if self.k.same(st, self.l, &t, &value) {
                 return value;
             }
+        }
+        if let Some(held) = register_read(self.k, st, self.l, t) {
+            return self.normal(st, held);
+        }
+        if let Some(value) = layout_number(self.k, st, self.l, t) {
+            return value;
         }
         match projected(self.k, st, t).or_else(|| self.model_field(st, t)) {
             Some(u) => self.normal(st, u),
@@ -1432,6 +1501,14 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
     }
 }
 
+/// Whether the model `t` is written out: a struct, or a case of an enum or
+/// a union.
+fn written_out(st: &Store, t: Tm) -> bool {
+    let of_record = |t| matches!(st.tm_view(t), View::Record { .. });
+    matches!(st.tm_view(t), View::Model { t, .. } if of_record(t))
+        || term::head_const(st, t).is_some_and(|name| name.contains(".model."))
+}
+
 /// The natural that the `Int` numeral `t` is, where it is not negative.
 fn literal(st: &Store, t: Tm) -> Option<Tm> {
     match spine(st, int_value(st, t)) {
@@ -1704,6 +1781,44 @@ fn one_sided(st: &mut Store, facts: &[Fact], unequal: &[(Tm, Tm, Tm)]) -> Option
 fn lam(st: &mut Store, domain: Tm, x: &str, body: Tm) -> Result<Tm, GaveUp> {
     let body = bind_var(st, body, x).ok_or(GaveUp::NotImplied)?;
     Ok(mk::lam(st, domain, body))
+}
+
+/// The number of bytes or the alignment `t` of a type whose layout is known
+/// (`mach.value`), as the kernel computes it.
+fn layout_number(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Tm> {
+    let (name, args) = spine(st, t)?;
+    if !matches!(name, "Layout.size" | "Layout.align") || args.len() != 2 {
+        return None;
+    }
+    let value = k.whnf(st, l, &t)?;
+    numeral(st, value).map(|n| num(st, n))
+}
+
+/// What the read `r.get()` of a register or flag gives where `r` is `Set(e)`
+/// written out: `e` (`asm.reg.facts`), a read of its lowest bytes, `r.u32()`,
+/// a remainder of `r.get()`, and that of an address: its sum
+/// (`asm.mem.address.number`). The name only selects a candidate: the
+/// kernel computes the read.
+fn register_read(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Tm> {
+    let (name, args) = spine(st, t)?;
+    if !(name.starts_with("foundation::arch::")
+        && ["get", "u32", "u16", "u8"].contains(&name.rsplit("::").next()?)
+        && args.last().is_some_and(|r| written_out(st, *r)))
+    {
+        return None;
+    }
+    let name = name.to_string();
+    k.unfold_head(st, l, &t, &name)
 }
 
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also

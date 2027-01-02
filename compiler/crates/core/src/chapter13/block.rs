@@ -55,6 +55,11 @@ statements! {
     Destruct { p } rest;
     Pack { p, proofs } rest;
     Select { p, v, proof, h } rest;
+    Address { q, h, p } rest;
+    Asm { arch, inputs, new } rest;
+    EndAsm { gone } rest;
+    Labels { points } rest;
+    Branch { r, h, taken } rest;
     SelectVal { o, v, proof, h, binds } rest;
     Join { j, listed, params, body } rest;
     Loop { l, listed, params, inits, exit_listed, exit_params, body } rest;
@@ -74,6 +79,7 @@ statements! {
     Break { l, args };
     Ret { o, gives };
     RetPlaces { ps, gives };
+    Goto { r, taken };
     Absurd { t };
 }
 

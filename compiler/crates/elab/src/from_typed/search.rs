@@ -96,7 +96,7 @@ fn set_aside(st: &mut Store, a: &c::LogicalTy) -> c::LogicalTy {
 }
 
 /// `l` with the facts that `used` names set aside.
-fn without_facts(
+pub(super) fn without_facts(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     used: impl Fn(&str) -> bool,
@@ -475,7 +475,57 @@ pub(super) fn check(
         let p = check_aside(k, st, &known.scope, &prop(known.goal), failure)?;
         return known.restore(st, p);
     }
-    check_aside(k, st, l, a, failure)
+    if let Some(p) = check_aside(k, st, l, a, failure) {
+        return Some(p);
+    }
+    by_named_again(k, st, l, prop_of(a)?)
+}
+
+/// `goal`, which speaks of the pointer `q` of a place, from what the scope
+/// says of another pointer named for the same place: `&xs[i..]` written
+/// twice names two, and what is known of the second says that they are
+/// equal (`core.place.ptr`).
+fn by_named_again(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let address = |x: &str| super::addresses::is_address(x);
+    if !l.iter().any(|(h, _)| address(h)) {
+        return None;
+    }
+    let mut equal = vec![];
+    for (h, a) in l.iter().filter(|(h, _)| address(h)) {
+        let Some(p) = prop_of(a) else { continue };
+        let (h, mut found) = (mk::var(st, h), vec![]);
+        split_fact(k, st, h, p, &mut found);
+        for (h, p) in found {
+            if let Some([ty, q, r]) = eq_parts(st, p)
+                && is_const(st, ty, "Ptr")
+            {
+                let e = Along::new(ty, q, r, h);
+                equal.push(e);
+                equal.push(e.back(st));
+            }
+        }
+    }
+    let said: Vec<Tm> = l
+        .iter()
+        .filter(|(h, _)| !address(h))
+        .filter_map(|(_, a)| prop_of(a))
+        .collect();
+    for e in equal {
+        if !occurs(st, e.t, goal) || !said.iter().any(|p| occurs(st, e.v, *p)) {
+            continue;
+        }
+        let body = abstract_term(st, goal, e.t, 1)?;
+        let moved = rewrite_term(st, goal, e.t, e.v)?;
+        if let Some(p) = check_aside(k, st, l, &prop(moved), &mut None) {
+            return Some(e.transport(st, body, p));
+        }
+    }
+    None
 }
 
 /// Whether `goal` compares two numbers.
@@ -2597,21 +2647,76 @@ fn models_of_equations(
             }
         }
         for image in images {
-            let from = instantiate(st, image, x);
-            let Some((ty, level @ 1..)) = k.type_of(st, l, &from) else {
-                continue;
+            out.extend(image_equation(k, st, l, e, image));
+        }
+    }
+    out
+}
+
+/// `f x = f y` from `h : x = y` at the type `ty`, with its proof, where
+/// `image` is `f` of the bound variable.
+fn image_equation(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    e: Along,
+    image: Tm,
+) -> Option<(Tm, Tm)> {
+    let from = instantiate(st, image, e.t);
+    let (of, level @ 1..) = k.type_of(st, l, &from)? else {
+        return None;
+    };
+    let at = At { ty: of, level };
+    let to = instantiate(st, image, e.v);
+    let q = at.eq(st, from, to);
+    let refl = at.refl(st, from);
+    let moved = mk::bound(st, 1);
+    let moved = instantiate(st, image, moved);
+    let body = at.eq(st, from, moved);
+    let proof = e.forward(st, body, refl);
+    has_type(k, st, l, proof, &prop(q)).then_some((proof, q))
+}
+
+/// What the equations of `known` between built values say of the integers in
+/// them, over their models: `n = m` from `C(n) = C(m)`, for a struct, a
+/// variant of an enum or a constructor.
+pub(super) fn integers_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let mut out = vec![];
+    let mut equations = fields_of_equations(k, st, l, known);
+    for &(h, q) in known {
+        if let Some((level, [of, x, y])) = eq_at(st, q) {
+            let equation = Along {
+                level,
+                ty: of,
+                t: x,
+                v: y,
+                h,
             };
-            let at = At { ty, level };
-            let to = instantiate(st, image, y);
-            let q = at.eq(st, from, to);
-            let refl = at.refl(st, from);
-            let moved = mk::bound(st, 1);
-            let moved = instantiate(st, image, moved);
-            let body = at.eq(st, from, moved);
-            let proof = e.forward(st, body, refl);
-            if has_type(k, st, l, proof, &prop(q)) {
-                out.push((proof, q));
+            for Along { ty, t, v, h, .. } in payload_equations(k, st, equation) {
+                let ty = match st.tm_view(ty) {
+                    View::ShapeTy { s } => field_type(st, s),
+                    _ => ty,
+                };
+                equations.push((h, tm!(st, ["Eq" @[1] ty t v])));
             }
+        }
+    }
+    for (h, q) in equations {
+        let Some([ty, x, y]) = eq_parts(st, q) else {
+            continue;
+        };
+        if head_const(st, ty) != Some("PSigma") {
+            out.push((h, q));
+            continue;
+        }
+        let value = mk::bound(st, 0);
+        if let Some(image) = model_at(k, st, ty, value) {
+            out.extend(image_equation(k, st, l, Along::new(ty, x, y, h), image));
         }
     }
     out
@@ -3561,7 +3666,9 @@ fn case_values(
             // `ys` is the other side's
             View::Variant { .. } => {
                 for e in payload_equations(k, st, e) {
-                    if !leads_to(st, &out, e.v, e.t) && !out.iter().any(|o| o.t == e.t) {
+                    let variable = matches!(st.tm_view(e.t), View::Var { .. });
+                    if variable && !leads_to(st, &out, e.v, e.t) && !out.iter().any(|o| o.t == e.t)
+                    {
                         out.push(e);
                     }
                 }
@@ -3627,8 +3734,8 @@ pub(super) fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
 }
 
 /// From `e`, `V(xs) = V(ys)`, written variants of one enum, the equation
-/// `y = x` for each component `y` of `ys` that is a variable and differs
-/// from its `x`: `Eq.rec` along `e` of `Eq.refl x`, at the motive that
+/// `y = x` for each component `y` of `ys` that differs from its `x`:
+/// `Eq.rec` along `e` of `Eq.refl x`, at the motive that
 /// states, of a value of variant `V`, that its component is `x`.
 fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, e: Along) -> Vec<Along> {
     let Along { t: x, v: y, .. } = e;
@@ -3648,7 +3755,7 @@ fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, e: Along) -> Vec
     let snap = e.ty;
     let mut out = vec![];
     for (i, ((&xi, &yi), &u)) in xs.iter().zip(&ys).zip(fields).enumerate() {
-        if xi == yi || !matches!(st.tm_view(yi), View::Var { .. }) || has_loose(st, xi) {
+        if xi == yi || has_loose(st, xi) {
             continue;
         }
         let Some(level) = k.type_level(st, u) else {
@@ -4310,13 +4417,24 @@ fn forward_facts(
         l,
         |read| &mut read.forward,
         |st| {
-            // each field of an equation between values of one constructor or
-            // of one record shape, which may be the premise of another fact
-            let mut fields = injections_of(k, st, l, known);
-            fields.extend(record_fields_of_equations(k, st, l, known));
+            // a field's equation may be the premise of another fact
+            let fields = fields_of_equations(k, st, l, known);
             by_form::given(k, st, l, known, fields).into()
         },
     )
+}
+
+/// The equations of the fields, from each equation of `known` between values
+/// of one constructor or of one record shape.
+fn fields_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let mut fields = injections_of(k, st, l, known);
+    fields.extend(record_fields_of_equations(k, st, l, known));
+    fields
 }
 
 /// What `find` proves with the facts `added`, named from `prefix`, in scope.
@@ -4652,6 +4770,7 @@ fn derive_reporting(
         .or_else(|| modus_ponens(k, st, l, goal, known))
         .or_else(|| rewrite(k, st, l, goal, known))
         .or_else(|| nat_difference(k, st, l, goal))
+        .or_else(|| register_holds(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal, known))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal, known))
@@ -6777,6 +6896,127 @@ fn by_fields(
         state[i] = ys[i];
     }
     Some(proof)
+}
+
+/// The logic fn `get` applied to all but the register it reads, as the goal
+/// or a fact in scope writes it for registers of the type with `params`:
+/// after these it takes evidence, which the search doesn't make.
+fn read_of(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    get: &str,
+    params: &[Tm],
+) -> Option<Tm> {
+    let stated = l.iter().rev().filter_map(|(_, b)| prop_of(b));
+    for t in std::iter::once(goal).chain(stated) {
+        let mut found = None;
+        any(st, t, &mut |u| {
+            if let View::App { f, .. } = st.tm_view(u)
+                && !has_loose(st, f)
+                && spine(st, u).is_some_and(|(name, _, args)| {
+                    name == get && args.len() > params.len() && args.starts_with(params)
+                })
+            {
+                found = Some(f);
+            }
+            found.is_some()
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// `r = Set(e)` for a register or flag `r`, from proofs that `r` is `Set`
+/// and that `r.get()` is `e` (`asm.reg.facts`), by the cases of `r`:
+/// `Unset` contradicts the first, and `Set(a).get()` is `a`. The name only
+/// selects a candidate: no other type has this step in a hole.
+fn register_holds(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let [ty, r, set] = eq_parts(st, goal)?;
+    let (name, _, params) = spine(st, ty)?;
+    let (name, params) = (name.to_string(), params.to_vec());
+    let union = name.strip_suffix(".model")?;
+    if !union.starts_with("foundation::arch::") {
+        return None;
+    }
+    let (rec, get) = (format!("{name}.rec"), format!("{union}::get"));
+    let (made, _, args) = spine(st, set)?;
+    if made != format!("{name}.Set") || args.len() != params.len() + 1 {
+        return None;
+    }
+    let e = args[params.len()];
+    // `set` without its last argument, the value
+    let set = match st.tm_view(set) {
+        View::App { f, args } => {
+            let items = st.args_items(args);
+            mk::apps(st, f, items[..items.len() - 1].iter().copied())
+        }
+        _ => return None,
+    };
+    let held = {
+        let ind = k.inductive(&name)?;
+        let [_, ctor] = &ind.ctors[..] else {
+            return None;
+        };
+        let mut t = c::tree::id(st, &c::tree::embed(&ctor.r#type));
+        for p in &params {
+            let (_, body) = pi(st, t)?;
+            t = instantiate(st, body, *p);
+        }
+        pi(st, t)?.0
+    };
+    // `matches!(x, Set(_))` and `x.get() = e` at a value `x`
+    let is_set = |st: &mut Store, x: Tm| {
+        let rec = mk::c(st, &rec, &[1]);
+        let rec = mk::apps(st, rec, params.iter().copied());
+        let prop = mk::sort(st, 0);
+        tm!(st, [rec [fun ty prop] ["False"] [fun held ["True"]] x])
+    };
+    let get = read_of(st, l, goal, &get, &params)?;
+    let reads = |st: &mut Store, x: Tm| tm!(st, ["Eq" @[1] held [get x] e]);
+    let (is_set_r, reads_r) = (is_set(st, r), reads(st, r));
+    let h = derive_t(k, st, l, is_set_r)?;
+    let read = derive_t(k, st, l, reads_r)?;
+    // `matches!(x, Set(_)) -> x.get() = e -> x = Set(e)`
+    let motive = |st: &mut Store, x: Tm| {
+        let (p, q) = (is_set(st, x), reads(st, x));
+        tm!(st, [pi p [pi q ["Eq" @[1] ty x [set e]]]])
+    };
+    let (x, a) = ("$register", "$held");
+    let unset = {
+        let unset = konst(st, &format!("{}.Unset", rec.strip_suffix(".rec")?));
+        let unset = mk::apps(st, unset, params.iter().copied());
+        let (p, q) = (is_set(st, unset), reads(st, unset));
+        tm!(st, [fun p [fun q ["False.elim" @[0] ["Eq" @[1] ty unset [set e]] {1}]]])
+    };
+    let is = {
+        let a_var = mk::var(st, a);
+        let at = mk::app(st, set, a_var);
+        let (p, q) = (is_set(st, at), reads(st, at));
+        let h = mk::bound(st, 0);
+        let same = tm!(st, ["Eq" @[1] ty at [set {1}]]);
+        let refl = tm!(st, ["Eq.refl" @[1] ty at]);
+        let along = Along::new(held, a_var, e, h).forward(st, same, refl);
+        let body = tm!(st, [fun p [fun q along]]);
+        let body = bind_var(st, body, a)?;
+        mk::lam(st, held, body)
+    };
+    let motive = {
+        let x_var = mk::var(st, x);
+        let body = motive(st, x_var);
+        let body = bind_var(st, body, x)?;
+        mk::lam(st, ty, body)
+    };
+    let rec = mk::c(st, &rec, &[0]);
+    let by_cases = mk::apps(st, rec, params.iter().copied());
+    Some(tm!(st, [by_cases motive unset is r h read]))
 }
 
 /// A record value written out (after head reduction): its shape and

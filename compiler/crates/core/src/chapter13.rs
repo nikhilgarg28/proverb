@@ -643,6 +643,19 @@ pub enum Const {
     },
 }
 
+impl Const {
+    /// The number whose bits are those of the constant's bytes, in the order
+    /// of memory from the lowest (`core.asm.form`).
+    pub fn bits(&self) -> Option<u128> {
+        match self {
+            Const::Int { value, width, .. } => Some(value.bits(*width)),
+            Const::Bool { value } => Some(u128::from(*value)),
+            Const::Char { scalar } => Some(u128::from(*scalar)),
+            Const::Unit | Const::Str { .. } => None,
+        }
+    }
+}
+
 /// What a static starts with: a constant expression, evaluated
 /// (`const.expr`). It holds data only, and its type gives the types of its
 /// parts (`CoreSpec.Datum`).
@@ -731,6 +744,13 @@ pub enum Place {
     Elem {
         p: Box<Place>,
         index: Box<Operand>,
+        proof: Tm,
+    },
+    /// `p[t; h]`: an index that is a term, so the place exists in proofs and
+    /// as an operand in memory only (`core.place.ptr`).
+    ElemAt {
+        p: Box<Place>,
+        index: Tm,
         proof: Tm,
     },
     Range {
@@ -827,6 +847,61 @@ pub enum Arg {
         #[serde(default)]
         proofs: Vec<Vec<Tm>>,
     },
+    /// `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
+    /// instruction (`core.asm.mem`).
+    Mem {
+        m: Mode,
+        p: Place,
+    },
+    /// `mem p at t # h` and with `&` and `&mut`: the place `p` at an address
+    /// that registers hold (`core.asm.mem.at`).
+    MemAt {
+        m: Mode,
+        p: Place,
+        #[serde(rename = "at_")]
+        at: MemAddr,
+    },
+    /// `part U p` and `part U p # h`: the lowest bits of what a register
+    /// holds, as a `U`, for an instruction (`core.asm.part`).
+    Part {
+        ty: Ty,
+        p: Place,
+        #[serde(default)]
+        proof: Option<Tm>,
+    },
+    /// `addr t`: an address as a number, for an instruction
+    /// (`core.asm.addr`).
+    Addr {
+        sum: AddrSum,
+    },
+}
+
+/// `b + i * c + n` (`core.asm.mem.at`): `base` and the index are what
+/// registers hold, `u64`s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddrSum {
+    pub base: Operand,
+    #[serde(default)]
+    pub index: Option<(Operand, u64)>,
+    #[serde(default)]
+    pub disp: i64,
+}
+
+impl AddrSum {
+    /// What it reads of registers.
+    pub fn registers(&self) -> impl Iterator<Item = &Operand> {
+        std::iter::once(&self.base).chain(self.index.iter().map(|(o, _)| o))
+    }
+}
+
+/// `t # h` (`core.asm.mem.at`): `proof` shows that the sum modulo `2^64` is
+/// the address of the place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemAddr {
+    pub sum: AddrSum,
+    pub proof: Tm,
 }
 
 /// A step of the shape of an argument lent by `&mut`, in postfix order: a
@@ -1164,6 +1239,24 @@ pub enum RVal {
     Len {
         p: Place,
     },
+    /// `addr q`, the virtual address of the place that `q` is named for
+    /// (`core.rval.addr`).
+    Addr {
+        q: String,
+    },
+    /// `addr copy p`, the address of the pointer that `p` holds, 0 where it
+    /// holds none (`core.rval.addr`).
+    AddrOf {
+        p: Place,
+    },
+    /// `ptr T p as q # h`: the pointer `q`, of the pointer type `T`, whose
+    /// address the register `p` holds, which `h` shows (`core.rval.ptr`).
+    Ptr {
+        ty: Ty,
+        p: Place,
+        q: Tm,
+        h: Tm,
+    },
     /// `replace(&mut p, o)`: the value at `p`, which `o` then replaces
     /// (`core.check.replace`).
     Replace {
@@ -1381,6 +1474,15 @@ pub enum Stmt {
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
+    /// `let q, h = address p; s`: `q` is the pointer of the place `p`, and
+    /// `h` what is known of its address (`core.place.ptr`).
+    Address {
+        q: String,
+        h: String,
+        p: Place,
+        #[serde(with = "block::rest_of_block")]
+        rest: Box<Stmt>,
+    },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
     /// union `o` is `V`, `o` is moved whole, its runtime payload is the new
     /// locals `x..`, and `h` names the payload as in a `case` arm.
@@ -1482,6 +1584,49 @@ pub enum Stmt {
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
+    /// `asm A [x, ..] new [y, ..]; s` (`asm.code`): asm code for the
+    /// architecture `A` starts, where each local `x` or `y` is a register.
+    /// An `x` is an input, which has a value (`asm.input`). Nothing is known
+    /// of what a `y` holds, which has none (`asm.reg`).
+    Asm {
+        arch: String,
+        inputs: Vec<String>,
+        new: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
+        rest: Box<Stmt>,
+    },
+    /// `end asm [x, ..]; s`: the block's registers `x` are gone. The others
+    /// keep what they hold for the code after the block (`asm.block`).
+    EndAsm {
+        gone: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
+        rest: Box<Stmt>,
+    },
+    /// `labels { L1[x -> v, ..](y: A, ..) = body; L2[..](..) = body } in
+    /// rest` (`asm.label`): a `join` with several points, where `rest` and
+    /// every body may arrive at each. It stands at the labels' branch point
+    /// (`asm.label.facts`), and only in asm code.
+    Labels {
+        points: Vec<(LabelHead, Stmt)>,
+        #[serde(with = "block::rest_of_block")]
+        rest: Box<Stmt>,
+    },
+    /// `branch r as h { taken }; rest` (`asm.jump`): `r` calls an instruction
+    /// that may jump, and its result says whether it did. `h` is what the
+    /// result is, `true` in `taken`, the way into the label, and `false` in
+    /// `rest`.
+    Branch {
+        r: RVal,
+        h: String,
+        taken: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
+        rest: Box<Stmt>,
+    },
+    /// `goto r { taken }`: `r` calls an instruction that always jumps.
+    Goto {
+        r: RVal,
+        taken: Box<Stmt>,
+    },
     /// `enter v := f(&x, args..) -> (binds..); s` (`core.check.enter`): the
     /// call of a scope trait's `enter` for the hold `x`. `binds` name its
     /// logical results: its key, if it gives one, and then its facts.
@@ -1507,12 +1652,34 @@ pub enum Stmt {
     },
 }
 
+/// What a label of asm code says of itself (`asm.label`). `order` is its
+/// place among the labels of the block in the text, from 1. The locals `gone`
+/// hold nothing after it, `listed` hold a new value, and every other place is
+/// as at the branch point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelHead {
+    pub name: String,
+    pub order: usize,
+    pub gone: Vec<String>,
+    pub listed: Vec<Listed>,
+    pub params: Vec<(String, LogicalTy)>,
+}
+
 /// A parameter of a `needs` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeedsParam {
     pub name: String,
     pub ty: LogicalTy,
+    /// `ptr x.w`: the entry is the pointer of the field `w` of what the
+    /// parameter `x` lends, or of all of it (`core.place.ptr.param`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub place: Option<(String, Vec<String>)>,
+    /// `form x`: the entry is the form of what a call passes for the
+    /// parameter `x` (`core.asm.form`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub form: Option<String>,
 }
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
@@ -1812,6 +1979,10 @@ pub struct FnSig {
     /// (`core.check.prim`).
     #[serde(default)]
     pub intrinsic: Option<Intrinsic>,
+    /// The machine instruction the function is, which has no body
+    /// (`asm.instr`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub instruction: Option<Instruction>,
     /// The type parameters, logical parameters and `gives` names of class
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
@@ -1821,6 +1992,70 @@ pub struct FnSig {
     /// module.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub module: Option<String>,
+}
+
+/// A machine instruction (`asm.instr`): its architecture and its text for the
+/// assembler, in which `{x}` stands for the operand `x`. A jump (`asm.jump`)
+/// names its label in the text as `{jump}`. The label is no parameter of the
+/// signature, since nothing is computed from it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instruction {
+    pub arch: String,
+    pub text: String,
+    pub jump: Option<String>,
+}
+
+/// A register of an architecture (`asm.reg`), by the assembler's name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Register {
+    pub arch: String,
+    pub name: String,
+    /// A flag, which goes neither into a block nor out of it (`asm.input`,
+    /// `asm.block`).
+    pub flag: bool,
+}
+
+impl Register {
+    /// The number that instructions encode the register by
+    /// (`core.asm.form`): the one in its name on aarch64, and on x86-64 but
+    /// for eight. Those of riscv64 have the names of the calling convention.
+    /// A flag has none.
+    pub fn number(&self) -> Option<u32> {
+        const NAMED: [&str; 8] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"];
+        if self.flag {
+            return None;
+        }
+        if self.arch == "riscv64" {
+            let (letter, n) = self.name.split_at_checked(1)?;
+            return match (letter, n.parse::<u32>()) {
+                ("r", _) => Some(1),
+                ("t", Ok(n @ 0..=2)) => Some(5 + n),
+                ("t", Ok(n)) => Some(25 + n),
+                ("s", Ok(n @ 0..=1)) => Some(8 + n),
+                ("s", Ok(n)) => Some(16 + n),
+                ("a", Ok(n)) => Some(10 + n),
+                _ => None,
+            };
+        }
+        match (0..).zip(NAMED).find(|(_, x)| *x == self.name) {
+            Some((n, _)) => (self.arch == "x86_64").then_some(n),
+            None => (self.name)
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse()
+                .ok(),
+        }
+    }
+}
+
+/// What an instruction's operand is (`core.asm.form`): a register by its
+/// number, a place in memory by its address, or a constant by its bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperandForm {
+    Register(u32),
+    Memory(Tm),
+    Constant(u128),
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -2194,6 +2429,14 @@ pub struct EnumDecl {
     /// A checked observation of the active variant (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub storage: Option<Tm>,
+    /// A register's type (`asm.reg`): in asm code a value is in the
+    /// register that its first type argument names.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub in_register: bool,
+    /// The type of an instruction's operand in memory (`core.asm.mem`): a
+    /// union of nothing and of a value of its one type parameter.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub in_memory: bool,
     /// The type of a declared tag, an integer (`layout.repr.tag`): a
     /// value is a struct of C of the tag and a union of the payloads. Any other
     /// enum has a tag of the compiler's choice, or none.
@@ -2245,6 +2488,13 @@ pub struct StructDecl {
     pub closed: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
+    /// The register the struct names (`asm.reg`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub register: Option<Register>,
+    /// `Address`, which stands for an address as a number
+    /// (`core.asm.addr`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub address: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     /// Its logical parameters, each with its type over the type parameters
@@ -3205,6 +3455,7 @@ impl<'de> Deserialize<'de> for Integer {
 }
 
 pub mod any;
+pub mod asm;
 pub mod check;
 pub mod coerce;
 mod common;

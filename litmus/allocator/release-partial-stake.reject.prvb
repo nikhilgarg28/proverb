@@ -4,7 +4,7 @@
 
 use foundation::corp::{AllocId, Born, Corp, Fresh, Holding, clean_on_return, release};
 use foundation::logical::Nat;
-use foundation::mem::{Addr, Loc};
+use foundation::mem::{BlockAddr, Loc};
 use foundation::perm::Charter;
 
 #[attr(Erase)]
@@ -12,7 +12,7 @@ fn crossed<S: Charter, K: Corp<Stake = S>, a: Loc, b: Loc, n: Nat, al: Nat, from
     born: Born<K, a, n, al, from>,
     claim: Holding<S, K, y>,
 ) -> Fresh<a, n, al, from>
-    needs(@(y === K::born(Addr { blk: b.addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.addr().blk, y)))
+    needs(@(y === K::born(BlockAddr { blk: b.block_addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.block_addr().blk, y)))
 {
     release(born, claim) //~ error[P0312]: cannot prove
 }

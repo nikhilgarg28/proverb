@@ -111,7 +111,8 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
             f(Written::Ty(ty));
             operand(o, f);
         }
-        RVal::Term { .. } | RVal::Len { .. } => {}
+        RVal::Ptr { ty, .. } => f(Written::Ty(ty)),
+        RVal::Term { .. } | RVal::Len { .. } | RVal::Addr { .. } | RVal::AddrOf { .. } => {}
     }
 }
 
@@ -129,7 +130,10 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::Address { rest, .. }
             | Stmt::SelectVal { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -147,6 +151,15 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
                 written(body, f);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                points.iter().for_each(|(_, body)| written(body, f));
+                rest
+            }
+            Stmt::Branch { taken, rest, .. } => {
+                written(taken, f);
+                rest
+            }
+            Stmt::Goto { taken, .. } => taken,
             Stmt::OpenAny { body, .. } => body,
             Stmt::Ret { .. }
             | Stmt::Jump { .. }
@@ -162,7 +175,7 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
 pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
     match s {
         Stmt::Var { ty, .. } | Stmt::OpenAny { ty, .. } => f(Written::Ty(ty)),
-        Stmt::Assign { r, .. } => right_side(r, f),
+        Stmt::Assign { r, .. } | Stmt::Branch { r, .. } | Stmt::Goto { r, .. } => right_side(r, f),
         Stmt::HoldCall {
             f: callee, args, ..
         } => {

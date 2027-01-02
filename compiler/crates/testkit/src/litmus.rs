@@ -13,6 +13,7 @@ use proverb_resolve::organization::standard_configuration;
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
 use proverb_syntax::configuration::select;
 use proverb_syntax::{Diagnostic, render_text};
+use proverb_target::Target;
 
 /// Each coded mark: its code and the line of the program it is about.
 pub fn marks(text: &str) -> Vec<(String, usize)> {
@@ -137,11 +138,19 @@ impl Report {
 
 /// Stop after name and type checking for frontend-only examples.
 pub fn front_end(text: &str) -> Vec<Error> {
-    collect(text, true, false).front_end
+    front_end_for_target(text, Target::host())
+}
+
+pub fn front_end_for_target(text: &str, target: Target) -> Vec<Error> {
+    collect(text, target, true, false).front_end
 }
 
 pub fn report(text: &str) -> Report {
-    collect(text, false, false)
+    report_for_target(text, Target::host())
+}
+
+pub fn report_for_target(text: &str, target: Target) -> Report {
+    collect(text, target, false, false)
 }
 
 /// `report`, and a program the core accepts is also erased as `proverb
@@ -149,12 +158,11 @@ pub fn report(text: &str) -> Report {
 /// through its shared body. A construct erasure cannot lower yet is
 /// reported as the driver reports it.
 pub fn erased(text: &str) -> Report {
-    collect(text, false, true)
+    collect(text, Target::host(), false, true)
 }
 
-fn collect(text: &str, front_only: bool, erase: bool) -> Report {
+fn collect(text: &str, target: Target, front_only: bool, erase: bool) -> Report {
     let starts = file_starts(text);
-    let target = proverb_target::Target::host();
     let prefix = proverb_sysroot::prefix(target);
     let sources = PackageSource::from_example(text);
     // attributes are read before names, as `proverb check` does

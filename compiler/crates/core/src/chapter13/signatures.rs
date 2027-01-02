@@ -452,6 +452,7 @@ mod tests {
             drop_def: false,
             erased: false,
             intrinsic: None,
+            instruction: None,
             closed: vec![],
             module: None,
         }

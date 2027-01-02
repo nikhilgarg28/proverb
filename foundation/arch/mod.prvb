@@ -1,0 +1,193 @@
+// What asm code is made of (RFC 0121 `asm.arch`): one module for each
+// architecture, with its registers and its instructions, and here what does
+// not depend on the architecture.
+
+use foundation::logical::{ModelOf, pow};
+
+// 1 for `true` and 0 for `false`, for contracts that count with a flag.
+pub logic fn num(b: bool) -> Nat {
+    if b {
+        1
+    } else {
+        0
+    }
+}
+
+// What a place in memory holds that an instruction writes: an operand `d: &mut
+// Mem<T>` is written as the place, `&mut s`, whose type is `T`. It is `Unset`,
+// or anything else, where the place has no value yet.
+#[derive(Copy)]
+pub union Mem<T: Copy> {
+    Unset,
+    Set(T),
+}
+
+// The number that a place in memory holds in logical code, one method for each
+// width. Of one that is `Unset` nothing is known.
+impl Mem<u64> {
+    pub logic fn u64(self: ModelOf<Self>) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u32> {
+    pub logic fn u32(self: ModelOf<Self>) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u16> {
+    pub logic fn u16(self: ModelOf<Self>) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u8> {
+    pub logic fn u8(self: ModelOf<Self>) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+// No program can look into it.
+logic fn unset_memory() -> Nat {
+    0
+}
+
+// The number that `bits`, `w` of them, stand for with a sign: 2^w less where the
+// highest is 1.
+pub logic fn signed(bits: Nat, w: Nat) -> Int {
+    bits
+        - if decide!(2 * bits < pow(2, w)) {
+            0
+        } else {
+            pow(2, w)
+        }
+}
+
+// The bytes of a number of 2, 4 and 8 bytes in the opposite order.
+pub logic fn swap16(x: Nat) -> Nat {
+    x % 256 * 256 + x / 256
+}
+
+pub logic fn swap32(x: Nat) -> Nat {
+    swap16(x % 65536) * 65536 + swap16(x / 65536)
+}
+
+pub logic fn swap64(x: Nat) -> Nat {
+    swap32(x % 4294967296) * 4294967296 + swap32(x / 4294967296)
+}
+
+// An address as a number, for an instruction that computes one and reads no
+// memory: `lea(&mut rax, rdi.index(rcx, 4).at(8))`. Only the compiler makes
+// one, of what registers hold.
+pub struct Address {
+    sum: u64,
+}
+
+impl Address {
+    pub logic fn get(self: ModelOf<Self>) -> Nat {
+        self.sum
+    }
+}
+
+// How an operand stands in an instruction, `operand!(s)`: in the register of
+// that number in its class, in memory at that address, or as a constant with
+// that value (`asm.operand.form`). The compiler knows this type by its
+// declaration.
+#[derive(Logical)]
+pub enum Operand {
+    Register(Nat),
+    Memory(Nat),
+    Constant(Nat),
+}
+
+// What an instruction may ask of the form of an operand. Its contract opens
+// these, as in `@(unfold!(no_constant(operand!(s))))`, so a call knows what is
+// asked of the form that it has.
+pub logic fn no_constant(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(_) => false,
+        _ => true,
+    }
+}
+
+pub logic fn no_memory(o: Operand) -> Prop {
+    match o {
+        Operand::Memory(_) => false,
+        _ => true,
+    }
+}
+
+pub logic fn only_register(o: Operand) -> Prop {
+    match o {
+        Operand::Register(_) => true,
+        _ => false,
+    }
+}
+
+pub logic fn only_memory(o: Operand) -> Prop {
+    match o {
+        Operand::Memory(_) => true,
+        _ => false,
+    }
+}
+
+pub logic fn only_constant(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(_) => true,
+        _ => false,
+    }
+}
+
+// In memory, the address is a multiple of `n`.
+pub logic fn mem_aligned(o: Operand, n: Nat) -> Prop {
+    match o {
+        Operand::Memory(a) => a % n === 0,
+        _ => true,
+    }
+}
+
+// `b` is the register after `a`.
+pub logic fn consecutive(a: Operand, b: Operand) -> Prop {
+    match a {
+        Operand::Register(m) => match b {
+            Operand::Register(n) => n === m + 1,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// Both are in memory, and `b` is `n` bytes after `a`.
+pub logic fn adjacent(a: Operand, b: Operand, n: Nat) -> Prop {
+    match a {
+        Operand::Memory(p) => match b {
+            Operand::Memory(q) => q === p + n,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// Each only in a build for its architecture (`asm.arch`). Where `usize` has
+// 4 bytes or the target is big-endian, this crate is given no `target_arch`.
+#[cfg(target_arch = "aarch64")]
+pub mod aarch64;
+
+#[cfg(target_arch = "riscv64")]
+pub mod riscv64;
+
+#[cfg(target_arch = "x86_64")]
+pub mod x86_64;

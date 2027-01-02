@@ -3,7 +3,7 @@
   "paths": [
     "step-chain::Point"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 9,
   "tys": [
@@ -39,7 +39,7 @@
     "step-chain::Point",
     "step-chain::Point::read"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 25,
   "tys": [
@@ -73,7 +73,7 @@
     "step-chain::Point::read",
     "step-chain::Point"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 32,
   "tys": [
@@ -161,15 +161,15 @@
     "step-chain::Point",
     "std::alloc::Malloc",
     "std::boxed::Box",
-    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "std::alloc::impl#c44c4982067f2023caaa5e195173831ed66cf4c95af3fe4c3f1f5f094bca4c4b",
     "std::ops::Deref::deref",
-    "std::boxed::impl#53ca1a74c38b2e961cc3e0312b121c29525680a1f6e4908a5673e5f21f0b9385",
-    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
-    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "std::boxed::impl#bad932ba85c8cb27af3d189467a96ba41faf456cada0311d26942a5f94d804d9",
+    "std::alloc::impl#c8e9fd0aad660a5d288a26c073533757329855c8f3320b46f66affdd1046b2fe",
+    "std::boxed::impl#77ff7112a55afc59b04264de4a0b53e0ce697f7c41f39187afc53f104dbbaca7",
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 57,
   "tys": [
@@ -577,16 +577,16 @@
     "step-chain::Point",
     "std::alloc::Malloc",
     "std::boxed::Box",
-    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "std::alloc::impl#c44c4982067f2023caaa5e195173831ed66cf4c95af3fe4c3f1f5f094bca4c4b",
     "step-chain::Point::read",
     "std::ops::Deref::deref",
-    "std::boxed::impl#53ca1a74c38b2e961cc3e0312b121c29525680a1f6e4908a5673e5f21f0b9385",
-    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
-    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "std::boxed::impl#bad932ba85c8cb27af3d189467a96ba41faf456cada0311d26942a5f94d804d9",
+    "std::alloc::impl#c8e9fd0aad660a5d288a26c073533757329855c8f3320b46f66affdd1046b2fe",
+    "std::boxed::impl#77ff7112a55afc59b04264de4a0b53e0ce697f7c41f39187afc53f104dbbaca7",
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 106,
   "tys": [
@@ -1000,19 +1000,19 @@
     "step-chain::store",
     "std::alloc::Malloc",
     "std::boxed::Box",
-    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "std::alloc::impl#c44c4982067f2023caaa5e195173831ed66cf4c95af3fe4c3f1f5f094bca4c4b",
     "std::ops::IndexMut::index_mut",
     "std::ops::Proved",
-    "std::slice::impl#6a808dda3b8894c495d823a19fbcf41669e6339d11c8b1d154c68499067008c7",
-    "std::ops::impl#d23237cc198d58fb2462a5ccacf311faed009a7bbb8955bcf4aaae68dba37b33",
+    "std::slice::impl#ebe95192166d5889cf8e395b9a1b1b6af5f9f84d5c2356bf2702e291891d1325",
+    "std::ops::impl#8c605bcb8d79bcb313e0d2ed97bc9b83fff79535acd58d48c8c8b39dd1f85951",
     "std::ops::DerefMut::deref_mut",
-    "std::boxed::impl#dcd9902d0f56adfd2ba245de4f155165d5e09c28f10e32fff37adab2ae16d9e4",
-    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
-    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "std::boxed::impl#663c9d300b128866b6c8651081b3dc298c9e9ec1ffa0491d329570948c86026c",
+    "std::alloc::impl#c8e9fd0aad660a5d288a26c073533757329855c8f3320b46f66affdd1046b2fe",
+    "std::boxed::impl#77ff7112a55afc59b04264de4a0b53e0ce697f7c41f39187afc53f104dbbaca7",
     "foundation::marker::Drop",
     "foundation::perm::Merged"
   ],
-  "file": 87,
+  "file": 90,
   "module": "step-chain",
   "node": 158,
   "tys": [

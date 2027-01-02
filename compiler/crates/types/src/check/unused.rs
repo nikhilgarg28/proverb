@@ -39,9 +39,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .locals
             .iter()
             .filter(|(_, l)| match l.origin {
-                Origin::Receiver | Origin::Result => false,
+                Origin::Receiver | Origin::Result | Origin::Register => false,
                 Origin::Param | Origin::Need | Origin::ContractPermission => !fixed,
-                Origin::Let | Origin::Alias | Origin::Match => true,
+                Origin::Let | Origin::Alias | Origin::Match | Origin::Logic => true,
             })
             .map(|(decl, l)| {
                 let used = used.binary_search(decl).is_ok();

@@ -336,13 +336,21 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
     params.filterMap (fun (x,m,t) => if m = .mut then some (finalName x,K.snap t) else none)
   { params
     ret := .owned h.result.core
-    needs := h.needs.zipIdx.map fun (a,n) => ⟨h.needName n, a.prop K h.params⟩
+    needs := h.needs.zipIdx.map fun (a,n) =>
+      { name := h.needName n, ty := a.prop K h.params }
     result := h.resultName
     gives := (h.finalEquals.filterMap fun (x,y) =>
       (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)) ++
       h.gives.map fun (name,q) => (name,q.prop K ((h.resultName,.val,h.result)::h.params))
     intrinsic := if let some op := h.comparison then some (.cmp op) else if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
+
+/-- A header of this fragment has no entry that names a pointer or a form. -/
+theorem plainEntries (K : Logic T L) (h : Header) :
+    ∀ q ∈ (Header.sig K h).needs, q.place = none ∧ q.form = none := by
+  intro q hq
+  obtain ⟨_,_,rfl⟩ := List.mem_map.mp hq
+  exact ⟨rfl,rfl⟩
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=
   let s := h.sig K

@@ -81,6 +81,7 @@ fn fields_left_out_of_json_read_back() {
         erased: false,
         intrinsic: None,
         closed,
+        instruction: None,
         module: None,
     };
     round_trip(st, &sig(vec![]));
@@ -93,6 +94,7 @@ fn fields_left_out_of_json_read_back() {
                 closed: vec![],
                 foreign: false,
                 c_abi,
+                register: None,
                 merged: false,
                 name: "Wire".into(),
                 type_params: vec![],
@@ -111,12 +113,42 @@ fn fields_left_out_of_json_read_back() {
                 phantom: false,
                 sealed: None,
                 align: None,
+                address: c_abi,
                 order: None,
                 cell: None,
             },
         );
     }
     round_trip(st, &sig(vec!["T".into()]));
+}
+
+#[test]
+fn operands_of_instructions_read_back() {
+    let st = &mut c::new_store();
+    let h = c::tree::id(st, &c::TmTree::Var { x: "h".into() });
+    let p = c::Place::Loc { x: "rax".into() };
+    let sum = |index| c::AddrSum {
+        base: c::Operand::Copy { p: p.clone() },
+        index,
+        disp: -8,
+    };
+    let scaled = Some((c::Operand::Copy { p: p.clone() }, 4));
+    round_trip(st, &c::Arg::Addr { sum: sum(scaled) });
+    round_trip(
+        st,
+        &c::Arg::MemAt {
+            m: c::Mode::Shr,
+            p: p.clone(),
+            at: c::MemAddr {
+                sum: sum(None),
+                proof: h,
+            },
+        },
+    );
+    for proof in [None, Some(h)] {
+        let (ty, p) = (u32_ty(), p.clone());
+        round_trip(st, &c::Arg::Part { ty, p, proof });
+    }
 }
 
 #[test]

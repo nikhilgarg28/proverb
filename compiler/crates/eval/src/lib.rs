@@ -992,6 +992,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Ok(Val::Ref(Arc::new(base)))
             }
             Value::PointerAddress(_) => stuck("pointerAddress"),
+            Value::AddressPointer(_) => stuck("addressPointer"),
             Value::PointerTag(..) => stuck("pointerTag"),
             Value::PointerClear(..) => stuck("pointerClear"),
             Value::Len(p, _) => {
@@ -1228,6 +1229,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Stmt::Store(..) => stuck("store: a form the erasure of chapter 13 does not produce"),
             Stmt::Assert(_) => stuck("assert: a form the erasure of chapter 13 does not produce"),
+            Stmt::Asm(_) => stuck("asm"),
             Stmt::Unreachable => stuck("unreachable"),
         }
     }

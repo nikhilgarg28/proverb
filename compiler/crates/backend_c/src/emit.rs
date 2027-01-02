@@ -24,7 +24,148 @@ struct Loop {
     continue_label: bool,
 }
 
+/// The registers that can hold the address of a place in memory of an asm
+/// block, in the order they are taken: first those that a function doesn't
+/// have to preserve.
+fn address_registers(arch: &str) -> &'static [&'static str] {
+    match arch {
+        "x86_64" => &[
+            "r11", "r10", "r9", "r8", "rdi", "rsi", "rcx", "rdx", "rax", "rbx", "r12", "r13",
+            "r14", "r15",
+        ],
+        "aarch64" => &[
+            "x17", "x16", "x15", "x14", "x13", "x12", "x11", "x10", "x9", "x8", "x7", "x6", "x5",
+            "x4", "x3", "x2", "x1", "x0", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26",
+            "x27", "x28",
+        ],
+        "riscv64" => &[
+            "t6", "t5", "t4", "t3", "t2", "t1", "t0", "a7", "a6", "a5", "a4", "a3", "a2", "a1",
+            "a0", "ra", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+        ],
+        _ => &[],
+    }
+}
+
+/// The address in a register, as the lines have it.
+fn address(arch: &str, register: &str) -> String {
+    match arch {
+        "riscv64" => format!("0({register})"),
+        _ => format!("[{register}]"),
+    }
+}
+
 impl<'p> Emit<'p> {
+    /// An asm block: a local in each register, by the extension of GCC and
+    /// Clang that ties one to a register at an asm statement, around the
+    /// block's lines.
+    fn asm(&mut self, asm: &Asm) {
+        self.line("{");
+        self.depth += 1;
+        let (mut outputs, mut inputs, mut clobbers) = (vec![], vec![], vec!["\"cc\"".to_owned()]);
+        for r in &asm.registers {
+            let local = format!("pv_{}", r.name);
+            match (&r.input, r.changed, &r.output) {
+                (None, _, None) => {
+                    clobbers.push(format!("\"{}\"", r.name));
+                    continue;
+                }
+                (Some(_), false, _) => inputs.push(format!("\"r\"({local})")),
+                (Some(_), true, _) => outputs.push(format!("\"+r\"({local})")),
+                (None, _, Some(_)) => outputs.push(format!("\"=r\"({local})")),
+            }
+            let value = r
+                .input
+                .as_ref()
+                .map_or(String::new(), |p| format!(" = {}", self.place(p)));
+            self.line(format!(
+                "register uint64_t {local} __asm__(\"{}\"){value};",
+                r.name
+            ));
+        }
+        // GCC and Clang write a place in memory in the other syntax than the
+        // lines have. So its address is in a register that the block leaves
+        // alone, and the lines name that one.
+        let mut free = address_registers(&asm.arch)
+            .iter()
+            .filter(|n| asm.registers.iter().all(|r| r.name != **n));
+        let mut operands = vec![];
+        let layouts = match asm.memory.is_empty() {
+            true => vec![],
+            false => native_layout::layouts(self.p).expect("the program has been laid out"),
+        };
+        for (n, m) in asm.memory.iter().enumerate() {
+            let (p, written) = match m {
+                AsmMemory::Place { place, written, .. } => (place, *written),
+                AsmMemory::Address { text, ty } => {
+                    operands.push(address_operand(&asm.arch, text, layouts[ty.0].size));
+                    // the instructions may use any memory that has an address
+                    if !clobbers.iter().any(|c| c == "\"memory\"") {
+                        clobbers.push("\"memory\"".into());
+                    }
+                    continue;
+                }
+            };
+            let Some(register) = free.next() else {
+                self.line("#error \"asm code that leaves no register for a place in memory\"");
+                break;
+            };
+            let place = self.place(p);
+            self.line(format!(
+                "register void *pv_m{n} __asm__(\"{register}\") = (void *)&{place};"
+            ));
+            inputs.push(format!("\"r\"(pv_m{n})"));
+            match written {
+                true => outputs.push(format!("\"+m\"({place})")),
+                false => inputs.push(format!("\"m\"({place})")),
+            }
+            let size = layouts[self.p.place_ty(self.f, p).0].size;
+            operands.push(address_operand(
+                &asm.arch,
+                &address(&asm.arch, register),
+                size,
+            ));
+        }
+        let (before, after) = match asm.arch.as_str() {
+            "x86_64" => (Some(".intel_syntax noprefix"), Some(".att_syntax prefix")),
+            // The contracts say which extensions the CPU has to have.
+            "riscv64" => (
+                Some(".option push\n.option arch, +zba, +zbb, +zbs"),
+                Some(".option pop"),
+            ),
+            _ => (None, None),
+        };
+        let lines = before
+            .into_iter()
+            .map(str::to_owned)
+            .chain(asm.lines.iter().map(|l| {
+                Asm::text(l, str::to_owned, |n| {
+                    operands.get(n).cloned().unwrap_or_default()
+                })
+            }))
+            .chain(after.map(str::to_owned))
+            // `%` names an operand of the statement
+            .map(|l| {
+                format!(
+                    "\"{}\\n\"",
+                    l.escape_default().to_string().replace('%', "%%")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.line(format!(
+            "__asm__ __volatile__ ({lines} : {} : {} : {});",
+            outputs.join(", "),
+            inputs.join(", "),
+            clobbers.join(", ")
+        ));
+        for r in &asm.registers {
+            if let Some(p) = &r.output {
+                self.line(format!("{} = pv_{};", self.place(p), r.name));
+            }
+        }
+        self.depth -= 1;
+        self.line("}");
+    }
     fn line(&mut self, s: impl AsRef<str>) {
         for _ in 0..self.depth {
             self.out.push_str("  ");
@@ -445,6 +586,7 @@ impl<'p> Emit<'p> {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
             }
             Value::IsNull(o) => format!("(({}) == NULL)", self.operand(o)),
+            Value::AddressPointer(o) => format!("pv_pointer_at({})", self.operand(o)),
             Value::TryAlloc(size, align) => {
                 let size = self.operand(size);
                 let align = self.operand(align);
@@ -826,6 +968,7 @@ impl<'p> Emit<'p> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
+            Stmt::Asm(asm) => self.asm(asm),
             Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",

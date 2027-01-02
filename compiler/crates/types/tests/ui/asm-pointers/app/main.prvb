@@ -1,0 +1,37 @@
+use foundation::arch::x86_64::{mov, mov32};
+
+struct Row { cells: Ptr<u64>, count: u64 }
+
+// a pointer in memory goes to a register as its address, and `r.ptr(..)`
+// gives back the pointer that the program names
+fn cells(row: &Row) -> Ptr<u64> {
+    asm x86_64 [rdi = row.cells.ptr()] {
+        mov(&mut rax, rdi.mem(&row.cells));
+        rax.ptr(snap!(row.cells))
+    }
+}
+
+fn through(p: Ptr<u64>) -> Ptr<u64> {
+    asm x86_64 [rcx = p] {
+        mov(&mut rax, rcx);
+        rax.ptr(snap!(p))
+    }
+}
+
+// four of the eight bytes of a pointer
+fn half(row: &Row) {
+    asm x86_64 [rdi = row.cells.ptr()] { mov32(&mut rax, rdi.mem(&row.cells)); }
+}
+
+// which pointer?
+fn unnamed(p: Ptr<u64>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr() } }
+
+// a number is no pointer, and names none
+fn number(p: Ptr<u64>, n: u64) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(snap!(n)) } }
+
+fn literal(p: Ptr<u64>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(5) } }
+
+// another type of pointer than the function returns
+fn other(p: Ptr<u64>, q: Ptr<u8>) -> Ptr<u64> { asm x86_64 [rcx = p] { rcx.ptr(snap!(q)) } }
+
+fn main() {}

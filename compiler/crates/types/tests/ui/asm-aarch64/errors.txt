@@ -1,0 +1,54 @@
+error[P0292]: 32768 does not fit in an address
+ --> app/main.prvb:9:27
+  |
+9 |         prfm_pldl1keep(x0.at(32768));
+  |                           ^^ the instruction has no room for this
+
+error[P0292]: 257 does not fit in an address
+  --> app/main.prvb:10:27
+   |
+10 |         prfm_pldl1keep(x0.at(257));
+   |                           ^^ the instruction has no room for this
+
+error[P0292]: an index counts in steps of 1 or 8 bytes here, not 4
+  --> app/main.prvb:12:27
+   |
+12 |         prfm_pldl1keep(x0.index(x1, 4));
+   |                           ^^^^^ the instruction has no room for this
+
+error[P0292]: 512 does not fit in an address of two neighbours
+  --> app/main.prvb:23:34
+   |
+23 |         ldp(&mut x2, &mut x3, x0.at(512).mem(&xs[64]), x0.at(520).mem(&xs[65]));
+   |                                  ^^ the instruction has no room for this
+
+error[P0292]: 520 does not fit in an address of two neighbours
+  --> app/main.prvb:23:59
+   |
+23 |         ldp(&mut x2, &mut x3, x0.at(512).mem(&xs[64]), x0.at(520).mem(&xs[65]));
+   |                                                           ^^ the instruction has no room for this
+
+error[P0292]: 4 does not fit in an address of two neighbours
+  --> app/main.prvb:24:34
+   |
+24 |         ldp(&mut x2, &mut x3, x0.at(4).mem(&xs[0]), x0.at(12).mem(&xs[1]));
+   |                                  ^^ the instruction has no room for this
+
+error[P0292]: 12 does not fit in an address of two neighbours
+  --> app/main.prvb:24:56
+   |
+24 |         ldp(&mut x2, &mut x3, x0.at(4).mem(&xs[0]), x0.at(12).mem(&xs[1]));
+   |                                                        ^^ the instruction has no room for this
+
+error[P0292]: an address of two neighbours has no register to add: `add` makes it first
+  --> app/main.prvb:25:34
+   |
+25 |         ldp(&mut x2, &mut x3, x0.index(x1, 8).mem(&xs[0]), x0.index(x1, 8).at(8).mem(&xs[1]));
+   |                                  ^^^^^ the instruction has no room for this
+
+error[P0292]: an address of two neighbours has no register to add: `add` makes it first
+  --> app/main.prvb:25:76
+   |
+25 |         ldp(&mut x2, &mut x3, x0.index(x1, 8).mem(&xs[0]), x0.index(x1, 8).at(8).mem(&xs[1]));
+   |                                                                            ^^ the instruction has no room for this
+

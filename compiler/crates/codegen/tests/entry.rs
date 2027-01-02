@@ -26,6 +26,7 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
         erased: false,
         intrinsic: None,
         closed: vec![],
+        instruction: None,
         module: None,
     };
     let body = c::Stmt::Ret {
@@ -85,6 +86,8 @@ fn obligations_are_checked_before_they_disappear() {
     rejects(p, "arguments");
     rejects(
         program(vec![c::NeedsParam {
+            place: None,
+            form: None,
             name: "h".into(),
             ty: c::LogicalTy::Ty { r#type: truth },
         }]),

@@ -183,6 +183,9 @@ pub const OPEN_DIFFERS: Code = Code(258);
 /// RFC 0063 `logic.fn.open`: `open` on a fn whose body search could not
 /// see: recursive, or without a body
 pub const OPEN_MISPLACED: Code = Code(283);
+/// What cannot stand in asm code, and an instruction outside it
+/// (`asm.code`, `asm.instr`).
+pub const ASM_CODE: Code = Code(292);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -290,5 +293,6 @@ pub const ALL: &[Code] = &[
     OPEN_NAMES_HIDDEN,
     OPEN_DIFFERS,
     OPEN_MISPLACED,
+    ASM_CODE,
     CONSTANT_CIRCLE,
 ];

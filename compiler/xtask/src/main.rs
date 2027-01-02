@@ -1,5 +1,6 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
+mod archgen;
 mod backend_bench;
 mod bench;
 mod chapter13_corpus;
@@ -10,6 +11,7 @@ mod decisions;
 mod fixture;
 mod frames;
 mod instances;
+mod instructions;
 mod lean_erase;
 mod messages;
 mod move_references;
@@ -176,6 +178,10 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-instructions") => {
+            let seed = flag(&args, "--seed").and_then(|n| n.parse().ok());
+            instructions::compare(&root, seed.unwrap_or(0))
+        }
         Some("diff-library") => proof_library::compare(&root),
         Some("diff-programs") => {
             proof_library::compare_programs(&root, flag(&args, "--only").as_deref())
@@ -259,6 +265,7 @@ fn usage() -> bool {
          \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
          \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
+         \x20 diff-instructions [--seed <s>]  contracts of foundation::arch against this CPU\n\
          \x20 diff-frames [--fuzz <n>] [--seed <s>] frames of functions that may wait, for n random ones, against Lean's check\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
@@ -600,6 +607,20 @@ fn check(root: &Path) -> bool {
         // are P0100 to P0199, type checking, whose codes are P0200 to
         // P0299, and elaboration, whose codes are P0300 to P0399.
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
+        let target = text
+            .lines()
+            .find_map(|line| line.strip_prefix("- **Target:** "))
+            .map_or_else(
+                || Ok(proverb_target::Target::host()),
+                |triple| proverb_target::Target::from_triple(triple.trim()),
+            );
+        let target = match target {
+            Ok(target) => target,
+            Err(error) => {
+                r.error(&at, error);
+                continue;
+            }
+        };
         for (kind, code) in fenced_examples(&text, "```core ") {
             let result = (|| -> Result<(), &'static str> {
                 let p = core_input::PreludeProgram::parse(code).map_err(|_| "P0900")?;
@@ -642,9 +663,12 @@ fn check(root: &Path) -> bool {
                         number,
                         207 | 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267 | 291
                     ) {
-                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                    litmus::report_for_target(code, target)
+                        .all()
+                        .map(|e| e.code.clone())
+                        .collect()
                 } else {
-                    litmus::front_end(code)
+                    litmus::front_end_for_target(code, target)
                         .into_iter()
                         .map(|e| e.code)
                         .collect()

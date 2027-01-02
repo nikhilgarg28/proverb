@@ -426,6 +426,9 @@ pub fn place(st: &Store, p: &Place) -> String {
         Place::Loc { x } => x.clone(),
         Place::Stat { x } => format!("static {x}"),
         Place::Field { p, f } => format!("{}.{f}", place(st, p)),
+        Place::ElemAt { p, index, proof } => {
+            format!("{}[{}; {}]", place(st, p), term(st, index), term(st, proof))
+        }
         Place::Elem { p, index, proof } => {
             format!(
                 "{}[{}; {}]",
@@ -491,6 +494,17 @@ fn grouped(st: &Store, g: &super::Grouped<'_, &Place>) -> String {
     format!("({parts}; {proofs})")
 }
 
+fn addr_sum(st: &Store, a: &AddrSum) -> String {
+    let index = a.index.as_ref();
+    let index = index.map_or_else(String::new, |(i, k)| format!(" + {} * {k}", operand(st, i)));
+    let disp = match a.disp {
+        0 => String::new(),
+        n if n < 0 => format!(" - {}", n.unsigned_abs()),
+        n => format!(" + {n}"),
+    };
+    format!("{}{index}{disp}", operand(st, &a.base))
+}
+
 fn arg(st: &Store, a: &Arg) -> String {
     match a {
         Arg::Val { o } => operand(st, o),
@@ -515,6 +529,16 @@ fn arg(st: &Store, a: &Arg) -> String {
             });
             format!("&mut {}", joined.unwrap_or_else(|| "?".into()))
         }
+        Arg::Mem { m, p } => format!("mem {}{}", mode(*m), place(st, p)),
+        Arg::MemAt { m, p, at } => {
+            let (at, proof) = (addr_sum(st, &at.sum), term(st, &at.proof));
+            format!("mem {}{} at {at} # {proof}", mode(*m), place(st, p))
+        }
+        Arg::Part { ty: t, p, proof } => {
+            let proof = proof.map_or_else(String::new, |h| format!(" # {}", term(st, &h)));
+            format!("part {} {}{proof}", ty(st, t), place(st, p))
+        }
+        Arg::Addr { sum } => format!("addr {}", addr_sum(st, sum)),
     }
 }
 
@@ -648,6 +672,15 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             commas(proofs.iter().map(|x| term(st, x))),
             ty(st, t)
         ),
+        RVal::Addr { q } => format!("addr {q}"),
+        RVal::AddrOf { p } => format!("addr copy {}", place(st, p)),
+        RVal::Ptr { ty: t, p, q, h } => format!(
+            "ptr {} {} as {} # {}",
+            ty(st, t),
+            place(st, p),
+            term(st, q),
+            term(st, h)
+        ),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
@@ -768,6 +801,23 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
+            Stmt::Asm {
+                arch,
+                inputs,
+                new,
+                rest,
+            } => (
+                format!(
+                    "asm {arch} [{}] new [{}];",
+                    inputs.join(", "),
+                    new.join(", ")
+                ),
+                rest,
+            ),
+            Stmt::EndAsm { gone, rest } => (format!("end asm [{}];", gone.join(", ")), rest),
+            Stmt::Address { q, h, p, rest } => {
+                (format!("let {q}, {h} = address {};", place(st, p)), rest)
+            }
             Stmt::Select {
                 p,
                 v,
@@ -814,6 +864,36 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "} in");
                 s = rest;
                 continue;
+            }
+            Stmt::Labels { points, rest } => {
+                line(out, d, "labels {");
+                for (l, body) in points {
+                    let gone = match &l.gone[..] {
+                        [] => String::new(),
+                        gone => format!(" gone [{}]", gone.join(", ")),
+                    };
+                    let (ls, ps) = (listed(st, &l.listed), params(st, &l.params));
+                    let head = format!("{}: {}{ls}{gone}{ps} = {{", l.order, l.name);
+                    line(out, d + 1, &head);
+                    stmt(st, out, d + 2, body);
+                    line(out, d + 1, "}");
+                }
+                line(out, d, "} in");
+                s = rest;
+                continue;
+            }
+            Stmt::Branch { r, h, taken, rest } => {
+                line(out, d, &format!("branch {} as {h} {{", rval(st, r)));
+                stmt(st, out, d + 1, taken);
+                line(out, d, "};");
+                s = rest;
+                continue;
+            }
+            Stmt::Goto { r, taken } => {
+                line(out, d, &format!("goto {} {{", rval(st, r)));
+                stmt(st, out, d + 1, taken);
+                line(out, d, "}");
+                return;
             }
             Stmt::Jump { j, args } => {
                 line(
@@ -1016,7 +1096,15 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
 }
 
 fn needs(st: &Store, n: &NeedsParam) -> String {
-    format!("{}: {}", n.name, logical_ty(st, &n.ty))
+    let ty = logical_ty(st, &n.ty);
+    match (&n.place, &n.form) {
+        (Some((x, w)), _) => {
+            let way: String = w.iter().map(|f| format!(".{f}")).collect();
+            format!("{}: {ty} = ptr {x}{way}", n.name)
+        }
+        (None, Some(x)) => format!("{}: {ty} = form {x}", n.name),
+        (None, None) => format!("{}: {ty}", n.name),
+    }
 }
 
 fn result(st: &Store, r: &FnResult) -> String {
@@ -1164,9 +1252,19 @@ fn flags(s: &FnSig) -> String {
     let intrinsic = s
         .intrinsic
         .map(|i| format!("#[intrinsic({})]", intrinsic(i)));
+    let instruction = s.instruction.as_ref().map(|i| {
+        let jump = i.jump.iter().map(|x| format!(", jump {x}"));
+        format!(
+            "#[instruction({}, {:?}{})]",
+            i.arch,
+            i.text,
+            jump.collect::<String>()
+        )
+    });
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
+        (instruction.is_some(), instruction.unwrap_or_default()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
     ] {

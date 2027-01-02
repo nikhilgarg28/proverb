@@ -7514,12 +7514,13 @@ def slotDecl (plain : Bool) : EnumDecl :=
     plain, union := true }
 def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 
-def slotShape (A : KTm) : Shape := .named "Slot" (.ofList [A])
+/-- The snapshots of `Slot`, with a payload of snapshot type `A`. -/
+def slotShape (A : KTm) (name : String := "Slot") : Shape := .named name (.ofList [A])
 
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
-def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape := slotShape A
+def slotIs (A : KTm) (s : KTm) (want : String) (name : String := "Slot") : KTy :=
+  let shape := slotShape A name
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
@@ -7936,6 +7937,720 @@ def onlyChecked : List String :=
   ["classes, a type that names itself at ever larger types, with Send",
    "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
+/-! ## Asm code (`asm.code`, `asm.instr`, `asm.reg`) -/
+
+/-- `struct Rax {}`, which names a register, and its like. -/
+def registerDecls : List StructDecl :=
+  [("Rax", "x86_64", "rax", false), ("Rcx", "x86_64", "rcx", false), ("Carry", "x86_64", "carry", true),
+    ("X0", "aarch64", "x0", false)].map fun (name, arch, reg, flag) =>
+    { name, fields := [], plain := true, copy := true, register := some { arch, name := reg, flag } }
+
+/-- `union Reg<R, T> { Empty, Full(T) }`, whose values are in the register
+that `R` names. -/
+def regDecl : EnumDecl :=
+  { name := "Reg", typeParams := [{ name := "R" }, { name := "T" }]
+    variants := [("Empty", []), ("Full", [.param "T"])]
+    plain := true, copy := true, union := true, inRegister := true }
+/-- `struct Address { sum: u64 }`, an address as a number, and a struct like
+it that is none. -/
+def addressDecls : List StructDecl :=
+  [("Address", true), ("Lookalike", false)].map fun (name, address) =>
+    { name, address, fields := [("sum", .int 64 false false)], plain := true, copy := true }
+/-- `union Mem<T> { Empty, Full(T) }`, an operand in memory. -/
+def memDecl : EnumDecl :=
+  { name := "Mem", typeParams := [{ name := "T", copy := true }]
+    variants := [("Empty", []), ("Full", [.param "T"])]
+    plain := true, copy := true, union := true, inMemory := true }
+/-- What a register holds. -/
+def word : Ty := .int 64 false false
+def wordVal (n : Int) : Const := .int n 64 false false
+/-- The register `r`, which holds a `u64` or nothing. -/
+def reg (r : String) : Ty := .named "Reg" [.named r [] [] [], word] [] []
+
+def memTy (T : Ty) : Ty := .named "Mem" [T] [] []
+def memFull (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Mem"
+/-- `x === Mem::Full(t)`. -/
+def memIs (x : String) (t : KTm) : KTm :=
+  let shape := slotShape (intTy 64 false) "Mem"
+  eq (.shapeTy shape) (v x) (.variant shape "Full" (.ofList [t]))
+
+/-- The number an unsigned integer of `b` bits is. -/
+def numOf (b : Nat) (x : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName b false), x]
+
+/-- `enum Operand { Register(Nat), Memory(Nat), Constant(Nat) }`, the form of an
+instruction's operand (`core.asm.form`). -/
+def formInductive : ProofKernel.Inductive :=
+  { name := "Form", params := 0, type := .sort 1
+    ctors := ["Register", "Memory", "Constant"].map fun k =>
+      { name := "Form." ++ k, type := .pi (.constant "Nat" []) (.constant "Form" []) } }
+def formOf (k : String) (n : KTm) : KTm := .app (c ("Form." ++ k)) n
+/-- The entry `q : Form = form x`. -/
+def formEntry (q x : String) : NeedsParam KTy := { name := q, ty := .ty (c "Form"), form := some x }
+/-- `match f { Register(_) => r, Memory(_) => m, Constant(_) => k }`, of propositions. -/
+def formCases (f r m k : KTm) : KTm :=
+  apps (.const "Form.rec" [1]) [.lam (c "Form") (.sort 0), .lam (c "Nat") r, .lam (c "Nat") m, .lam (c "Nat") k, f]
+
+/-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
+`d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
+`jfull d` jumps where `d` holds something, and `jmp` always.
+`plainfn` is an ordinary function, and `ghost` an erased one. -/
+def asmFns : List (String × Sig) :=
+  let on (arch text : String) (s : Sig) : Sig := { s with instruction := some { arch, text } }
+  let anyReg : Ty := .named "Reg" [.param "R", word] [] []
+  let u64 := intTy 64 false
+  let full (x : String) := slotIs (intTy 64 false) (v x) "Full" "Reg"
+  [("set", on "x86_64" "set {d}, {s}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, word)]
+        gives := [("h", full (finalName "d"))] }),
+   ("flip_reg", on "x86_64" "flip {d}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg)]
+        needs := [{ name := "h", ty := full "d" }], gives := [("g", full (finalName "d"))] }),
+   ("set2", on "x86_64" "set2 {d}, {e}"
+      { typeParams := [{ name := "R" }, { name := "Q" }]
+        params := [("d", .mut, anyReg), ("e", .mut, .named "Reg" [.param "Q", word] [] [])] }),
+   ("store", on "x86_64" "store {d}, {s}"
+      { params := [("d", .mut, memTy word), ("s", .val, word)]
+        gives := [("h", .ty (memIs (finalName "d") (v "s")))] }),
+   ("storew", on "x86_64" "storew {d}"
+      { params := [("d", .mut, memTy (.int 32 false false))] }),
+   ("read", on "x86_64" "read {s}" { params := [("s", .shr, memTy word)] }),
+   ("bump", on "x86_64" "bump {d}"
+      { params := [("d", .mut, memTy word)], needs := [{ name := "h", ty := memFull "d" }] }),
+   ("store2", on "x86_64" "store2 {d}, {e}"
+      { params := [("d", .mut, memTy word), ("e", .mut, memTy word)] }),
+   ("storex", on "x86_64" "storex {d}" { params := [("d", .mut, memTy (reg "X0"))] }),
+   -- a part of a register, which is its low bits, its number, or any
+   ("low32", on "x86_64" "low32 {s}, {t}"
+      { params := [("s", .val, .int 32 false false), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 32 (v "s"))
+          (apps (c "Nat.mod") [numOf 64 (v "t"), .nat (2 ^ 32)])) }] }),
+   ("num32", on "x86_64" "num32 {s}, {t}"
+      { params := [("s", .val, .int 32 false false), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 32 (v "s")) (numOf 64 (v "t"))) }] }),
+   ("same", on "x86_64" "same {s}, {t}"
+      { params := [("s", .val, word), ("t", .val, word)], needs := [{ name := "h", ty := .ty (eq u64 (v "s") (v "t")) }] }),
+   ("samemem", on "x86_64" "same {s}, {t}"
+      { params := [("s", .shr, memTy word), ("t", .val, word)], needs := [{ name := "h", ty := .ty (memIs "s" (v "t")) }] }),
+   ("low8", on "x86_64" "low8 {s}" { params := [("s", .val, .int 8 false false)] }),
+   ("signed", on "x86_64" "signed {s}" { params := [("s", .val, .int 32 true false)] }),
+   ("size", on "x86_64" "size {s}" { params := [("s", .val, .int 64 false true)] }),
+   ("set32", on "x86_64" "set32 {d:32}, {s}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, .int 32 false false)]
+        gives := [("h", full (finalName "d"))] }),
+   -- instructions that ask for the forms of their operands: any form, no
+   -- constant, no two operands in memory
+   ("formval", on "x86_64" "formval {s}" { params := [("s", .val, word)], needs := [formEntry "q" "s"] }),
+   ("formu32", on "x86_64" "formu32 {s}" { params := [("s", .val, .int 32 false false)], needs := [formEntry "q" "s"] }),
+   ("formi32", on "x86_64" "formi32 {s}" { params := [("s", .val, .int 32 true false)], needs := [formEntry "q" "s"] }),
+   ("formbool", on "x86_64" "formbool {s}" { params := [("s", .val, .bool)], needs := [formEntry "q" "s"] }),
+   ("formreg", on "x86_64" "formreg {d}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg)], needs := [formEntry "q" "d"] }),
+   ("formmem", on "x86_64" "formmem {d}" { params := [("d", .mut, memTy word)], needs := [formEntry "q" "d"] }),
+   -- one whose contract reads the address, so the place itself is its operand
+   ("ownaddr", on "x86_64" "ownaddr {d}"
+      { params := [("d", .mut, memTy word)]
+        needs := [formEntry "q" "d", { name := "h", ty := .ty (formCases (v "q") (c "True")
+          (apps (.const "Eq" [1]) [c "Nat", .bound 0, .bound 0]) (c "True")) }] }),
+   ("noconst", on "x86_64" "noconst {s}"
+      { params := [("s", .val, word)]
+        needs := [formEntry "q" "s", { name := "h", ty := .ty (formCases (v "q") (c "True") (c "True") (c "False")) }] }),
+   ("onemem", on "x86_64" "onemem {d}, {s}"
+      { params := [("d", .mut, memTy word), ("s", .val, word)]
+        needs := [formEntry "q" "d", formEntry "r" "s",
+          { name := "h", ty := .ty (formCases (v "q") (c "True") (formCases (v "r") (c "True") (c "False") (c "True")) (c "True")) }] }),
+   ("jlow", { params := [("s", .val, .int 32 false false)], ret := .owned .never
+              instruction := some { arch := "x86_64", text := "jlow {s}, {to}", jump := some "to" } }),
+   ("plain32", { params := [("s", .val, .int 32 false false)] }),
+   -- an address, which is `t + u * 8 + 8`, or, as a value, `t - 8`
+   ("sum", on "x86_64" "sum {a}, {t}, {u}"
+      { params := [("a", .val, .named "Address" [] [] []), ("t", .val, word), ("u", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 64 (.field (v "a") "sum"))
+          (apps (c "Nat.mod") [apps (c "Nat.add") [apps (c "Nat.add") [numOf 64 (v "t"),
+            apps (c "Nat.mul") [numOf 64 (v "u"), .nat 8]], .nat 8], .nat (2 ^ 64)])) }] }),
+   ("below", on "x86_64" "below {a}, {t}"
+      { params := [("a", .val, .named "Address" [] [] []), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (intTy 64 false) (.field (v "a") "sum")
+          (lowBits 64 (apps (c "Nat.add") [numOf 64 (v "t"), .nat (2 ^ 64 - 8)]) fittingAny)) }] }),
+   ("addr", on "x86_64" "addr {a}" { params := [("a", .val, .named "Address" [] [] [])] }),
+   ("like", on "x86_64" "like {a}" { params := [("a", .val, .named "Lookalike" [] [] [])] }),
+   ("plainaddr", { params := [("a", .val, .named "Address" [] [] [])] }),
+   ("jmpmem", { params := [("s", .shr, memTy word)], ret := .owned .never
+                instruction := some { arch := "x86_64", text := "jmp {s}", jump := some "to" } }),
+   ("plainread", { params := [("s", .val, word)] }),
+   ("lend", { params := [("s", .mut, word)], ret := .places [(true, word)] }),
+   ("nop", on "x86_64" "nop" {}),
+   ("jfull", { params := [("d", .shr, anyReg)], typeParams := [{ name := "R" }], ret := .owned .bool
+               gives := [("p", .ty (.pi (.isBool (v "result") true) (match full "d" with | .ty A => A | _ => c "False")))]
+               instruction := some { arch := "x86_64", text := "jfull {d}, {to}", jump := some "to" } }),
+   ("jmp", { ret := .owned .never, instruction := some { arch := "x86_64", text := "jmp {to}", jump := some "to" } }),
+   ("nopa", on "aarch64" "nop" {}), ("plainfn", {}),
+   -- `core.place.ptr.param`: `ptr s` and `ptr s.0`, and what is known of them
+   ("whole", { params := [("s", .shr, word)], needs := [{ name := "q", ty := .ty (c "Ptr"), place := some ("s", []) }]
+               gives := [("k", .ty (eq (c "Nat") (virtualOf (v "q")) (.nat 4096)))] }),
+   ("first", { params := [("s", .mut, .tuple [word, word])]
+               needs := [{ name := "q", ty := .ty (c "Ptr"), place := some ("s", ["0"]) }] })]
+
+def asmCases : List TraitCase :=
+  let nTy (r : String) : Ty := .named r [] [] []
+  let one : Arg KTm KTy := .val (.const (wordVal 1))
+  let call (g : String) (types : List Ty) (args : List (Arg KTm KTy)) (needs : List (LArg KTm KTy))
+      (binds : List String) (rest : S) : S :=
+    .assign (loc "unit") (.call { callee := .fn g, types } args needs binds []) (.clear (loc "unit") rest)
+  let nop (rest : S) := call "nop" [] [] [] [] rest
+  let reg_ (x r : String) (rest : S) : S := .var x (reg r) rest
+  let full (r : String) : RVal KTm KTy := .variant (reg r) "Full" [.const (wordVal 1)] []
+  -- the registers, which hold nothing yet, and a place for what a call returns
+  let start (rest : S) : S := .var "unit" (.tuple []) (reg_ "rax" "Rax" (reg_ "rcx" "Rcx" (reg_ "cf" "Carry"
+    (reg_ "x0" "X0" rest))))
+  let done : S := .ret (.const (wordVal 1)) []
+  -- a block of `rax`, `rcx` and the flag, which keeps nothing
+  let open_ (rest : S) : S := .asm "x86_64" [] ["rax", "rcx", "cf"] rest
+  let close (rest : S) : S := .endAsm ["rax", "rcx", "cf"] rest
+  let block (body : S → S) : S := start (open_ (body (close done)))
+  let payload (x : String) : Place KTm KTy := .field (.payload (loc x) "Full") "0"
+  let readRax (h : String) : S := .select (loc "rax") "Full" (v h) "is" (.ret (.copy (payload "rax")) [])
+  let set (x r : String) (h : String) (rest : S) : S :=
+    call "set" [nTy r] [.mut (loc x), one] [] [h] rest
+  let flip (x r : String) (h g : String) (rest : S) : S :=
+    call "flip_reg" [nTy r] [.mut (loc x)] [.term (v h)] [g] rest
+  let setA (h : String) (rest : S) : S := set "rax" "Rax" h rest
+  let flipA (h g : String) (rest : S) : S := flip "rax" "Rax" h g rest
+  let fullAt (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Reg"
+  -- a label at the place `n`, where each local `x` listed holds `xn`
+  let lab (name : String) (n : Nat) (listed : List String) (params : List (String × KTy)) (body : S) :
+      LabelHead KTm KTy × S :=
+    ({ name, order := n, listed := listed.map fun x => { place := x, var := x ++ toString n }, params }, body)
+  let to (l : String) (hs : List String) : S := .jump l (hs.map fun h => .term (v h))
+  let jfullCall (p : String) : RVal KTm KTy :=
+    .call { callee := .fn "jfull", types := [nTy "Rax"] } [.shr (loc "rax")] [] [p] []
+  let jfull (p h : String) (taken rest : S) : S := .branch (jfullCall p) h taken rest
+  let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
+  let case_ (name : String) (body : S) (expect : String) : TraitCase :=
+    { name, enums := [regDecl, memDecl], structs := registerDecls ++ addressDecls, sig := { ret := .owned word }, body, expect
+      fns := [("pair_get", pairGetSig)] ++ asmFns, inductives := [formInductive] }
+  -- a variable `n`, which may have a value, around a block; `main` gives its
+  -- value back, and says that an operand in memory with it is `Full(1)`
+  let n (value : Bool) (rest : S) : S :=
+    start (.var "n" word (if value then .assign (loc "n") (.use (.const (wordVal 1))) rest else rest))
+  let retN (p : KTm) : S := .ret (.copy (loc "n")) [.term p]
+  let mem (m : Mode) (x : String) : Arg KTm KTy := .mem m (loc x)
+  let store (d s : Arg KTm KTy) (h : String) (rest : S) : S := call "store" [] [d, s] [] [h] rest
+  let isOne (body : S) (name expect : String) : TraitCase :=
+    { case_ name body expect with
+      sig := { ret := .owned word, gives := [("k", .ty (eq (.shapeTy (slotShape (intTy 64 false) "Mem"))
+        (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [v "result"]))
+        (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [intConst 1 64 false]))))] } }
+  let isFull : KTm := refl (c "Bool") (c "Bool.true")
+  let same : KTm := refl (.shapeTy (slotShape (intTy 64 false) "Mem"))
+    (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [intConst 1 64 false]))
+  let pair : Ty := .tuple [word, word]
+  -- memory behind a borrow (`core.asm.mem.at`)
+  let mod64 (t : KTm) : KTm := apps (c "Nat.mod") [t, .nat (2 ^ 64)]
+  let nat := c "Nat"
+  -- what `rax` holds, `x`, when it was set to the address of `q`
+  let u64 := intTy 64 false
+  let num (x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [nat, c (fitsName 64 false), x]
+  let holds (q x : KTm) : KTm :=
+    let shape := slotShape u64 "Reg"
+    eq (.shapeTy shape) (.variant shape "Full" (.ofList [.app (c "Ptr.virtual") q])) (.variant shape "Full" (.ofList [x]))
+  -- it is that address, modulo 2^64
+  let small : KTm := .pi (c "Ptr") (.pi u64 (.pi (holds (.bound 1) (.bound 0))
+    (eq nat (mod64 (num (.bound 1))) (virtualOf (.bound 2)))))
+  -- and with 8 added, the address of a pointer that is 8 bytes on
+  let sum : KTm := .pi (c "Ptr") (.pi (c "Ptr") (.pi u64 (.pi (holds (.bound 2) (.bound 0)) (.pi
+    (eq nat (virtualOf (.bound 2)) (apps (c "Nat.add") [virtualOf (.bound 3), .nat 8]))
+    (eq nat (mod64 (apps (c "Nat.add") [num (.bound 2), .nat 8])) (virtualOf (.bound 3)))))))
+  let lentSig (m : Mode) : Sig :=
+    { params := [("p", m, word), ("s", m, word), ("xs", .shr, .array word (.lit 4))], ret := .owned word
+      needs := [{ name := "small", ty := .ty small }, { name := "sum", ty := .ty sum }] }
+  let behind (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with sig := lentSig .mut }
+  -- `rax` holds the address `q`, and goes into a block
+  let setAddr (q : String) (rest : S) : S := .var "at" word (.assign (loc "at") (.addr q)
+    (.assign (loc "rax") (.variant (reg "Rax") "Full" [.copy (loc "at")] []) rest))
+  let inBlock (use : S → S) : S := .asm "x86_64" ["rax"] ["rcx", "cf"]
+    (.select (loc "rax") "Full" isFull "is" (use (.endAsm ["rax", "rcx", "cf"] done)))
+  let named (rest : S) : S := .address "q" "a" (.loc "p") (setAddr "q" rest)
+  let u32 : Ty := .int 32 false false
+  let ofType (T : Ty) (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with
+      sig := { lentSig .mut with params := [("p", .mut, T), ("s", .mut, word)] } }
+  let callWhole (x q : String) (rest : S) : S := call "whole" [] [.shr (loc x)] [.term (v q)] ["k"] rest
+  let callFirst (q : String) (rest : S) : S := call "first" [] [.mut (loc "p")] [.term (v q)] [] rest
+  -- a function whose signature names the pointer `own`
+  let pointerSig (m : Mode) (T : Ty) (x : String) (w : List String) (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with
+      sig := { params := [("p", m, T)], ret := .owned word
+               needs := [{ name := "own", ty := .ty (c "Ptr"), place := some (x, w) }] } }
+  -- a place that holds a pointer, or one or nothing
+  let slot : Ty := .ptr word
+  let maybe (T : Ty) : Ty := .named "Maybe" [T] [] []
+  let someOrNone : Shape := .named "Maybe" (.ofList [c "Ptr"])
+  let isAt (n : Nat) (q : KTm) : KTy := .ty (eq (c "Nat") (.nat n) (num (.app (c "Ptr.virtual") q)))
+  -- pointers `p` and `q`, where `p` has the address 1
+  let operand := slotShape u64 "Mem"
+  let withSlots (ret : Ty) (body : S) (name expect : String) : TraitCase :=
+    { case_ name body expect with
+      enums := [regDecl, memDecl, { name := "Maybe", typeParams := [{ name := "T" }], plain := true, copy := true
+                                    variants := [("None", []), ("Some", [.param "T"])] }]
+      sig := { params := [("p", .val, slot), ("q", .val, slot)], ret := .owned ret
+               needs := [{ name := "at", ty := isAt 1 (v "p") },
+                 { name := "back", ty := .ty (eq u64 (.app (c "Ptr.virtual") (v "p")) (intConst 1 64 false)) },
+                 { name := "lent", ty := .ty (eq (.shapeTy operand) (.variant operand "Full" (.ofList [.app (c "Ptr.virtual") (v "p")]))
+                     (.variant operand "Full" (.ofList [intConst 1 64 false]))) }] } }
+  -- an instruction that reads `x`, which is shown to hold `n`
+  let same_ (f x : String) (m : Mode) (n : Int) (h : KTm) : S := start (open_ (call f [] [.mem m (loc x), .val (.const (wordVal n))] [.term h] []
+    (close done)))
+  let inMaybe (T : Ty) (value : RVal KTm KTy) (rest : S) : S := .var "m" (maybe T) (.assign (loc "m") value rest)
+  -- the pointer of type `T` of what `n`, set to `value`, holds
+  let pointer (T N : Ty) (value : Const) (q h : KTm) : S :=
+    .var "n" N (.assign (loc "n") (.use (.const value)) (.var "r" T (.assign (loc "r") (.ptr T (loc "n") q h)
+      (.ret (.copy (loc "r")) []))))
+  let noPointer : KTm := .variant someOrNone "None" .nil
+  let zero : KTm := refl u64 (intConst 0 64 false)
+  let nowhere : KTm := refl (c "Nat") (.nat 0)
+  -- the pointer `q` of type `T` of the address of what `x` holds
+  let there (T : Ty) (x : String) (q h : KTm) : S :=
+    .var "n" word (.assign (loc "n") (.addrOf (loc x)) (.var "r" T (.assign (loc "r") (.ptr T (loc "n") q h)
+      (.ret (.copy (loc "r")) []))))
+  let itself : KTm := refl (c "Nat") (num (.app (c "Ptr.virtual") (v "p")))
+  let direct (q : String) : MemAddr KTm KTy :=
+    { base := .copy (payload "rax"), proof := apps (v "small") [v q, v "is.0", v "is"] }
+  let read (x q _h : String) : S := inBlock fun s =>
+    call "read" [] [.memAt .shr (.loc x) (direct q)] [] [] s
+  let store_ (x q _h : String) : S := inBlock fun s =>
+    store (.memAt .mut (.loc x) (direct q)) one "h" s
+  -- the first of the facts `b` of the pointer `r`, which speaks of `q`
+  let firstOf (way : Option (List KTm)) : KTm :=
+    match addressFactsAt (.nat 8) (.nat 8) (v "r") [(v "q", way)] [] with
+    | some (.ty (.app (.app _ A) B)) => apps (c "And.left") [A, B, v "b"]
+    | _ => .unrepresented "no facts"
+  let same2 (rest : S) : S := .letE "e" (.ty (eq (c "Ptr") (v "r") (v "q"))) (firstOf none) rest
+  let el (i : Nat) : Place KTm KTy := .elemAt (.loc "xs") (.nat i) (embed (numeralLe (i + 1) 4))
+  let next : KTm := apps (v "sum") [v "q", v "r", v "is.0", v "is", firstOf (some [apps (c "Nat.mul") [.nat 1, .nat 8]])]
+  let element (i : Nat) (_q : String) : S := setAddr "q" (inBlock fun s =>
+    let at_ : MemAddr KTm KTy := { base := .copy (payload "rax"), disp := 8, proof := next }
+    call "read" [] [.memAt .shr (el i) at_] [] [] s)
+  -- parts of registers and addresses (`core.asm.part`, `core.asm.addr`):
+  -- `rax` holds `is.0` and `rcx` holds `js.0`
+  let held (use : S → S) : S := block fun s => set "rax" "Rax" "h" (set "rcx" "Rcx" "g"
+    (.select (loc "rax") "Full" (v "h") "is" (.select (loc "rcx") "Full" (v "g") "js" (use s))))
+  let whole (x : String) : Arg KTm KTy := .val (.copy (payload x))
+  let part (T : Ty) (x : String) (h : Option KTm := none) : Arg KTm KTy := .part T (payload x) h
+  let numRefl (t : KTm) : LArg KTm KTy := .term (refl nat t)
+  let low : KTm := apps (c "Nat.mod") [num (v "is.0"), .nat (2 ^ 32)]
+  -- every `u64` is less than `2^b`, which the function takes as given
+  let fitsSig (b : Nat) : Sig :=
+    { ret := .owned word, needs := [{ name := "small", ty := .ty (.pi u64 (natLt (num (.bound 0)) (.nat (2 ^ b)))) }] }
+  let sumAt (b i : String) (k : Nat) (d : Int) : Arg KTm KTy :=
+    .addr { base := .copy (payload b), index := some (.copy (payload i), k), disp := d }
+  let sumIs : KTm := apps (c "Nat.mod") [apps (c "Nat.add") [apps (c "Nat.add") [num (v "is.0"),
+    apps (c "Nat.mul") [num (v "js.0"), .nat 8]], .nat 8], .nat (2 ^ 64)]
+  let sum_ (a : Arg KTm KTy) : S := held (call "sum" [] [a, whole "rax", whole "rcx"] [numRefl sumIs] [])
+  let formed (f : String) (a : Arg KTm KTy) (t : KTm) (rest : S) : S := call f [] [a] [.term t] [] rest
+  let register (n : Nat) : KTm := formOf "Register" (.nat n)
+  let constant (n : Nat) : KTm := formOf "Constant" (.nat n)
+  let truth : KTm := c "True.intro"
+  let at_ (q : String) : KTm := formOf "Memory" (num (.app (c "Ptr.virtual") (v q)))
+  let twoVars (use : S → S) : S := n true (.address "q" "a" (loc "n") (.var "m" word (.assign (loc "m") (.use (.const (wordVal 1)))
+    (.address "r" "b" (loc "m") (open_ (use (close done)))))))
+  let instr (s : Sig) : Sig := { s with instruction := some { arch := "x86_64", text := "formed {s}" } }
+  let formDecl (name : String) (s : Sig) : TraitCase :=
+    let case := case_ name (start done) "core.asm.form"
+    { case with fns := case.fns ++ [("formed", s)] }
+  [ case_ "the low half of a register" (held (call "low32" [] [part u32 "rax", whole "rax"] [numRefl low] [])) "ok",
+    case_ "the low half of a register as its number"
+      (held (call "num32" [] [part u32 "rax", whole "rax"] [numRefl (num (v "is.0"))] [])) "core.check.call",
+    { case_ "a register whose number fits in half of it"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "is.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "ok" with sig := fitsSig 32 },
+    { case_ "a register shown to fit in more bits than are read"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "is.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "core.asm.part" with sig := fitsSig 33 },
+    { case_ "another register shown to fit"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "js.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "core.asm.part" with sig := fitsSig 32 },
+    case_ "the low byte of a register" (held (call "low8" [] [part (.int 8 false false) "rax"] [] [])) "ok",
+    case_ "the low byte of a register for four bytes"
+      (held (call "low32" [] [part (.int 8 false false) "rax", whole "rax"] [numRefl low] [])) "core.check.call",
+    case_ "a part of a register that is signed"
+      (held (call "signed" [] [part (.int 32 true false) "rax"] [] [])) "core.asm.part",
+    case_ "a part of a register larger than it"
+      (held (call "signed" [] [part (.int 128 false false) "rax"] [] [])) "core.asm.part",
+    case_ "a register as a `usize`" (held (call "size" [] [part (.int 64 false true) "rax"] [] [])) "ok",
+    { case_ "a whole register with a proof"
+        (held (call "size" [] [part (.int 64 false true) "rax" (some (.app (v "small") (v "is.0")))] [] [])) "core.asm.part" with
+      sig := fitsSig 64 },
+    case_ "a part of a register into the register itself"
+      (held (call "set32" [nTy "Rax"] [.mut (loc "rax"), part u32 "rax"] [] ["f"])) "ok",
+    case_ "a part of a register that holds nothing"
+      (block fun s => call "low8" [] [part (.int 8 false false) "rax"] [] [] s) "core.check.select",
+    case_ "a part of a variable" (n true (open_ (call "low8" [] [.part (.int 8 false false) (loc "n") none] [] [] (close done))))
+      "asm.operand",
+    case_ "a jump that reads a part of a register"
+      (held fun s => .labels [lab "end" 1 [] [] s]
+        (.goto (.call { callee := .fn "jlow" } [part u32 "rax"] [] [] []) (.jump "end" []))) "ok",
+    case_ "a part of a register for an ordinary function"
+      (n true (call "plain32" [] [.part u32 (loc "n") none] [] [] done)) "core.asm.part",
+    case_ "an address with an index and a constant" (sum_ (sumAt "rax" "rcx" 8 8)) "ok",
+    case_ "an address with another scale" (sum_ (sumAt "rax" "rcx" 4 8)) "core.check.call",
+    case_ "an address with another constant" (sum_ (sumAt "rax" "rcx" 8 16)) "core.check.call",
+    case_ "an address with its registers swapped" (sum_ (sumAt "rcx" "rax" 8 8)) "core.check.call",
+    case_ "an address with a negative constant"
+      (held (call "below" [] [.addr { base := .copy (payload "rax"), disp := -8 }, whole "rax"]
+        [.term (refl u64 (lowBits 64 (apps (c "Nat.add") [num (v "is.0"), .nat (2 ^ 64 - 8)]) fittingAny))] [])) "ok",
+    case_ "an address with a scale of 3" (sum_ (sumAt "rax" "rcx" 3 8)) "core.asm.mem.at",
+    case_ "an address with a constant of 33 bits" (sum_ (sumAt "rax" "rcx" 8 (2 ^ 31))) "core.asm.mem.at",
+    case_ "an address of a register that holds nothing"
+      (block fun s => call "addr" [] [.addr { base := .copy (payload "rax") }] [] [] s) "core.check.select",
+    case_ "an address of a variable"
+      (n true (open_ (call "addr" [] [.addr { base := .copy (loc "n") }] [] [] (close done)))) "asm.operand",
+    case_ "an address for a struct like `Address`"
+      (held (call "like" [] [.addr { base := .copy (payload "rax") }] [] [])) "core.asm.addr",
+    case_ "an address for an ordinary function"
+      (n true (call "plainaddr" [] [.addr { base := .copy (loc "n") }] [] [] done)) "core.asm.addr",
+    isOne (n false (open_ (store (mem .mut "n") one "h" (close (retN (v "h"))))))
+      "a variable that an instruction gives its first value" "ok",
+    isOne (n true (open_ (nop (close (retN same))))) "a variable that no instruction writes" "ok",
+    isOne (n true (open_ (call "bump" [] [mem .mut "n"] [.term isFull] [] (close (retN same)))))
+      "what a variable held before an instruction wrote it" "core.check.join",
+    case_ "a variable read in memory" (n true (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), mem .val "n"] [] ["h"]
+      (call "read" [] [mem .shr "n"] [] [] (close done))))) "ok",
+    case_ "a variable with no value read in memory"
+      (n false (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), mem .val "n"] [] ["h"] (close done)))) "core.asm.mem",
+    case_ "a variable with no value lent in memory to be read"
+      (n false (open_ (call "read" [] [mem .shr "n"] [] [] (close done)))) "core.asm.mem",
+    case_ "a variable with no value for an instruction that needs one"
+      (n false (open_ (call "bump" [] [mem .mut "n"] [.term isFull] [] (close done)))) "core.check.call",
+    case_ "a variable that nothing wrote, read after a block"
+      (n false (open_ (nop (close (.ret (.copy (loc "n")) []))))) "core.check.copy",
+    case_ "a variable stored to itself"
+      (n true (open_ (store (mem .mut "n") (mem .val "n") "h" (close done)))) "ok",
+    case_ "two variables written by one instruction" (n true (.var "m" word
+      (open_ (call "store2" [] [mem .mut "n", mem .mut "m"] [] [] (close (.ret (.copy (loc "m")) [])))))) "ok",
+    case_ "one variable written twice by one instruction"
+      (n true (open_ (call "store2" [] [mem .mut "n", mem .mut "n"] [] [] (close done)))) "core.check.apart",
+    case_ "a part of a variable written in memory" (start (.var "p" pair
+      (.assign (loc "p") (.tuple [.const (wordVal 1), .const (wordVal 2)] none [])
+        (open_ (store (.mem .mut (.field (loc "p") "1")) one "h" (close (.ret (.copy (.field (loc "p") "1")) []))))))) "ok",
+    case_ "a place in memory of another size" (n true (open_ (call "storew" [] [mem .mut "n"] [] [] (close done))))
+      "core.check.call",
+    case_ "a place in memory for a register"
+      (n true (open_ (call "set" [nTy "Rax"] [mem .mut "n", one] [] ["h"] (close done)))) "core.asm.mem",
+    case_ "a register for a place in memory"
+      (n true (open_ (store (.mut (loc "rax")) one "h" (close done)))) "core.check.call",
+    case_ "a register of the block as a place in memory"
+      (n true (open_ (call "read" [] [mem .shr "rax"] [] [] (close done)))) "asm.operand",
+    case_ "a register that is none of the block's as a place in memory"
+      (n true (open_ (call "storex" [] [mem .mut "x0"] [] [] (close done)))) "core.asm.mem",
+    case_ "a jump with a place in memory" (n true (open_ (.labels
+      [lab "end" 1 [] [] (close done)]
+      (.goto (.call { callee := .fn "jmpmem" } [mem .shr "n"] [] [] []) (.jump "end" [])))))
+      "asm.operand",
+    withSlots word (same_ "same" "p" .val 1 (v "back")) "a pointer in memory read as its address" "ok",
+    withSlots word (same_ "samemem" "p" .shr 1 (v "lent")) "a pointer in memory lent as its address" "ok",
+    withSlots word (same_ "same" "q" .val 1 (v "back")) "a pointer in memory read as another's address" "core.check.call",
+    withSlots word (inMaybe slot (.variant (maybe slot) "Some" [.copy (loc "p")] []) (same_ "same" "m" .val 1 (v "back")))
+      "a pointer or nothing, read as the pointer's address" "ok",
+    withSlots word (inMaybe slot (.variant (maybe slot) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "no pointer, read as 0" "ok",
+    withSlots word (inMaybe slot (.variant (maybe slot) "None" [] []) (same_ "same" "m" .val 1 (v "back")))
+      "no pointer, read as an address" "core.check.call",
+    withSlots word (inMaybe word (.variant (maybe word) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "a number or nothing, read as an address" "core.check.call",
+    withSlots word (inMaybe (maybe slot) (.variant (maybe (maybe slot)) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "a nested enum of a pointer, read as an address" "core.check.call",
+    withSlots word (start (open_ (call "store" [] [.mem .mut (loc "p"), one] [] ["h"] (close done))))
+      "a number written to a pointer" "core.check.call",
+    withSlots word (start (open_ (call "low8" [] [.mem .val (loc "p")] [] [] (close done))))
+      "a pointer in memory read as a `u8`" "core.check.call",
+    ofType slot (named (read "p" "q" "a")) "a borrowed pointer read as its address" "ok",
+    ofType slot (named (store_ "p" "q" "a")) "a number written to a borrowed pointer" "core.check.call",
+    withSlots slot (pointer slot word (wordVal 1) (v "p") (v "at")) "a pointer from its address" "ok",
+    withSlots slot (pointer slot word (wordVal 2) (v "p") (v "at")) "a pointer from another number" "core.rval.ptr",
+    withSlots slot (pointer slot word (wordVal 1) (v "q") (v "at")) "a pointer from the address of another" "core.rval.ptr",
+    withSlots word (pointer word word (wordVal 1) (intConst 1 64 false) (v "at")) "a number as a pointer from an address" "core.rval.ptr",
+    withSlots slot (pointer slot (.int 32 false false) (.int 1 32 false false) (v "p") (v "at"))
+      "a pointer from 32 bits" "core.rval.ptr",
+    withSlots (maybe slot) (pointer (maybe slot) word (wordVal 0) noPointer nowhere) "no pointer from 0" "ok",
+    withSlots slot (there slot "p" (v "p") itself) "a pointer from the address of its value" "ok",
+    withSlots slot (there slot "q" (v "p") itself) "a pointer from the address of another value" "core.rval.ptr",
+    withSlots slot (inMaybe slot (.variant (maybe slot) "Some" [.copy (loc "p")] []) (there slot "m" (v "p") itself))
+      "a pointer from the address of a pointer or nothing" "ok",
+    withSlots (maybe slot) (inMaybe slot (.variant (maybe slot) "None" [] []) (there (maybe slot) "m" noPointer nowhere))
+      "no pointer from the address of nothing" "ok",
+    withSlots slot (.var "w" word (.assign (loc "w") (.use (.const (wordVal 1))) (there slot "w" (v "p") (v "at"))))
+      "the address of a number" "core.rval.addr",
+    withSlots (maybe slot) (pointer (maybe slot) word (wordVal 1) noPointer (v "at")) "no pointer from 1" "core.rval.ptr",
+    withSlots slot (pointer slot word (wordVal 1) noPointer nowhere) "nothing as a pointer" "core.rval.ptr",
+    case_ "a place in memory for an ordinary function"
+      (n true (call "plainread" [] [mem .val "n"] [] [] done)) "core.asm.mem",
+    { case_ "a borrowed place in memory with no address"
+        (start (open_ (call "read" [] [mem .shr "q"] [] [] (close done)))) "core.asm.mem" with
+      sig := { params := [("q", .shr, word)], ret := .owned word } },
+    case_ "a variable written in memory while it is held"
+      (n true (.hold "r" true (loc "n") [] (open_ (store (mem .mut "n") one "h" (close (.release "r" [] done))))))
+      "core.check.hold",
+    behind (named (read "p" "q" "a")) "a borrowed place read by its address" "ok",
+    behind (named (store_ "p" "q" "a")) "a borrowed place written by its address" "ok",
+    { behind (named (store_ "p" "q" "a")) "a place behind & written by its address" "core.check.hold" with
+      sig := lentSig .shr },
+    ofType (.int 64 false true) (named (read "p" "q" "a")) "a borrowed `usize` read as a `u64`" "ok",
+    ofType (.int 64 false true) (named (store_ "p" "q" "a")) "a borrowed `usize` written as a `u64`" "ok",
+    ofType (.int 64 true false) (named (read "p" "q" "a")) "a borrowed `i64` read as a `u64`" "core.check.call",
+    ofType (.int 64 true false) (named (store_ "p" "q" "a")) "a borrowed `i64` written as a `u64`" "core.check.call",
+    ofType u32 (named (read "p" "q" "a")) "a borrowed `u32` read as a `u64`" "core.check.call",
+    ofType .bool (named (read "p" "q" "a")) "a borrowed `bool` read as a `u64`" "core.check.call",
+    behind (named (.address "r" "b" (.loc "s") (read "s" "q" "a")))
+      "the address of one place for another" "core.asm.mem.at",
+    behind (setAddr "p" (read "p" "q" "a")) "an address of a place with no pointer" "core.rval.addr",
+    behind (.address "q" "a" (.loc "rax") done) "the address of a register" "core.place.ptr",
+    behind (.address "q" "a" (.loc "p") done) "the address of a place" "ok",
+    behind (.address "q" "a" (.loc "unit") done) "the address of a place with no bytes" "core.place.ptr",
+    behind (.address "q" "q" (.loc "p") done) "one name for a pointer and its facts" "core.place.ptr",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "p") (same2 done)))
+      "two pointers of one place" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "s") (same2 done)))
+      "the pointers of two places as one" "core.syntax.terms",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 1) (element 1 "r")))
+      "an element by the address of its array" "ok",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 2) (element 1 "r")))
+      "the address of another element" "core.asm.mem.at",
+    behind (.address "r" "b" (el 1) (setAddr "r" done))
+      "the run-time address of a place with an index that is a term" "core.rval.addr",
+    behind (.address "q" "a" (.loc "xs") (.address "r" "b" (el 4) done))
+      "the address of an element out of bounds" "core.check.element",
+    behind (.address "q" "a" (.loc "xs") (.var "i" word (.assign (loc "i") (.use (.copy (el 1))) done)))
+      "an index that is a term in a place that is read" "core.place.ptr",
+    behind (.var "m" word (.address "q" "a" (.loc "m") (.endE "m" (.var "m" word (setAddr "m" done)))))
+      "the pointer of a variable that ended" "core.rval.addr",
+    behind (.holdCall "y" { callee := .fn "lend" } [.mut (loc "p")] [] [] []
+        (.address "q" "a" (.loc "y") (setAddr "q" (.release "y" [] done))))
+      "the pointer of a place that an accessor lent" "ok",
+    behind (.holdCall "y" { callee := .fn "lend" } [.mut (loc "p")] [] [] [] (.address "q" "a" (.loc "y")
+        (.release "y" [] (.holdCall "y" { callee := .fn "lend" } [.mut (loc "s")] [] [] []
+          (setAddr "q" (.release "y" [] done))))))
+      "the pointer of a place that an accessor had lent" "core.rval.addr",
+    -- the pointer of a parameter in a signature
+    behind (.address "q" "a" (.loc "p") (callWhole "p" "q" done)) "a call with the pointer of the place it lends" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "p") (callWhole "p" "r" done)))
+      "a call with the second pointer of the place it lends" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "s") (callWhole "p" "r" done)))
+      "a call with the pointer of another place" "core.place.ptr.param",
+    { behind (callWhole "p" "u" done) "a call with a pointer that is named for no place" "core.place.ptr.param" with
+      sig := { lentSig .mut with params := (lentSig .mut).params ++ [("u", .val, slot)] } },
+    behind (.address "q" "a" (.loc "xs") (callWhole "p" "q" done))
+      "a call with the pointer of an array for a number" "core.place.ptr.param",
+    ofType pair (.address "q" "a" (.field (.loc "p") "0") (callFirst "q" done))
+      "a call with the pointer of the field it lends" "ok",
+    ofType pair (.address "q" "a" (.field (.loc "p") "1") (callFirst "q" done))
+      "a call with the pointer of another field" "core.place.ptr.param",
+    { ofType pair (.address "q" "a" (.loc "s") (.assign (loc "unit")
+        (.call { callee := .fn "first" } [.muts [.loc "s", .loc "p"]] [.term (v "q")] [] []) (.clear (loc "unit") done)))
+      "a call with a pointer for a tuple of places" "core.place.ptr.param" with
+      sig := { lentSig .mut with params := [("p", .mut, word), ("s", .mut, word)] } },
+    pointerSig .shr word "p" [] (setAddr "own" done) "the address of a parameter whose pointer the signature names" "ok",
+    pointerSig .shr word "p" [] (.address "q" "a" (.loc "p") (callWhole "p" "own" done))
+      "the pointer that the signature names passed on" "ok",
+    pointerSig .shr pair "p" ["1"] (setAddr "own" done) "the address of a field whose pointer the signature names" "ok",
+    pointerSig .val word "p" [] done "a pointer in the signature for a parameter by value" "core.place.ptr.param",
+    pointerSig .shr word "z" [] done "a pointer in the signature for no parameter" "core.place.ptr.param",
+    pointerSig .shr word "p" ["0"] done "a pointer in the signature for a field that is none" "core.place.ptr.param",
+    pointerSig .shr (.tuple []) "p" [] done "a pointer in the signature for a tuple that may be in parts" "core.place.ptr.param",
+    { pointerSig .shr word "p" [] done "a pointer in the signature of another type" "core.place.ptr.param" with
+      sig := { params := [("p", .shr, word)], ret := .owned word
+               needs := [{ name := "own", ty := .ty (c "Nat"), place := some ("p", []) }] } },
+    case_ "a register set, changed in a block and read after it"
+      (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
+    case_ "a register that goes in with a value"
+      (start (.assign (loc "rax") (full "Rax") (.asm "x86_64" ["rax"] []
+        (nop (.endAsm [] done))))) "ok",
+    case_ "what one register holds as the operand for another"
+      (block fun s => set "rcx" "Rcx" "h" (.select (loc "rcx") "Full" (v "h") "is"
+        (call "set" [nTy "Rax"] [.mut (loc "rax"), .val (.copy (payload "rcx"))] [] ["g"] s))) "ok",
+    case_ "a register as the operand of an instruction that changes it"
+      (block fun s => set "rcx" "Rcx" "h" (.select (loc "rcx") "Full" (v "h") "is"
+        (call "set" [nTy "Rcx"] [.mut (loc "rcx"), .val (.copy (payload "rcx"))] [] ["g"] s))) "ok",
+    case_ "one register changed twice by one instruction"
+      (block fun s => call "set2" [nTy "Rax", nTy "Rax"] [.mut (loc "rax"), .mut (loc "rax")] [] [] s)
+      "core.check.apart",
+    case_ "a flag set and used in a block"
+      (block fun s => set "cf" "Carry" "h" (nop (flip "cf" "Carry" "h" "g" s))) "ok",
+    case_ "two blocks, one after the other" (block fun s => nop (close (open_ (nop s)))) "ok",
+    case_ "an instruction that needs a value, on a register that holds none"
+      (block fun s => set "rcx" "Rcx" "h" (flip "rax" "Rax" "h" "g" s)) "core.check.call",
+    case_ "a register read with no value in it"
+      (start (open_ (nop (.endAsm ["rcx", "cf"] (.ret (.copy (payload "rax")) []))))) "core.check.select",
+    case_ "a register read after a block that does not keep it"
+      (start (open_ (set "rax" "Rax" "h" (close (readRax "h"))))) "core.check.select",
+    case_ "a fact about a register from one block used in the next"
+      (block fun s => set "rax" "Rax" "h" (close (open_ (flip "rax" "Rax" "h" "g" s)))) "core.check.call",
+    case_ "an input that holds nothing" (start (.asm "x86_64" ["rax"] [] (.endAsm [] done))) "asm.input",
+    case_ "a register with a value that is no input" (start (.assign (loc "rax") (full "Rax")
+      (.asm "x86_64" [] ["rax"] (.endAsm [] done)))) "asm.reg",
+    case_ "a flag as an input" (start (.assign (loc "cf") (full "Carry")
+      (.asm "x86_64" ["cf"] [] (.endAsm ["cf"] done)))) "asm.input",
+    case_ "a flag kept after its block" (start (open_ (set "cf" "Carry" "h" (.endAsm ["rax", "rcx"] done)))) "asm.block",
+    case_ "a block that ends a local that is not its register"
+      (start (.asm "x86_64" [] ["rax"] (.endAsm ["rcx"] done))) "asm.block",
+    case_ "a register's name declared again in its block"
+      (block fun s => .endE "rax" (.var "rax" word (call "set" [nTy "Rcx"] [.mut (loc "rcx"), one] [] ["h"] s)))
+      "asm.reg",
+    case_ "an instruction outside a block" (start (nop done)) "asm.instr",
+    case_ "an instruction after the end of its block" (block fun s => nop (close (nop (open_ s)))) "asm.instr",
+    case_ "an instruction of another architecture" (block fun s => call "nopa" [] [] [] [] s) "asm.instr",
+    case_ "the address of an instruction" (start (.var "p" (.fnPtr [] [] (.tuple []))
+      (.assign (loc "p") (.use (.fnAddr "nop" [] [])) done))) "asm.instr",
+    -- the forms of operands (`core.asm.form`)
+    case_ "a register's number as its form" (held (formed "formval" (whole "rax") (register 0))) "ok",
+    case_ "the number of another register as the form of one" (held (formed "formval" (whole "rcx") (register 0))) "core.asm.form",
+    case_ "the number of what a register holds as its form"
+      (held (formed "formval" (whole "rcx") (formOf "Register" (num (v "js.0"))))) "core.asm.form",
+    case_ "a register's form as a constant" (held (formed "formval" (whole "rax") (constant 0))) "core.asm.form",
+    case_ "a register that an instruction changes, by its number" (block fun s =>
+      call "formreg" [nTy "Rcx"] [.mut (loc "rcx")] [.term (register 1)] [] s) "ok",
+    case_ "a register that an instruction changes, by another number" (block fun s =>
+      call "formreg" [nTy "Rcx"] [.mut (loc "rcx")] [.term (register 2)] [] s) "core.asm.form",
+    case_ "a flag, which has no number" (block fun s =>
+      call "formreg" [nTy "Carry"] [.mut (loc "cf")] [.term (register 0)] [] s) "core.asm.form",
+    case_ "a part of a register, by the register's number" (held (formed "formu32" (part u32 "rcx") (register 1))) "ok",
+    case_ "a constant as its form" (block (formed "formval" one (constant 1))) "ok",
+    case_ "a constant's form with another value" (block (formed "formval" one (constant 2))) "core.asm.form",
+    case_ "a constant's form as a register" (block (formed "formval" one (register 1))) "core.asm.form",
+    case_ "a negative constant, by its bits" (block (formed "formi32" (.val (.const (.int (-1) 32 true false)))
+      (constant (2 ^ 32 - 1)))) "ok",
+    case_ "a negative constant, by the bits of a larger type" (block (formed "formi32"
+      (.val (.const (.int (-1) 32 true false))) (constant (2 ^ 64 - 1)))) "core.asm.form",
+    case_ "`true` as a constant" (block (formed "formbool" (.val (.const (.bool true))) (constant 1))) "ok",
+    case_ "a register where no constant may stand" (held (call "noconst" [] [whole "rax"]
+      [.term (register 0), .term truth] [])) "ok",
+    case_ "a constant where none may stand" (block (call "noconst" [] [one] [.term (constant 1), .term truth] [])) "core.check.call",
+    case_ "a constant where none may stand, called a register" (block (call "noconst" [] [one]
+      [.term (register 0), .term truth] [])) "core.asm.form",
+    -- `n` is a variable with the pointer `q`, and `m` one with `r`
+    case_ "a variable's address as its form" (twoVars (formed "formmem" (mem .mut "n") (at_ "q"))) "ok",
+    case_ "a contract on the address of a variable" (twoVars (call "ownaddr" [] [mem .mut "n"]
+      [.term (at_ "q"), .term (apps (.const "Eq.refl" [1]) [c "Nat", num (.app (c "Ptr.virtual") (v "q"))])] [])) "ok",
+    case_ "the address of another variable" (twoVars (formed "formmem" (mem .mut "n") (at_ "r"))) "core.asm.form",
+    case_ "a pointer's value for its address" (twoVars (formed "formmem" (mem .mut "n") (formOf "Memory" (.nat 8)))) "core.asm.form",
+    case_ "a variable's address where none is named for it" (n true (open_ (formed "formmem" (mem .mut "n")
+      (formOf "Memory" (.nat 0)) (close done)))) "core.asm.form",
+    case_ "one operand in memory and a register" (twoVars fun s => set "rax" "Rax" "h" (.select (loc "rax") "Full" (v "h") "is"
+      (call "onemem" [] [mem .mut "n", whole "rax"] [.term (at_ "q"), .term (register 0), .term truth] [] s))) "ok",
+    case_ "two operands in memory where one is allowed" (twoVars (call "onemem" [] [mem .mut "n", mem .val "m"]
+      [.term (at_ "q"), .term (at_ "r"), .term truth] [])) "core.check.call",
+    case_ "two operands in memory where one is allowed, the second called a register"
+      (twoVars (call "onemem" [] [mem .mut "n", mem .val "m"] [.term (at_ "q"), .term (register 0), .term truth] []))
+      "core.asm.form",
+    behind (named (inBlock fun s => call "formmem" [] [.memAt .mut (.loc "p") (direct "q")]
+        [.term (formOf "Memory" (mod64 (num (v "is.0"))))] [] s)) "the address that registers hold, as a form" "ok",
+    behind (named (inBlock fun s => call "formmem" [] [.memAt .mut (.loc "p") (direct "q")]
+        [.term (formOf "Memory" (.nat 1))] [] s)) "an address that registers do not hold, as a form" "core.asm.form",
+    formDecl "an ordinary function that asks for a form" { params := [("s", .val, word)], needs := [formEntry "q" "s"] },
+    formDecl "a form for no operand" (instr { params := [("s", .val, word)], needs := [formEntry "q" "t"] }),
+    formDecl "two forms for one operand"
+      (instr { params := [("s", .val, word)], needs := [formEntry "q" "s", formEntry "r" "s"] }),
+    formDecl "a form of another type"
+      (instr { params := [("s", .val, word)], needs := [{ name := "q", ty := .ty (c "Nat"), form := some "s" }] }),
+    formDecl "a form for a number behind a borrow" (instr { params := [("s", .shr, word)], needs := [formEntry "q" "s"] }),
+    case_ "an ordinary call in a block" (block fun s => call "plainfn" [] [] [] [] s) "asm.code",
+    case_ "a value computed in a block" (block fun s => .var "b" word
+      (.assign (loc "b") (.use (.const (wordVal 1))) s)) "asm.code",
+    case_ "a register written with an assignment in a block" (block fun s => .clear (loc "rax")
+      (.assign (loc "rax") (full "Rax") s)) "asm.code",
+    case_ "a branch in a block" (block fun s => .case (.const (.bool true)) "h" [("true", none, s), ("false", none, s)])
+      "asm.code",
+    case_ "a return out of a block" (start (open_ (nop done))) "asm.block",
+    case_ "a jump out of a block" (start (.join "J" [] [] done (open_ (nop (.jump "J" []))))) "asm.block",
+    case_ "a block in a block" (block fun s => .asm "x86_64" [] [] (.endAsm [] s)) "asm.code",
+    case_ "the end of a block with no start" (start (.endAsm [] done)) "asm.block",
+    case_ "a register the block does not list"
+      (start (.assign (loc "rax") (full "Rax") (.asm "x86_64" [] ["rcx"] (set "rax" "Rax" "h" (.endAsm ["rcx"] done)))))
+      "asm.operand",
+    case_ "a register of another architecture listed" (start (.asm "x86_64" [] ["x0"] (.endAsm [] done))) "asm.reg",
+    case_ "a local that is no register listed" (start (.asm "x86_64" [] ["unit"] (.endAsm [] done))) "asm.reg",
+    case_ "two locals for one register" (start (reg_ "again" "Rax"
+      (.asm "x86_64" [] ["rax", "again"] (.endAsm [] done)))) "asm.reg",
+    case_ "an ordinary local as an operand" (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), .val (.copy (loc "b"))] [] ["h"] (close done)))))) "asm.operand",
+    case_ "a loop, whose label says what the register holds"
+      (block fun s => setA "h" (.labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g"
+        (jfull "p" "j" (to "top" ["g"]) s))] (to "top" ["h"]))) "ok",
+    case_ "labels that jump to each other"
+      (block fun s => setA "h" (.labels
+        [lab "even" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" (jfull "p" "j" (to "done" ["g"]) (to "odd" ["g"]))),
+         lab "odd" 2 ["rax"] [("m", fullAt "rax2")] (flipA "m" "n" (jfull "q" "i" (to "even" ["n"]) (to "done" ["n"]))),
+         lab "done" 3 ["rax"] [("z", fullAt "rax3")] (flipA "z" "y" s)] (to "even" ["h"]))) "ok",
+    case_ "what a jump says, used on the way into its label"
+      (block fun s => .labels [lab "yes" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)]
+        (jfull "p" "j" (.jump "yes" [.term (.app (v "p") (v "j"))]) (setA "h" (to "yes" ["h"])))) "ok",
+    case_ "what a jump says, used where it did not jump"
+      (block fun s => .labels [lab "yes" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)]
+        (jfull "p" "j" (.jump "yes" [.term (.app (v "p") (v "j"))]) (.jump "yes" [.term (.app (v "p") (v "j"))])))
+      "core.check.join",
+    case_ "a label that comes before its branch point in the text"
+      (block fun s => .labels [lab "back" 1 [] [] (.goto jmp (.jump "check" [])),
+          lab "check" 2 [] [] (.labels [] (jfull "p" "j" (.jump "back" []) s))]
+        (.goto jmp (.jump "check" []))) "ok",
+    case_ "a block that never ends"
+      (start (open_ (.labels [lab "top" 1 [] [] (nop (.goto jmp (.jump "top" [])))] (.jump "top" [])))) "ok",
+    case_ "a fact about a register that no path to the label changes"
+      (block fun s => setA "h" (.labels [lab "top" 1 [] [] (jfull "p" "j" (.jump "top" []) (flipA "h" "g" s))]
+        (.jump "top" []))) "ok",
+    case_ "a register changed on a path and not listed at the label"
+      (block fun s => setA "h" (.labels [lab "top" 1 [] [] (flipA "h" "g" (jfull "p" "j" (.jump "top" []) s))]
+        (.jump "top" []))) "core.check.join",
+    case_ "a fact from before a label about a register that it lists"
+      (block fun s => setA "h" (.labels [lab "top" 1 ["rax"] [] (flipA "h" "g" (jfull "p" "j" (.jump "top" []) s))]
+        (.jump "top" []))) "core.check.call",
+    case_ "a fact from one label used after another"
+      (block fun s => .labels [lab "a" 1 ["rax"] [] (setA "h" (.jump "b" [])),
+          lab "b" 2 ["rax"] [] (flipA "h" "g" s)] (jfull "p" "j" (.jump "b" []) (.jump "a" []))) "core.check.call",
+    case_ "a label's need that the line above it does not prove"
+      (block fun s => .labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)] (to "top" ["unit"]))
+      "core.check.join",
+    case_ "a jump with too few proofs"
+      (block fun s => .labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)] (.jump "top" []))
+      "core.check.join",
+    case_ "a register that is gone at a label"
+      (block fun s => .labels [{ lab "top" 1 [] [] (nop s) with fst := { name := "top", order := 1, gone := ["b"] } }]
+        (.jump "top" [])) "core.check.join",
+    case_ "a value that one way in ends" (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [({ name := "top", order := 1, gone := ["b"] }, nop (close done))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "ok",
+    case_ "a value read after a label where one way in ended it"
+      (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [({ name := "top", order := 1, gone := ["b"] }, nop (close (.ret (.copy (loc "b")) [])))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "core.check.copy",
+    case_ "a value that one way in ends and the label does not say so"
+      (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [lab "top" 1 [] [] (nop (close done))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "core.check.join",
+    case_ "a jump to a label of a block that ended"
+      (block fun s => .labels [lab "top" 1 [] [] (close (open_ (jfull "p" "j" (.jump "top" []) s)))] (.jump "top" []))
+      "asm.block",
+    case_ "a jump to a label from after its block"
+      (start (open_ (.labels [lab "top" 1 [] [] (close (.jump "top" []))] (.jump "top" [])))) "asm.label",
+    case_ "two labels of a block with one name"
+      (block fun s => .labels [lab "top" 1 [] [] (.labels [lab "top" 2 [] [] s] (.jump "top" []))] (.jump "top" []))
+      "asm.label",
+    case_ "labels outside asm code" (start (.labels [lab "top" 1 [] [] done] (.jump "top" []))) "asm.label",
+    case_ "an instruction on the way into a label"
+      (block fun s => .labels [lab "top" 1 [] [] s] (jfull "p" "j" (nop (.jump "top" [])) (.jump "top" []))) "asm.jump",
+    case_ "a jump out of a block with an instruction"
+      (start (.join "J" [] [] done (open_ (.goto jmp (.jump "J" []))))) "asm.block",
+    case_ "a jump whose result is stored" (block fun s => .var "b" .bool (.assign (loc "b") (jfullCall "p") s)) "asm.jump",
+    case_ "an instruction that does not jump as a jump"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.goto (.call { callee := .fn "nop" } [] [] [] []) (.jump "top" [])))
+      "asm.jump",
+    case_ "a conditional jump that says it always jumps"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.goto (jfullCall "p") (.jump "top" []))) "asm.jump",
+    case_ "a jump that always jumps with a next line"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.branch jmp "j" (.jump "top" []) (.jump "top" []))) "asm.jump",
+    { case_ "an instruction with a body" done "asm.instr" with
+      bodies := [("pair_get", pairGetBody), ("nop", retUnit [])] } ]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`
 and `Shares.withCharters`. -/
@@ -7990,7 +8705,8 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
-  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
+  unionCases.map (fun t => (s!"unions, {t.name}", traitProgram P t)) ++
+  asmCases.map fun t => (s!"asm code, {t.name}", traitProgram P t)
 
 /-! ## Erased calls (`fn.erase.body`: erased functions call no cycle) -/
 

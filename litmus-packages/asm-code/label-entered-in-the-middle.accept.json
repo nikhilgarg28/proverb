@@ -13,8 +13,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use foundation::arch::x86_64::{add, dec, jmp, jne};\nfn twice_less_two(n: u64) -> (r: u64)\n    needs(@(0 < n), @(n < 1000000))\n    gives(@(r + 2 === 2 * n))\n{\n    asm x86_64 [rax = 0, rcx = n] {\n        jmp('test);\n    'top: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(0 < rcx.get()),\n                @(rax.get() + 2 * rcx.get() + 2 === 2 * n))\n        add(&mut rax, 2);\n    'test: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(0 < rcx.get()),\n                 @(rax.get() + 2 * rcx.get() === 2 * n))\n        dec(&mut rcx);\n        jne('top);\n        rax.get()\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

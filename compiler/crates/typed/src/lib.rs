@@ -313,9 +313,33 @@ pub struct FnAttrs {
     /// parameters whose value logical code sees through, as a constant's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
+    /// `#[instruction("..")]` of `foundation::arch` (`asm.instr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<Instruction>,
     /// `open logic fn` (`logic.fn.open`): proof search sees its body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+}
+
+/// An instruction of an architecture: the text the assembler reads, with
+/// `{d}` where the operand `d` goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instruction {
+    pub arch: String,
+    pub text: String,
+    /// The label that a jump goes to, by its name in the text (`asm.jump`).
+    /// It is no parameter of the function here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
+}
+
+/// A register of an architecture, by the assembler's name (`asm.reg`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Register {
+    pub arch: String,
+    pub name: String,
+    /// A flag, which no instruction names as an operand.
+    pub flag: bool,
 }
 
 /// The language items of the only functions that build a `Ref` or a `RefMut`
@@ -392,6 +416,14 @@ pub struct FnDecl {
     pub generic: Vec<(LocalId, Option<Expr>)>,
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
+    /// The parameters taken by `&` or `&mut`, and the fields of them, whose
+    /// pointer the signature names (`core.place.ptr.param`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pointers: Vec<(LocalId, Vec<String>)>,
+    /// The parameters of an instruction whose form its signature names, each
+    /// with the type `Operand` (`core.asm.form`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<(LocalId, TyId)>,
     pub ret: TyId,
     /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
     /// its body yields a place. `val` for every other function.
@@ -479,6 +511,9 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// `foundation::arch::Address` (`core.asm.addr`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub address: bool,
     /// The type of an object that foreign code makes
     /// (`foreign.object.foreign`): its fields are logical, and are not all
     /// there is to it.
@@ -529,6 +564,9 @@ pub struct StructDecl {
     /// representation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phantom: bool,
+    /// The register it names (`asm.reg`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<Register>,
     /// The module whose code sees every field, when some field is not
     /// visible everywhere (`mod.vis`, `perm.struct`): only there is the
     /// struct built, unpacked or taken apart.
@@ -580,6 +618,13 @@ pub struct EnumDecl {
     /// Declared `union` (`types.union`): its tag is logical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
+    /// What the register its first type argument names holds (`asm.reg`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_register: bool,
+    /// What a place in memory that an instruction writes holds
+    /// (`asm.operand.memory`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_memory: bool,
     /// Declared `Phantom` (`types.class.phantom`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phantom: bool,
@@ -754,11 +799,33 @@ impl Expr {
         match &self.kind {
             ExprKind::Lit(_) | ExprKind::FnItem(_) | ExprKind::Handle(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
-                !matches!(place.kind, ExprKind::Local(_))
+                // what a register holds is read where it is
+                !matches!(place.kind, ExprKind::Local(_) | ExprKind::Held { .. })
             }
             _ => true,
         }
     }
+}
+
+/// `b.index(r, k).at(n)`: an address in registers (`asm.mem.address`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Address {
+    /// What the base register holds.
+    pub base: Expr,
+    /// What another register holds, and the scale it counts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<(Expr, u64)>,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+/// An operand of an instruction that is memory at an address
+/// (`asm.mem.address`). Indices in its place are terms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    pub address: Address,
+    /// The use or the borrow of the place.
+    pub operand: Expr,
 }
 
 /// A literal, typed after literal fallback.
@@ -1018,6 +1085,46 @@ pub struct StrategyName {
     pub lemma: bool,
 }
 
+/// An `asm` block (`asm.block`). Its registers are locals of the block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asm {
+    pub arch: String,
+    /// The registers that go in, each with the value it is set to.
+    pub inputs: Vec<(LocalId, Expr)>,
+    /// The other registers that the block names.
+    pub new: Vec<LocalId>,
+    /// The registers that its value reads, after its last instruction.
+    pub kept: Vec<LocalId>,
+    pub body: Block,
+}
+
+/// A label of asm code (`asm.label`). Its place in the block's statements is
+/// where it stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub node: NodeId,
+    pub name: String,
+    /// What every way in proves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<LoopGive>,
+    /// The statement before which its paths split (`asm.label.facts`).
+    pub branch: u32,
+    /// The statements on the paths from there to the label.
+    pub paths: Vec<u32>,
+}
+
+/// The call of an instruction that may jump (`asm.jump`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Jump {
+    /// Its result says whether it jumped; one that always jumps has none.
+    pub call: Expr,
+    /// The label's name.
+    pub to: String,
+    /// The proofs for the label's `needs`, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Entry>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprKind {
@@ -1196,6 +1303,44 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Block(Block),
+    /// `asm x86_64 [rax = e] { .. }` (`asm.block`).
+    Asm(Box<Asm>),
+    /// A jump, a statement of asm code.
+    Jump(Box<Jump>),
+    /// What the register `register` holds (`asm.reg.read`): a place, whose
+    /// use needs a proof that the register is `Set`.
+    Held {
+        register: Box<Expr>,
+    },
+    /// `p.ptr()` as an input of an `asm` block (`asm.input`): the address of
+    /// the place, a `u64`.
+    Address {
+        place: Box<Expr>,
+    },
+    /// A pointer as an input of an `asm` block (`asm.input`): its address, a
+    /// `u64`, and 0 for `None`.
+    PointerAddress {
+        pointer: Box<Expr>,
+    },
+    /// `r.ptr(q)` (`asm.reg.read`): the pointer `q`, a term, whose address
+    /// `register`, a `Held`, is shown to be.
+    PointerAt {
+        register: Box<Expr>,
+        pointer: Box<Expr>,
+    },
+    /// `b.index(r, k).at(n).mem(&p)` (`asm.mem.right`): `operand`, which
+    /// reads or lends a place, reached by an address in registers.
+    Memory(Box<Memory>),
+    /// An input of an instruction that is the lowest bits of what
+    /// `register`, a `Held`, stands for, as the unsigned type of this
+    /// expression (`core.asm.part`).
+    Part {
+        register: Box<Expr>,
+        /// Whether all of the number has to fit in them.
+        fits: bool,
+    },
+    /// An address as a number (`core.asm.addr`).
+    Sum(Box<Address>),
     If {
         cond: Box<Expr>,
         then: Block,
@@ -1449,6 +1594,12 @@ pub enum ExprKind {
     /// A `Nat` where run-time code takes an `Int`: that `Int`.
     ToInt(Box<Expr>),
     Snap(Box<Expr>),
+    /// `x.ptr()` in logical code: the pointer of the place `x`
+    /// (`asm.mem.address`).
+    Pointer(Box<Expr>),
+    /// `operand!(x)`: how the operand `x` stands in an instruction
+    /// (`asm.operand.form`).
+    Form(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
     Final(LocalId),
@@ -1663,6 +1814,8 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
+    /// `'next: needs(..)` in asm code.
+    Label(Box<Label>),
 }
 
 /// The time that scopes of one `using` head share: a key of a type that
@@ -1961,6 +2114,8 @@ mod tests {
                 result_parts: Vec::new(),
                 logical_results: Vec::new(),
                 gives: vec![],
+                pointers: vec![],
+                forms: vec![],
                 decreases: None,
                 decidable: None,
                 attrs: FnAttrs::default(),

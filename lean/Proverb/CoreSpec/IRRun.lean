@@ -600,6 +600,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let p ← asLoc (← scalarAs P ty img)
     let n := if (← get).nullBlock == some p.block then p.off else Run.virtualAddress P.word p
     pure (scalar P (.int n) (ptrBytes P))
+  | .addressPointer _ => stuck "an address"
   | .pointerCast o _ => do pure (← operand P fr o).1
 
 partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
@@ -650,6 +651,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .abort => throw .abort
   | .startE _ => pure .normal
   | .endE _ => pure .normal
+  | .asm .. => stuck "asm code, which the model does not run"
   | .free ptr => do
     systemFree (← asLoc (← cell P fr ptr))
     pure .normal

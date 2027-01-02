@@ -76,6 +76,8 @@ pub(super) trait Visit<'a> {
                     els.iter().for_each(|b| self.block(b));
                 }
                 t::Stmt::Expr(e) => self.expr(e),
+                // a label of asm code, which is running code
+                t::Stmt::Label(_) => self.unread(),
             }
         }
     }
@@ -287,7 +289,18 @@ pub(super) trait Visit<'a> {
             | K::Break { .. }
             | K::Continue { .. }
             | K::Return(_)
-            | K::Giving { .. } => self.runtime(e),
+            | K::Giving { .. }
+            | K::Asm(_)
+            | K::Jump(_)
+            | K::Held { .. }
+            | K::Address { .. }
+            | K::PointerAddress { .. }
+            | K::PointerAt { .. }
+            | K::Memory(_)
+            | K::Part { .. }
+            | K::Sum(_)
+            | K::Pointer(_)
+            | K::Form(_) => self.runtime(e),
         }
     }
 }

@@ -704,8 +704,8 @@ fn only_production_modules_are_embedded() {
 #[test]
 fn organized_imports_beside_the_library_match_clean_resolution() {
     use proverb_resolve::{
-        StdPrefix, organization::read_embedded_script, organized_foundation, organized_standard,
-        resolve_organized, resolve_organized_beside,
+        StdPrefix, organization::read_embedded_script, organized_standard, resolve_organized,
+        resolve_organized_beside,
     };
     let target = proverb_target::Target::host();
     let prefix = StdPrefix::organized(target, 1);
@@ -727,7 +727,7 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
     ] {
         let client = read_embedded_script("example", source, &Default::default()).unwrap();
         let crates = [
-            organized_foundation(),
+            proverb_resolve::organized_foundation_for(target),
             organized_standard(target),
             client.clone(),
         ];

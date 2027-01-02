@@ -490,6 +490,15 @@ structure FnSig where
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
   logic : Bool
+  /-- `#[attr(Erase)]` -/
+  erase : Bool := false
+  /-- `#[instruction("..")]`: one machine instruction (`asm.instr`) -/
+  instruction : Bool := false
+  /-- For one that loads or stores two neighbours, as `ldp` and `stp` of
+  aarch64 do: how many of them the constant in an address may count upwards,
+  for each parameter. There is room for 63 in the text, which has the address
+  of the first, so the second is at most 64 away. -/
+  neighbours : List Int := []
   /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
   isOpen : Bool := false
   /-- the type of the `impl` block it is in -/
@@ -3464,8 +3473,12 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
       equalities := equalities.toArray, copy := flags &&& hiddenCopy != 0,
       maybeLinear := flags &&& hiddenLinear != 0, maybeLocal := flags &&& hiddenLocal != 0, logical := flags &&& hiddenLogical != 0 : OpaqueSig }
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
+  let pair := ["ldp", "ldpsw", "stp"].any fun i => f.attrStarts n s!"instruction(\"{i}{"{"}"
+  let neighbours := if !pair then [] else params.toList.map fun p =>
+    if f.attrHas n s!"{"{"}{p.name}}" then (63 : Int) else 64
+  return { vis := visibility f n, visFile := fi, name, neighbours, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", erase := f.attrStarts n "attr(Erase",
+           instruction := f.attrStarts n "instruction(", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,

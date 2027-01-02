@@ -1028,6 +1028,8 @@ fn moving_a_signature_preserves_associated_bindings() {
     sig.needs.push(NeedsParam {
         name: "entry".into(),
         ty: LogicalTy::Ty { r#type: model },
+        place: None,
+        form: None,
     });
     sig.params
         .push(("subject".into(), (super::Mode::Val, subject)));

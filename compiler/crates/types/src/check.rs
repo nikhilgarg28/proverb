@@ -13,6 +13,11 @@ use crate::queries::{ScopeEntry, ScopeKind};
 use crate::{closure_inputs, takes_closure};
 use proverb_typed::SizeMember;
 
+pub(crate) mod asm;
+pub(crate) mod asm_jump;
+pub(crate) mod asm_memory;
+pub(crate) mod asm_names;
+pub(crate) mod asm_registers;
 mod by;
 pub(crate) mod chain;
 mod const_fn;
@@ -257,6 +262,10 @@ enum Origin {
     Alias,
     /// a binding of a `match` on a borrow
     Match,
+    /// a register of an `asm` block (`asm.reg`)
+    Register,
+    /// a name that logical code binds, as `i` in `forall |i| ..`
+    Logic,
 }
 
 /// What `<T as Tr>::f` names.
@@ -548,6 +557,8 @@ pub enum BuiltinOp {
     FloatFromBits,
     FloatToBits,
     SnapshotValue,
+    /// `x.ptr()` in logical code (`asm.mem.address`).
+    Pointer,
     /// A size declaration of a type, whose operand is the callee's path: the
     /// type is that path's, and as a value the call is the path itself.
     Size(SizeMember),
@@ -939,6 +950,8 @@ pub(crate) struct Cx<'r> {
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
     pub impl_conditions: bool,
+    /// where registers' types can come into others (`asm.reg.only`)
+    pub registers: &'r asm_registers::Registers,
     /// `Ref` and `RefMut`, which a `using` head sees through
     pub shared_reference: Option<ItemId>,
     pub mutable_reference: Option<ItemId>,
@@ -1130,6 +1143,17 @@ struct Fcx<'c, 'r> {
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// checking what stands between the braces of an `asm` block
+    asm_code: bool,
+    /// Its architecture.
+    asm_arch: Option<&'static str>,
+    /// checking the place that a memory operand lends: its indices are
+    /// logical (`asm.mem.right`)
+    asm_place: bool,
+    /// checking an argument of an instruction that loads or stores two
+    /// neighbours: how many of them the constant in its address may count
+    /// upwards (`asm_memory::neighbours`)
+    asm_neighbours: Option<i64>,
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
@@ -1174,6 +1198,8 @@ struct Fcx<'c, 'r> {
     unfolds: Vec<(u32, Span)>,
     /// Prefix of the openings which appear in the signature.
     signature_unfolds: usize,
+    /// checking the function's signature, not its body
+    in_signature: bool,
     /// First body call of a logical definition, after its signature.
     definition_calls: Option<usize>,
     exposure: Vec<Use>,
@@ -1384,6 +1410,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.signature_arguments();
     fcx.signature_sized();
     fcx.result_modes(decl);
+    fcx.instruction_declared(decl);
+    fcx.register_types();
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -1396,7 +1424,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.hide_in_result(id);
     }
     fcx.params(decl);
+    fcx.in_signature = true;
     fcx.signature(decl);
+    fcx.in_signature = false;
     fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
     fcx.decidable(decl);
@@ -1550,6 +1580,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             closure_places: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            asm_code: false,
+            asm_arch: None,
+            asm_place: false,
+            asm_neighbours: None,
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
@@ -1565,6 +1599,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             by_types: Vec::new(),
             unfolds: Vec::new(),
             signature_unfolds: 0,
+            in_signature: false,
             definition_calls: None,
             exposure: Vec::new(),
             implied_bounds: 0,
@@ -1714,6 +1749,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         logic: true,
         const_fn: false,
         erase: false,
+        instruction: None,
         open: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -1841,6 +1877,7 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         logic: false,
         const_fn: false,
         erase: false,
+        instruction: None,
         open: false,
         owner: None,
         self_ty: None,
@@ -5618,6 +5655,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.register_values(&calls);
         self.locals_sized();
         self.body_applications();
         self.ignored_values();
@@ -7131,9 +7169,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // statement after it was reported (`ops.reachable`)
         let mut terminator: Option<Span> = None;
         let mut reported = false;
+        let mut refused = false;
+        // in asm code, jumps say what is reached (`asm.jump`)
+        let asm = self.asm_code && !self.logic;
+        let mut items = vec![];
         let last_index = stmts.len().saturating_sub(1);
         for (i, s) in stmts.iter().enumerate() {
             if let Some(end) = terminator
+                && !asm
                 && !reported
                 && runs(*s)
             {
@@ -7144,7 +7187,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 break;
             }
             let t = self.statement(*s, i == last_index);
-            if matches!(self.kind(t), Kind::Never) {
+            refused |= matches!(self.kind(t), Kind::Error);
+            let never = matches!(self.kind(t), Kind::Never);
+            if asm {
+                items.push((*s, never));
+            }
+            if never {
                 diverges = true;
                 terminator.get_or_insert(s.span());
             }
@@ -7152,11 +7200,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
             Some(e) => {
                 self.result = result;
-                self.check(e, exp)
+                if !self.stands_in_asm(e, true) {
+                    return self.error_ty();
+                }
+                let ty = self.check(e, exp);
+                if asm && !refused {
+                    items.extend(tail.map(|s| (s, matches!(self.kind(ty), Kind::Never))));
+                    self.asm_flow(&items);
+                }
+                ty
             }
             None => {
+                if asm && !refused {
+                    diverges = !self.asm_flow(&items);
+                }
                 if diverges {
                     return self.never();
+                }
+                // what cannot stand in asm code may be what was to end it
+                if self.asm_code && refused {
+                    return self.error_ty();
                 }
                 let unit = self.unit();
                 if let Some(exp) = exp
@@ -7223,6 +7286,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(e) = s.children().find(|c| is_expr(c.kind())) else {
                     return self.unit();
                 };
+                if !self.stands_in_asm(e, false) {
+                    return self.error_ty();
+                }
                 // a block-like expression with no `;` before the end is a
                 // statement, and has no value
                 if block_like(e.kind()) && s.child(K::Semi).is_none() && !last {
@@ -7241,6 +7307,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.ignored.push((e.span(), found));
                 }
                 found
+            }
+            K::LabelStmt => {
+                self.label_statement(s);
+                self.unit()
             }
             // a declaration inside a block: not this stage's
             _ => self.unit(),
@@ -7830,6 +7900,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if s.child(K::PermBinds).is_some() {
                 self.named_value = init.map(Node::span);
             }
+            // in asm code, `let n: Nat = rax.get();` is logical code
+            let logical = annotated.is_some_and(|(ty, _)| self.logical_type(ty));
+            if let Some(e) = init
+                && !self.asm_let_stands(s, e)
+            {
+                let error = self.error_ty();
+                if let Some(p) = pat {
+                    self.pattern(p, annotated.map_or(error, |(ty, _)| ty), Mode::Val);
+                }
+                self.bind_proof_names(s.child(K::PermBinds));
+                return self.unit();
+            }
+            let asm_code = self.asm_code;
+            self.asm_code = asm_code && !logical;
             let ty = match init {
                 // The expected Snap supplies the constructor's field views.
                 // Check the literal in logic, including its proof fields.
@@ -7847,6 +7931,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .map(|e| e.ty)
                     .unwrap_or_else(|| self.fresh(VarKind::Any)),
             };
+            self.asm_code = asm_code;
             // An annotation fixes the local's type, but cannot make a diverging
             // initializer finish. Preserve that control fact before coercion.
             let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
@@ -7940,6 +8025,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Some(init) = init
         {
             self.bind_given_outputs(list, init);
+        }
+        if self.asm_code && !self.logic {
+            self.asm_let(s, init, ty);
         }
         // `h: let p = e else { .. };` (`ops.match.named.let`)
         if let Some(h) = s.child(K::Ident) {
@@ -9143,6 +9231,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 {
                     Some(e.ty)
                 }
+                // `rax === Set(5)` (`asm.reg`)
+                Some(e) if self.asm_code && self.register_holds(e.ty).is_some() => Some(e.ty),
                 _ => None,
             };
         }
@@ -9236,8 +9326,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ForExpr => self.for_expr(n, exp),
             K::TryExpr => self.try_expr(n, exp),
             K::TryBlockExpr => self.try_block(n, exp),
-            // name resolution reports the block as not supported yet
-            K::AsmExpr => self.error_ty(),
+            K::AsmExpr => self.asm_block(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -9750,6 +9839,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
             // (`logic.capture`)
+            K::OperandExpr => self.operand_form(n),
             K::SnapExpr => match first_expr(n) {
                 Some(e) => {
                     let t = self.check(e, None);
@@ -9939,6 +10029,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unknown()
             }
             K::RangeExpr => self.range_value(n),
+            K::LabelExpr => self.label_expr(n),
             // logical code and closures: not this stage's
             K::ClosureExpr | K::QuantExpr | K::TakeExpr | K::Hole => self.unknown(),
             _ => self.unknown(),
@@ -10556,7 +10647,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let name = last.text(self.text);
-        match self.cx.reader.def(self.file, last.index()) {
+        match self.def_for(last, expected) {
             Some(Def::Local(l)) => match self.locals.get(&l.decl) {
                 Some(loc) => loc.ty,
                 None => {
@@ -10614,6 +10705,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // a function's address (`gen.any.fn-address`): its
                     // type arguments mention no type a destructure introduced
                     ItemKind::Fn => {
+                        if let Some(fid) = self.cx.sigs.fn_of_item.get(&id)
+                            && self.cx.sigs.fns[fid.0 as usize].instruction.is_some()
+                        {
+                            self.instruction_as_value(name, last);
+                            return self.error_ty();
+                        }
                         self.function_address(n);
                         self.unknown()
                     }
@@ -10641,6 +10738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(Def::Variant(id, i)) => match self.cx.sigs.adts.get(&id) {
                 Some(adt) => {
+                    self.register_made(n, id);
                     let v = &adt.variants[i as usize];
                     if !v.payload.is_empty() {
                         let msg = format!(
@@ -10686,6 +10784,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.not_a_value(last, format!("`{name}` is a type, where a value is needed"));
                 self.error_ty()
             }
+            Some(Def::Member) if self.no_register_here(last) => self.error_ty(),
             Some(Def::Member) => {
                 // `Type::name`: an associated function or constant
                 if self.logic
@@ -11313,7 +11412,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(last) = names.last().copied() else {
             return self.unchecked_args(&args);
         };
-        let def = self.cx.reader.def(self.file, last.index());
+        let def = self.def_for(last, expected);
         if let Some(any) = self.constructed(callee, def, any_expected) {
             return self.construct_any(n, callee, any, &args);
         }
@@ -11379,6 +11478,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         None => self.unchecked_args(&args),
                     };
                 };
+                self.register_made(n, id);
                 let named = self.named_arguments(callee, id);
                 let as_expected = named.is_none();
                 let (mut targs, model) = self.built_arguments(callee, id, named, expected);
@@ -11418,6 +11518,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
+            }
+            Some(Def::Member) if self.no_register_here(last) => {
+                self.unchecked_args(&args);
+                self.error_ty()
             }
             Some(Def::Member) => {
                 if let [.., qualifier, _] = names.as_slice()
@@ -12668,6 +12772,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.unchecked_args(args);
         }
+        if f.instruction.is_some() && !self.asm_code {
+            self.instruction_outside(&f.name, at);
+            return self.unchecked_args(args);
+        }
+        // an element of an array or a slice is a part of it, and no call
+        let element = n.kind() == K::IndexExpr
+            && receiver
+                .is_some_and(|(ty, _)| matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_)));
+        if !element && self.runs_in_asm(f, at) {
+            return self.unchecked_args(args);
+        }
         if self
             .trait_of(fid)
             .is_some_and(|interface| self.names_implicit_call(interface, at))
@@ -12799,6 +12914,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, declared_in, declared, "declared here".to_string());
             self.report(d);
         }
+        let outside = self.asm_neighbours;
         // The interface of a closure fixes the types of the places it
         // borrows, and any other argument can be a part of that interface.
         let mut arguments = args.iter().zip(&params).enumerate().collect::<Vec<_>>();
@@ -12841,9 +12957,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }),
                 );
             } else {
+                self.asm_neighbours = asm_memory::neighbours(f, name);
                 self.check_parameter_argument(argument, called, (name, mode, ty, span, file));
             }
         }
+        self.asm_neighbours = outside;
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         self.logical_arguments_from_impls(f, &targs);
         // An ordinary argument can determine another type through an
@@ -12883,6 +13001,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `f(..) # (..)`: its contract arguments are checked against it,
             // and the names of `let y # (..) = f(..)`
             self.calls.push((n.index(), fid, targs.clone()));
+        }
+        // whether a jump jumped is no value (`asm.jump`)
+        if self.asm_code && self.jumps(f) && !matches!(self.tys.kind(f.ret), Kind::Never) {
+            return self.unit();
         }
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
@@ -13517,13 +13639,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
+        let at_label = first_expr(call)
+            .filter(|e| self.asm_code && e.kind() == K::CallExpr)
+            .map(|jump| self.entries_at_label(jump))
+            .unwrap_or_default();
         if let Some(list) = call.child(K::Args) {
             let expected = f.needs.len();
-            if arguments.len() != expected {
-                let count = if expected == 2 {
-                    "two".to_owned()
-                } else {
-                    expected.to_string()
+            // those of the label may follow, all of them
+            let whole = expected + at_label.len();
+            if arguments.len() != expected && arguments.len() != whole {
+                let count = match (expected, at_label.len()) {
+                    (2, 0) => "two".to_owned(),
+                    (_, 0) => expected.to_string(),
+                    _ => format!("{expected} or, with those of the label, {whole}"),
                 };
                 self.report(
                     Diagnostic::new(
@@ -13538,6 +13666,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .help("supply every entry in declaration order in a positional list"),
                 );
                 return;
+            }
+        }
+        let given = arguments.get(f.needs.len()..).unwrap_or_default();
+        for (&entry, arg) in at_label.iter().zip(given) {
+            if let Some(arg) = *arg {
+                self.label_argument(arg, &f.name, entry);
             }
         }
         // a proof entry takes a proof; which proposition it proves is the
@@ -13734,6 +13868,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (pname, mode, span, file): (&'r str, Mode, Span, FileId),
         exp: Option<&Exp<'r>>,
     ) -> Ty {
+        if let Some(m) = self.memory_operand(a) {
+            return self.asm_memory_operand(a, &m, fname, mode, exp);
+        }
+        let expected = exp.map(|e| e.ty);
+        // the place in memory that an instruction writes (`asm.operand`)
+        let in_memory = match self.asm_code && !self.logic {
+            true => expected.and_then(|ty| self.asm_memory(ty)),
+            false => None,
+        };
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -13753,7 +13896,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // that is a borrow is one already (`refs.reborrow`)
         let reborrowed = written == Mode::Val && mode != Mode::Val;
         let early = match inner {
-            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            // a place in memory that asm code writes is read by the rule of that
+            Some(e) if reborrowed && in_memory.is_none() => {
+                Some(self.check_place(e, exp, mode == Mode::Mut))
+            }
             _ => None,
         };
         let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
@@ -13765,9 +13911,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
+        if self.asm_code
+            && !self.logic
+            && mode == Mode::Val
+            && written == Mode::Val
+            && !expected.is_some_and(|ty| matches!(self.kind(ty), Kind::Proof))
+            && let Some(e) = inner
+            && let Some(ty) = expected
+            && let Some(read) = self.asm_operand(e, ty)
+        {
+            self.expect(e, read, exp);
+            return read;
+        }
+        if self.asm_code
+            && !self.logic
+            && mode == Mode::Val
+            && let Some(e) = inner
+            && let Some(ty) = expected
+            && self.is_place(e)
+        {
+            self.in_the_frame(e, ty, "&");
+        }
         let Some(e) = inner else {
             return self.unknown();
         };
+        if let Some(ty) = in_memory {
+            return self.asm_written_place(e, ty, fname);
+        }
         let t = match early {
             Some(t) => t,
             None => self.check_place(e, exp, written == Mode::Mut),
@@ -14939,6 +15109,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        if self.asm_code
+            && !self.logic
+            && let Some(read) = self.asm_read(n, &name, rty)
+        {
+            return read;
+        }
+        if self.logic && name == "ptr" && args.is_empty() && !self.has_own_method(rty, &name) {
+            return self.pointer_term(n, recv, rty);
+        }
         let rty = match self.method_of_step(n, recv, rty, &name) {
             deref::Dot::Of(ty) => ty,
             deref::Dot::Written(written, held) => {
@@ -15857,6 +16036,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // call in a runtime body. Its elements are already snapshots,
         // so this is always a logical read, with a Nat index.
         let logical = self.logic
+            || self.asm_place
             || (!mutable
                 && matches!(self.kind(bty), Kind::Std(Std::Snap, args)
                     if matches!(self.kind(self.tys.at(args, 0)), Kind::Array(..) | Kind::Slice(_))));
@@ -18202,7 +18382,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 mode,
                 span: name.span(),
                 deferred: false,
-                origin: if mode == Mode::Val {
+                origin: if self.logic {
+                    Origin::Logic
+                } else if mode == Mode::Val {
                     Origin::Let
                 } else {
                     Origin::Match
@@ -18232,7 +18414,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(name) = p.child(K::Ident) else {
                     return;
                 };
-                match self.cx.reader.def(self.file, name.index()) {
+                match self.def_for(name, Some(ty)) {
                     // a later alternative's name for the first's local
                     // (`ops.pat.or`): the same type in each
                     Some(Def::Local(l)) => {
@@ -18254,6 +18436,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     // a variant with no payload, named alone: `None`
                     Some(Def::Variant(..)) => self.variant_pattern(p, ty, mode),
+                    Some(Def::Member) if self.no_register_here(name) => {}
                     _ => self.bind(name, ty, p.child(K::Mut).is_some(), mode),
                 }
             }
@@ -18808,6 +18991,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Kind::FnPtr(_, _, ext) = self.kind(self.shallow(exp.ty)) else {
             return self.unknown();
         };
+        if f.instruction.is_some() {
+            self.instruction_as_value(&f.name, last);
+            return self.error_ty();
+        }
         let decl = self.cx.reader.node(f.file, f.node);
         let foreign = decl.child(K::Extern).is_some() || crate::objects::imported(decl);
         if foreign != ext {
@@ -19112,8 +19299,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(last) = names.last().copied() else {
             return;
         };
-        let def = self.cx.reader.def(self.file, last.index());
+        let def = self.def_for(last, Some(ty));
         match def {
+            Some(Def::Member) if self.no_register_here(last) => {
+                for s in subs {
+                    let u = self.unknown();
+                    self.pattern(s, u, mode);
+                }
+                return;
+            }
             Some(Def::Builtin(i)) if is_any_builtin(i) => {
                 return self.any_pattern(p, ty, mode, None);
             }

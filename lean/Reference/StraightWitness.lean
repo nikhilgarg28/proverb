@@ -88,7 +88,7 @@ private theorem callMove {K : Logic Term SortOf} {w S f p T t S'}
   | exitCall _ impossible => cases impossible
   | call passes _ _ _ writes first _ last =>
     cases passes with
-    | intro _ _ _ _ _ args _ _ =>
+    | intro _ _ _ _ _ _ args _ _ =>
       obtain ⟨rfl,_,_,op⟩ := oneArg args
       cases writes
       simp only [List.take_nil] at first
@@ -99,7 +99,7 @@ private theorem callMove {K : Logic Term SortOf} {w S f p T t S'}
 
 theorem twiceRejected : ¬ Accepted records twiceEntry [take] := by
   intro h
-  have bad := h.2.2.2.2.2.2.2.2.1.2
+  have bad := h.2.2.2.2.2.2.2.2.1.2.2.2.2
   clear h
   cases bad with
   | var _ _ _ set =>
@@ -166,7 +166,7 @@ private theorem fieldMove {S S' : State Term SortOf} {K D}
 
 theorem readRejected : ¬ Accepted records readEntry [take] := by
   intro h
-  have bad := h.2.2.2.2.2.2.2.2.1.2
+  have bad := h.2.2.2.2.2.2.2.2.1.2.2.2.2
   clear h
   cases bad with
   | var _ _ _ set =>

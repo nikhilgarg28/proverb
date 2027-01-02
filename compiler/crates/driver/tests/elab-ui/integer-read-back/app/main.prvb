@@ -1,0 +1,35 @@
+// A value read back out of what the code has just built is the value put in,
+// for arithmetic too: `Set(n) === Set(at)` gives `n === at`.
+enum Read { Got(u64), Nothing }
+
+fn below(n: u64) needs(@(n < 32)) {}
+
+fn negative(n: i32) needs(@(n < 0)) {}
+
+fn from_a_register(n: u64) {
+    let at = asm x86_64 [rax = n] { rax.get() };
+    if at < 32 { below(n); }
+}
+
+fn from_an_enum(n: u64) {
+    let read = Read::Got(n);
+    match read {
+        Read::Got(at) => {
+            if at < 32 { below(n); }
+        }
+        Read::Nothing => {}
+    }
+}
+
+enum Signed { Of(i32, bool) }
+
+fn from_a_signed_field(n: i32) {
+    let s = Signed::Of(n, true);
+    match s {
+        Signed::Of(at, _) => {
+            if at < 0 { negative(n); }
+        }
+    }
+}
+
+fn main() {}

@@ -793,6 +793,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       match (componentOf f).bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
+  | .elemAt .. => stuck "an index that is a term"
   | .elem p o _ => do
     let base ← place P fr p
     let (T, len) ← base.object
@@ -912,7 +913,9 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let cs ← operand P fr o
     let l ← alloc cs
     pure (.at l T none)
-  | .shr p | .mut p => place P fr p
+  | .memAt .. => stuck "an operand with an address, which only an instruction takes"
+  | .part .. | .addr .. => stuck "an argument that only an instruction takes"
+  | .shr p | .mut p | .mem _ p => place P fr p
   | .group ps shape proofs => do
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
       | stuck "invalid shared tuple shape"
@@ -1351,6 +1354,8 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
+  -- the model's memory has blocks, and no virtual addresses
+  | .addr _ | .addrOf _ | .ptr .. => stuck "an address"
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ | .view _ (.array _ (.lit n)) _ => pure [.int n]
@@ -1380,7 +1385,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     if !cs.isEmpty then write P b cs
     exec P fr s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ _ s => exec P fr s
+  | .pack _ _ s | .select _ _ _ _ s | .address _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s
@@ -1412,6 +1417,19 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
+  -- the registers of a block are locals like any others
+  | .asm _ _ _ s | .endAsm _ s => exec P fr s
+  | .labels ls rest => do
+    let rec arrive (flow : Flow) : M Flow := do
+      match flow with
+      | .jump k =>
+        match ls.find? (·.1.name == k) with
+        | some l => do tick; arrive (← exec P fr l.2)
+        | none => pure flow
+      | _ => pure flow
+    arrive (← exec P fr rest)
+  -- the model runs no instruction
+  | .branch .. | .goto .. => stuck "a jump of asm code"
   | .enter v f x args _ s => do
     let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"

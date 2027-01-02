@@ -59,6 +59,8 @@ pub const UNUSED_IMPORT: Code = Code::warning(1);
 /// A module whose spec has open items and no implementation
 /// (`mod.spec.complete`).
 pub const INCOMPLETE_MODULE: Code = Code::warning(6);
+/// A label of asm code that nothing names (`asm.label`).
+pub const UNUSED_LABEL: Code = Code::warning(7);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -96,4 +98,5 @@ pub const ALL: &[Code] = &[
     NO_PROVIDER,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,
+    UNUSED_LABEL,
 ];

@@ -13,6 +13,7 @@
 //!   stable under checking the body;
 //! - the holds an accessor passes to its caller are released innermost first.
 
+use super::asm;
 mod readers;
 
 use super::conditions::SNAPSHOT;
@@ -36,9 +37,9 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, BodyRow, Callee, Const, EnumDecl, FnResult, FnSig, Join, LArg, LEFT_SIDE, List, Listed,
-    LogicalTy, Mode, Name, Operand, Place, Program, RIGHT_SIDE, RVal, Stmt, Target, Tm, Ty,
-    TyParam, exactly, other_side,
+    AddrSum, Arg, BodyRow, Callee, Const, EnumDecl, FnResult, FnSig, Join, LArg, LEFT_SIDE, List,
+    Listed, LogicalTy, MemAddr, Mode, Name, Operand, OperandForm, Place, Program, RIGHT_SIDE, RVal,
+    Register, Stmt, Target, Tm, Ty, TyParam, exactly, other_side,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -120,6 +121,12 @@ fn elem_ty(t: &Ty) -> Option<&Ty> {
         _ => None,
     }
 }
+
+const U64: Ty = Ty::Int {
+    width: 64,
+    signed: false,
+    size: false,
+};
 
 /// The width of an unsigned integer type, which an index has
 /// (`core.check.element`).
@@ -915,7 +922,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             e.why = why.map(Box::new);
             e
         };
-        let p = found.map_err(missing)?;
+        let p = match found {
+            Ok(p) => p,
+            Err(why) => return Err(missing(why.or_else(|| self.is_false(s, a)))),
+        };
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
             if matches!(self.st.tm_view(t), View::Hole { .. })
                 && let Some(why) = self.search.and_then(|f| f.rejected_goal(self.st, a))
@@ -930,6 +940,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         self.fills.extend([(id, p)]);
         Ok(p)
+    }
+
+    fn is_const(&self, t: Tm, named: &str) -> bool {
+        matches!(self.st.tm_view(t), View::Const { name, .. } if self.st.name(name) == named)
+    }
+
+    /// Whether the proposition of `a` computes to `False`, as the reason that
+    /// nothing proves it.
+    fn is_false(&mut self, s: &State, a: &LogicalTy) -> Option<Why> {
+        let LogicalTy::Ty { r#type } = a else {
+            return None;
+        };
+        let normal = self.k.whnf(self.st, &s.logic, r#type)?;
+        let (head, args) = mk::spine(self.st, normal);
+        let is_false = match args[..] {
+            [] => self.is_const(head, "False"),
+            // `false`, read as a proposition
+            [_, a, b] if self.is_const(head, "Eq") => {
+                let a = self.k.whnf(self.st, &s.logic, &a)?;
+                let b = self.k.whnf(self.st, &s.logic, &b)?;
+                self.is_const(a, "Bool.false") && self.is_const(b, "Bool.true")
+            }
+            _ => false,
+        };
+        is_false.then_some(Why::False)
     }
 
     /// The type of a `let` of `value`, with the proposition elaboration left
@@ -1857,6 +1892,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ),
                 }
             }
+            Place::ElemAt { .. } => fail!(
+                Rule::PlacePtr,
+                "an index that is a term, in a place that is used"
+            ),
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
@@ -2181,6 +2220,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "an erased function has no address"
                 );
                 need!(
+                    sig.instruction.is_none(),
+                    Rule::AsmInstr,
+                    "an instruction has no address"
+                );
+                need!(
                     sig.needs.is_empty() && sig.gives.is_empty(),
                     Rule::CheckFnAddress,
                     "the function has a needs or gives block"
@@ -2458,9 +2502,599 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         held.push((rp, Mode::Mut));
                     }
                 }
+                (
+                    Some(operand @ (Arg::Mem { m, p: place } | Arg::MemAt { m, p: place, .. })),
+                    Some((x, (mode, p))),
+                ) if m == mode => {
+                    let (rp, t, c) = match operand {
+                        Arg::MemAt { at, .. } => self.place_at_address(&s, *m, place, at)?,
+                        _ => self.mem_place(&s, place)?,
+                    };
+                    if *m == Mode::Mut {
+                        need!(
+                            self.can_write(&s, &rp),
+                            Rule::CheckHold,
+                            "the place passed for {x} is held, or is not exclusive"
+                        );
+                    } else if !matches!(c, Content::Whole(_)) {
+                        fail!(
+                            Rule::AsmMem,
+                            Cause::UnavailableCopy,
+                            "the place in memory given for {x} has no value"
+                        )
+                    }
+                    let w = k.subst_ty(self.st, &inst, p);
+                    let memory = match m {
+                        Mode::Val => None,
+                        _ => Some(k.memory(self.st, &w).ok_or_else(|| {
+                            let detail = format!("the parameter {x} takes no place in memory");
+                            CoreError::new(Rule::AsmMem, detail)
+                        })?),
+                    };
+                    let held_type = memory.as_ref().map_or(&w, |(u, _)| u);
+                    // `MemType`
+                    let number = matches!(operand, Arg::MemAt { .. })
+                        && unsigned_width(&t).is_some_and(|w| unsigned_width(held_type) == Some(w));
+                    // `PointerRead`: an instruction that reads a pointer as
+                    // a `u64` gets its address
+                    let address = match &c {
+                        Content::Whole(q)
+                            if *m != Mode::Mut && k.usize() == 64 && *held_type == U64 =>
+                        {
+                            k.pointer_address(self.st, &t, *q)
+                        }
+                        _ => None,
+                    };
+                    let c = address.map_or(c, Content::Whole);
+                    if !number && address.is_none() {
+                        self.require_type(&s.logic, &t, held_type, Rule::CheckCall, || {
+                            format!("the argument for {x} has another type")
+                        })?;
+                    }
+                    let Some((_, v)) = memory else {
+                        // The instruction reads the place, which is no use of
+                        // it that outlasts the read.
+                        let Content::Whole(value) = c else {
+                            unreachable!("checked above")
+                        };
+                        inst = inst.bind(x, value);
+                        continue;
+                    };
+                    let e = k.enum_at(self.st, &w);
+                    // `MemBefore`
+                    let before = match c {
+                        Content::Whole(value) => k.variant(self.st, e, v, vec![value]),
+                        Content::Moved => {
+                            let u = self.fresh(&s)?;
+                            s = s.add_logic([(u.clone(), k.snap(self.st, &w))]);
+                            var(self.st, &u)
+                        }
+                        _ => fail!(Rule::AsmMem, "the place in memory given for {x} is open"),
+                    };
+                    inst = inst.bind(x, before);
+                    if *m == Mode::Mut {
+                        let fv = self.fresh(&s)?;
+                        s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
+                        let new = var(self.st, &fv);
+                        let last = k.variant(self.st, e, v, vec![new]);
+                        inst = inst.bind(&final_name(x), last);
+                        ws.push((rp.clone(), new));
+                    }
+                    used.push(Use::from((rp.clone(), *m)));
+                    held.push((rp, *m));
+                }
+                (
+                    Some(Arg::Part {
+                        ty,
+                        p: place,
+                        proof,
+                    }),
+                    Some((x, (Mode::Val, p))),
+                ) => {
+                    let v = self.register_part(&s, ty, place, *proof)?;
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&s.logic, ty, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
+                    // Read before anything is written, so it is no use of
+                    // the register that another argument is apart from.
+                    inst = inst.bind(x, v);
+                }
+                (Some(Arg::Addr { sum }), Some((x, (Mode::Val, p)))) => {
+                    let (base, index) = self.address_parts(&s, sum)?;
+                    let w = k.subst_ty(self.st, &inst, p);
+                    let Some(f) = k.address_field(self.st, &w) else {
+                        fail!(Rule::AsmAddr, "the parameter {x} takes no address")
+                    };
+                    let v = k.address_sum(self.st, base, index, sum.disp);
+                    inst = inst.bind(x, k.struct_(self.st, &w, &[(f.to_owned(), v)]));
+                }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
+    }
+
+    /// A place in memory at an address that registers hold
+    /// (`core.asm.mem.at`).
+    fn place_at_address(
+        &mut self,
+        s: &State,
+        m: Mode,
+        p: &Place,
+        at: &MemAddr,
+    ) -> Chk<(RPlace, Ty, Content)> {
+        let (rp, t, c) = self.place_at(s, p)?;
+        self.in_memory(&t)?;
+        self.address_ok(s, &rp, at)?;
+        need!(
+            m == Mode::Mut || self.can_read(s, &rp),
+            Rule::CheckHold,
+            "the place is held by &mut"
+        );
+        Ok((rp, t, c))
+    }
+
+    /// `PlaceAt`: a place whose indices may be terms.
+    fn place_at(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
+        let k = self.k;
+        match p {
+            Place::ElemAt { p, index, proof } => {
+                let (rp, t, c) = self.place_at(s, p)?;
+                let Content::Whole(w) = c else {
+                    return Err(self.no_value(
+                        Rule::CheckElement,
+                        "an element of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
+                };
+                let Some((u, n)) = self.elems(&t, &w) else {
+                    fail!(Rule::CheckElement, "not an array or a slice")
+                };
+                let now = self.nows_here(s, index.holes(self.st))?;
+                let i = index.fill_values(self.st, k.snaps(), &now);
+                let want = k.in_bounds(self.st, &i, &n);
+                let proof = self.bounds_proof(s, proof, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &proof, &want),
+                    Rule::CheckElement,
+                    Cause::IndexProof,
+                    "the index is not shown in bounds"
+                );
+                let part = k.elem(self.st, &t, &w, &i, proof);
+                Ok((rp.push(RProj::Elem(i)), u, Content::Whole(part)))
+            }
+            Place::Field { p, f } if !p.located() => {
+                let (rp, t, c) = self.place_at(s, p)?;
+                let Content::Whole(w) = c else {
+                    fail!(
+                        Rule::SyntaxPlaces,
+                        "the field {f} of a place that is not whole"
+                    )
+                };
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(
+                        Rule::SyntaxPlaces,
+                        "a field {f} of a type that has no fields"
+                    )
+                };
+                let Some(u) = lookup(&fs, f.as_str()) else {
+                    fail!(Rule::SyntaxPlaces, "no field {f}")
+                };
+                let j = RProj::Field(f.clone());
+                let named: Vec<&String> = fs
+                    .iter()
+                    .map(|e| &e.0)
+                    .filter(|g| u.mentions(self.st, &field_name(g)))
+                    .collect();
+                let siblings = self.siblings(&w, named);
+                let u = k.subst_ty(self.st, &siblings, u);
+                let part = k.part(self.st, &w, &j);
+                Ok((rp.push(j), u, Content::Whole(part)))
+            }
+            p => self.place(s, p),
+        }
+    }
+
+    /// `NamedAround`: the steps from the place `a` to `b`, if `b` is `a` or
+    /// in it.
+    fn around<'r>(&mut self, s: &State, a: &RPlace, b: &'r RPlace) -> Option<&'r [RProj]> {
+        if a.root != b.root || a.path.len() > b.path.len() {
+            return None;
+        }
+        let (common, rest) = b.path.split_at(a.path.len());
+        let mut same = |a: &Tm, b: &Tm| self.k.same(self.st, &s.logic, a, b);
+        a.path
+            .iter()
+            .zip(common)
+            .all(|e| match e {
+                (RProj::Elem(i), RProj::Elem(j)) => same(i, j),
+                (RProj::Range(a, b), RProj::Range(c, d)) => same(a, c) && same(b, d),
+                (i, j) => i == j,
+            })
+            .then_some(rest)
+    }
+
+    /// `AddressOk`: the address is that of the place `rp`.
+    fn address_ok(&mut self, s: &State, rp: &RPlace, at: &MemAddr) -> Chk<()> {
+        let home = s.home(rp);
+        let mut named = vec![];
+        for e in s.ptrs.iter() {
+            if self.around(s, &e.0, &home).is_some_and(<[_]>::is_empty) {
+                named.push(&e.1);
+            }
+        }
+        need!(
+            !named.is_empty(),
+            Rule::AsmMemAt,
+            "no pointer is named for the place"
+        );
+        let (base, index) = self.address_parts(s, &at.sum)?;
+        for q in named {
+            let q = var(self.st, q);
+            let want = self.k.address_is(self.st, base, index, at.sum.disp, q);
+            // a proof that is searched for is one for the first pointer
+            let proof = self.term_here(s, &at.proof, &want)?;
+            if self.k.has_type(self.st, &s.logic, &proof, &want) {
+                return Ok(());
+            }
+        }
+        fail!(
+            Rule::AsmMemAt,
+            "the address is not shown to be that of the place"
+        )
+    }
+
+    /// `SumOk`: the numbers that the registers of a sum hold.
+    fn address_parts(&mut self, s: &State, a: &AddrSum) -> Chk<(Tm, Option<(Tm, u64)>)> {
+        let base = self.address_part(s, &a.base)?;
+        let index = match &a.index {
+            None => None,
+            Some((o, k)) => {
+                need!([1, 2, 4, 8, 16].contains(k), Rule::AsmMemAt, "no scale {k}");
+                Some((self.address_part(s, o)?, *k))
+            }
+        };
+        need!(
+            i32::try_from(a.disp).is_ok(),
+            Rule::AsmMemAt,
+            "the constant does not fit in 32 bits"
+        );
+        Ok((base, index))
+    }
+
+    /// `part U p` (`core.asm.part`): its value, a `U`.
+    fn register_part(&mut self, s: &State, u: &Ty, p: &Place, proof: Option<Tm>) -> Chk<Tm> {
+        let Ty::Int {
+            width: b,
+            signed: false,
+            ..
+        } = *u
+        else {
+            fail!(Rule::AsmPart, "a part that is no unsigned integer")
+        };
+        need!(
+            matches!(b, 8 | 16 | 32 | 64),
+            Rule::AsmPart,
+            "a part of {b} bits"
+        );
+        let (t, held, _) = self.operand(s.clone(), &Operand::Copy { p: p.clone() })?;
+        need!(
+            t == U64,
+            Rule::AsmPart,
+            "a part of a register that holds no u64"
+        );
+        let proof = match proof {
+            None => None,
+            Some(h) => {
+                need!(b != 64, Rule::AsmPart, "a proof for a whole register");
+                let want = self.k.fits_part(self.st, b, held);
+                let h = self.term_here(s, &h, &want)?;
+                need!(
+                    self.k.has_type(self.st, &s.logic, &h, &want),
+                    Rule::AsmPart,
+                    "the number is not shown to fit in {b} bits"
+                );
+                Some(h)
+            }
+        };
+        Ok(self.k.part_of(self.st, b, held, proof))
+    }
+
+    /// `NumberOk`: the number of an operand, a `u64` that a register holds.
+    fn address_part(&mut self, s: &State, o: &Operand) -> Chk<Tm> {
+        need!(
+            matches!(o, Operand::Copy { .. }),
+            Rule::AsmMemAt,
+            "a part of an address that is no register"
+        );
+        let (t, v, _) = self.operand(s.clone(), o)?;
+        need!(
+            t == U64,
+            Rule::AsmMemAt,
+            "a part of an address that is no u64"
+        );
+        Ok(self.k.index_model(self.st, 64, &v))
+    }
+
+    /// Does a place of type `t` have an address (`hasAddress`)? The places
+    /// from its root to it have the types `along`.
+    fn has_address(&mut self, along: &[Ty], t: &Ty, path: &[RProj], lent: bool) -> bool {
+        // a lent tuple is passed as its parts, so it has no place of its own
+        let parts = along.iter().all(|t| matches!(t, Ty::Tuple { .. }));
+        self.k.register(self.st, &along[0]).is_none()
+            && self.k.register(self.st, t).is_none()
+            && !t.is_logical()
+            && !path
+                .iter()
+                .any(|j| matches!(j, RProj::Payload(_) | RProj::Any))
+            && !(lent && parts)
+    }
+
+    /// `PointersNamed`: each entry `ptr x.w` of a signature is the pointer of
+    /// a place with an address that a parameter by `&` or `&mut` lends.
+    fn pointers_named(&mut self, s: &State) -> Chk<()> {
+        for (rp, q) in s.ptrs.iter() {
+            let (Root::Loc(x) | Root::Stat(x)) = &rp.root;
+            let Some(l) = s.lookup(x) else {
+                fail!(Rule::PlacePtrParam, "no parameter {x}")
+            };
+            need!(
+                l.access != Access::Owned,
+                Rule::PlacePtrParam,
+                "{x} is no place that a call lends"
+            );
+            let mut along = vec![l.ty.clone()];
+            for j in &rp.path {
+                let at = &along[along.len() - 1];
+                let next = match j {
+                    RProj::Field(f) => (self.k.fields_of(self.st, at))
+                        .and_then(|fs| lookup(&fs, f.as_str()).cloned()),
+                    _ => None,
+                };
+                let Some(next) = next else {
+                    fail!(Rule::PlacePtrParam, "{x} has no such field")
+                };
+                along.push(next);
+            }
+            let t = along[along.len() - 1].clone();
+            need!(
+                self.has_address(&along, &t, &rp.path, true),
+                Rule::PlacePtrParam,
+                "no address of a place that a call lends for {x}"
+            );
+            let (v, ptr) = (var(self.st, q), self.k.ptr_ty(self.st));
+            need!(
+                self.k.has_type(self.st, &s.logic, &v, &ptr),
+                Rule::PlacePtrParam,
+                "{q} is not the type of pointers"
+            );
+        }
+        Ok(())
+    }
+
+    /// `PointersOk`: an entry `ptr x.w` gets a pointer that is named for the
+    /// field `w` of the place lent for `x`.
+    fn pointers(&mut self, s: &State, args: &[Arg], fs: &FnSig, largs: &[LArg]) -> Chk<()> {
+        for (q, LArg::Term { t }) in fs.needs.iter().zip(largs) {
+            let Some((x, w)) = &q.place else { continue };
+            let lent = fs.params.iter().zip(args).find(|(p, _)| p.0 == *x);
+            let Some((_, Arg::Shr { p } | Arg::Mut { p })) = lent else {
+                fail!(Rule::PlacePtrParam, "no single place is lent for {x}")
+            };
+            let part = w.iter().fold(p.clone(), |p, f| Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            });
+            let (rp, _, _) = self.place_at(s, &part)?;
+            let home = s.home(&rp);
+            let t = self.term_here(s, t, &q.ty)?;
+            let named = s.ptrs.iter().any(|(at, r)| {
+                self.around(s, at, &home).is_some_and(<[_]>::is_empty) && {
+                    let r = var(self.st, r);
+                    self.k.same(self.st, &s.logic, &t, &r)
+                }
+            });
+            need!(
+                named,
+                Rule::PlacePtrParam,
+                "the term for {} is no pointer named for the place lent for {x}",
+                q.name
+            );
+        }
+        Ok(())
+    }
+
+    /// `FormsOk`: an entry `form x` gets the form of what is passed for `x`.
+    /// Only an instruction has such entries.
+    fn forms(&mut self, s: &State, args: &[Arg], fs: &FnSig, largs: &[LArg]) -> Chk<()> {
+        for (q, LArg::Term { t }) in fs.needs.iter().zip(largs) {
+            let Some(x) = &q.form else { continue };
+            need!(
+                fs.instruction.is_some(),
+                Rule::AsmForm,
+                "the form of {x} for a function that is no instruction"
+            );
+            let passed = fs.params.iter().zip(args).find(|(p, _)| p.0 == *x);
+            let Some((_, a)) = passed else {
+                fail!(Rule::AsmForm, "nothing is passed for {x}")
+            };
+            let t = self.term_here(s, t, &q.ty)?;
+            let mut same = false;
+            for f in self.forms_of(s, a)? {
+                let f = self.k.form(self.st, &q.ty, f);
+                same = same || f.is_some_and(|f| self.k.same(self.st, &s.logic, &t, &f));
+            }
+            need!(
+                same,
+                Rule::AsmForm,
+                "the term for {} is not the form of what is passed for {x}",
+                q.name
+            );
+        }
+        Ok(())
+    }
+
+    /// `FormOf`: the forms of an instruction's argument, which differ only in
+    /// the pointer that a place in memory is spoken of by.
+    fn forms_of(&mut self, s: &State, a: &Arg) -> Chk<Vec<OperandForm>> {
+        Ok(match a {
+            Arg::Mut {
+                p: p @ Place::Loc { .. },
+            }
+            | Arg::Val {
+                o: Operand::Copy { p },
+            }
+            | Arg::Part { p, .. } => {
+                let held = p.register_root().and_then(|x| s.lookup(x));
+                let register = held.and_then(|l| self.k.register(self.st, &l.ty));
+                let Some(n) = register.and_then(Register::number) else {
+                    fail!(
+                        Rule::AsmForm,
+                        "an operand with no form: not a register with a number"
+                    )
+                };
+                vec![OperandForm::Register(n)]
+            }
+            Arg::Mem { p, .. } => {
+                let (rp, _, _) = self.place_at(s, p)?;
+                let home = s.home(&rp);
+                let here = (s.ptrs.iter())
+                    .filter(|(at, _)| self.around(s, at, &home).is_some_and(<[_]>::is_empty))
+                    .map(|(_, q)| q.clone())
+                    .collect::<Vec<_>>();
+                let k = self.k;
+                here.iter()
+                    .map(|q| {
+                        let q = var(self.st, q);
+                        OperandForm::Memory(k.address_number(self.st, q))
+                    })
+                    .collect()
+            }
+            Arg::MemAt { at, .. } => {
+                let (base, index) = self.address_parts(s, &at.sum)?;
+                let sum = self.k.address_sum(self.st, base, index, at.sum.disp);
+                vec![OperandForm::Memory(self.k.index_model(self.st, 64, &sum))]
+            }
+            Arg::Val {
+                o: Operand::Const { c },
+            } => match c.bits() {
+                Some(n) => vec![OperandForm::Constant(n)],
+                None => fail!(Rule::AsmForm, "a constant with no form"),
+            },
+            _ => fail!(Rule::AsmForm, "an operand with no form"),
+        })
+    }
+
+    /// `let q, h = address p` (`core.place.ptr`): the state after it.
+    fn address(&mut self, mut s: State, q: &str, h: &str, p: &Place) -> Chk<State> {
+        let k = self.k;
+        let (rp, t, c) = self.place_at(&s, p)?;
+        let rp = s.home(&rp);
+        let (root, lent) = match &rp.root {
+            Root::Loc(x) => match s.lookup(x) {
+                Some(l) => (l.ty.clone(), l.access != Access::Owned),
+                None => fail!(Rule::Ctx, "no root of the place"),
+            },
+            Root::Stat(x) => match self.reads.lookup(k, x) {
+                Some(d) => (d.ty.clone(), false),
+                None => fail!(Rule::Ctx, "no root of the place"),
+            },
+        };
+        // the types of the places on the path, each before its step
+        let mut along = Vec::with_capacity(rp.path.len());
+        let mut at = root.clone();
+        for j in &rp.path {
+            let next = self.step_ty(&at, j);
+            along.push(std::mem::replace(&mut at, next));
+        }
+        along.push(at);
+        need!(
+            self.has_address(&along, &t, &rp.path, lent),
+            Rule::PlacePtr,
+            "the place has no address"
+        );
+        need!(
+            !s.has_name(q) && !s.has_name(h) && q != h,
+            Rule::PlacePtr,
+            "the names {q} and {h} are not fresh"
+        );
+        let mut named = vec![];
+        let mut known = vec![];
+        for (at, r) in s.ptrs.iter() {
+            let Some(rest) = self.around(&s, at, &rp) else {
+                continue;
+            };
+            let r = var(self.st, r);
+            if rest.is_empty() {
+                named.push((r, None));
+                continue;
+            }
+            let mut ways = vec![];
+            for (t, j) in along[at.path.len()..].iter().zip(rest) {
+                let Some((way, facts)) = k.step_way(self.st, t, j) else {
+                    fail!(Rule::PlaceOffset, "a step of the place has no way in bytes")
+                };
+                ways.push(way);
+                known.extend(facts);
+            }
+            named.push((r, Some(ways)));
+        }
+        let content = match c {
+            Content::Whole(v) => Some(v),
+            _ => None,
+        };
+        let v = var(self.st, q);
+        let Some(facts) = k.address_facts(self.st, &t, content, v, &named, known) else {
+            fail!(
+                Rule::PlacePtr,
+                "the place has no bytes, or its size is not known"
+            )
+        };
+        let pointer = (q.to_string(), k.ptr_ty(self.st));
+        s = s.add_logic([pointer, (h.to_string(), facts)]);
+        s.ptrs.push((rp, q.to_string()));
+        if p.located() {
+            s.located.push(q.to_string());
+        }
+        Ok(s)
+    }
+
+    /// A place of the function's own that an instruction may name in memory
+    /// (`core.asm.mem`).
+    fn mem_place(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
+        let (rp, t, c) = self.place(s, p)?;
+        let own = match &rp.root {
+            Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
+            Root::Stat(_) => false,
+        };
+        need!(
+            own,
+            Rule::AsmMem,
+            "a place in memory that is not one of the function's own"
+        );
+        self.in_memory(&t)?;
+        need!(
+            self.can_read(s, &rp),
+            Rule::CheckHold,
+            "the place is held by &mut"
+        );
+        Ok((rp, t, c))
+    }
+
+    /// The type of a place that an instruction names in memory.
+    fn in_memory(&mut self, t: &Ty) -> Chk<()> {
+        need!(
+            self.k.copy(self.st, t) && !t.unsized_(),
+            Rule::AsmMem,
+            "a place in memory whose type is not Copy"
+        );
+        need!(
+            self.k.register(self.st, t).is_none(),
+            Rule::AsmMem,
+            "a register as a place in memory"
+        );
+        Ok(())
     }
 
     /// The type of what a step of a shape joins, given the types of its
@@ -2927,9 +3561,30 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // The proofs `us` are read in the state before the call. With none,
         // `apart_all` reads no state.
         let before = (!us.is_empty()).then(|| s.clone());
+        if fs.instruction.is_none() {
+            ordinary_args(args)?;
+        }
+        let named = fs
+            .needs
+            .iter()
+            .any(|q| q.place.is_some() || q.form.is_some())
+            .then(|| s.clone());
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(f, &fs, s1, largs, inst1)?;
-        self.apart_all(before.as_ref().unwrap_or(&s2), &used, us)?;
+        if let Some(s) = named {
+            self.pointers(&s, args, &fs, largs)?;
+            self.forms(&s, args, &fs, largs)?;
+        }
+        // An instruction reads its inputs before it writes, so what it copies
+        // may overlap what it changes (`asm.operand.order`).
+        let copied: Vec<Use>;
+        let apart = if fs.instruction.is_some() {
+            copied = held.iter().cloned().map(Use::from).collect();
+            &copied
+        } else {
+            &used
+        };
+        self.apart_all(before.as_ref().unwrap_or(&s2), apart, us)?;
         Ok((fs, inst2, s2, ws, held))
     }
 
@@ -3337,6 +3992,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             s.holds == sig.base.holds,
             Rule::CheckHoldExit,
             "the holds in force differ from those at the join point"
+        );
+        need!(
+            sig.base.ptrs.iter().all(|e| s.ptrs.contains(e)),
+            Rule::PlacePtr,
+            "a variable whose pointer is named at the join point has ended"
         );
         self.record_diffs(
             j,
@@ -3844,6 +4504,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
+            ptrs: base.ptrs.clone(),
+            located: base.located.clone(),
         })
     }
 
@@ -4082,6 +4744,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckCallPointer,
                     "malformed function pointer type"
                 );
+                ordinary_args(args)?;
                 let (s2, _, ws, used, _) =
                     self.args(s1, args, &pointer_params(&modes, &params), Inst::default())?;
                 self.apart_all(&s2, &used, &[])?;
@@ -4354,6 +5017,54 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     v,
                     s1,
                 ))
+            }
+            RVal::Addr { q } => {
+                need!(
+                    s.ptrs.iter().any(|e| e.1 == *q),
+                    Rule::RvalAddr,
+                    "{q} is named for no place"
+                );
+                need!(
+                    s.located.contains(q),
+                    Rule::RvalAddr,
+                    "{q} is named for a place with an index that is no value"
+                );
+                let q = var(self.st, q);
+                let at = k.virtual_address(self.st, q);
+                Ok((U64, at, s))
+            }
+            RVal::AddrOf { p } => {
+                let (t, held, s) = self.operand(s, &Operand::Copy { p: p.clone() })?;
+                let Some(at) = k.pointer_address(self.st, &t, held) else {
+                    fail!(Rule::RvalAddr, "the address of a value that is no pointer")
+                };
+                Ok((U64, at, s))
+            }
+            RVal::Ptr { ty, p, q, h } => {
+                let (t, held, _) = self.operand(s.clone(), &Operand::Copy { p: p.clone() })?;
+                need!(
+                    t == U64,
+                    Rule::RvalPtr,
+                    "a pointer from a register that holds no u64"
+                );
+                let want = k.snap(self.st, ty);
+                let q = self.term_here(&s, q, &want)?;
+                let Some(at) = k.pointer_address(self.st, ty, q) else {
+                    fail!(Rule::RvalPtr, "a pointer of a type that is none")
+                };
+                need!(
+                    k.has_type(self.st, &s.logic, &q, &want),
+                    Rule::RvalPtr,
+                    "the pointer named has another type"
+                );
+                let want = k.same_address(self.st, held, at);
+                let h = self.term_here(&s, h, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &h, &want),
+                    Rule::RvalPtr,
+                    "the number is not shown to be the pointer's address"
+                );
+                Ok((ty.clone(), q, s))
             }
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
@@ -4712,6 +5423,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
             Place::Elem { p: q, .. }
+            | Place::ElemAt { p: q, .. }
             | Place::Fixed { p: q, .. }
             | Place::Range { p: q, .. }
             | Place::Payload { p: q, .. }
@@ -5558,6 +6270,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 Ok(None)
             }
+            Stmt::Address { q, h, p, rest } => Ok(Some((self.address(s, q, h, p)?, rest))),
             Stmt::Select {
                 p,
                 v,
@@ -5877,6 +6590,150 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 self.let_go(&l.ty, &l.content, Rule::CheckEnd, x)?;
                 need!(!s.holds_on(x), Rule::CheckEnd, "a hold is in force on {x}");
                 Ok(Some((s.remove_local(x), rest)))
+            }
+            Stmt::Labels { points, rest } => {
+                let mut names: Vec<&String> = points.iter().map(|(l, _)| &l.name).collect();
+                names.sort_unstable();
+                need!(
+                    names.windows(2).all(|w| w[0] != w[1]),
+                    Rule::AsmLabel,
+                    "two labels of a group have one name"
+                );
+                let outer: Vec<Vec<Jump>> = points
+                    .iter()
+                    .map(|(l, _)| self.take_jumps(&l.name))
+                    .collect();
+                let mut sigs = vec![];
+                // a local that is gone and could not merge as unavailable
+                // has to be moved-out on every way in
+                let mut moved: Vec<Vec<String>> = vec![];
+                for (l, _) in points {
+                    let params = self.params_here(&s, &l.listed, &l.params)?;
+                    let sig = JoinSig {
+                        listed: l.listed.clone(),
+                        unscoped: self.unscoped(&s, &l.listed, &params),
+                        params,
+                        base: s.clone(),
+                    };
+                    sigs.push((l.name.clone(), sig));
+                    let gone = l.gone.iter().filter(|x| !self.mergeable(&s, x));
+                    moved.push(gone.cloned().collect());
+                }
+                let inner = Joins::Group(&sigs, &j);
+                self.check_stmt(sig, inner, s.clone(), rest)
+                    .map_err(|e| e.here().child(0))?;
+                for (i, ((l, body), (_, js))) in points.iter().zip(&sigs).enumerate() {
+                    let sb = self.enters(&s, &js.listed, &js.params, &l.gone, &moved[i], &[])?;
+                    self.check_stmt(sig, inner, sb, body)
+                        .map_err(|e| e.here().child(i as u32 + 1))?;
+                }
+                for ((l, _), moved) in points.iter().zip(&moved) {
+                    for way in self.take_jumps(&l.name) {
+                        need!(
+                            way.differ.iter().all(|x| l.gone.contains(x)),
+                            Rule::CheckJoin,
+                            "a place changed on the way to {} is not listed there",
+                            l.name
+                        );
+                        need!(
+                            moved.iter().all(|x| way.moved.contains(x)),
+                            Rule::CheckJoin,
+                            "a place that is gone at {} is not moved-out on every way in",
+                            l.name
+                        );
+                    }
+                }
+                for ((l, _), jumps) in points.iter().zip(outer) {
+                    self.put_jumps(&l.name, jumps);
+                }
+                Ok(None)
+            }
+            Stmt::Branch { r, h, taken, rest } => {
+                let (t, v, s1) = self.rval(s, &Ty::Bool, r, false)?;
+                need!(
+                    k.conv_ty(self.st, &s1.logic, &t, &Ty::Bool),
+                    Rule::AsmJump,
+                    "the result of a conditional jump is not a bool"
+                );
+                need!(!s1.has_name(h), Rule::AsmJump, "the name {h} is not fresh");
+                let mut way = |jumps: &str| {
+                    let e = k.enum_at(self.st, &Ty::Bool);
+                    s1.clone()
+                        .add_logic(arm_facts(k, self.st, e, &v, h, jumps, &[]))
+                };
+                let (yes, no) = (way("true"), way("false"));
+                self.check_stmt(sig, j, yes, taken)
+                    .map_err(|e| e.here().child(0))?;
+                Ok(Some((no, rest)))
+            }
+            Stmt::Goto { r, taken } => {
+                let (t, _, s1) = self.rval(s, &Ty::Never, r, false)?;
+                need!(
+                    k.conv_ty(self.st, &s1.logic, &t, &Ty::Never),
+                    Rule::AsmJump,
+                    "the result of an unconditional jump is not `!`"
+                );
+                self.check_stmt(sig, j, s1, taken)
+                    .map_err(|e| e.here().child(0))
+                    .map(|()| None)
+            }
+            // what may stand in asm code, and where a block may start and
+            // end, is `asm::asm_code`'s to say
+            Stmt::Asm {
+                inputs, new, rest, ..
+            } => {
+                need!(
+                    inputs.iter().all(|x| s
+                        .lookup(x)
+                        .is_some_and(|l| matches!(l.content, Content::Whole(_)))),
+                    Rule::AsmInput,
+                    "an input of a block has no value"
+                );
+                let mut fresh = vec![];
+                for (y, w) in new.iter().zip(self.fresh_names(&s, new.len())?) {
+                    let Some(l) = s.lookup(y) else {
+                        fail!(Rule::Ctx, "no local {y}")
+                    };
+                    need!(
+                        l.access == Access::Owned && matches!(l.content, Content::Moved),
+                        Rule::AsmReg,
+                        "a register that is no input of a block has a value before it"
+                    );
+                    let ty = k.snap(self.st, &l.ty);
+                    fresh.push((y, w, ty));
+                }
+                let mut s1 = s.add_logic(fresh.iter().map(|(_, w, ty)| (w.clone(), ty.clone())));
+                for (y, w, _) in &fresh {
+                    let value = mk::var(self.st, w);
+                    s1 = self.writes(
+                        s1,
+                        &RPlace::root(Root::Loc((*y).clone())),
+                        Content::Whole(value),
+                    )?;
+                }
+                Ok(Some((s1, rest)))
+            }
+            Stmt::EndAsm { gone, rest } => {
+                let mut s = s;
+                for x in gone {
+                    let Some(l) = s.lookup(x).cloned() else {
+                        fail!(Rule::Ctx, "no local {x}")
+                    };
+                    need!(
+                        l.access == Access::Owned,
+                        Rule::AsmBlock,
+                        "a register that ends with a block is not plain"
+                    );
+                    self.let_go(&l.ty, &l.content, Rule::AsmBlock, x)?;
+                    let place = RPlace::root(Root::Loc(x.clone()));
+                    need!(
+                        self.can_write(&s, &place),
+                        Rule::CheckHold,
+                        "a register that ends with a block is held"
+                    );
+                    s = self.writes(s, &place, Content::Moved)?;
+                }
+                Ok(Some((s, rest)))
             }
             Stmt::Clear { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
@@ -6272,10 +7129,12 @@ fn check_pass<'k>(
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
+    asm::asm_code(k, st, body)?;
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
     c.search = search;
+    c.pointers_named(&entry).map_err(|e| e.here())?;
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
         // every kernel check under an entry context the kernel cannot
         // take fails; name the entry, so the error points at its cause
@@ -6361,6 +7220,16 @@ fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, Logi
 
 fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
     let logic = entry_logic(k, st, sig);
+    // the pointers that the signature names, each with its place
+    let ptrs: Vec<(RPlace, String)> = (sig.needs.iter())
+        .filter_map(|q| {
+            let (x, w) = q.place.as_ref()?;
+            let path = w.iter().map(|f| RProj::Field(f.clone())).collect();
+            let root = Root::Loc(x.clone());
+            Some((RPlace { root, path }, q.name.clone()))
+        })
+        .collect();
+    let located: Vec<String> = ptrs.iter().map(|e| e.1.clone()).collect();
     State {
         locals: sig
             .params
@@ -6394,6 +7263,8 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             .filter(|x| !sig.closed.iter().any(|y| y == x))
             .collect(),
         closed_vars: sig.closed.clone().into(),
+        ptrs: ptrs.into(),
+        located: located.into(),
     }
 }
 
@@ -7144,6 +8015,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     i.r#trait
                 )
             }
+            if fs.instruction.is_some() {
+                fail!(
+                    Rule::AsmInstr,
+                    "{f} is an instruction, which implements no member"
+                )
+            }
             Ok(())
             })(st)
             .map_err(|e| e.or_decl(f))?;
@@ -7283,7 +8160,12 @@ fn entries_convert(
     }
     for (n, m) in sig.needs.iter().zip(&other.needs) {
         let expected = m.ty.subst(st, &rename);
-        if !k.conv(st, &l, &n.ty, &expected) {
+        // and the pointer of the same field of the same parameter
+        let nth = |sig: &FnSig, q: &super::NeedsParam| {
+            let (x, w) = q.place.clone()?;
+            Some((sig.params.iter().position(|p| p.0 == x), w))
+        };
+        if !k.conv(st, &l, &n.ty, &expected) || nth(sig, n) != nth(other, m) {
             return Err(Cause::TraitSignature);
         }
         l.push((n.name.clone(), n.ty.clone()));
@@ -9196,6 +10078,15 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// Only an instruction takes a place in memory, a part of a register or an
+/// address (`core.asm.mem`, `core.asm.part`, `core.asm.addr`).
+fn ordinary_args(args: &[Arg]) -> Chk<()> {
+    match args.iter().find_map(Arg::instruction_only) {
+        Some(rule) => fail!(rule, "an argument that only an instruction takes"),
+        None => Ok(()),
+    }
+}
+
 /// `core.check.spare`: each condition on a number is proved of every snapshot
 /// of the struct.
 fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
@@ -10749,6 +11640,11 @@ fn declaration_checks(
     for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
+    for (name, (sig, body)) in &p.erased_fns {
+        asm::instruction_sig(sig, body.is_some()).map_err(|e| e.in_decl(name))?;
+        asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(name))?;
+    }
+    p.traits.iter().try_for_each(|t| asm_trait_ok(k, st, t))?;
     // `core.check.logical-results`: the logical results are among the gives
     for (_, row) in k.functions().admission() {
         results_ok(k, st, row)?;
@@ -10896,6 +11792,8 @@ fn shared_place_ok(k: &Kernel<'_>, st: &mut Store, name: &str, sig: &FnSig) -> C
 /// What a function takes and gives when C calls it, and that its logical
 /// results are among what it gives (`core.check.logical-results`).
 fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>) -> Chk<()> {
+    asm::instruction_sig(sig, defined).map_err(|e| e.in_decl(name))?;
+    asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(name))?;
     if sig.c_abi && defined {
         check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
@@ -10903,6 +11801,19 @@ fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>
         return Err(
             CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
         );
+    }
+    Ok(())
+}
+
+/// No member of a trait is an instruction, and the operand forms of each are
+/// well formed (`asm.instr`, `core.asm.form`).
+fn asm_trait_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    for (_, sig) in &t.members {
+        asm::forms_sig(k, st, sig).map_err(|e| e.in_decl(&t.name))?;
+    }
+    if t.members.iter().any(|(_, sig)| sig.instruction.is_some()) {
+        let detail = "a member of a trait is an instruction";
+        return Err(CoreError::new(Rule::AsmInstr, detail).in_decl(&t.name));
     }
     Ok(())
 }
@@ -11496,7 +12407,10 @@ impl Session {
             match table {
                 Table::Struct => names::structure(&p.structs[i]).ok()?,
                 Table::Enum => names::enumeration(&p.enums[i]).ok()?,
-                Table::Trait => names::interface(&p.traits[i]).ok()?,
+                Table::Trait => {
+                    names::interface(&p.traits[i]).ok()?;
+                    asm_trait_ok(&k, st, &p.traits[i]).ok()?;
+                }
                 Table::Impl => names::implementation(&p.impls[i]).ok()?,
                 _ => {}
             }

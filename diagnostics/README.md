@@ -35,6 +35,8 @@ shrinks. `cargo xtask messages --record` rewrites it.
 A page for a diagnostic specific to Chapter 13 adds a line
 `- **Pipeline:** Chapter 13` after the title. The example runner then
 uses the same declaration checks, elaborator and growth rule as that path.
+When a page's source examples use instructions for a particular architecture,
+`- **Target:** x86_64-unknown-linux-gnu` after the title fixes their check target.
 
 ````markdown
 # P0207: an integer that is not a value of its type

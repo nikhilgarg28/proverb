@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: `mov32` reads a `u32`, and nothing here proves `rcx.get() < 4294967296`
+ --> app/main.prvb:7:25
+  |
+7 |         mov32(&mut rax, rcx);
+  |                         ^^^ may hold more than 32 bits
+  |
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: write `rcx.u32()` to take its lowest 32 bits
+

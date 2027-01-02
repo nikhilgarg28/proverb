@@ -9,7 +9,7 @@ use std::proof::Goal;
 
 // What of the memory lies in block `i`.
 pub logic fn inside(r: Loc -> Option<Rec>, i: Nat) -> Loc -> Option<Rec> {
-    |l: Loc| if decide!(l.addr().blk === i) {
+    |l: Loc| if decide!(l.block_addr().blk === i) {
         r(l)
     } else {
         Option::None
@@ -24,17 +24,17 @@ pub logic fn no_recs_at(l: Loc) -> @(no_recs()(l) === Option::None) {
     _
 }
 
-pub logic fn inside_in(r: Loc -> Option<Rec>, i: Nat, l: Loc, e: @(l.addr().blk === i)) -> @(
+pub logic fn inside_in(r: Loc -> Option<Rec>, i: Nat, l: Loc, e: @(l.block_addr().blk === i)) -> @(
     inside(r, i)(l) === r(l)
 ) {
-    let d = eq_decide(l.addr().blk, i, e);
+    let d = eq_decide(l.block_addr().blk, i, e);
     prove!(_) by |g: Goal| g.simplify(names!(inside)).check()
 }
 
-pub logic fn inside_out(r: Loc -> Option<Rec>, i: Nat, l: Loc, e: @(l.addr().blk !== i)) -> @(
+pub logic fn inside_out(r: Loc -> Option<Rec>, i: Nat, l: Loc, e: @(l.block_addr().blk !== i)) -> @(
     inside(r, i)(l) === Option::None
 ) {
-    let d = ne_decide(l.addr().blk, i, e);
+    let d = ne_decide(l.block_addr().blk, i, e);
     prove!(_) by |g: Goal| g.simplify(names!(inside)).check()
 }
 
@@ -45,7 +45,7 @@ pub logic fn nothing_inside(i: Nat) -> @(inside(nothing().recs, i) === no_recs()
         |l: Loc| {
             let n = nothing_recs(l);
             let c: @(inside(nothing().recs, i)(l) === no_recs()(l)) = if d: decide!(
-                l.addr().blk === i
+                l.block_addr().blk === i
             ) {
                 trans(trans(inside_in(nothing().recs, i, l, _), n), sym(no_recs_at(l)))
             } else {
@@ -64,9 +64,9 @@ pub logic fn dropped_inside(v: View, i: Nat) -> @(inside(drop_block(v, i).recs, 
             let n: @(no_recs()(l) === Option::None) = prove!(_)
                 by |g: Goal| g.simplify(names!(no_recs)).check();
             let c: @(inside(drop_block(v, i).recs, i)(l) === no_recs()(l)) = if d: decide!(
-                l.addr().blk === i
+                l.block_addr().blk === i
             ) {
-                let same: @(l.addr().blk === i) = _;
+                let same: @(l.block_addr().blk === i) = _;
                 trans(
                     trans(
                         inside_in(drop_block(v, i).recs, i, l, same),
@@ -75,7 +75,7 @@ pub logic fn dropped_inside(v: View, i: Nat) -> @(inside(drop_block(v, i).recs, 
                     sym(n),
                 )
             } else {
-                let apart: @(l.addr().blk !== i) = _;
+                let apart: @(l.block_addr().blk !== i) = _;
                 trans(inside_out(drop_block(v, i).recs, i, l, apart), sym(n))
             };
             c
@@ -91,10 +91,10 @@ pub logic fn dropped_beside(v: View, i: Nat, j: Nat, ne: @(i !== j)) -> @(
         inside(v.recs, j),
         |l: Loc| {
             let c: @(inside(drop_block(v, i).recs, j)(l) === inside(v.recs, j)(l)) = if d: decide!(
-                l.addr().blk === j
+                l.block_addr().blk === j
             ) {
-                let same: @(l.addr().blk === j) = _;
-                let apart: @(l.addr().blk !== i) = _;
+                let same: @(l.block_addr().blk === j) = _;
+                let apart: @(l.block_addr().blk !== i) = _;
                 trans(
                     trans(
                         inside_in(drop_block(v, i).recs, j, l, same),
@@ -103,7 +103,7 @@ pub logic fn dropped_beside(v: View, i: Nat, j: Nat, ne: @(i !== j)) -> @(
                     sym(inside_in(v.recs, j, l, same)),
                 )
             } else {
-                let apart: @(l.addr().blk !== j) = _;
+                let apart: @(l.block_addr().blk !== j) = _;
                 trans(
                     inside_out(drop_block(v, i).recs, j, l, apart),
                     sym(inside_out(v.recs, j, l, apart)),

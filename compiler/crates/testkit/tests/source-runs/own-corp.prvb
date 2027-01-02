@@ -3,7 +3,7 @@
 // claim to a block of the `Shelf` says every value in the block, so it owns
 // each of them: one can be put there and taken back, and nobody else's claim
 // has a part of it.
-use foundation::bytes::{Addr, Block, fresh_bytes};
+use foundation::bytes::{BlockAddr, Block, fresh_bytes};
 use foundation::corp;
 use foundation::corp::{Access, Corp, Fresh, View, clash, keeps, may, view};
 use foundation::logical;
@@ -248,14 +248,14 @@ impl Blocks {
 
 // The records of block `i` are the ones `f` says.
 logic fn says(v: View, i: Nat, f: Loc -> Option<Rec>) -> Prop {
-    forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === f(l)
+    forall |l: Loc| l.block_addr().blk === i ==> (v.recs)(l) === f(l)
 }
 
 logic fn says_of(
     v: View,
     i: Nat,
     f: Loc -> Option<Rec>,
-    h: @(forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === f(l)),
+    h: @(forall |l: Loc| l.block_addr().blk === i ==> (v.recs)(l) === f(l)),
 ) -> @(says(v, i, f)) {
     prove!(_) by |g: Goal| g.open(names!(says)).check()
 }
@@ -266,7 +266,7 @@ logic fn says_at(
     f: Loc -> Option<Rec>,
     l: Loc,
     h: @(says(v, i, f)),
-    here: @(l.addr().blk === i),
+    here: @(l.block_addr().blk === i),
 ) -> @((v.recs)(l) === f(l)) {
     prove!(_) by |g: Goal| g.search(names!(says))
 }
@@ -303,7 +303,7 @@ logic fn holds_too(
     i: Nat,
     p: Part,
     b: @((w.blocks)(i) === (v.blocks)(i)),
-    r: @(forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
+    r: @(forall |l: Loc| l.block_addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
     h: @(holds(v, i, p)),
 ) -> @(holds(w, i, p)) {
     match p {
@@ -329,14 +329,14 @@ logic fn says_too(
     w: View,
     i: Nat,
     f: Loc -> Option<Rec>,
-    r: @(forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
+    r: @(forall |l: Loc| l.block_addr().blk === i ==> (w.recs)(l) === (v.recs)(l)),
     h: @(says(v, i, f)),
 ) -> @(says(w, i, f)) {
     says_of(
         w,
         i,
         f,
-        |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+        |l: Loc| |here: @(l.block_addr().blk === i)| logical::trans(
             r(l)(here),
             says_at(v, i, f, l, h, here),
         ),
@@ -469,7 +469,7 @@ logic fn empty_says(i: Nat) -> @(says(corp::nothing(), i, bare())) {
         corp::nothing(),
         i,
         bare(),
-        |l: Loc| |_here: @(l.addr().blk === i)| logical::trans(
+        |l: Loc| |_here: @(l.block_addr().blk === i)| logical::trans(
             corp::nothing_recs(l),
             sym(bare_at(l)),
         ),
@@ -545,9 +545,9 @@ logic fn born_here(
 }
 
 logic fn recs_kept(v: View, w: View, i: Nat, recs: @(w.recs === v.recs)) -> @(
-    forall |l: Loc| l.addr().blk === i ==> (w.recs)(l) === (v.recs)(l)
+    forall |l: Loc| l.block_addr().blk === i ==> (w.recs)(l) === (v.recs)(l)
 ) {
-    |l: Loc| |_here: @(l.addr().blk === i)| logical::congr(recs, |q: Loc -> Option<Rec>| q(l))
+    |l: Loc| |_here: @(l.block_addr().blk === i)| logical::congr(recs, |q: Loc -> Option<Rec>| q(l))
 }
 
 // A claim to block `i` beside nothing there is all there is of it.
@@ -591,7 +591,7 @@ logic fn gone_at(
                 w,
                 i,
                 bare(),
-                |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+                |l: Loc| |here: @(l.block_addr().blk === i)| logical::trans(
                     corp::drop_block_in(v, i, l, here),
                     sym(bare_at(l)),
                 ),
@@ -618,11 +618,11 @@ logic fn gone_at(
             j,
             (x.at)(j),
             corp::drop_block_other(v, i, j, turned),
-            |l: Loc| |here: @(l.addr().blk === j)| corp::drop_block_out(
+            |l: Loc| |here: @(l.block_addr().blk === j)| corp::drop_block_out(
                 v,
                 i,
                 l,
-                |e: @(l.addr().blk === i)| d(logical::trans(sym(here), e)),
+                |e: @(l.block_addr().blk === i)| d(logical::trans(sym(here), e)),
             ),
             was,
         )
@@ -709,20 +709,20 @@ logic fn claimed_of(
     p: Part,
     l: Loc,
     r: Rec,
-    h: @(holds(v, l.addr().blk, p)),
+    h: @(holds(v, l.block_addr().blk, p)),
     at: @((v.recs)(l) === Option::Some(r)),
 ) -> @(claimed(p) === true) {
     match p {
         Part::Nothing => {
-            let was: @(unfold!(holds(v, l.addr().blk, Part::Nothing))) = h;
+            let was: @(unfold!(holds(v, l.block_addr().blk, Part::Nothing))) = h;
             let none: @((v.recs)(l) === Option::None) =
-                logical::trans(says_at(v, l.addr().blk, bare(), l, _, _), bare_at(l));
+                logical::trans(says_at(v, l.block_addr().blk, bare(), l, _, _), bare_at(l));
             let clash: @(Option::Some(r) === Option::None) = logical::trans(sym(at), none);
             unreachable(_)
         },
         Part::Whole(_n, _al, _f) => prove!(_) by |g: Goal| g.open(names!(claimed)).check(),
         Part::Bad => {
-            let was: @(unfold!(holds(v, l.addr().blk, Part::Bad))) = h;
+            let was: @(unfold!(holds(v, l.block_addr().blk, Part::Bad))) = h;
             unreachable(_)
         },
     }
@@ -781,24 +781,24 @@ impl Corp for Shelf {
         books(v, x)
     }
 
-    logic fn born(a: Addr, n: Nat, al: Nat) -> Blocks {
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> Blocks {
         block(a.blk, n, al, bare())
     }
 
     // Whoever claims a block owns every value in it.
     logic fn owns(x: Blocks, l: Loc) -> Prop {
-        claimed((x.at)(l.addr().blk)) === true
+        claimed((x.at)(l.block_addr().blk)) === true
     }
 
     // And may do anything there, since nobody else can.
-    logic fn allows(x: Blocks, b: Addr, _a: Access) -> Prop {
+    logic fn allows(x: Blocks, b: BlockAddr, _a: Access) -> Prop {
         claimed((x.at)(b.blk)) === true
     }
 
     logic fn allows_inside(
         v: View,
         x: Blocks,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         h: @(Self::books(v, x)),
         k: @(Self::allows(x, b, a)),
@@ -813,7 +813,7 @@ impl Corp for Shelf {
         v: View,
         x: Blocks,
         y: Blocks,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         c: Access,
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
@@ -832,8 +832,8 @@ impl Corp for Shelf {
 
     logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
         Self::allows(
-            Self::born(Addr { blk: i, off: 0 }, n, al),
-            Addr { blk: i, off: off },
+            Self::born(BlockAddr { blk: i, off: 0 }, n, al),
+            BlockAddr { blk: i, off: off },
             Access::Write,
         )
     ) {
@@ -874,7 +874,7 @@ impl Corp for Shelf {
     ) -> @(
         Self::books(
             corp::put_fresh(v, i, n, al),
-            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
         )
     ) {
         let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
@@ -914,7 +914,7 @@ impl Corp for Shelf {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(Self::books(corp::drop_block(v, i), x)) {
@@ -932,7 +932,7 @@ impl Corp for Shelf {
         h: @(
             Self::books(
                 v,
-                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+                <Self::Stake as Charter>::join(x, Self::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
@@ -945,7 +945,7 @@ impl Corp for Shelf {
     }
 
     logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
-        let none = none_at(l.addr().blk);
+        let none = none_at(l.block_addr().blk);
         prove!(_) by |g: Goal| g.search(names!(Self::owns, Blocks::empty_is, claimed))
     }
 
@@ -960,7 +960,7 @@ impl Corp for Shelf {
     ) {
         let all = prove!(sound(merge(x, y)))
             by |g: Goal| g.learn(names!(Blocks::valid_is, Blocks::join_is)).check();
-        let i = l.addr().blk;
+        let i = l.block_addr().blk;
         let one = claimed_both((x.at)(i), (y.at)(i), sound_both(x, y, i, all));
         prove!(_) by |g: Goal| g.simplify(names!(Self::owns, Blocks::join_is, merge_at)).check()
     }
@@ -975,7 +975,7 @@ impl Corp for Shelf {
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l)) {
         let held = prove!(books(v, x)) by |g: Goal| g.learn(names!(Self::books)).check();
-        let i = l.addr().blk;
+        let i = l.block_addr().blk;
         let found = claimed_of(v, (x.at)(i), l, r, books_at(v, x, i, held), at);
         prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
     }
@@ -989,7 +989,7 @@ impl Shelf {
 
     logic fn allows_there(
         x: Blocks,
-        b: Addr,
+        b: BlockAddr,
         a: Access,
         h: @(claimed((x.at)(b.blk)) === true),
     ) -> @(<Shelf as Corp>::allows(x, b, a)) {
@@ -997,7 +997,7 @@ impl Shelf {
     }
 
     logic fn born_is(i: Nat, n: Nat, al: Nat) -> @(
-        block(i, n, al, bare()) === <Shelf as Corp>::born(Addr { blk: i, off: 0 }, n, al)
+        block(i, n, al, bare()) === <Shelf as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al)
     ) {
         prove!(_) by |g: Goal| g.simplify(names!(<Self as Corp>::born)).check()
     }
@@ -1011,14 +1011,14 @@ impl Shelf {
         rest: Blocks,
         h: @(
             <Blocks as Charter>::valid(
-                <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+                <Blocks as Charter>::join(block(a.block_addr().blk, n, al, f), rest),
             )
         ),
     ) -> @(!<Shelf as Corp>::owns(rest, a)) {
-        let all: @(sound(merge(rest, block(a.addr().blk, n, al, f)))) = prove!(_)
+        let all: @(sound(merge(rest, block(a.block_addr().blk, n, al, f)))) = prove!(_)
             by |g: Goal| g.learn(names!(Blocks::valid_is, first)).check();
-        let none: @((rest.at)(a.addr().blk) === Part::Nothing) =
-            beside_none(rest, a.addr().blk, n, al, f, all);
+        let none: @((rest.at)(a.block_addr().blk) === Part::Nothing) =
+            beside_none(rest, a.block_addr().blk, n, al, f, all);
         prove!(_) by |g: Goal| g.search(names!(<Self as Corp>::owns, claimed))
     }
 
@@ -1032,7 +1032,7 @@ impl Shelf {
         h: @(
             <Shelf as Corp>::books(
                 v,
-                <Blocks as Charter>::join(x, <Shelf as Corp>::born(Addr { blk: i, off: 0 }, n, al)),
+                <Blocks as Charter>::join(x, <Shelf as Corp>::born(BlockAddr { blk: i, off: 0 }, n, al)),
             )
         ),
     ) -> @(books(v, merge(x, block(i, n, al, bare())))) {
@@ -1091,16 +1091,16 @@ logic fn written_at(
     al: Nat,
     f: Loc -> Option<Rec>,
     r: Option<Rec>,
-    h: @(books(view(m, typeid<Shelf>()), merge(x, block(a.addr().blk, n, al, f)))),
+    h: @(books(view(m, typeid<Shelf>()), merge(x, block(a.block_addr().blk, n, al, f)))),
     j: Nat,
 ) -> @(
     holds(
         view(with_rec(m, a, r), typeid<Shelf>()),
         j,
-        (merge(x, block(a.addr().blk, n, al, put(f, a, r))).at)(j),
+        (merge(x, block(a.block_addr().blk, n, al, put(f, a, r))).at)(j),
     )
 ) {
-    let i: Nat = a.addr().blk;
+    let i: Nat = a.block_addr().blk;
     let v = view(m, typeid<Shelf>());
     let w = view(with_rec(m, a, r), typeid<Shelf>());
     let blocks: @(w.blocks === v.blocks) = corp::view_rec_blocks(m, a, r, typeid<Shelf>());
@@ -1121,7 +1121,7 @@ logic fn written_at(
                 w,
                 i,
                 put(f, a, r),
-                |l: Loc| |here: @(l.addr().blk === i)| written_rec(
+                |l: Loc| |here: @(l.block_addr().blk === i)| written_rec(
                     m,
                     a,
                     f,
@@ -1164,9 +1164,9 @@ logic fn written_at(
                 j,
                 (x.at)(j),
                 kept,
-                |l: Loc| |here: @(l.addr().blk === j)| {
-                    let apart: @(a.addr().blk !== l.addr().blk) =
-                        |e: @(a.addr().blk === l.addr().blk)| d(sym(logical::trans(e, here)));
+                |l: Loc| |here: @(l.block_addr().blk === j)| {
+                    let apart: @(a.block_addr().blk !== l.block_addr().blk) =
+                        |e: @(a.block_addr().blk === l.block_addr().blk)| d(sym(logical::trans(e, here)));
                     corp::view_rec_other(
                         m,
                         a,
@@ -1187,7 +1187,7 @@ logic fn written_rec(
     a: Loc,
     f: Loc -> Option<Rec>,
     r: Option<Rec>,
-    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
+    mine: @((m.tags)(a.block_addr().blk) === typeid<Shelf>()),
     l: Loc,
     was: @((view(m, typeid<Shelf>()).recs)(l) === f(l)),
 ) -> @((view(with_rec(m, a, r), typeid<Shelf>()).recs)(l) === put(f, a, r)(l)) {
@@ -1227,50 +1227,50 @@ logic fn first(i: Nat, n: Nat, al: Nat, f: Loc -> Option<Rec>, rest: Blocks) -> 
 
 // Whoever claims a block may write all of it.
 logic fn may_all(a: Loc, n: Nat, al: Nat, f: Loc -> Option<Rec>, size: Nat) -> @(
-    may<Shelf>(block(a.addr().blk, n, al, f), a, size, Access::Write)
+    may<Shelf>(block(a.block_addr().blk, n, al, f), a, size, Access::Write)
 ) {
     corp::may_of<Shelf>(
-        block(a.addr().blk, n, al, f),
+        block(a.block_addr().blk, n, al, f),
         a,
         size,
         Access::Write,
-        |v: View| |rest: Blocks| |b: Addr| |
+        |v: View| |rest: Blocks| |b: BlockAddr| |
             h: @(
                 <Shelf as Corp>::books(
                     v,
-                    <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+                    <Blocks as Charter>::join(block(a.block_addr().blk, n, al, f), rest),
                 )
             ),
-        | |some: @(size !== 0)| |at: @(typed::covers(a.addr(), size, b) === true)| {
-            let whole = typed::covers_is(a.addr(), size, b, at);
-            let here: @(a.addr().blk === b.blk) = _;
-            let mine = block_claimed(a.addr().blk, n, al, f);
-            let there: @(claimed((block(a.addr().blk, n, al, f).at)(b.blk)) === true) =
+        | |some: @(size !== 0)| |at: @(typed::covers(a.block_addr(), size, b) === true)| {
+            let whole = typed::covers_is(a.block_addr(), size, b, at);
+            let here: @(a.block_addr().blk === b.blk) = _;
+            let mine = block_claimed(a.block_addr().blk, n, al, f);
+            let there: @(claimed((block(a.block_addr().blk, n, al, f).at)(b.blk)) === true) =
                 logical::subst(
                     here,
-                    |i: Nat| claimed((block(a.addr().blk, n, al, f).at)(i)) === true,
+                    |i: Nat| claimed((block(a.block_addr().blk, n, al, f).at)(i)) === true,
                     mine,
                 );
-            Shelf::allows_there(block(a.addr().blk, n, al, f), b, Access::Write, there)
+            Shelf::allows_there(block(a.block_addr().blk, n, al, f), b, Access::Write, there)
         },
     )
 }
 
 // Whoever claims a block is the only one to own what is in it.
 logic fn keeps_all(a: Loc, n: Nat, al: Nat, f: Loc -> Option<Rec>, cp: bool) -> @(
-    keeps<Shelf>(block(a.addr().blk, n, al, f), a, cp)
+    keeps<Shelf>(block(a.block_addr().blk, n, al, f), a, cp)
 ) {
     corp::keeps_of<Shelf>(
-        block(a.addr().blk, n, al, f),
+        block(a.block_addr().blk, n, al, f),
         a,
         cp,
         |_linear: @(cp === false)| corp::alone_of<Shelf>(
-            block(a.addr().blk, n, al, f),
+            block(a.block_addr().blk, n, al, f),
             a,
             |rest: Blocks| |
                 h: @(
                     <Blocks as Charter>::valid(
-                        <Blocks as Charter>::join(block(a.addr().blk, n, al, f), rest),
+                        <Blocks as Charter>::join(block(a.block_addr().blk, n, al, f), rest),
                     )
                 ),
             | Shelf::not_owner(a, n, al, f, rest, h),
@@ -1284,14 +1284,14 @@ logic fn fits_start<T: ?Discard>(
     a: Loc,
     n: Nat,
     al: Nat,
-    start: @(a.addr().off === 0),
+    start: @(a.block_addr().off === 0),
     size: @(layout_size<T>() <= n),
     align: @(typed::block_aligned(al, layout_align<T>())),
     h: @(sized(b, n, al)),
 ) -> @(
     match b {
-        Option::Some(k) => k.live === true && a.addr().off + layout_size<T>() <= k.size
-            && typed::multiple(a.addr().off, layout_align<T>())
+        Option::Some(k) => k.live === true && a.block_addr().off + layout_size<T>() <= k.size
+            && typed::multiple(a.block_addr().off, layout_align<T>())
             && typed::block_aligned(k.align, layout_align<T>()),
         Option::None => true === false,
     }
@@ -1299,7 +1299,7 @@ logic fn fits_start<T: ?Discard>(
     match b {
         Option::Some(k) => {
             let is: @(unfold!(sized(Option::Some(k), n, al))) = h;
-            let from: @(typed::multiple(a.addr().off, layout_align<T>())) =
+            let from: @(typed::multiple(a.block_addr().off, layout_align<T>())) =
                 logical::subst(
                     sym(start),
                     |q: Nat| typed::multiple(q, layout_align<T>()),
@@ -1324,22 +1324,22 @@ logic fn room<T: ?Discard>(
     a: Loc,
     n: Nat,
     al: Nat,
-    start: @(a.addr().off === 0),
+    start: @(a.block_addr().off === 0),
     size: @(layout_size<T>() <= n),
     align: @(typed::block_aligned(al, layout_align<T>())),
-    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
-    there: @(sized((view(m, typeid<Shelf>()).blocks)(a.addr().blk), n, al)),
+    mine: @((m.tags)(a.block_addr().blk) === typeid<Shelf>()),
+    there: @(sized((view(m, typeid<Shelf>()).blocks)(a.block_addr().blk), n, al)),
 ) -> @(typed::fits<T>(m, a)) {
-    let raw: @(sized((m.raw.blocks)(a.addr().blk), n, al)) =
+    let raw: @(sized((m.raw.blocks)(a.block_addr().blk), n, al)) =
         logical::subst(
-            corp::view_blocks_own(m, typeid<Shelf>(), a.addr().blk, mine),
+            corp::view_blocks_own(m, typeid<Shelf>(), a.block_addr().blk, mine),
             |q: Option<Block>| sized(q, n, al),
             there,
         );
     typed::fits_of<T>(
         m,
         a,
-        fits_start<T>((m.raw.blocks)(a.addr().blk), a, n, al, start, size, align, raw),
+        fits_start<T>((m.raw.blocks)(a.block_addr().blk), a, n, al, start, size, align, raw),
     )
 }
 
@@ -1348,22 +1348,22 @@ logic fn empty_misses(
     m: Mem,
     a: Loc,
     size: Nat,
-    mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()),
-    none: @(says(view(m, typeid<Shelf>()), a.addr().blk, bare())),
+    mine: @((m.tags)(a.block_addr().blk) === typeid<Shelf>()),
+    none: @(says(view(m, typeid<Shelf>()), a.block_addr().blk, bare())),
 ) -> @(typed::misses(m, a, size)) {
     typed::misses_of(
         m,
         a,
         size,
         |b: Loc| |r: Rec| |at: @((m.recs)(b) === Option::Some(r))| {
-            if decide!(a.addr().blk === b.addr().blk) {
-                let here: @(a.addr().blk === b.addr().blk) = _;
-                let tag: @((m.tags)(b.addr().blk) === typeid<Shelf>()) =
+            if decide!(a.block_addr().blk === b.block_addr().blk) {
+                let here: @(a.block_addr().blk === b.block_addr().blk) = _;
+                let tag: @((m.tags)(b.block_addr().blk) === typeid<Shelf>()) =
                     logical::subst(here, |q: Nat| (m.tags)(q) === typeid<Shelf>(), mine);
                 let own: @((view(m, typeid<Shelf>()).recs)(b) === (m.recs)(b)) =
                     corp::view_recs_own(m, typeid<Shelf>(), b, tag);
                 let is: @((view(m, typeid<Shelf>()).recs)(b) === bare()(b)) =
-                    says_at(view(m, typeid<Shelf>()), a.addr().blk, bare(), b, none, sym(here));
+                    says_at(view(m, typeid<Shelf>()), a.block_addr().blk, bare(), b, none, sym(here));
                 let clash: @(Option::Some(r) === Option::None) =
                     logical::trans(
                         logical::trans(sym(at), sym(own)),
@@ -1393,16 +1393,16 @@ logic fn written(
     al: Nat,
     f: Loc -> Option<Rec>,
     r: Option<Rec>,
-    h: @(books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, f)))),
+    h: @(books(view(m, typeid<Shelf>()), merge(rest, block(a.block_addr().blk, n, al, f)))),
 ) -> @(
     books(
         view(with_rec(m, a, r), typeid<Shelf>()),
-        merge(rest, block(a.addr().blk, n, al, put(f, a, r))),
+        merge(rest, block(a.block_addr().blk, n, al, put(f, a, r))),
     )
 ) {
     books_of(
         view(with_rec(m, a, r), typeid<Shelf>()),
-        merge(rest, block(a.addr().blk, n, al, put(f, a, r))),
+        merge(rest, block(a.block_addr().blk, n, al, put(f, a, r))),
         |j: Nat| written_at(m, rest, a, n, al, f, r, h, j),
     )
 }
@@ -1423,48 +1423,48 @@ logic fn may_store<T: ?Discard>(
     al: Nat,
     v: Snap<T>,
     cp: bool,
-    start: @(a.addr().off === 0),
+    start: @(a.block_addr().off === 0),
     size: @(layout_size<T>() <= n),
     align: @(typed::block_aligned(al, layout_align<T>())),
 ) -> @(
     corp::stores<Shelf, T>(
-        block(a.addr().blk, n, al, bare()),
+        block(a.block_addr().blk, n, al, bare()),
         a,
         v,
         cp,
-        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
     )
 ) {
     corp::stores_of<Shelf, T>(
-        block(a.addr().blk, n, al, bare()),
+        block(a.block_addr().blk, n, al, bare()),
         a,
         v,
         cp,
-        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
         may_all(a, n, al, bare(), layout_size<T>()),
         keeps_all(a, n, al, only(a, rec_of(v, cp)), cp),
         |m: Mem| |rest: Blocks| |
             h: @(
                 <Shelf as Corp>::books(
                     view(m, typeid<Shelf>()),
-                    <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+                    <Blocks as Charter>::join(block(a.block_addr().blk, n, al, bare()), rest),
                 )
             ),
         | {
             let held: @(
-                books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, bare())))
+                books(view(m, typeid<Shelf>()), merge(rest, block(a.block_addr().blk, n, al, bare())))
             ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
             let there =
-                claimed_block(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held);
-            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
-                ours(m, a.addr().blk, n, al, there);
+                claimed_block(view(m, typeid<Shelf>()), rest, a.block_addr().blk, n, al, bare(), held);
+            let mine: @((m.tags)(a.block_addr().blk) === typeid<Shelf>()) =
+                ours(m, a.block_addr().blk, n, al, there);
             let miss =
                 empty_misses(
                     m,
                     a,
                     layout_size<T>(),
                     mine,
-                    claimed_says(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held),
+                    claimed_says(view(m, typeid<Shelf>()), rest, a.block_addr().blk, n, al, bare(), held),
                 );
             let done =
                 typed::store_of(
@@ -1482,7 +1482,7 @@ logic fn may_store<T: ?Discard>(
                 <Shelf as Corp>::books(
                     view(typed::stored(m, a, v, cp), typeid<Shelf>()),
                     <Blocks as Charter>::join(
-                        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+                        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
                         rest,
                     ),
                 )
@@ -1514,31 +1514,31 @@ logic fn may_take<T: ?Discard>(
     al: Nat,
     v: Snap<T>,
     cp: bool,
-    start: @(a.addr().off === 0),
+    start: @(a.block_addr().off === 0),
     size: @(layout_size<T>() <= n),
     align: @(typed::block_aligned(al, layout_align<T>())),
 ) -> @(
     corp::takes<Shelf, T>(
-        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
         a,
         v,
         cp,
-        block(a.addr().blk, n, al, bare()),
+        block(a.block_addr().blk, n, al, bare()),
     )
 ) {
     corp::takes_of<Shelf, T>(
-        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
         a,
         v,
         cp,
-        block(a.addr().blk, n, al, bare()),
+        block(a.block_addr().blk, n, al, bare()),
         may_all(a, n, al, only(a, rec_of(v, cp)), layout_size<T>()),
         |m: Mem| |rest: Blocks| |
             h: @(
                 <Shelf as Corp>::books(
                     view(m, typeid<Shelf>()),
                     <Blocks as Charter>::join(
-                        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
+                        block(a.block_addr().blk, n, al, only(a, rec_of(v, cp))),
                         rest,
                     ),
                 )
@@ -1547,33 +1547,33 @@ logic fn may_take<T: ?Discard>(
             let held: @(
                 books(
                     view(m, typeid<Shelf>()),
-                    merge(rest, block(a.addr().blk, n, al, only(a, rec_of(v, cp)))),
+                    merge(rest, block(a.block_addr().blk, n, al, only(a, rec_of(v, cp)))),
                 )
             ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
             let there =
                 claimed_block(
                     view(m, typeid<Shelf>()),
                     rest,
-                    a.addr().blk,
+                    a.block_addr().blk,
                     n,
                     al,
                     only(a, rec_of(v, cp)),
                     held,
                 );
-            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
-                ours(m, a.addr().blk, n, al, there);
+            let mine: @((m.tags)(a.block_addr().blk) === typeid<Shelf>()) =
+                ours(m, a.block_addr().blk, n, al, there);
             let own: @((view(m, typeid<Shelf>()).recs)(a) === (m.recs)(a)) =
                 corp::view_recs_own(m, typeid<Shelf>(), a, mine);
             let says: @((view(m, typeid<Shelf>()).recs)(a) === only(a, rec_of(v, cp))(a)) =
                 says_at(
                     view(m, typeid<Shelf>()),
-                    a.addr().blk,
+                    a.block_addr().blk,
                     only(a, rec_of(v, cp)),
                     a,
                     claimed_says(
                         view(m, typeid<Shelf>()),
                         rest,
-                        a.addr().blk,
+                        a.block_addr().blk,
                         n,
                         al,
                         only(a, rec_of(v, cp)),
@@ -1596,7 +1596,7 @@ logic fn may_take<T: ?Discard>(
             let kept: @(
                 <Shelf as Corp>::books(
                     view(with_rec(m, a, Option::None), typeid<Shelf>()),
-                    <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+                    <Blocks as Charter>::join(block(a.block_addr().blk, n, al, bare()), rest),
                 )
             ) = prove!(_) by |g: Goal| g.learn(names!(emptied)).simplify(names!(turned)).check();
             _
@@ -1619,7 +1619,7 @@ logic fn returns_clean(i: Nat, n: Nat, al: Nat) -> @(
             let held: @(books(v, merge(rest, block(i, n, al, bare())))) = prove!(_)
                 by |g: Goal| g.learn(names!(Shelf::books_is, Blocks::join_is)).check();
             let none = claimed_says(v, rest, i, n, al, bare(), held);
-            |l: Loc| |here: @(l.addr().blk === i)| logical::trans(
+            |l: Loc| |here: @(l.block_addr().blk === i)| logical::trans(
                 says_at(v, i, bare(), l, none, here),
                 bare_at(l),
             )
@@ -1638,9 +1638,9 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
     needs(f: Fresh<a, 64, 16, INLINE>, @(p.loc() === a && is_pow2(16)))
     gives(Fresh<a, 64, 16, INLINE>)
 {
-    let whole = Shelf::born_is(a.addr().blk, 64, 16);
+    let whole = Shelf::born_is(a.block_addr().blk, 64, 16);
     let (born, claim, start) =
-        corp::adopt<Blocks, Shelf>(a, 64, 16, INLINE, block(a.addr().blk, 64, 16, bare()), f);
+        corp::adopt<Blocks, Shelf>(a, 64, 16, INLINE, block(a.block_addr().blk, 64, 16, bare()), f);
     let v = snap!(t);
     let size: @(layout_size<Ticket>() <= 64) = _;
     let align = typed::block_alignment<Ticket>(16, _, _);
@@ -1652,11 +1652,11 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
         logical::subst(
             there,
             |q: Loc| corp::stores<Shelf, Ticket>(
-                block(a.addr().blk, 64, 16, bare()),
+                block(a.block_addr().blk, 64, 16, bare()),
                 q,
                 v,
                 copyable<Ticket>(),
-                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
+                block(a.block_addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
             ),
             into,
         );
@@ -1664,11 +1664,11 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
         logical::subst(
             there,
             |q: Loc| corp::takes<Shelf, Ticket>(
-                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
+                block(a.block_addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>()))),
                 q,
                 v,
                 copyable<Ticket>(),
-                block(a.addr().blk, 64, 16, bare()),
+                block(a.block_addr().blk, 64, 16, bare()),
             ),
             out,
         );
@@ -1678,10 +1678,10 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
             Blocks,
             Shelf,
             {
-                block(a.addr().blk, 64, 16, bare())
+                block(a.block_addr().blk, 64, 16, bare())
             },
             {
-                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
+                block(a.block_addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
             },
         >(place, t, claim);
     let (t, claim) =
@@ -1690,16 +1690,16 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
             Blocks,
             Shelf,
             {
-                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
+                block(a.block_addr().blk, 64, 16, only(a, rec_of(v, copyable<Ticket>())))
             },
             {
                 v
             },
             {
-                block(a.addr().blk, 64, 16, bare())
+                block(a.block_addr().blk, 64, 16, bare())
             },
         >(place, claim);
-    let clean = returns_clean(a.addr().blk, 64, 16);
+    let clean = returns_clean(a.block_addr().blk, 64, 16);
     let f = corp::release(born, claim);
     t # (f)
 }

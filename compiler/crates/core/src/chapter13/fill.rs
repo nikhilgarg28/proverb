@@ -8,7 +8,9 @@
 
 use super::snaps::SnapDecl;
 use super::terms::{Terms, View, fill_by};
-use super::{Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use super::{
+    AddrSum, Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty,
+};
 use crate::layered::LayeredVec;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
@@ -111,6 +113,11 @@ impl Place {
         match self {
             Place::Loc { .. } | Place::Stat { .. } => {}
             Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => p.map(m),
+            Place::ElemAt { p, index, proof } => {
+                p.map(m);
+                *index = m.tm(*index);
+                *proof = m.tm(*proof);
+            }
             Place::Elem { p, index, proof } => {
                 p.map(m);
                 index.map(m);
@@ -150,11 +157,29 @@ impl Operand {
     }
 }
 
+impl AddrSum {
+    fn map(&mut self, m: &mut dyn Map) {
+        self.base.map(m);
+        self.index.iter_mut().for_each(|(o, _)| o.map(m));
+    }
+}
+
 fn args(args: &mut [Arg], m: &mut dyn Map) {
     for a in args {
         match a {
             Arg::Val { o } => o.map(m),
-            Arg::Shr { p } | Arg::Mut { p } => p.map(m),
+            Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } => p.map(m),
+            Arg::MemAt { p, at, .. } => {
+                p.map(m);
+                at.sum.map(m);
+                at.proof = m.tm(at.proof);
+            }
+            Arg::Part { ty, p, proof } => {
+                types(std::slice::from_mut(ty), m);
+                p.map(m);
+                proof.iter_mut().for_each(|t| *t = m.tm(*t));
+            }
+            Arg::Addr { sum } => sum.map(m),
             Arg::Group { ps, proofs, .. } => {
                 ps.iter_mut().for_each(|p| p.map(m));
                 proofs.iter_mut().for_each(|ts| terms(ts, m));
@@ -220,7 +245,14 @@ impl RVal {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
-            RVal::Len { p } => p.map(m),
+            RVal::Len { p } | RVal::AddrOf { p } => p.map(m),
+            RVal::Addr { .. } => {}
+            RVal::Ptr { ty, p, q, h } => {
+                m.ty(ty);
+                p.map(m);
+                *q = m.tm(*q);
+                *h = m.tm(*h);
+            }
             RVal::Replace { p, o } => {
                 p.map(m);
                 o.map(m)
@@ -307,7 +339,9 @@ impl Stmt {
                     *proof = m.tm(*proof);
                     rest
                 }
-                Stmt::Unpack { p, rest }
+                Stmt::Asm { rest, .. } | Stmt::EndAsm { rest, .. } => rest,
+                Stmt::Address { p, rest, .. }
+                | Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
                 | Stmt::Clear { p, rest }
                 | Stmt::Bind { p, rest, .. } => {
@@ -337,6 +371,23 @@ impl Stmt {
                     params_map(params, m);
                     body.map(m);
                     rest
+                }
+                Stmt::Labels { points, rest } => {
+                    for (l, body) in points {
+                        listed_map(&mut l.listed, m);
+                        params_map(&mut l.params, m);
+                        body.map(m);
+                    }
+                    rest
+                }
+                Stmt::Branch { r, taken, rest, .. } => {
+                    r.map(m);
+                    taken.map(m);
+                    rest
+                }
+                Stmt::Goto { r, taken } => {
+                    r.map(m);
+                    taken
                 }
                 Stmt::Loop {
                     listed,
@@ -445,7 +496,10 @@ impl Stmt {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::Address { rest, .. }
             | Stmt::SelectVal { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -457,6 +511,12 @@ impl Stmt {
             Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
                 vec![&mut **body, &mut **rest]
             }
+            Stmt::Labels { points, rest } => {
+                let bodies = points.iter_mut().map(|(_, body)| body);
+                bodies.chain([&mut **rest]).collect()
+            }
+            Stmt::Branch { taken, rest, .. } => vec![&mut **taken, &mut **rest],
+            Stmt::Goto { taken, .. } => vec![&mut **taken],
             Stmt::Case { arms, .. } => arms.iter_mut().map(|(_, (_, a))| a).collect(),
             Stmt::CasePlace { arms, .. } => arms.iter_mut().map(|(_, a)| a).collect(),
             Stmt::Jump { .. }

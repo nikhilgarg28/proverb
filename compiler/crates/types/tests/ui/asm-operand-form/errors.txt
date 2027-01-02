@@ -1,0 +1,50 @@
+warning[W0003]: `form` is never used
+ --> app/main.prvb:9:13
+  |
+9 |         let form = operand!(rcx);
+  |             ^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+9 |         let _form = operand!(rcx);
+
+error[P0200]: expected `u64`, found `Operand`
+   --> app/main.prvb:10:23
+    |
+ 10 |         mov(&mut rax, operand!(rcx));
+    |                       ^^^^^^^^^^^^^ this is `Operand`
+   ::: foundation/arch/x86_64.prvb:254:39
+    |
+254 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                                       --- the parameter `s` is `u64`
+
+error[P0292]: `rcx.get()` is a value, and `operand!` takes a register or a place in memory
+  --> app/main.prvb:16:35
+   |
+16 |         prove!(no_memory(operand!(rcx.get())));
+   |                                   ^^^^^^^^^ not an operand
+
+error[P0292]: `5` is a value, and `operand!` takes a register or a place in memory
+  --> app/main.prvb:17:35
+   |
+17 |         prove!(no_memory(operand!(5)));
+   |                                   ^ not an operand
+
+error[P0200]: expected `Operand`, found `{integer}`
+  --> app/main.prvb:18:34
+   |
+18 |         prove!(operand!(rcx) === 1);
+   |                ------------- this side determines the expected type
+   |                                  ^ this is `{integer}`
+
+error[P0292]: `operand!` stands only in asm code and in the signature of an instruction
+  --> app/main.prvb:22:38
+   |
+22 | fn outside(x: u64) needs(@(no_memory(operand!(x)))) {
+   |                                      ^^^^^^^^^^^ no operand of an instruction
+
+error[P0292]: `operand!` stands only in asm code and in the signature of an instruction
+  --> app/main.prvb:23:22
+   |
+23 |     prove!(no_memory(operand!(x)));
+   |                      ^^^^^^^^^^^ no operand of an instruction
+

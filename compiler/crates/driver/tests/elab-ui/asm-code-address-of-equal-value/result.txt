@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove `(x.ptr().register_address() === y.ptr().register_address())`
+ --> app/main.prvb:3:53
+  |
+3 | fn same_value(x: &u64, y: &u64) needs(@(x === y)) { prove!(x.ptr().register_address() === y.ptr().register_address()); }
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = `linear` read 4 products, quotients or remainders of non-numeral terms as unknowns; state the step with `by` or as a named fact
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

@@ -1,0 +1,17 @@
+// What a block writes through an address is known in the block, and of what
+// it leaves alone all stays known (`asm.block.facts`).
+use foundation::arch::x86_64::mov_mem;
+fn other(y: u64) needs(@(y === 4)) {
+    let mut x = 1u64;
+    asm x86_64 [rdi = x.ptr()] { mov_mem(rdi.mem(&mut x), 9); prove!(x === 9); }
+    prove!(y === 4);
+}
+fn whole(x: &mut u64) gives(@(final!(x) === 9)) {
+    asm x86_64 [rdi = x.ptr()] { mov_mem(rdi.mem(&mut x), 9); }
+}
+fn after() {
+    let mut x = 1u64;
+    whole(&mut x);
+    prove!(x === 9);
+}
+fn main() { }

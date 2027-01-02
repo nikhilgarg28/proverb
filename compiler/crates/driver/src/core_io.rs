@@ -67,8 +67,9 @@ pub fn read(text: &str) -> Result<Chapter13> {
         if input.target.is_some() && target.pointer_width.bits() != width {
             return Err(invalid("target and Core pointer widths disagree"));
         }
-        target.pointer_width = proverb_target::PointerWidth::from_bits(width)
+        let width = proverb_target::PointerWidth::from_bits(width)
             .ok_or_else(|| invalid("invalid pointer width"))?;
+        target = target.with_pointer_width(width);
     }
     if input.target.is_some() && target.scalar_align != input.program.scalar_align {
         return Err(invalid("target and Core scalar alignments disagree"));

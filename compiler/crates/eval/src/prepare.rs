@@ -154,6 +154,7 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
                 "pointerCast"
             }
             Value::PointerAddress(_) => "pointerAddress",
+            Value::AddressPointer(_) => "addressPointer",
             Value::PointerTag(..) => "pointerTag",
             Value::PointerClear(..) => "pointerClear",
             Value::StartThread(..) | Value::JoinThread(_) => "thread",
@@ -183,6 +184,7 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
         Stmt::CaseMove(..) => "caseMove",
         Stmt::CaseShared(..) => "caseShared",
         Stmt::Assert(_) => "assert",
+        Stmt::Asm(_) => "asm",
         Stmt::Store(..) => "store",
         Stmt::CopyBytes(..) => "copyBytes",
         Stmt::MoveBytes(..) => "moveBytes",

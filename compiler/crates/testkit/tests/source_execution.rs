@@ -1916,7 +1916,7 @@ fn a_law_denies_a_member_or_goes_on_from_it() {
 fn a_programs_own_corp_keeps_a_value_that_may_not_be_lost() {
     let text = include_str!("source-runs/own-corp.prvb");
     assert_source_returns_42(text);
-    let owns = "claimed((x.at)(l.addr().blk)) === true";
+    let owns = "claimed((x.at)(l.block_addr().blk)) === true";
     assert_eq!(text.matches(owns).count(), 1);
     let error = proverb_testkit::checked::with_program(
         &text.replace(owns, "true === false"),

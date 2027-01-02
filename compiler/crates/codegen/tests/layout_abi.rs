@@ -285,6 +285,8 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         structs.push(StructDecl {
+                            address: false,
+                            register: None,
                             cell: None,
                             fixed_layout: false,
                             coerce_field: None,
@@ -382,6 +384,8 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         enums.push(EnumDecl {
+                            in_register: false,
+                            in_memory: false,
                             storage: None,
                             fixed_layout: false,
                             name: n.clone(),

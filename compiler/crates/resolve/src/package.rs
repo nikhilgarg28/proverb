@@ -946,6 +946,72 @@ impl World {
         self.module(root).children.get(name).copied()
     }
 
+    /// The type of a register, `Rax` of `foundation::arch::x86_64`, if this
+    /// build has the architecture and declares it (`asm.reg`).
+    pub fn register_type(&self, arch: &str, name: &str) -> Option<ItemId> {
+        let module = self.arch_module(arch)?;
+        self.module(module).names.get(name)?.first().copied()
+    }
+
+    /// The type of an instruction's parameter for the label that it jumps to
+    /// (`asm.jump`), if this build has the architecture.
+    pub fn label_type(&self, arch: &str) -> Option<ItemId> {
+        self.register_type(arch, "Label")
+    }
+
+    /// Whether an item is the type of the labels of an architecture.
+    pub fn is_label(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Label" && self.in_arch(item.module)
+    }
+
+    /// `foundation::arch::x86_64`, if this build has the architecture.
+    pub fn arch_module(&self, arch: &str) -> Option<ModuleId> {
+        let root = self.packages[self.foundation?.0 as usize].root;
+        let arches = *self.module(root).children.get("arch")?;
+        self.module(arches).children.get(arch).copied()
+    }
+
+    /// Whether an item is `foundation::arch::Mem`, the type of an
+    /// instruction's parameter for a place in memory (`asm.operand.memory`).
+    pub fn is_memory(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Mem" && self.in_arch(item.module) && self.module(item.module).path.len() == 2
+    }
+
+    /// `foundation::arch::Operand`, the type of the form of an operand
+    /// (`asm.operand.form`).
+    pub fn operand_type(&self) -> Option<ItemId> {
+        let root = self.packages[self.foundation?.0 as usize].root;
+        let arches = *self.module(root).children.get("arch")?;
+        self.module(arches).names.get("Operand")?.first().copied()
+    }
+
+    /// Whether an item is `foundation::arch::Address`, the type of an
+    /// instruction's parameter for an address as a number (`core.asm.addr`).
+    pub fn is_address(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Address"
+            && self.in_arch(item.module)
+            && self.module(item.module).path.len() == 2
+    }
+
+    /// Whether a module is `foundation::arch` or one inside it, which alone
+    /// declares instructions (`asm.instr`).
+    pub fn in_arch(&self, module: ModuleId) -> bool {
+        let module = self.module(module);
+        self.foundation == Some(module.package)
+            && module.path.get(1).is_some_and(|name| name == "arch")
+    }
+
+    /// Whether a declaration is an instruction (`asm.instr`).
+    pub fn is_instruction(&self, item: &Item) -> bool {
+        item.kind == ItemKind::Fn && self.in_arch(item.module) && {
+            let file = self.file(item.file);
+            instruction_attr(file.parsed.tree.node(item.node), &file.text).is_some()
+        }
+    }
+
     /// The module `foundation::<name>`, if the crate below `std` is loaded
     /// and has it.
     pub fn foundation_module(&self, name: &str) -> Option<ModuleId> {
@@ -1663,6 +1729,28 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
             && toks[2].text(text) == "Erase"
             && toks[3].kind() == K::RParen
     })
+}
+
+/// `#[instruction("adc {d}, {s}")]` on a function: the assembler text of
+/// the one machine instruction it is (`asm.instr`, RFC 0121).
+pub fn instruction_attr(
+    decl: proverb_syntax::Node<'_>,
+    text: &(impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+) -> Option<String> {
+    use proverb_syntax::Kind as K;
+    decl.children()
+        .filter(|c| c.kind() == K::Attr)
+        .find_map(|attr| {
+            let mut tokens = attr
+                .children()
+                .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket));
+            let name = tokens.next()?;
+            if name.text(text) != "instruction" {
+                return None;
+            }
+            let written = tokens.find(|t| t.kind() == K::Str)?.text(text);
+            Some(written.trim_matches('"').to_owned())
+        })
 }
 
 /// Whether an enum's variant stands for the forms with no name of their own,

@@ -1,0 +1,8 @@
+use foundation::arch::x86_64::mov;
+
+// a right to one element, at the address of another
+fn neighbour(xs: &[u64]) -> u64 needs(@(1 < xs.len())) {
+    asm x86_64 [rdi = xs.ptr()] { mov(&mut rax, rdi.at(8).mem(&xs[0])); rax.get() }
+}
+
+fn main() {}

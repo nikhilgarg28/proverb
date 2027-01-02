@@ -248,7 +248,9 @@ impl<'a> Declarations<'a> {
             .peekable();
         if values.peek().is_some() || associated.peek().is_some() {
             let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
-            let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
+            let registers = crate::Registers::new(world, sigs);
+            let reader = crate::Reader::new(resolved);
+            let cx = crate::body_context(reader, sigs, &foreign, &registers, false);
             // the circles that a constant or static is in, each once
             let mut circles: Vec<Vec<Spot>> = Vec::new();
             let mut settle = |spot, file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {

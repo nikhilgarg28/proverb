@@ -163,6 +163,8 @@ block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
             | expr `;`
+            | label `:` (`needs` `(` list(entry) `)`)?      -- only in asm code
+label       = `'` name                                      -- with no `'` directly after it
 bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
@@ -245,6 +247,7 @@ parentheses:
 | Form | Arguments |
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
+| `operand!` | one operand of an instruction |
 | `held!` | one value |
 | `decide!`, `classical!` | one proposition |
 | `matches!` | an expression, a pattern and an optional `if` guard |
@@ -532,11 +535,18 @@ fn walk(xs: Items) {
         x + second(xs)?
     };
     let high = asm x86_64 [rax = a, rcx = b] {
+        prove!(no_constant(operand!(rcx)));
         mul(rcx);
         rdx.get()
     };
     asm aarch64 {
         nop();
+    }
+    asm x86_64 [rcx = n] {
+    'next: needs(@(rcx.get() > 0), left: @(ready(rcx)))
+        dec(&mut rcx);
+        jne('next) # (_, left);
+    'done:
     }
     if ok: (h: valid(x)) && ready {
         return x;

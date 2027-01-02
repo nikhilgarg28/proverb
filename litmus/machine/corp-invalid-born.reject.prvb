@@ -9,18 +9,18 @@ struct Loose { _seal: () }
 impl Corp for Loose {
     type Stake = Owned;
     logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::lives(m, x) && m.no_linear() }  // only: every block x names is live, and no value must be ended
-    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::invalid_range(a, n, al) }  // names the block, but no charter allows it
+    logic fn born(a: BlockAddr, n: Nat, al: Nat) -> Owned { Owned::invalid_range(a, n, al) }  // names the block, but no charter allows it
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { _ }
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
     { _ } //~ error[P0312]: cannot prove
-    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n, al)
              ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
     { _ }
-    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
     { _ }
-    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: BlockAddr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
     { Owned::lives_born(m, x, a, n, al) }
     logic fn owns(x: Owned, l: Loc) -> Prop { false }

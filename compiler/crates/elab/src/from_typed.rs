@@ -40,6 +40,7 @@ use proverb_typed as t;
 
 mod apart;
 mod arrays;
+mod asm;
 mod binding;
 mod by_form;
 mod common;
@@ -66,6 +67,7 @@ mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
+mod addresses;
 mod cycles;
 mod entries;
 mod evidence;
@@ -196,6 +198,20 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+    /// The parameters that a call lends a place for, each with a way of
+    /// fields, whose pointer the signature names: Core's first `needs`
+    /// entries (`core.place.ptr.param`).
+    #[serde(default)]
+    pointers: Vec<(usize, Vec<String>)>,
+    /// The parameters of an instruction whose form its signature names, each
+    /// with the path of the type `Operand`: the entries after those of the
+    /// pointers (`core.asm.form`).
+    #[serde(default)]
+    forms: Vec<(usize, String)>,
+    /// The proofs among its entries that ask for the form of an operand,
+    /// for the errors about them.
+    #[serde(default)]
+    asked: Vec<asm::Asked>,
 }
 
 /// The parameters a declaration bounds `Closed` (`gen.any.closed`).
@@ -296,6 +312,9 @@ pub struct Env {
     slice_bound: Option<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
+    /// The number of each register that has one, by the path of the struct
+    /// that names it (`core.asm.form`).
+    registers: LayeredMap<String, u32>,
     /// The models of runtime structs and enums, by the declaration's path:
     /// an inductive type over the models of the type parameters, with the
     /// declaration's variants (`mk` for a struct), each field's model in
@@ -756,6 +775,7 @@ impl Env {
         self.linear_tokens.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
+        self.registers.freeze();
         self.models.freeze();
         self.logic_fns.freeze();
         self.logic_types.freeze();
@@ -1266,6 +1286,7 @@ pub fn drop_sig() -> c::FnSig {
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
+        instruction: None,
         module: None,
     }
 }
@@ -1663,6 +1684,7 @@ impl Env {
             byte_views: BTreeSet::new(),
             slice_bound: None,
             logical_adts: LayeredMap::new(),
+            registers: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
             model_inductives: LayeredVec::new(),
@@ -1929,8 +1951,10 @@ impl Env {
                     let path = path.to_string();
                     if f.body.is_none()
                         && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
-                        // a layout's takes the target's largest size first
+                        // a layout's takes the target's largest size first,
+                        // and an address is read as its number
                         && !name.starts_with("Layout.")
+                        && name != "Ptr.virtual"
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }
@@ -2083,6 +2107,9 @@ impl Env {
                         env.one_thread = Some(path.to_string());
                     }
                     aggregates.push(d);
+                    if let Some(n) = s.register.as_ref().and_then(|r| asm::register(r).number()) {
+                        env.registers.insert(path.to_string(), n);
+                    }
                     if s.logical {
                         env.logical_adts
                             .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
@@ -2780,7 +2807,11 @@ impl Env {
                 self.tuple_accessors.insert(path.to_string());
             }
         }
-        if !f.gives.is_empty() || !f.logical_results.is_empty() {
+        if !f.gives.is_empty()
+            || !f.logical_results.is_empty()
+            || !f.pointers.is_empty()
+            || !f.forms.is_empty()
+        {
             let release = f.gives.iter().filter(|g| g.at_release).count();
             self.gives.insert(
                 path.to_string(),
@@ -2791,6 +2822,9 @@ impl Env {
                     only_results: only_logical(d, f),
                     open: 0,
                     wraps: wraps(d, f),
+                    pointers: addresses::named(d, f),
+                    forms: addresses::formed(d, f),
+                    asked: asm::asked(d, f),
                 },
             );
         }
@@ -3927,6 +3961,11 @@ fn elaborate_with_reads(
                             ranges: body.ranges,
                             moved_reads: body.moved_reads,
                             strategies: body.strategies,
+                            registers: body.registers,
+                            pointers: body.pointer_proofs,
+                            addresses: body.addresses,
+                            parts: body.parts,
+                            forms: body.asked_forms,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -3962,6 +4001,10 @@ fn elaborate_with_reads(
                     let copy = |t: &c::Ty| tys.env.copy(&scope, t);
                     let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
                     (Some(body), Origins::default(), prims)
+                }
+                None if f.attrs.lang.as_deref() == Some(ADDRESS) => {
+                    let body = address_body(st, d.node, &sig)?;
+                    (Some(body), Origins::default(), BTreeMap::new())
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
             };
@@ -4196,6 +4239,8 @@ fn elaborate_with_reads(
                 coerce_field: s.coerce_field,
                 closed: closed_params(&s.type_params),
                 c_abi: s.c_abi,
+                address: s.address,
+                register: s.register.as_ref().map(asm::register),
                 merged: s.merged,
                 model,
                 own,
@@ -4268,6 +4313,8 @@ fn elaborate_with_reads(
                     .observations
                     .get(d.path_of(d.path))
                     .map(|t| c::tree::id(st, t)),
+                in_register: e.in_register,
+                in_memory: e.in_memory,
                 phantom: e.phantom,
             }))
         }
@@ -7384,7 +7431,7 @@ fn unfilled(
             ..error(node, "", None, true)
         },
         Some(Why::Note(note)) => unproved(Some(note.into())),
-        None => unproved(None),
+        Some(Why::False) | None => unproved(None),
     }
 }
 
@@ -8251,6 +8298,8 @@ fn intrinsic_sig(
             ty: c::LogicalTy::Ty {
                 r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
+            place: None,
+            form: None,
         }]
     } else {
         vec![]
@@ -8269,6 +8318,7 @@ fn intrinsic_sig(
         erased: false,
         intrinsic: Some(i),
         closed: vec![],
+        instruction: None,
         module: None,
     };
     c::check::intrinsic_ok(i, &sig, &mut |_| false, None, &|_| None).then_some((name, sig))
@@ -10005,6 +10055,7 @@ impl Types<'_> {
             {
                 None
             }
+            Some(item) if item == ADDRESS && f.body.is_none() => None,
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item)
@@ -10109,7 +10160,14 @@ impl Types<'_> {
         }
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..params.len()];
-        let mut needs = vec![];
+        let mut needs = addresses::entries(st, f, names);
+        for (x, ty) in &f.forms {
+            let ty = self.logical_type(node, *ty)?;
+            let ty = c::LogicalTy::Ty {
+                r#type: c::tree::id(st, &ty),
+            };
+            needs.push(addresses::form_entry(&names[x.0 as usize], ty));
+        }
         let mut sig_holes = vec![];
         for p in &proofs {
             let prop = self.proof_pattern(
@@ -10122,6 +10180,8 @@ impl Types<'_> {
                 ty: c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &prop),
                 },
+                place: None,
+                form: None,
             });
         }
         for q in f.needs.iter().filter(|q| !self.value_entry(q.ty)) {
@@ -10139,6 +10199,8 @@ impl Types<'_> {
             needs.push(c::NeedsParam {
                 name: names[q.local.0 as usize].clone(),
                 ty,
+                place: None,
+                form: None,
             });
         }
         // the logical results come first: the result's type and the later
@@ -10178,6 +10240,11 @@ impl Types<'_> {
             gives.push((name, ty));
         }
         let mut sig = c::FnSig {
+            instruction: f.attrs.instruction.as_ref().map(|i| c::Instruction {
+                jump: i.jump.clone(),
+                arch: i.arch.clone(),
+                text: i.text.clone(),
+            }),
             type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
             params,
@@ -10459,6 +10526,36 @@ fn prim_call_body(
     (body, BTreeMap::from([(g, prim.into())]))
 }
 
+/// `r := addr q; return r`, with `q` the pointer that `sig` names: the body of
+/// [`ADDRESS`] (`core.rval.addr`). What it gives is proved like that of any
+/// other body.
+fn address_body(st: &mut Store, node: t::NodeId, sig: &c::FnSig) -> R<c::Stmt> {
+    let pointer = sig.needs.iter().find(|q| q.place.is_some());
+    let (Some(pointer), c::FnResult::Owned { ty }) = (pointer, &sig.ret) else {
+        return unsupported(node, "a function for an address of this signature");
+    };
+    let r = c::Place::Loc {
+        x: "$r".to_string(),
+    };
+    let gives = (0..sig.gives.len() as u32).map(|id| c::LArg::Term {
+        t: c::tree::id(st, &c::TmTree::Hole { id }),
+    });
+    Ok(c::Stmt::Var {
+        x: "$r".to_string(),
+        ty: ty.clone(),
+        rest: Box::new(c::Stmt::Assign {
+            p: r.clone(),
+            r: c::RVal::Addr {
+                q: pointer.name.clone(),
+            },
+            rest: Box::new(c::Stmt::Ret {
+                o: c::Operand::Copy { p: r },
+                gives: gives.collect(),
+            }),
+        }),
+    })
+}
+
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
 /// (`mod.std.lang`, RFC 0018), with the integer type it is at; an
 /// operation with no mode leaves `<mode>` out.
@@ -10687,6 +10784,22 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
+    /// The holes that say a register holds a value, each at the register it
+    /// reads (`asm.reg.read`).
+    pub registers: BTreeMap<u32, t::NodeId>,
+    /// The register and the pointer of each `r.ptr(q)`, by the hole of the
+    /// proof that the register holds that pointer's address
+    /// (`core.rval.ptr`).
+    pub pointers: BTreeMap<u32, (t::NodeId, t::NodeId)>,
+    /// The place each memory operand of asm code lends, by the hole of the
+    /// proof that its address is that place's.
+    pub addresses: BTreeMap<u32, t::NodeId>,
+    /// The registers given for a smaller integer, with its bits, by the hole
+    /// of the proof that the number fits (`core.asm.part`).
+    pub parts: BTreeMap<u32, (t::NodeId, u32)>,
+    /// The operands whose form an instruction asks for, by the hole of the
+    /// proof (`core.asm.form`).
+    pub forms: BTreeMap<u32, asm::AskedForm>,
     /// Uses of unavailable opaque locals whose lowered type is Copy.
     pub moved_reads: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
@@ -10782,6 +10895,36 @@ enum Frame {
     },
     Destruct {
         p: c::Place,
+    },
+    /// The start of asm code (`core.asm`).
+    Asm {
+        arch: String,
+        inputs: Vec<String>,
+        new: Vec<String>,
+    },
+    /// `q`, the pointer of a place, and what is known of its address
+    /// (`core.place.ptr`).
+    Address {
+        q: String,
+        h: String,
+        p: c::Place,
+    },
+    /// The end of asm code, and of the registers `gone`.
+    EndAsm {
+        gone: Vec<String>,
+    },
+    /// Labels whose paths split here (`asm.label`), each with the code after
+    /// it, and the code from here to the first label. One of them is `None`:
+    /// it is the rest of the block.
+    Labels {
+        points: Vec<(c::LabelHead, Option<Closed>)>,
+        rest: Option<Closed>,
+    },
+    /// A conditional jump: the rest of the block is where it does not jump.
+    Branch {
+        r: c::RVal,
+        h: String,
+        taken: Closed,
     },
     /// Fix the variant of a union place (`core.check.select`).
     Select {
@@ -10891,15 +11034,18 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
+/// `foundation::mem::address`, whose body the compiler writes.
+const ADDRESS: &str = "mem.address";
 /// std's function that lends a shared static (`static.shared`). Core has a
 /// function for each static instead ([`static_lender`]).
 const SHARED: &str = "mem.static_shared";
 
-/// A form whose value comes from more than one arm.
+/// A form whose value comes from code of its own, such as an arm.
 fn arms(e: &t::Expr) -> bool {
     matches!(
         e.kind,
         t::ExprKind::Block(_)
+            | t::ExprKind::Asm(_)
             | t::ExprKind::If { .. }
             | t::ExprKind::IfLet { .. }
             | t::ExprKind::Match { .. }
@@ -11097,6 +11243,54 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
+                Frame::Address { q, h, p } => (c::Stmt::Address { q, h, p, rest }, vec![], chain),
+                Frame::Asm { arch, inputs, new } => {
+                    let start = c::Stmt::Asm {
+                        arch,
+                        inputs,
+                        new,
+                        rest,
+                    };
+                    (start, vec![], chain)
+                }
+                Frame::EndAsm { gone } => (c::Stmt::EndAsm { gone, rest }, vec![], chain),
+                Frame::Labels {
+                    points,
+                    rest: first,
+                } => {
+                    let mut open = Some((*rest, reverse(chain)));
+                    let mut code = |closed: Option<Closed>| {
+                        closed
+                            .or_else(|| open.take())
+                            .expect("one code is the rest of the block")
+                    };
+                    let (first, origins) = code(first);
+                    let mut children = vec![origins];
+                    let mut closed = vec![];
+                    for (head, body) in points {
+                        let (body, origins) = code(body);
+                        closed.push((head, body));
+                        children.push(origins);
+                    }
+                    let labels = c::Stmt::Labels {
+                        points: closed,
+                        rest: Box::new(first),
+                    };
+                    (labels, children, vec![])
+                }
+                Frame::Branch {
+                    r,
+                    h,
+                    taken: (taken, origins),
+                } => {
+                    let branch = c::Stmt::Branch {
+                        r,
+                        h,
+                        taken: Box::new(taken),
+                        rest,
+                    };
+                    (branch, vec![origins], chain)
+                }
                 Frame::Select { p, v, proof, h } => {
                     let select = c::Stmt::Select {
                         p,
@@ -11582,6 +11776,9 @@ struct Seg {
     /// by the local (see `Body::name_values`). A path starts with its
     /// parent's: what a path binds is not bound past its end.
     values: BTreeMap<String, String>,
+    /// The names of pointers that are named here ([`addresses::name`]), as
+    /// `values`.
+    pointers: BTreeSet<String>,
     /// The proof that this path hands on under each name that a `let` after
     /// a form with branches gives it (`fn.contract.tail.branches`).
     given: BTreeMap<t::LocalId, String>,
@@ -11594,6 +11791,7 @@ impl Seg {
             flow,
             tail: None,
             values: BTreeMap::new(),
+            pointers: BTreeSet::new(),
             given: BTreeMap::new(),
         }
     }
@@ -11996,6 +12194,12 @@ struct Body<'a> {
     /// What that call calls, and its arguments: its result's type is the
     /// declared one at these.
     fresh_call: Option<(c::Target, Vec<c::Arg>)>,
+    /// The names of the pointers that the signature gives the body
+    /// (`core.place.ptr.param`).
+    given_pointers: BTreeSet<String>,
+    /// What the last read of each register named what it holds, which an
+    /// address formed from it speaks of (`core.asm.form.memory`).
+    read_registers: BTreeMap<String, String>,
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
@@ -12076,10 +12280,20 @@ struct Body<'a> {
     bounds: BTreeMap<u32, t::NodeId>,
     /// The ranges whose bounds are facts of the block.
     ranges: Vec<t::NodeId>,
+    /// See [`Origins::forms`].
+    asked_forms: BTreeMap<u32, asm::AskedForm>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of the `gives` proved at the exits of a try block.
     guarantees: BTreeSet<u32>,
+    /// The holes that say a register holds a value.
+    /// See [`Origins::pointers`].
+    pointer_proofs: BTreeMap<u32, (t::NodeId, t::NodeId)>,
+    registers: BTreeMap<u32, t::NodeId>,
+    /// See [`Origins::parts`].
+    parts: BTreeMap<u32, (t::NodeId, u32)>,
+    /// See [`Origins::addresses`].
+    addresses: BTreeMap<u32, t::NodeId>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -12159,6 +12373,13 @@ struct Body<'a> {
     exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
     lent: Vec<(Held, t::Mode)>,
+    /// The registers of the asm block whose instructions these are
+    /// (`asm.code`).
+    asm_registers: Option<Vec<String>>,
+    /// The variables that the asm code written writes in memory.
+    asm_changed: Vec<String>,
+    /// The labels of its asm code, in the order of the text.
+    asm_labels: Vec<asm::Label>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -12398,6 +12619,7 @@ fn root(p: &c::Place) -> Option<&str> {
         c::Place::Stat { .. } => None,
         c::Place::Field { p, .. }
         | c::Place::Elem { p, .. }
+        | c::Place::ElemAt { p, .. }
         | c::Place::Fixed { p, .. }
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
@@ -12550,8 +12772,10 @@ impl GivenValue {
 /// The roots of the places a call's argument lends.
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
-        c::Arg::Val { .. } => &[],
-        c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
+        c::Arg::Val { .. } | c::Arg::Part { .. } | c::Arg::Addr { .. } => &[],
+        c::Arg::Shr { p } | c::Arg::Mut { p } | c::Arg::Mem { p, .. } | c::Arg::MemAt { p, .. } => {
+            std::slice::from_ref(p)
+        }
         c::Arg::Shrs { ps } | c::Arg::Muts { ps, .. } | c::Arg::Group { ps, .. } => &ps[..],
     };
     ps.iter().filter_map(root).map(str::to_string).collect()
@@ -12654,6 +12878,16 @@ impl<'a> Body<'a> {
                 let Some(tail) = tail else {
                     return unsupported(value.node, "a logical block without a result");
                 };
+                this.at = tail.node;
+                this.kept_assign(h, tail)
+            });
+        }
+        if let t::ExprKind::Asm(asm) = &value.kind {
+            return self.asm_with(asm, false, |this, tail| {
+                let Some(tail) = tail else {
+                    return unsupported(value.node, "a logical block without a result");
+                };
+                this.at = tail.node;
                 this.kept_assign(h, tail)
             });
         }
@@ -13135,6 +13369,8 @@ impl<'a> Body<'a> {
                 .collect(),
             names,
             fresh: 0,
+            given_pointers: addresses::of_signature(sig),
+            read_registers: BTreeMap::new(),
             seg: Seg::new(flow),
             loops: vec![],
             owned,
@@ -13160,6 +13396,11 @@ impl<'a> Body<'a> {
             ranges: vec![],
             strategies: BTreeMap::new(),
             guarantees: BTreeSet::new(),
+            registers: BTreeMap::new(),
+            pointer_proofs: BTreeMap::new(),
+            addresses: BTreeMap::new(),
+            parts: BTreeMap::new(),
+            asked_forms: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             operand_temps: BTreeMap::new(),
@@ -13182,6 +13423,9 @@ impl<'a> Body<'a> {
                 f.ret_places.iter().map(|m| *m == t::Mode::Mut).collect()
             },
             holds: vec![],
+            asm_registers: None,
+            asm_changed: vec![],
+            asm_labels: vec![],
             ahead: Ahead::default(),
             alias_holds: vec![],
             found: vec![],
@@ -13628,7 +13872,9 @@ impl<'a> Body<'a> {
             true => self.index_bounds(e.node, entries),
             false => entries,
         });
-        let gives = self.tys.gives_count(&self.tys.path(callee.item));
+        let target = self.tys.path(callee.item);
+        largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
+        let gives = self.tys.gives_count(&target);
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
         if self.in_head
@@ -13760,6 +14006,7 @@ impl<'a> Body<'a> {
             }),
             closed: vec![],
             module: None,
+            instruction: None,
         };
         self.prims.insert(g.clone(), sig.into());
         Ok(c::Target {
@@ -14055,6 +14302,10 @@ impl<'a> Body<'a> {
         if self.level > 0 {
             match &f {
                 Frame::Assign {
+                    r: c::RVal::Call { binds, .. },
+                    ..
+                }
+                | Frame::Branch {
                     r: c::RVal::Call { binds, .. },
                     ..
                 }
@@ -14382,6 +14633,7 @@ impl<'a> Body<'a> {
                     }
                     return Ok(());
                 }
+                t::ExprKind::Asm(_) => {}
                 _ if arms(e) => {
                     return unsupported(
                         e.node,
@@ -16460,6 +16712,7 @@ impl<'a> Body<'a> {
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
         let path = Seg {
             values: self.seg.values.clone(),
+            pointers: self.seg.pointers.clone(),
             given: self.seg.given.clone(),
             ..Seg::new(flow)
         };
@@ -17982,6 +18235,7 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
+            t::Stmt::Label(label) => label.node,
         };
         match s {
             // A diverging initializer produces no binding, even when
@@ -18134,7 +18388,10 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Proof
                 || (matches!(
                     e.kind,
-                    t::ExprKind::Block(_) | t::ExprKind::If { .. } | t::ExprKind::Match { .. }
+                    t::ExprKind::Block(_)
+                        | t::ExprKind::Asm(_)
+                        | t::ExprKind::If { .. }
+                        | t::ExprKind::Match { .. }
                 ) && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
             {
                 let x = self.local(*local);
@@ -18241,6 +18498,7 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
+            t::Stmt::Label(label) => return unsupported(label.node, "a label outside asm code"),
         }
         if !self.ended() {
             self.end_temps(depth)?;
@@ -18712,7 +18970,12 @@ impl<'a> Body<'a> {
         }
         let branches = matches!(
             e.kind,
-            K::Block(_) | K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Return(_)
+            K::Block(_)
+                | K::Asm(_)
+                | K::If { .. }
+                | K::IfLet { .. }
+                | K::Match { .. }
+                | K::Return(_)
         );
         if matches!(dest, Dest::Results) && !branches {
             // what does not return, `unreachable(_)`, ends the path
@@ -18756,6 +19019,7 @@ impl<'a> Body<'a> {
                 body,
             } => self.using(periods, heads, pat.as_ref(), body, dest),
             K::Block(b) => self.block(b, dest),
+            K::Asm(asm) => self.asm(asm, dest),
             K::If {
                 cond,
                 then,
@@ -20141,6 +20405,13 @@ impl<'a> Body<'a> {
                 })
             }
             K::FnItem(callee) => {
+                let path = self.tys.path(callee.item);
+                if !self.tys.gives_count(&path).pointers.is_empty() {
+                    return unsupported(
+                        e.node,
+                        "a function whose signature names a pointer, as a value",
+                    );
+                }
                 let f = self.target(e.node, callee)?;
                 match f.callee {
                     c::Callee::Fn { g } => Ok(c::Operand::FnAddr {
@@ -20672,6 +20943,7 @@ impl<'a> Body<'a> {
                 f: field.clone(),
             }),
             K::Deref(call) => self.place_from(call),
+            K::Held { register } => self.held(e, register),
             // A selected transparent accessor and its underlying projection
             // both require the same checked physical bound (core.check.element).
             K::Index {
@@ -20695,6 +20967,14 @@ impl<'a> Body<'a> {
                     return unsupported(e.node, "an index into this type");
                 }
                 let p = self.place_from(base)?;
+                if index.role == t::Role::Term {
+                    let index = self.logic_term(index)?;
+                    return Ok(c::Place::ElemAt {
+                        p: Box::new(p),
+                        index: self.id(&index),
+                        proof: self.bounds_slot(e.node, proof.as_ref())?,
+                    });
+                }
                 let index = self.index_operand(index)?;
                 let proof = self.bounds_slot(e.node, proof.as_ref())?;
                 Ok(c::Place::Elem {
@@ -20766,8 +21046,8 @@ impl<'a> Body<'a> {
                             logic::Scope::in_body(&self.contract, &self.names, self.next_id);
                         scope.parts = parts;
                         let prop = self.tys.proof_type(h, &value, &mut scope)?;
-                        let (next, strategies) = scope.numbered();
-                        self.numbered(next, strategies);
+                        let numbered = scope.numbered();
+                        self.numbered(numbered)?;
                         let Some(at) = self.integer_snapshot(&hi) else {
                             return unsupported(e.node, "a range endpoint without a snapshot");
                         };
@@ -20899,8 +21179,8 @@ impl<'a> Body<'a> {
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
             s.parts = parts;
             let r#type = self.tys.entry_type(a.node, a.ty, &mut s)?;
-            let (next, strategies) = s.numbered();
-            self.numbered(next, strategies);
+            let numbered = s.numbered();
+            self.numbered(numbered)?;
             logic::first_order_match(pattern, &r#type, &mut solved);
         }
         solved
@@ -21226,15 +21506,19 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.stated = &self.stated;
         let hole = self.tys.hole_at(id, node, &mut s)?;
-        let (next, strategies) = s.numbered();
-        self.numbered(next, strategies);
+        let numbered = s.numbered();
+        self.numbered(numbered)?;
         Ok(hole)
     }
 
     /// Take over what a scope of this body numbered.
-    fn numbered(&mut self, next: Option<u32>, strategies: Vec<(u32, t::NodeId)>) {
-        self.next_id = next.unwrap_or(self.next_id);
-        self.strategies.extend(strategies);
+    fn numbered(&mut self, numbered: logic::Numbered) -> R<()> {
+        self.next_id = numbered.next.unwrap_or(self.next_id);
+        self.strategies.extend(numbered.strategies);
+        for (q, place) in numbered.pointers {
+            self.point(q, &place)?;
+        }
+        Ok(())
     }
 
     /// A call of the primitive operation `prim` on `args`; a proved one
@@ -21369,8 +21653,8 @@ impl<'a> Body<'a> {
                 file: None,
             });
         }
-        let (next, strategies) = scope.numbered();
-        self.numbered(next, strategies);
+        let numbered = scope.numbered();
+        self.numbered(numbered)?;
         let supplied = holes::subst_under(&supplied, &[(PRED.into(), tr::bound(0))]);
         let required = holes::subst_under(&required, &[(PRED.into(), tr::bound(1))]);
         let mut subst = vec![];
@@ -21980,6 +22264,16 @@ impl<'a> Body<'a> {
                 let Some(tail) = tail else {
                     return unsupported(e.node, "a proof block without a result");
                 };
+                this.at = tail.node;
+                this.fact_value(x, tail, written)
+            });
+        }
+        if let t::ExprKind::Asm(asm) = &e.kind {
+            return self.asm_with(asm, false, |this, tail| {
+                let Some(tail) = tail else {
+                    return unsupported(e.node, "a proof block without a result");
+                };
+                this.at = tail.node;
                 this.fact_value(x, tail, written)
             });
         }
@@ -22552,8 +22846,8 @@ impl<'a> Body<'a> {
             proof: c::TmTree::Hole { id },
         });
         let needs = needs.collect();
-        let (next, strategies) = s.numbered();
-        self.numbered(next, strategies);
+        let numbered = s.numbered();
+        self.numbered(numbered)?;
         holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,
@@ -22727,16 +23021,44 @@ impl<'a> Body<'a> {
                     self.group_written(e, written_after(i), &mut group)?;
                     self.lend(group, *mode)
                 }
+                t::ExprKind::Memory(memory) => self.memory_at(e.node, memory)?,
+                t::ExprKind::Part { register, fits } => self.register_part(e, register, *fits)?,
+                t::ExprKind::Sum(address) => c::Arg::Addr {
+                    sum: self.address_sum(address)?,
+                },
                 _ => c::Arg::Val {
+                    // an instruction reads all of its operands itself
+                    // (`asm.operand.order`)
                     o: self.operand_before(
                         e,
-                        (i < last && !direct)
-                            || Self::copied_before_move(e, es[i + 1..].iter().map(|e| e.borrow())),
+                        self.asm_registers.is_none()
+                            && ((i < last && !direct)
+                                || Self::copied_before_move(
+                                    e,
+                                    es[i + 1..].iter().map(|e| e.borrow()),
+                                )),
                     )?,
                 },
             });
         }
-        self.reads_first(es, &mut args)?;
+        match &self.asm_registers {
+            Some(registers) => {
+                asm::operands(registers, es, &mut args)?;
+                for a in &args {
+                    if let c::Arg::Mem {
+                        m: c::Mode::Mut, p, ..
+                    }
+                    | c::Arg::MemAt {
+                        m: c::Mode::Mut, p, ..
+                    } = a
+                        && let Some(x) = root(p)
+                    {
+                        self.asm_changed.push(x.to_string());
+                    }
+                }
+            }
+            None => self.reads_first(es, &mut args)?,
+        }
         Ok(args)
     }
 
@@ -22767,7 +23089,12 @@ impl<'a> Body<'a> {
                 c::Arg::Muts { ps, .. } => ps.iter().any(overlaps),
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
-                c::Arg::Val { .. } => false,
+                // only an instruction has one, and it reads before it writes
+                c::Arg::Val { .. }
+                | c::Arg::Mem { .. }
+                | c::Arg::MemAt { .. }
+                | c::Arg::Part { .. }
+                | c::Arg::Addr { .. } => false,
             }) {
                 continue;
             }
@@ -23291,6 +23618,7 @@ impl<'a> Body<'a> {
                 // Evaluate arguments before choosing implicit permissions.
                 // A nested call may consume or produce one.
                 let args = [args, passed(needs)].concat();
+                let nodes: Vec<t::NodeId> = args.iter().map(|a| a.node).collect();
                 let mut args = self.args_with(&args, &mut |fx, i| {
                     for (at, x, prop, value) in &early {
                         if *at == i {
@@ -23302,6 +23630,10 @@ impl<'a> Body<'a> {
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
                 largs.extend(self.entries(e.node, needs, false)?);
+                let forms = self.call_forms(e.node, &target, &args)?;
+                self.ask_forms(e.node, &target, &largs, &args, &nodes);
+                largs.splice(..0, forms.into_iter().map(|t| c::LArg::Term { t }));
+                largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");
@@ -23455,6 +23787,16 @@ impl<'a> Body<'a> {
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
+            K::Address { place } => {
+                let p = self.place(place)?;
+                c::RVal::Addr {
+                    q: self.pointer(e.node, p),
+                }
+            }
+            K::PointerAddress { pointer } => c::RVal::AddrOf {
+                p: self.pointer_value(pointer)?,
+            },
+            K::PointerAt { register, pointer } => self.pointer_at(e, register, pointer)?,
             // the length of a built-in array or slice place, read while the
             // accessor calls it is reached through are held
             K::Len { base } if self.holds_accessor(base) => {
@@ -25606,9 +25948,7 @@ impl<'a> Body<'a> {
             );
         };
         let (v, n) = (v.clone(), *n);
-        let id = self.next_id;
-        self.next_id += 1;
-        let proof = self.id(&c::TmTree::Hole { id });
+        let proof = self.hole();
         let at = mem::replace(&mut self.at, col.pat.node);
         // A `Copy` union is copied out where no pattern names a part of its
         // place. `select` tells what the value is either way, by value and
@@ -27058,9 +27398,11 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val {
                 o: c::Operand::Move { p },
             } => uses.push((p, true)),
-            c::Arg::Val { .. } => {}
+            // neither is in `core.check.apart`
+            c::Arg::Val { .. } | c::Arg::Part { .. } | c::Arg::Addr { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
+            c::Arg::Mem { m, p } | c::Arg::MemAt { m, p, .. } => uses.push((p, *m == c::Mode::Mut)),
             c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
                 uses.extend(ps.iter().map(|p| (p, false)))
             }
@@ -27097,6 +27439,7 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
             c::Place::Loc { .. } | c::Place::Stat { .. } => return p,
             c::Place::Field { p: b, .. }
             | c::Place::Elem { p: b, .. }
+            | c::Place::ElemAt { p: b, .. }
             | c::Place::Fixed { p: b, .. }
             | c::Place::Range { p: b, .. }
             | c::Place::Payload { p: b, .. }
@@ -27114,6 +27457,7 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
     // evaluated steps.
     let same = |a: &c::Place, b: &c::Place| match (a, b) {
         (c::Place::Elem { index: i, .. }, c::Place::Elem { index: j, .. }) => i == j,
+        (c::Place::ElemAt { index: i, .. }, c::Place::ElemAt { index: j, .. }) => i == j,
         (c::Place::Range { lo: l1, hi: h1, .. }, c::Place::Range { lo: l2, hi: h2, .. }) => {
             l1 == l2 && h1 == h2
         }
@@ -27122,7 +27466,12 @@ fn separation(p: &c::Place, q: &c::Place) -> Separation {
         (c::Place::AnyPayload { .. }, c::Place::AnyPayload { .. }) => true,
         _ => false,
     };
-    let sequence = |a: &c::Place| matches!(a, c::Place::Elem { .. } | c::Place::Range { .. });
+    let sequence = |a: &c::Place| {
+        matches!(
+            a,
+            c::Place::Elem { .. } | c::Place::ElemAt { .. } | c::Place::Range { .. }
+        )
+    };
     match ps.into_iter().zip(qs).find(|(a, b)| !same(a, b)) {
         Some((c::Place::Field { .. }, c::Place::Field { .. })) => Separation::Disjoint,
         Some((a, b)) if sequence(a) && sequence(b) => Separation::AtElements,

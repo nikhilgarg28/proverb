@@ -10,6 +10,7 @@
 //! Files are parsed in parallel, the tables of declarations are built
 //! once, and files are then resolved in parallel against the tables.
 
+pub mod asm;
 pub mod captures;
 pub mod codes;
 mod comparison_derives;
@@ -33,7 +34,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    erase_attr, generic_for_rust, lang_attr, made_for_rust, open_declaration,
+    erase_attr, generic_for_rust, instruction_attr, lang_attr, made_for_rust, open_declaration,
 };
 /// Later stages share it.
 pub use proverb_work::map_items as in_parallel;
@@ -189,50 +190,37 @@ impl Resolved {
     }
 }
 
-/// Parse every file of the packages, in the order of the sources. The
-/// standard library the compiler was built with is parsed once in a
-/// process, and copied after that.
+/// Parse every file of the packages, in the order of the sources. A file of
+/// the standard library the compiler was built with is parsed once in a
+/// process, and copied after that. One whose text the caller has changed is
+/// parsed again, as a file that is one module.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
-    let cached = |p: &PackageSource| match &p.layout {
-        package::Layout::Embedded(input, _) if input.source.files == p.files => Some(&input.parsed),
-        _ => None,
-    };
-    let texts: Vec<_> = sources
+    let files: Vec<_> = sources
         .iter()
-        .filter(|p| cached(p).is_none())
         .flat_map(|p| {
-            let target = match &p.layout {
-                package::Layout::Embedded(_, target) => Some(*target),
+            let embedded = match &p.layout {
+                package::Layout::Embedded(input, target) => Some((input, *target)),
                 _ => None,
             };
-            p.files.iter().map(move |(_, text)| (text, target))
+            p.files.iter().enumerate().map(move |(i, file)| {
+                let cached = embedded
+                    .filter(|(input, _)| input.source.files.get(i) == Some(file))
+                    .map(|(input, _)| &input.parsed[i]);
+                (&file.1, embedded.map(|e| e.1), cached)
+            })
         })
         .collect();
-    let mut parsed = in_parallel(texts.len(), threads, |i| {
-        let (text, target) = texts[i];
-        if let Some(target) = target {
-            // Reparse an edited embedded library with its original
-            // configuration. Otherwise every target variant is visible.
-            let cfg = organization::library_configuration(false, target);
-            proverb_syntax::configuration::select(
-                proverb_syntax::parse_direct_captures(text),
-                text,
-                &cfg,
-            )
-        } else {
-            proverb_syntax::parse(text)
-        }
+    in_parallel(files.len(), threads, |i| match files[i] {
+        (_, _, Some(parsed)) => parsed.clone(),
+        // Reparse an edited embedded library with its original
+        // configuration. Otherwise every target variant is visible.
+        (text, Some(target), None) => proverb_syntax::configuration::select(
+            proverb_syntax::parse_direct_captures(text),
+            text,
+            &embedded_configuration(target),
+        ),
+        (text, None, None) => proverb_syntax::parse(text),
     })
-    .into_iter();
-    let mut out = Vec::new();
-    for p in sources {
-        if let Some(trees) = cached(p) {
-            out.extend(trees.iter().cloned());
-        } else {
-            out.extend(parsed.by_ref().take(p.files.len()));
-        }
-    }
-    out
 }
 
 /// Resolve packages whose files `parse_all` has parsed.
@@ -517,12 +505,32 @@ pub fn organized_foundation_for(target: proverb_target::Target) -> organization:
     embedded_foundation(target).clone()
 }
 
+/// What the embedded libraries are configured by: the target's ABI, and the
+/// architecture whose asm code a build can have (`asm.arch`).
+fn embedded_configuration(
+    target: proverb_target::Target,
+) -> proverb_syntax::configuration::Configuration {
+    let mut cfg = organization::library_configuration(false, target);
+    let arch = organization::foundation_configuration(target.asm());
+    cfg.declared.extend(arch.declared);
+    cfg.enabled.extend(arch.enabled);
+    cfg
+}
+
 fn embedded_foundation(target: proverb_target::Target) -> &'static organization::OrganizedCrate {
-    // The order of digits and the extent of a word both follow the target.
-    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
-        [const { std::sync::OnceLock::new() }; 4];
-    let index = usize::from(target.pointer_width == proverb_target::PointerWidth::W64)
-        + 2 * usize::from(target.endian == proverb_target::Endian::Big);
+    use proverb_target::{AsmArch, Endian, PointerWidth};
+    // The order of digits, the extent of a word and the asm code that a
+    // build can have all follow the target.
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>;
+        4 * (AsmArch::ALL.len() + 1)] =
+        [const { std::sync::OnceLock::new() }; 4 * (AsmArch::ALL.len() + 1)];
+    let arch = AsmArch::ALL
+        .iter()
+        .position(|arch| target.asm() == Some(*arch))
+        .unwrap_or(AsmArch::ALL.len());
+    let index = usize::from(target.pointer_width == PointerWidth::W64)
+        + 2 * usize::from(target.endian == Endian::Big)
+        + 4 * arch;
     VARIANTS[index].get_or_init(|| {
         let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
@@ -534,7 +542,7 @@ fn embedded_foundation(target: proverb_target::Target) -> &'static organization:
             "foundation".into(),
             files,
             parsed,
-            &organization::library_configuration(false, target),
+            &embedded_configuration(target),
         )
         .expect("the compiler embeds a complete foundation module tree")
     })

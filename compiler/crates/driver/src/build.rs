@@ -897,7 +897,31 @@ fn emit(
                         } else {
                             "program.o"
                         };
-                        timings.measure("write-artifact", || scratch.write(name, bytes))?
+                        let program =
+                            timings.measure("write-artifact", || scratch.write(name, bytes))?;
+                        let all = 0..prepared.program().functions.len();
+                        let asm = match native.retain_ir {
+                            true => None,
+                            false => asm_object(&prepared, all, loaded.cache.as_ref(), timings)?,
+                        };
+                        match asm {
+                            Some(asm) if options.emit == Emit::Exe => {
+                                extra_objects.push(scratch.write("asm.o", asm)?);
+                                program
+                            }
+                            // one object is asked for
+                            Some(asm) => {
+                                let asm = scratch.write("asm.o", asm)?;
+                                let joined = scratch.path.join("joined.o");
+                                let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+                                let mut command = Command::new(cc);
+                                command.args(["-r", "-nostdlib", "-o"]);
+                                command.arg(&joined).args([&program, &asm]);
+                                timings.measure("link", || tool(&mut command, "linking"))?;
+                                joined
+                            }
+                            None => program,
+                        }
                     }
                 }
             };
@@ -996,6 +1020,43 @@ fn publish_c_directory(scratch: &Scratch, artifact: &Path, output: &Path) -> Res
     fs::rename(artifact, output).map_err(|e| Failure::io(output, e))
 }
 
+/// The object with the functions of the asm blocks in these functions
+/// (`proverb_codegen::asm_blocks`), if there are any. LLVM compiles them:
+/// Cranelift, whose code calls them, has no assembler.
+fn asm_object(
+    prepared: &proverb_codegen::Prepared<'_>,
+    functions: impl IntoIterator<Item = usize>,
+    cache: Option<&crate::cache::TargetCache>,
+    timings: &mut Timings,
+) -> Result<Option<Vec<u8>>> {
+    let functions = functions.into_iter().filter(|&id| prepared.emits(id));
+    let blocks =
+        proverb_codegen::asm_blocks(prepared.program(), functions).map_err(backend_error)?;
+    if blocks.is_empty() {
+        return Ok(None);
+    }
+    let llvm = proverb_backend_llvm::llvm_major().map_err(backend_error)?;
+    let path = cache.map(|cache| {
+        let mut key = blake3::Hasher::new();
+        crate::cache::encode(
+            &mut key,
+            &("asm-object", llvm, blocks.keys().collect::<Vec<_>>()),
+        );
+        cache.object(key.finalize())
+    });
+    if let Some(bytes) = path.as_ref().and_then(|path| crate::cache::read(path)) {
+        timings.reuse("asm-object", 1, 0);
+        return Ok(Some(bytes));
+    }
+    let bytes = timings
+        .measure("asm-object", || proverb_backend_llvm::emit_asm(&blocks))
+        .map_err(backend_error)?;
+    timings.reuse("asm-object", 0, 1);
+    if let Some(path) = path {
+        crate::cache::write(&path, &bytes);
+    }
+    Ok(Some(bytes))
+}
 pub(crate) fn cranelift(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
@@ -1206,7 +1267,8 @@ pub(crate) fn cranelift_objects(
     let (mut reused, mut recomputed) = (0, 0);
     let (mut reused_functions, mut compiled_functions) = (0, 0);
     let mut files = Vec::new();
-    for ((module, piece, _), object) in pieces.iter().zip(objects) {
+    let mut asm_files = Vec::new();
+    for ((module, piece, functions), object) in pieces.iter().zip(objects) {
         let object = object?;
         let [read, write] = object.cache_ms;
         timings.work("native-object-cache-read", read);
@@ -1223,7 +1285,13 @@ pub(crate) fn cranelift_objects(
             }
         }
         files.push(scratch.write(&format!("module-{module}-{piece}.o"), object.bytes)?);
+        let functions = functions.iter().copied();
+        if let Some(asm) = asm_object(prepared, functions, loaded.cache.as_ref(), timings)? {
+            let name = format!("module-{module}-{piece}-asm.o");
+            asm_files.push(scratch.write(&name, asm)?);
+        }
     }
+    files.extend(asm_files);
     timings.reuse("native-object", reused, recomputed);
     timings.reuse("native-functions", reused_functions, compiled_functions);
     if let Some(cache) = &loaded.cache {

@@ -176,8 +176,9 @@ macro "side" : tactic => `(tactic| first
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
-  unfold FnChecks useOnce mainSig callConsume
-  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
+  unfold FnChecks useOnce mainSig callConsume bodyStart pointersOf
+  refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
+    (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
@@ -192,6 +193,7 @@ example : FnChecks toy decls mainSig useOnce := by
           fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.loc rfl
@@ -205,6 +207,8 @@ example : FnChecks toy decls mainSig useOnce := by
         · rfl
         · exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
+      · intro e he; simp_all [FormsOk, consumeSig, sinkSig, bothSig]
       · exact ApartAll.cons ApartFrom.nil ApartAll.nil
     · rfl
     · rfl
@@ -243,8 +247,8 @@ example : FnChecks toy decls mainSig useOnce := by
 /-- The second `consume` finds `k` moved-out: the first took it. -/
 example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
-  unfold FnChecks useTwice mainSig callConsume at h
-  replace h := h.2
+  unfold FnChecks useTwice mainSig callConsume bodyStart pointersOf at h
+  replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
@@ -252,7 +256,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hr with
   | exitCall _ hx => simp [decls] at hx
   | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ ha =>
   cases ha
@@ -274,7 +278,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hr with
   | exitCall _ hx => simp [decls] at hx
   | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ ha _ _ =>
+  cases hp with | intro hf _ _ _ _ _ ha _ _ _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
   cases ho with | move hp0 _ _ _ _ _ _ =>
@@ -285,8 +289,8 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
 `Tok` is not plain. -/
 example : ¬ FnChecks toy decls mainSig leak := by
   intro h
-  unfold FnChecks leak mainSig at h
-  replace h := h.2
+  unfold FnChecks leak mainSig bodyStart pointersOf at h
+  replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
@@ -294,7 +298,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hr with
   | exitCall _ hx => simp [decls] at hx
   | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | shr _ _ _ ha =>
   cases ha
@@ -332,8 +336,9 @@ def packWithoutPut : Stmt String LTy :=
     (.pack (.loc "b") [] (.ret (.move (.loc "b")) []))))
 
 example : FnChecks toy decls cellSig roundTrip := by
-  unfold FnChecks roundTrip cellSig own
-  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
+  unfold FnChecks roundTrip cellSig own bodyStart pointersOf
+  refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
+    (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.unpack
   · exact PlaceOk.loc rfl
@@ -411,8 +416,8 @@ example : FnChecks toy decls cellSig roundTrip := by
 /-- `pack` finds the field `own` moved-out. -/
 example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   intro h
-  unfold FnChecks packWithoutPut cellSig own at h
-  replace h := h.2
+  unfold FnChecks packWithoutPut cellSig own bodyStart pointersOf at h
+  replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with
   | unpackNew hp _ _ _ _ _ =>
@@ -476,8 +481,9 @@ def takeApart : Stmt String LTy :=
 def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
-  unfold FnChecks takeApart pairSig
-  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
+  unfold FnChecks takeApart pairSig bodyStart pointersOf
+  refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
+    (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.destruct
   · exact PlaceOk.loc rfl
@@ -499,6 +505,7 @@ example : FnChecks toy decls pairSig takeApart := by
           fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
@@ -512,6 +519,8 @@ example : FnChecks toy decls pairSig takeApart := by
         · rfl
         · exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
+      · intro e he; simp_all [FormsOk, consumeSig, sinkSig, bothSig]
       · exact ApartAll.cons ApartFrom.nil ApartAll.nil
     · rfl
     · rfl
@@ -562,8 +571,8 @@ example : FnChecks toy decls pairSig takeApart := by
 become moved-out. -/
 example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
-  unfold FnChecks moveField pairSig at h
-  replace h := h.2
+  unfold FnChecks moveField pairSig bodyStart pointersOf at h
+  replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ _ hw =>
@@ -611,8 +620,9 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 /-- With the proof that the indices differ, both elements are passed by
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
-  unfold FnChecks callBoth pickSig at_
-  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
+  unfold FnChecks callBoth pickSig at_ bodyStart pointersOf
+  refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
+    (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
@@ -627,6 +637,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
           fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.mutElem (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl (fun h => h)
@@ -645,6 +656,8 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
         · side
         exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
+      · intro e he; simp_all [FormsOk, consumeSig, sinkSig, bothSig]
       · exact ApartAll.cons
           (ApartFrom.proved (P := .prop "i != j") (by simp [Use.plain])
             (PlaceSep.paths rfl (PathSep.elems (by decide))) (Or.inl (by decide)) ApartFrom.nil)
@@ -685,15 +698,15 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
 /-- Without it, the two elements overlap and neither is passed by `&`. -/
 example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
-  unfold FnChecks callBoth pickSig at_ at h
-  replace h := h.2
+  unfold FnChecks callBoth pickSig at_ bodyStart pointersOf at h
+  replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with
   | exitCall _ hx => simp [decls] at hx
   | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ ha hl hap =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ _ hap =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ _ ha =>
