@@ -714,8 +714,25 @@ impl Datum {
             | Datum::Unwritten
             | Datum::Null
             | Datum::Empty
-            | Datum::Pointer { .. }
             | Datum::Proof { .. } => vec![],
+            Datum::Pointer { o } => {
+                let Operand::StaticAddr { p } = o.as_ref() else {
+                    return vec![];
+                };
+                let mut place = p;
+                loop {
+                    match place {
+                        Place::Stat { x } => return vec![x],
+                        Place::Loc { .. } => return vec![],
+                        Place::Field { p, .. }
+                        | Place::Elem { p, .. }
+                        | Place::Range { p, .. }
+                        | Place::Fixed { p, .. }
+                        | Place::Payload { p, .. }
+                        | Place::AnyPayload { p } => place = p,
+                    }
+                }
+            }
             Datum::Run { x, .. } => x.addresses(),
             Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
                 xs.iter().flat_map(Datum::addresses).collect()

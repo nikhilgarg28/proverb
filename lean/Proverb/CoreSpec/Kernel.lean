@@ -1314,13 +1314,21 @@ inductive Datum where
   | proof (t : KTm)
   deriving Inhabited
 
+private def staticBase : Place KTm KTy → List String
+  | .stat x => [x]
+  | .loc _ => []
+  | .field p _ | .elem p .. | .range p .. | .fixed p .. | .payload p _ | .anyPayload p => staticBase p
+
 /-- The statics whose addresses the data holds. -/
 partial def Datum.addresses : Datum → List String
+  | .pointer (.staticAddr p) => staticBase p
   | .const _ | .absent | .unwritten | .null | .empty | .proof _ | .pointer _ => []
   | .run _ x => x.addresses
   | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
   | .repeated x | .within _ x => x.addresses
   | .address x => [x]
+
+#guard (Datum.run "make" (.fields [.pointer (.staticAddr (.field (.stat "TABLE") "x"))])).addresses == ["TABLE"]
 
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy

@@ -22,6 +22,27 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+#[test]
+fn made_static_addresses_include_projected_places() {
+    use super::{Datum, Operand, Place};
+    let pointer = |p| Datum::Pointer {
+        o: Box::new(Operand::StaticAddr { p }),
+    };
+    let data = Datum::Run {
+        f: "make".into(),
+        x: Box::new(Datum::Fields {
+            xs: vec![
+                pointer(Place::Stat { x: "A".into() }),
+                pointer(Place::Field {
+                    p: Box::new(Place::Stat { x: "TABLE".into() }),
+                    f: "x".into(),
+                }),
+            ],
+        }),
+    };
+    assert_eq!(data.addresses(), ["A", "TABLE"]);
+}
+
 /// Pin both sides of the trusted boundary independently of the exporter.
 #[test]
 fn made_statics() {
