@@ -32,7 +32,10 @@ impl ScopeMut for Count {
 
 fn eat<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) { let Pass { _s } = p; n }
 fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _s: () }; () # (p) }
-fn relay<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) gives(Pass<k>) { n.wrapping_sub(1u32) # (p) }
+fn relay<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) gives(Pass<k>) {
+    let next = n.wrapping_sub(1u32);
+    next # (p)
+}
 
 fn again(c: &mut Count) -> u32 {
     using<k> *c as x {
