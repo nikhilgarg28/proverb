@@ -1,0 +1,8 @@
+case,rep,mode,ok,elab,fill,recheck,elab_linear,total,prepare,search,combine,emit,close,check,calls,cases,rows,used,fast,accepted,hits,misses
+pow-numerals.accept,2,2,0,28458466,0,0,56245,56245,8033,8162,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,3,0,26189282,0,0,55884,55884,8593,7712,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,4,0,46117474,0,0,61602,61602,7892,9014,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,6,0,52645446,0,0,58378,58378,7891,9654,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,9,0,34491083,0,0,73030,73030,9635,9614,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,0,0,27418742,0,0,176676,176676,107952,8112,0,0,0,0,1,1,4,0,0,0,0,0
+pow-numerals.accept,2,1,0,35645360,0,0,73321,73321,9885,9254,0,0,0,0,1,1,4,0,0,0,0,0
