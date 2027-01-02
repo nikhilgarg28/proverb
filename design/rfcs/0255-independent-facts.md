@@ -1,6 +1,7 @@
 # RFC 0255: Use an independent fact beside a contradiction
 
-- **Status:** draft
+- **Status:** accepted
+- **Accepted:** 2027-01-02 04:33 UTC by Nikhil
 - **Issue:** issues/ruled-out-in-an-inconsistent-scope.md
 - **Supersedes:** none
 
@@ -78,7 +79,7 @@ a direct use of a denial from closing a case by contradiction.
 
 ## Unresolved questions
 
-Nikhil still reviews the wording. The compiler on #1357 accepted
+The compiler on #1357 accepted
 `unrelated` and refused `or_left` with P0312. The shared Lean reader
 could not read their `Prop` parameters. Once supported, both programs
 should give the same answers in the comparison.

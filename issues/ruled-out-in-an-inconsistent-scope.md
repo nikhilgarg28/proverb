@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
-- **Closed by:** Nikhil chose option 2 on 2 January 2027. RFC 0255 proposes the wording.
+- **Closed by:** Nikhil chose option 2 on 2 January 2027. He accepted RFC 0255 at 04:33 UTC.
 - **Blocks:** nothing
 - **Rules:** `logic.hole.ruled-out`, `logic.hole.fact`
 
