@@ -217,6 +217,10 @@ pub(super) fn expand(
     let written = params
         .map(|p| Tokens::capture(p, input))
         .unwrap_or_default();
+    let constraints = decl
+        .child(K::WhereClause)
+        .map(|clause| Tokens::capture(clause, input))
+        .unwrap_or_default();
     let mut args = Tokens::default();
     if let Some(params) = params {
         args.splice(&quote!("<"));
@@ -352,7 +356,7 @@ pub(super) fn expand(
         Tokens::default()
     } else {
         quote!(
-        "impl" [written] [original] [args] "{"
+        "impl" [written] [original] [args] [constraints] "{"
         [public] "fn uninit() -> (p:" [companion] [args] ") gives(" [guarantees] "@(snap!(p) === Self::nothing())) {"
         [companion] "{" [empty] "} } }"
         )
@@ -379,9 +383,9 @@ pub(super) fn expand(
         "(up, down, sz, al) }"
     );
     Some(quote!(
-        [repr] [public] "struct" [companion] [written] "{" [fields] "}"
+        [repr] [public] "struct" [companion] [written] [constraints] "{" [fields] "}"
         [constructor]
-        "impl" [written] [interface] "for" [original] [args] "{"
+        "impl" [written] [interface] "for" [original] [args] [constraints] "{"
         "type Partial =" [companion] [args] ";"
         "fn uninit() -> (p:" [companion] [args] ") gives(@(snap!(p) === Self::nothing())) {"
         [companion] "{" [empty] "} }"
@@ -394,7 +398,7 @@ pub(super) fn expand(
         [full_fields] [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
         "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }"
         [converts] "}"
-        "impl" [written] [companion] [args] "{"
+        "impl" [written] [companion] [args] [constraints] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
         [original] [args] "::opened(v) === p) {" [restore] "}"
         [public] "fn finish(self) -> (v:" [original] [args] ") needs(@(" [original] [args] "::full(snap!(self)))) gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"

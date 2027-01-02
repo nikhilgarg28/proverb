@@ -8951,6 +8951,8 @@ def partialErrors (w : World) (a : Adt) : Array Nat := Id.run do
       ((w.ifaces[a.key]?).getD #[]).contains "Drop" then return refused
   let nodes := ((f.child a.node "FieldList").map f.nodes).getD #[]
   let written := nodes.filter (f.kind · == "Field")
+  let sc : TyScope := { file := a.file, generics := a.generics, selfTy := none }
+  let bounds := declarationBounds w sc a.node
   for (n, field) in written.zip a.fields do
     let ty := (f.nodes n).find? (isType <| f.kind ·)
     -- only a use bound by an earlier field makes the type dependent
@@ -8963,6 +8965,16 @@ def partialErrors (w : World) (a : Adt) : Array Nat := Id.run do
       | .adt key _ => (w.adts[key]?).any fun b => hasClass w b.file b.node "Logical"
       | _ => false
     if logical || dependent || permission || field.vis < visibility f a.node then return refused
+    -- Temporary layout gap (issues/partial-values.md). A field's associated
+    -- Partial needs evidence from converts unless it comes from a derive.
+    if bounds.any (fun b => b.receiver == field.ty && isPartible w b.key) then return refused
+    if let .adt key _ := field.ty then
+      for i in w.instances do
+        let .adt receiver _ := i.application.receiver | continue
+        if receiver != key || !isPartible w i.application.key then continue
+        let src := w.files[i.file]!.src
+        let start := src.elems[i.node]!.start
+        if !src.deriveItems.any (fun ((lo, hi), _) => lo ≤ start && start < hi) then return refused
   return #[]
 where
   usesField (tf : TFile) (n : Nat) : Bool := Id.run do

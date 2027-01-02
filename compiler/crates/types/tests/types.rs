@@ -52,24 +52,30 @@ fn identity_integer_casts_have_no_proof_slot() {
 #[test]
 fn partial_derive_names_the_field_that_needs_a_layout() {
     let source = include_str!("../../../../litmus/partial/derive-bound.accept.prvb");
-    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let shown = checked.render(&resolved);
-    assert_eq!(checked.errors(), 1, "{shown}");
-    assert!(
-        shown.contains("error[P0225]: cannot derive `Partible` for `B`"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("field `x`") && shown.contains("bound"),
-        "{shown}"
-    );
+    let separate = source.replace("<T: Partible>", "<T> where T: Partible");
+    for program in [source, &separate] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(program));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{shown}");
+        assert!(
+            shown.contains("error[P0225]: cannot derive `Partible` for `B`"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("field `x`") && shown.contains("bound"),
+            "{shown}"
+        );
+    }
 
-    // An unconstrained parameter uses a slot, even with the same caller.
+    // Only a Partible bound changes how the field is represented.
     let plain = source.replace("T: Partible", "T");
-    let (resolved, checked) = after_prefix(PackageSource::from_example(&plain));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let copy = separate.replace("where T: Partible", "where T: Copy");
+    for program in [plain, copy] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&program));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    }
 }
 
 #[test]
