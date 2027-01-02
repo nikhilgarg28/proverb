@@ -607,6 +607,20 @@ fn check(root: &Path) -> bool {
         // are P0100 to P0199, type checking, whose codes are P0200 to
         // P0299, and elaboration, whose codes are P0300 to P0399.
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
+        let target = text
+            .lines()
+            .find_map(|line| line.strip_prefix("- **Target:** "))
+            .map_or_else(
+                || Ok(proverb_target::Target::host()),
+                |triple| proverb_target::Target::from_triple(triple.trim()),
+            );
+        let target = match target {
+            Ok(target) => target,
+            Err(error) => {
+                r.error(&at, error);
+                continue;
+            }
+        };
         for (kind, code) in fenced_examples(&text, "```core ") {
             let result = (|| -> Result<(), &'static str> {
                 let p = core_input::PreludeProgram::parse(code).map_err(|_| "P0900")?;
@@ -649,9 +663,12 @@ fn check(root: &Path) -> bool {
                         number,
                         207 | 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267 | 291
                     ) {
-                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                    litmus::report_for_target(code, target)
+                        .all()
+                        .map(|e| e.code.clone())
+                        .collect()
                 } else {
-                    litmus::front_end(code)
+                    litmus::front_end_for_target(code, target)
                         .into_iter()
                         .map(|e| e.code)
                         .collect()
