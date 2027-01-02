@@ -1029,3 +1029,118 @@ fn main() -> u32 needs(Globals, Heap, Abort) {
 }",
     );
 }
+
+#[test]
+fn array_block_runs_even_without_runtime_elements() {
+    for (params, len) in [("", "0"), ("<const N: usize>", "N"), ("<T>", "3")] {
+        refused(
+            &format!(
+                "use std::ops::abort;
+const fn fail() -> u32 needs(&Abort) {{ abort() }}
+fn unused{params}() -> [u32; {len}] {{ [const {{ fail() }}; {len}] }}
+fn main() {{}}"
+            ),
+            "P0330",
+            "array initializer aborts",
+        );
+    }
+}
+
+#[test]
+fn array_block_cannot_create_its_own_proof() {
+    refused(
+        "struct W { n: u32, ok: @(false) }
+const fn f() -> W {
+    let a = [const { f() }; 1];
+    let h: @(false) = a[0].ok;
+    W { n: 0, ok: h }
+}
+fn main() {}",
+        "P0330",
+        "itself",
+    );
+}
+
+#[test]
+fn array_block_cannot_skip_an_unprovable_element() {
+    for (params, len) in [("", "0"), ("<const N: usize>", "N"), ("<T>", "2")] {
+        refused(
+            &format!(
+                "struct W {{ n: u32, ok: @(false) }}
+const fn impossible() -> W {{ impossible() }}
+fn unused{params}() -> [W; {len}] {{ [const {{ impossible() }}; {len}] }}
+fn main() {{}}"
+            ),
+            "P0330",
+            "array initializer exceeds the evaluation depth limit",
+        );
+    }
+}
+
+#[test]
+fn array_block_examples() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages/const-fn");
+    let mut count = 0;
+    let mut errors = String::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        // std does not yet export Mutex. Exercise the same Copy boundary
+        // with a local non-Copy element below.
+        if !name.starts_with("array-")
+            || name.starts_with("array-of-locks.")
+            || name.starts_with("array-without-const.")
+        {
+            continue;
+        }
+        let case: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let w = workspace::Workspace::new();
+        w.write(
+            "main.prvb",
+            case["files"]["app/main.prvb"]
+                .as_str()
+                .unwrap()
+                .replace("empty::<T>", "empty<T>"),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        let text = String::from_utf8_lossy(&out.stderr);
+        let ok = match case["error"]["contains"].as_str() {
+            None => out.status.success(),
+            Some(why) => !out.status.success() && text.contains(why),
+        };
+        if !ok {
+            errors.push_str(&format!("{name}\n{text}\n"))
+        }
+        count += 1;
+    }
+    assert_eq!(count, 8);
+    assert!(errors.is_empty(), "{errors}");
+}
+
+#[test]
+fn array_block_requires_marker_for_noncopy() {
+    refused(
+        "struct Entry { n: u32 }
+const fn make() -> Entry { Entry { n: 7 } }
+fn table() -> [Entry; 2] { [make(); 2] }
+fn main() {}",
+        "P0225",
+        "Copy",
+    );
+}
+
+#[test]
+fn array_block_bytes_are_independent() {
+    runs(
+        "struct Entry { n:u32 }
+const fn make() -> Entry { Entry { n: 20 } }
+fn fill<const N: usize>() -> [Entry; N] { [const { make() }; N] }
+fn main() -> u32 {
+    let mut a = fill<2>();
+    a[0].n = 22;
+    a[0].n.wrapping_add(a[1].n)
+}",
+    );
+}

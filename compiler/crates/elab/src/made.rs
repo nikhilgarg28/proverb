@@ -1,4 +1,4 @@
-//! Finish made statics after all the client bodies are present. The
+//! Finish array blocks and made statics after all the client bodies are present. The
 //! evaluator sees only a closed projection of a checked initializer.
 //! The normal program check still validates every completed data tree.
 use crate::from_source::Stop;
@@ -99,23 +99,43 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
     let mut cold = Cache::default();
     let cache = cache.unwrap_or(&mut cold);
     cache.evaluations = 0;
+    enum Site {
+        Static(usize),
+        Array { owner: usize, entry: usize },
+    }
     let mut pending = vec![];
     for (i, d) in p.statics.iter().enumerate() {
         if let Datum::Run { f, .. } = &d.init {
-            pending.push((i, f.clone()));
+            pending.push((Site::Static(i), f.clone()));
         }
     }
-    if pending.is_empty() {
+    // Every initializer has a declaration, even if its caller is generic,
+    // unreachable, or makes an empty array. Never rely on runtime roots.
+    let entries: std::collections::BTreeSet<_> = origins()
+        .filter(|o| o.array_run)
+        .map(|o| o.name.as_str())
+        .collect();
+    if pending.is_empty() && entries.is_empty() {
         *cache = Cache::default();
         return Ok(());
     }
-    let rejected = |error: c::error::CoreError| Stop {
-        stage: "checking initializer inputs",
-        why: error.to_string(),
-        internal: false,
-        diagnostic: None,
-        at: None,
-        input_error: Some(Box::new((error, origins().cloned().collect()))),
+    let rejected = |error: c::error::CoreError| {
+        if error.rule == c::error::Rule::CheckRun
+            && entries.iter().any(|n| {
+                n.rsplit_once("$array")
+                    .is_some_and(|(parent, _)| parent == error.decl)
+            })
+        {
+            return failure(origins(),&error.decl,SourceMessage::Text("the constant array initializer depends on itself or on an operation unavailable during compilation".into()));
+        }
+        Stop {
+            stage: "checking initializer inputs",
+            why: error.to_string(),
+            internal: false,
+            diagnostic: None,
+            at: None,
+            input_error: Some(Box::new((error, origins().cloned().collect()))),
+        }
     };
     // Specialization here precedes the driver's normal growth check.
     // Refuse endless instantiation before asking for a closed projection.
@@ -133,62 +153,139 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
         .inputs
         .check(st, &mut checked, &FactSearch, lib, threads)
         .map_err(rejected)?;
-    let mut values = Vec::new();
-    {
-        let input = Checked13::again(st, &checked, positions.clone());
-        let plan = Erasure::new(&input, input.target(), Specialization::AlwaysSpecialize)
-            .map_err(|e| {
-                failure(
-                    origins(),
-                    &pending[0].1,
-                    SourceMessage::Text(e.message.into()),
-                )
-            })?
-            .for_initializers(&cache.inputs);
-        let mut old = std::mem::take(&mut cache.results);
-        for (i, name) in pending {
-            let fail = |why: String| failure(origins(), &name, SourceMessage::Text(why.into()));
-            let ir = plan
-                .root(&name)
-                .ok_or_else(|| fail("the static initializer has no executable body".into()))?
-                .collect(threads)
-                .map_err(|e| fail(e.message))?;
-            let result = match old.remove(&name) {
-                Some((previous, v)) if ir == previous => v,
-                _ => {
-                    proverb_codegen::verify(&ir, threads).map_err(fail)?;
-                    let run = Prepared::new(&ir, 0, |_| false).map_err(|e| fail(reason(e)))?;
-                    cache.evaluations += 1;
-                    let mut calls = Vec::new();
-                    run.evaluate_traced(vec![], Budget::default(), &mut NoHost, &mut calls)
-                        .0
-                        .map_err(|e| {
-                            let mut message = reason(e);
-                            // The entry is synthetic. Show only the calls in source.
-                            trace(&mut message, &ir, calls.get(1..).unwrap_or_default());
-                            fail(message)
-                        })?
+    // Each dependency set is transitive, so a nested run has strictly
+    // fewer run dependencies than the entry using it. Evaluate each level
+    // before planning its users. The core has already excluded cycles.
+    let mut levels = BTreeMap::<usize, Vec<_>>::new();
+    let mut missing = entries.clone();
+    for (parent, f, seen) in cache.inputs.runs() {
+        if !missing.remove(f) {
+            continue;
+        }
+        let owner = positions
+            .positions(parent)
+            .and_then(|x| x.1)
+            .expect("checked block owner");
+        let entry = positions.positions(f).expect("checked block entry").0;
+        let level = seen.iter().filter(|g| entries.contains(g.as_str())).count();
+        levels
+            .entry(level)
+            .or_default()
+            .push((Site::Array { owner, entry }, f.to_owned()));
+    }
+    if let Some(name) = missing.first() {
+        return Err(failure(
+            origins(),
+            name,
+            SourceMessage::Text("the array initializer was not checked".into()),
+        ));
+    }
+    if !pending.is_empty() {
+        levels.insert(usize::MAX, pending);
+    }
+    let mut old = std::mem::take(&mut cache.results);
+    for mut pending in levels.into_values() {
+        pending.sort_by(|a, b| a.1.cmp(&b.1));
+        let mut values = Vec::new();
+        {
+            let input = Checked13::again(st, &checked, positions.clone());
+            let plan = Erasure::new(&input, input.target(), Specialization::AlwaysSpecialize)
+                .map_err(|e| {
+                    failure(
+                        origins(),
+                        &pending[0].1,
+                        SourceMessage::Text(e.message.into()),
+                    )
+                })?
+                .for_initializers(&cache.inputs);
+
+            for (i, name) in pending {
+                let array = matches!(i, Site::Array { .. });
+                let fail = |why: String| {
+                    let message = if array {
+                        why.replace("static initializer", "array initializer")
+                    } else {
+                        why
+                    };
+                    failure(origins(), &name, SourceMessage::Text(message.into()))
+                };
+                let ir = plan
+                    .root(&name)
+                    .ok_or_else(|| fail("the static initializer has no executable body".into()))?
+                    .collect(threads)
+                    .map_err(|e| fail(e.message))?;
+                let result = match old.remove(&name) {
+                    Some((previous, v)) if ir == previous => v,
+                    _ => {
+                        proverb_codegen::verify(&ir, threads).map_err(fail)?;
+                        let run = Prepared::new(&ir, 0, |_| false).map_err(|e| fail(reason(e)))?;
+                        cache.evaluations += 1;
+                        let mut calls = Vec::new();
+                        run.evaluate_traced(vec![], Budget::default(), &mut NoHost, &mut calls)
+                            .0
+                            .map_err(|e| {
+                                let mut message = reason(e);
+                                // The entry is synthetic. Show only the calls in source.
+                                trace(&mut message, &ir, calls.get(1..).unwrap_or_default());
+                                fail(message)
+                            })?
+                    }
+                };
+                cache.results.insert(name.clone(), (ir, result));
+                values.push((i, name));
+            }
+        }
+        let k = Kernel::of_types(&checked);
+        let mut filled = BTreeMap::<usize, BTreeMap<String, Datum>>::new();
+        for (site, name) in values {
+            let (ir, val) = &cache.results[&name];
+            let fail = || failure(origins(), &name, SourceMessage::UnstorableStatic);
+            let ty = match site {
+                Site::Static(i) => {
+                    let d = &checked.statics[i];
+                    if d.mutable {
+                        k.static_mut_of(st, &d.ty).ok_or_else(fail)?
+                    } else {
+                        d.ty.clone()
+                    }
+                }
+                Site::Array { entry, .. } => {
+                    let c::FnResult::Owned { ty } = &checked.fns[entry].1.ret else {
+                        return Err(fail());
+                    };
+                    ty.clone()
                 }
             };
-            cache.results.insert(name.clone(), (ir, result));
-            values.push((i, name));
+            let data = datum(&k, st, &positions, ir, &ty, val).ok_or_else(fail)?;
+            match site {
+                Site::Static(i) => {
+                    p.statics[i].init = Datum::Run {
+                        f: name,
+                        x: Box::new(data),
+                    }
+                }
+                Site::Array { owner, .. } => {
+                    filled.entry(owner).or_default().insert(name, data);
+                }
+            }
         }
-    }
-    let k = Kernel::of_types(&checked);
-    for (i, name) in values {
-        let (ir, val) = &cache.results[&name];
-        let fail = || failure(origins(), &name, SourceMessage::UnstorableStatic);
-        let d = &checked.statics[i];
-        let ty = if d.mutable {
-            k.static_mut_of(st, &d.ty).ok_or_else(fail)?
-        } else {
-            d.ty.clone()
-        };
-        let data = datum(&k, st, &positions, ir, &ty, val).ok_or_else(fail)?;
-        p.statics[i].init = Datum::Run {
-            f: name,
-            x: Box::new(data),
-        };
+        for (i, results) in filled {
+            for program in [&mut checked, &mut *p] {
+                program.bodies.edit(i, |body| {
+                    body.each_mut(&mut |s| {
+                        if let c::Stmt::Assign {
+                            r: c::RVal::ArrayMade { f, x, .. },
+                            ..
+                        } = s
+                            && let c::Callee::Fn { g } = &f.callee
+                            && let Some(data) = results.get(g.as_str())
+                        {
+                            **x = data.clone();
+                        }
+                    })
+                });
+            }
+        }
     }
     Ok(())
 }

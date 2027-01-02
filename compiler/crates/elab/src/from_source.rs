@@ -227,9 +227,10 @@ fn whole_program(
     let env = source.with(st, &decls);
     let (mut p, origins) =
         elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)?;
-    if p.statics
-        .iter()
-        .any(|d| matches!(d.init, c::Datum::Run { .. }))
+    if origins.iter().any(|o| o.array_run)
+        || p.statics
+            .iter()
+            .any(|d| matches!(d.init, c::Datum::Run { .. }))
     {
         let mut full = p.after(c::prelude());
         crate::made::finish(st, &mut full, || origins.iter(), None, 1, None)?;

@@ -21,6 +21,58 @@ use super::term::{
     plain_parts, replace, spine, split_last, tm, under,
 };
 
+/// Read a repeated element even when the length and index are variables.
+/// Construct a proof by induction on the length and cases on the index.
+/// The two successor cases reduce by the definitions of List.get and
+/// List.replicate. The kernel checks the proof like any other equation.
+pub(super) fn repeated_element(st: &mut Store, t: Tm) -> Option<(Tm, At, Tm)> {
+    let [e, mut list, i, h] = args_of(st, t, "List.get")?;
+    if let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
+        && let Some([_, _, xs, _]) = args_of(st, pair, "PSigma.mk")
+    {
+        list = xs;
+    }
+    let [_, n, x] = args_of(st, list, WRITTEN)?;
+    let (_, levels, _) = spine(st, list)?;
+    let [u] = levels[..] else { return None };
+    if has_loose(st, e) || has_loose(st, x) {
+        return None;
+    }
+    let nat = konst(st, "Nat");
+    let zero = mk::nat(st, 0);
+    let copies = |st: &mut Store, k| tm!(st, ["List.replicate" @[u] e k x]);
+    // In the context k, i, abstract h : i < length (replicate k x).
+    let bound = |st: &mut Store, k, j| {
+        let xs = copies(st, k);
+        tm!(st, ["Nat.le" ["Nat.succ" j] ["List.length" @[u] e xs]])
+    };
+    let claim = |st: &mut Store, k| {
+        let j = mk::bound(st, 0);
+        let domain = bound(st, k, j);
+        let k = c::terms::shift(st, k, 1);
+        let xs = copies(st, k);
+        tm!(st, [pi domain ["Eq" @[u] e ["List.get" @[u] e xs {1} {0}] x]])
+    };
+    let [i0, i1, _, _, _, i5] = [0, 1, 2, 3, 4, 5].map(|k| mk::bound(st, k));
+    let [s1, s2, s3, s4] = [1, 2, 3, 4].map(|k| tm!(st, ["Nat.succ" {k}]));
+    let motive = tm!(st, [fun nat [pi nat (claim(st, i1))]]);
+    let impossible = tm!(st, ["Nat.not_succ_le_zero'" {1} {0}]);
+    let empty = tm!(st, [fun nat [fun (bound(st, zero, i0))
+        ["False.elim" @[0] [(c::terms::shift(st, motive, 2)) zero {1} {0}] impossible]]]);
+    // Under k, ih and i, eliminate i. At zero the head is x.
+    let goal = tm!(st, [fun nat (claim(st, s3))]);
+    let head = tm!(st, [fun (bound(st, s2, zero)) ["Eq.refl" @[u] e x]]);
+    // Under k, ih, i, j, unused and h, invoke ih j with the smaller bound.
+    let tail = tm!(st, [fun nat [fun [(c::terms::shift(st, goal, 1)) {0}]
+        [fun (bound(st, s4, s1))
+            [{4} {2} ["Nat.le_of_succ_le_succ'" ["Nat.succ" {2}]
+                ["List.length" @[u] e (copies(st, i5))] {0}]]]]]);
+    let step = tm!(st, [fun nat [fun [motive {0}] [fun nat
+        ["Nat.rec" @[0] goal head tail {0}]]]]);
+    let proof = tm!(st, ["Nat.rec" @[0] motive empty step n i h]);
+    Some((x, At { ty: e, level: u }, proof))
+}
+
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
 /// element type, the length and `x`.
 fn list_of_array(st: &mut Store, t: Tm) -> Option<[Tm; 3]> {

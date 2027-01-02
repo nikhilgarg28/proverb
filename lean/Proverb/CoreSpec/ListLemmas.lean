@@ -171,6 +171,17 @@ theorem index_lt (T : Type u) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i)
     Nat.le (Nat.succ i) (length l) :=
   Eq.rec (motive := fun m _ => Nat.le (Nat.succ i) m) h e.symm
 
+/-- Every in-bounds read of the repeated literal has the same value,
+including when the length and index are parameters. -/
+theorem get_replicate (T : Type u) (n : Nat) (x : T) (i : Nat)
+    (h : i < length (replicate n x)) : get (replicate n x) i h = x := by
+  induction n generalizing i with
+  | zero => exact False.elim (not_succ_le_zero' i h)
+  | succ k ih =>
+    cases i with
+    | zero => rfl
+    | succ j => exact ih j (le_of_succ_le_succ' (Nat.succ j) (length (replicate k x)) h)
+
 #export_definitions exported [
   "List.length", length; "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
@@ -178,7 +189,7 @@ theorem index_lt (T : Type u) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i)
   "List.splice", splice; "List.splice_keeps", splice_keeps;
   "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le;
   "List.length_take", length_take; "List.length_drop", length_drop; "List.length_range", length_range;
-  "List.index_lt", index_lt]
+  "List.index_lt", index_lt; "List.get_replicate", get_replicate]
 
 /-- The exported operations and lemmas, each after the library constants
 it uses. -/

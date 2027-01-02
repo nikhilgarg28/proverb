@@ -990,7 +990,11 @@ impl<'a> Emit<'a> {
                 let t::Ty::Array { len, .. } = self.tys[array.0 as usize].clone() else {
                     return unsupported(n, "a repeated value of another type than an array");
                 };
-                t::ExprKind::Repeat { value, len }
+                t::ExprKind::Repeat {
+                    block: None,
+                    value,
+                    len,
+                }
             }
             K::TupleExpr => t::ExprKind::Tuple(
                 n.children()

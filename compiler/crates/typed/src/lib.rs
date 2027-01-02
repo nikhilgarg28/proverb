@@ -196,6 +196,8 @@ pub struct TyParam {
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub literal: bool,
     /// `T: Logical`, written or through a supertrait (`Charter`): a value
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -511,6 +513,8 @@ pub struct StructDecl {
     /// its arguments.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub literal: bool,
     /// Declared `!Discard`: a value is never dropped implicitly.
     #[serde(default)]
     pub linear: bool,
@@ -563,6 +567,8 @@ pub struct EnumDecl {
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub literal: bool,
     /// Declared `!Discard`, as for a struct.
     #[serde(default)]
     pub linear: bool,
@@ -1017,6 +1023,12 @@ pub struct StrategyName {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ArrayBlock {
+    Literal,
+    Run(TyId),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprKind {
     // Values and places.
@@ -1110,6 +1122,9 @@ pub enum ExprKind {
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat {
+        /// A constant block is either a literal or a run borrowing Abort.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<ArrayBlock>,
         value: Box<Expr>,
         len: LenKey,
     },

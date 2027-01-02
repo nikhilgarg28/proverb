@@ -687,6 +687,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            literal: false,
             fixed_layout: false,
             coerce_field: None,
             foreign_object: false,
@@ -730,6 +731,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            literal: false,
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
@@ -1192,6 +1194,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1231,12 +1234,14 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            literal: false,
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
+                literal: false,
                 name: "T".into(),
                 closed: false,
                 r#const: false,
@@ -1293,6 +1298,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1328,6 +1334,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     });
     let slot = b.path("app::Slot");
     let param = t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1356,6 +1363,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            literal: false,
             fixed_layout: false,
             coerce_field: None,
             foreign_object: false,
@@ -1427,6 +1435,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1448,6 +1457,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1579,6 +1589,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let tp = b.ty(t::Ty::Param("T".into()));
     let two = b.path("app::Two");
     let param = t::TyParam {
+        literal: false,
         name: "T".into(),
         closed: false,
         r#const: false,
@@ -1607,6 +1618,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            literal: false,
             fixed_layout: false,
             coerce_field: None,
             foreign_object: false,
@@ -1689,12 +1701,14 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            literal: false,
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
             tag: None,
             tag_values: vec![],
             type_params: vec![t::TyParam {
+                literal: false,
                 name: "T".into(),
                 closed: false,
                 r#const: false,
@@ -2018,6 +2032,7 @@ fn a_trait_and_its_implementation_reach_core() {
             passed_on: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
+                literal: false,
                 name: "Self".into(),
                 closed: false,
                 r#const: false,
@@ -3290,12 +3305,14 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                literal: false,
                 byte_writers: vec![],
                 byte_fields: vec![],
                 fixed_layout: false,
                 tag: None,
                 tag_values: vec![],
                 type_params: vec![t::TyParam {
+                    literal: false,
                     name: "A".into(),
                     closed: false,
                     r#const: false,
@@ -3334,6 +3351,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                literal: false,
                 fixed_layout: false,
                 coerce_field: None,
                 foreign_object: false,
@@ -3667,6 +3685,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            literal: false,
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
@@ -3766,6 +3785,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            literal: false,
             fixed_layout: false,
             coerce_field: None,
             foreign_object: false,
@@ -3859,6 +3879,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            literal: false,
             byte_writers: vec![],
             byte_fields: vec![],
             fixed_layout: false,
@@ -4417,6 +4438,7 @@ fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
         unreachable!()
     };
     fun.type_params.push(t::TyParam {
+        literal: false,
         closed: false,
         maybe_foreign: false,
         maybe_local: false,
@@ -4572,6 +4594,7 @@ fn a_parametric_logical_function_binds_its_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        literal: false,
         closed: false,
         maybe_foreign: false,
         maybe_local: false,
@@ -4618,6 +4641,7 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        literal: false,
         closed: false,
         maybe_foreign: false,
         maybe_local: false,

@@ -1,0 +1,9 @@
+fn main() -> (result: val u32) {
+    var a: [u32; 3];
+    a := [run make = 42u32; 3];
+    return (copy a[2u64; Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true)])
+}
+
+fn make() -> (result: val u32) {
+    return (42u32)
+}

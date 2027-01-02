@@ -126,7 +126,7 @@ core.check.accessor.pass	outside the fragment
 core.check.alias	outside the fragment
 core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
 core.check.array-loan	outside the fragment
-core.check.array.made	outside the fragment
+core.check.array.made	partly	Proverb.CoreSpec.rval, Proverb.CoreSpec.Kernel.Made.runType, Proverb.CoreSpec.Kernel.Made.shape	Checks the run and literal forms. Execution of some pointer data remains outside the interpreter.
 core.check.array.variant	outside the fragment
 core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
 core.check.bound	outside the fragment
@@ -180,7 +180,7 @@ core.check.release	outside the fragment
 core.check.replace	partly	Reference.Shared.constructAt	Exchange of whole owned locals and fields. For partial stores, drop saved fields after packing.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
-core.check.run	partly	Proverb.CoreSpec.Kernel.Made.entry, Proverb.CoreSpec.Kernel.Made.independent	Checks the independence of a static initializer. Array blocks remain.
+core.check.run	partly	Proverb.CoreSpec.Kernel.Made.runType, Proverb.CoreSpec.Kernel.Made.independent	Checks independent initializers of statics and array elements. The actual execution is trusted.
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment

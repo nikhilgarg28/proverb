@@ -402,6 +402,7 @@ pub struct Checker<'k, 'p, 'x> {
     /// The values found for the listed variables of each such join point,
     /// by the hole of its placeholder.
     defines: Vec<(u32, Vec<(String, Tm)>)>,
+    inputs_only: bool,
     reads: BodyReads,
     /// The module of the function being checked, for sealing
     /// (`perm.struct`).
@@ -420,6 +421,8 @@ struct BodyReads {
     ran: std::collections::BTreeSet<String>,
     /// The block entry and any helpers inspected for core.check.run.
     array: Vec<String>,
+    /// In the private initializer pass, track each run separately.
+    runs: Vec<(String, std::ops::Range<usize>)>,
 }
 
 impl BodyReads {
@@ -707,6 +710,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fills: Filled::default(),
             splices: vec![],
             defines: vec![],
+            inputs_only: false,
             reads: BodyReads::default(),
             module: None,
         }
@@ -4323,9 +4327,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut seen = Default::default();
                 let t =
                     super::made::instance(&closed, self.st, g, &inst, &mut seen).ok_or_else(bad)?;
+                if self.inputs_only {
+                    let start = self.reads.array.len();
+                    self.reads
+                        .runs
+                        .push((g.to_string(), start..start + seen.len()));
+                }
                 self.reads.array.extend(seen);
                 need!(
-                    super::made::shape(&closed, self.st, &t, x),
+                    self.inputs_only && matches!(**x, super::Datum::Absent)
+                        || super::made::shape(&closed, self.st, &t, x),
                     Rule::CheckArrayMade,
                     "the data does not match the element type"
                 );
@@ -6280,13 +6291,14 @@ fn check_recorded<'k>(
     body: &Stmt,
     filling: Option<Filling<'k>>,
 ) -> Chk<BodyResult> {
-    let mut result = check_pass(k, st, sig, body, filling.map(|f| f.search))?;
+    let inputs_only = filling.is_some_and(|f| f.inputs_only);
+    let mut result = check_pass(k, st, sig, body, filling.map(|f| f.search), inputs_only)?;
     let again = filling.is_some_and(|f| f.passes == Passes::Two);
     if again && !result.fills.is_empty() {
         // Do this before a worker publishes solutions for session reuse.
         let mut filled = body.clone();
         result.fills.apply(st, k.snaps(), &mut filled);
-        let checked = check_pass(k, st, sig, &filled, None)?;
+        let checked = check_pass(k, st, sig, &filled, None, inputs_only)?;
         // The job's signature log already spans both passes. A search can
         // consult statics that the explicit proof no longer mentions.
         let (reads, more) = (&mut result.reads.statics, checked.reads.statics);
@@ -6306,6 +6318,7 @@ fn check_pass<'k>(
     sig: &FnSig,
     body: &Stmt,
     search: Option<&'k dyn Search>,
+    inputs_only: bool,
 ) -> Chk<BodyResult> {
     need!(
         sig.params
@@ -6322,6 +6335,7 @@ fn check_pass<'k>(
     }
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
+    c.inputs_only = inputs_only;
     c.module = sig.module.clone();
     c.search = search;
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
@@ -9464,16 +9478,22 @@ pub fn check_and_fill_written(
 /// A separate session for initializer inputs. Its verdicts cannot be
 /// reused by a final check, which must see the completed data.
 #[derive(Default)]
-pub struct RunInputs(Session);
+pub struct RunInputs(Session, std::collections::HashSet<String>);
 
 impl RunInputs {
+    /// The transitive dependencies of each block, including any nested
+    /// initializer which must have completed before its parent runs.
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
+        self.0.previous.iter().flat_map(|p| p.reads.runs())
+    }
+
     /// Only taking the address of a function leaves its body out of the
     /// run. A session without a retained directory has no such filter.
     pub fn follows(&self, name: &str) -> bool {
         self.0
             .runtime
             .as_ref()
-            .is_none_or(|base| base.run_functions.contains(name))
+            .is_none_or(|base| base.run_functions.contains(name) || self.1.contains(name))
     }
 
     /// Only the data yet to be computed is absent on this private copy.
@@ -9500,6 +9520,10 @@ impl RunInputs {
             None,
         )?;
         self.0.fill_revision(st, p, fills, threads);
+        self.1 = self
+            .runs()
+            .flat_map(|(_, _, names)| names.iter().cloned())
+            .collect();
         Ok(directory)
     }
 }
