@@ -13,6 +13,8 @@ import shutil
 
 HERE = Path(__file__).resolve().parent
 MUTATIONS = (
+    ("compare only tail proof counts", "FinishSource",
+     "types t == goals", "t.proofs.length == goals.length"),
     ("keep a guard on a written place", "FinishLogic",
      "if visible t then t else match names.find?",
      'if visible t then (match t with | .var x => ((names.find? fun e => e.2.endsWith ("." ++ x)).map (fun e => Term.var e.2)).getD t | _ => t) else match names.find?'),

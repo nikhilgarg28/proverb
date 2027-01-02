@@ -337,10 +337,10 @@ fn.contract	outside the fragment
 fn.contract.ambient	outside the fragment
 fn.contract.determined	outside the fragment
 fn.contract.determined.gives	outside the fragment
-fn.contract.discharge	partly	Reference.Shared.instantiateCall	Borrowed u32 argument equality requirements at call entry.
+fn.contract.discharge	partly	Reference.Shared.instantiateCall	Scalar proof arguments with named evidence or holes and borrowed u32 equalities. Permission lookup is outside this fragment.
 fn.contract.entries	outside the fragment
-fn.contract.explicit	outside the fragment
-fn.contract.explicit.named	outside the fragment
+fn.contract.explicit	partly	Reference.Shared.Contract.align	Checks positional proof argument and result lists, including omitted lists.
+fn.contract.explicit.named	partly	Reference.Shared.Contract.align	Resolves partial lists of proof labels and rejects duplicate or unknown labels.
 fn.contract.final	partly	Reference.Shared.instantiateCall	Borrowed u32 output equalities to input snapshots. Array swaps also instantiate their final equations.
 fn.contract.find	outside the fragment
 fn.contract.find.choice	outside the fragment
@@ -350,11 +350,11 @@ fn.contract.only	outside the fragment
 fn.contract.optional	outside the fragment
 fn.contract.ordinary	outside the fragment
 fn.contract.release	outside the fragment
-fn.contract.return	outside the fragment
-fn.contract.scope	outside the fragment
+fn.contract.return	partly	Reference.Shared.returnProofs	Substitutes scalar results in outgoing proofs and checks explicit or inferred evidence.
+fn.contract.scope	partly	Reference.Shared.resolve	Named inputs in function bodies and fresh call outputs. Dependent entries are outside this fragment.
 fn.contract.sugar	outside the fragment
-fn.contract.tail	outside the fragment
-fn.contract.tail.branches	outside the fragment
+fn.contract.tail	partly	Reference.Shared.sourceNode	Direct scalar proof outputs from single-expression blocks and branch tails.
+fn.contract.tail.branches	partly	Reference.Shared.carryTail	Compares full proof lists after result substitution on arriving edges and passes actual evidence at the join. No branch locals or permission outputs.
 fn.contract.unit	outside the fragment
 fn.decl	outside the fragment
 fn.entry.roots	outside the fragment
@@ -541,10 +541,10 @@ logic.eq	applies, not modelled		Swap contracts give equality of element contents
 logic.eq.equiv	outside the fragment
 logic.eq.replace	outside the fragment
 logic.eq.use	outside the fragment
-logic.facts.exits	partly	Reference.Shared.reconcile	Carries the represented entry needs through joins and ignores terminal arms. General fact intersection is absent.
-logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts.
+logic.facts.exits	partly	Reference.Shared.carryExits	Intersects visible guard and pattern evidence on arriving edges. General proposition intersection is absent.
+logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts and unsigned order comparisons on the tested snapshot.
 logic.facts.flow.named	outside the fragment
-logic.facts.loop-exit	outside the fragment
+logic.facts.loop-exit	partly	Reference.Shared.carryExits	Common evidence from breaks including the false exit of a while. No general invariant search.
 logic.final.pending	applies, not modelled		Mutable element calls produce final observations. Restrictions on pending final values are unmodelled.
 logic.fn	outside the fragment
 logic.fn.kinds	outside the fragment
@@ -563,9 +563,9 @@ logic.fn.total.nested	outside the fragment
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
-logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
-logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
-logic.hole.goal	outside the fragment
+logic.hole.equal	partly	Reference.Shared.Sample.rewriteBound	Transports bounds along checked equality chains for represented snapshots.
+logic.hole.fact	partly	Reference.Shared.Sample.formProof	Bounded connective closure, branch evidence and contradiction checks. General fact inference is deferred.
+logic.hole.goal	partly	Reference.Shared.Sample.proveForm	Conjunction, disjunction, implication and negation with scoped assumptions.
 logic.hole.laws	outside the fragment
 logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
 logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
@@ -577,16 +577,16 @@ logic.hole.linear.method	applies, not modelled		Represented numeric goals can re
 logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
 logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
 logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
-logic.hole.principle	outside the fragment
-logic.hole.ruled-out	outside the fragment
+logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.
+logic.hole.ruled-out	partly	Reference.Shared.Sample.ruledOut	Disjunctions under fresh refutation with a guard for preexisting contradictions. Conditional propositions are absent.
 logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
 logic.if	outside the fragment
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
 logic.index.list.repeated	outside the fragment
-logic.kept	outside the fragment
+logic.kept	partly	Reference.Shared.refreshProof	Checks explicit refresh of represented mutable proof templates against current snapshots.
 logic.kept.deed	outside the fragment
-logic.kept.loop	outside the fragment
+logic.kept.loop	partly	Reference.Shared.carryKept	Passes kept proof arguments on loop heads, back edges and exits.
 logic.level	outside the fragment
 logic.level.arg	outside the fragment
 logic.level.param	outside the fragment
@@ -613,7 +613,7 @@ logic.prop.match.parts	outside the fragment
 logic.prop.match.proof	outside the fragment
 logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
-logic.prove	partly	Reference.Shared.sourceNode	Statement proofs of u32 field equalities by reflexivity or a visible fact.
+logic.prove	partly	Reference.Shared.establish	Named and inferred scalar proof statements establish block-local evidence.
 logic.prove.due	outside the fragment
 logic.prove.procedure	outside the fragment
 logic.prove.strategy	outside the fragment
@@ -647,8 +647,8 @@ logic.unfold.open	outside the fragment
 logic.unfold.privacy	outside the fragment
 logic.unfold.scope	outside the fragment
 logic.unfold.signature	outside the fragment
-logic.unreachable	outside the fragment
-logic.unreachable.logic	outside the fragment
+logic.unreachable	partly	Reference.Shared.sourceNode	Runtime empty elimination from checked evidence of False in a return position.
+logic.unreachable.logic	partly	Reference.Shared.Sample.LogicalAbsurd.check	Empty elimination into boolean, natural and proof targets in a single logic function.
 logic.version	partly	Reference.Shared.logicVersion	Versions written by the two-element call.
 mach.assign	outside the fragment
 mach.atomic	outside the fragment
