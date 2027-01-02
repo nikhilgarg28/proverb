@@ -989,23 +989,22 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 continue;
             }
             if solver.requirement(reader, &mut store, &goal, &mut |_, evidence| {
-                    if member.is_none() {
-                        let mut todo = vec![evidence];
-                        while let Some(ev) = todo.pop() {
-                            use crate::check::CallImpl;
-                            match ev {
-                                CallImpl::Impl { id, nested, .. } => {
-                                    dependencies.push((i, id.0 as usize, true));
-                                    todo.extend(nested);
-                                }
-                                CallImpl::Builtin { nested, .. } => todo.extend(nested),
-                                CallImpl::Bound(_) => {}
+                if member.is_none() {
+                    let mut todo = vec![evidence];
+                    while let Some(ev) = todo.pop() {
+                        use crate::check::CallImpl;
+                        match ev {
+                            CallImpl::Impl { id, nested, .. } => {
+                                dependencies.push((i, id.0 as usize, true));
+                                todo.extend(nested);
                             }
+                            CallImpl::Builtin { nested, .. } => todo.extend(nested),
+                            CallImpl::Bound(_) => {}
                         }
                     }
-                    true
-                })
-            {
+                }
+                true
+            }) {
                 // the implementations that meet it ask nothing of this one's
                 // parameters that it does not ask itself (`gen.any.closed`)
                 if let Some(met) = solver.evidence(&mut store, &goal)
