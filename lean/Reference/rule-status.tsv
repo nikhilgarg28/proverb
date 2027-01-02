@@ -570,13 +570,13 @@ logic.hole.fact	partly	Reference.Shared.Sample.formProof	Bounded connective clos
 logic.hole.goal	partly	Reference.Shared.Sample.proveForm	Conjunction, disjunction, implication and negation with scoped assumptions.
 logic.hole.laws	outside the fragment
 logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
-logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
-logic.hole.linear.certificate	applies, not modelled		Array bounds can need a generated linear certificate. No generator or certificate rule is supplied.
-logic.hole.linear.facts	applies, not modelled		Facts from needs can be relevant to linear. The solver's relevance closure is unmodelled.
+logic.hole.linear	partly	Reference.Shared.LinearEvidence.decideEvidence	One natural comparison at a call, return, addition or assertion. Search completeness and signed arithmetic remain open.
+logic.hole.linear.certificate	partly	Reference.Shared.LinearEvidence.replay	Replays Lin.ok and checks the statement against the goal and reached premises for one application.
+logic.hole.linear.facts	partly	Reference.Shared.LinearEvidence.Problem.reached	Closes over shared atoms. The rules omit snapshot upper bounds and the initial facts for False. See issues/linear-integer-bounds.md.
 logic.hole.linear.fail	applies, not modelled		Represented goals can stop at linear. The spec's diagnostic evidence is unmodelled.
-logic.hole.linear.goal	applies, not modelled		Represented comparisons can reach linear. Its negated-goal semantics are unmodelled.
+logic.hole.linear.goal	partly	Reference.Shared.LinearEvidence.comparison	Natural inequalities and False. Equality goals and case splits remain open.
 logic.hole.linear.method	applies, not modelled		Represented numeric goals can require linear. The integer refutation procedure is unmodelled.
-logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
+logic.hole.linear.never	partly	Reference.Shared.LinearEvidence.arithmetic	Keeps products of two variables opaque and ignores disjunctions. Calls inside sums remain outside the sample.
 logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
 logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
 logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.

@@ -1,0 +1,42 @@
+name: Check whether main has new commits
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        required: true
+        type: string
+      work-job:
+        required: true
+        type: string
+      legacy-job:
+        required: true
+        type: string
+    outputs:
+      run:
+        value: ${{ jobs.due.outputs.run }}
+      base:
+        value: ${{ jobs.due.outputs.base }}
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+jobs:
+  due:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.history.outputs.run }}
+      base: ${{ steps.history.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find the previous completed validation
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ inputs.workflow }}
+          WORK_JOB: ${{ inputs.work-job }}
+          LEGACY_JOB: ${{ inputs.legacy-job }}
+        run: python3 .github/scripts/main_schedule.py >> "$GITHUB_OUTPUT"
