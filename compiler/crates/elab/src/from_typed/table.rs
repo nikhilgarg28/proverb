@@ -96,17 +96,28 @@ struct Node {
 struct Known {
     node: NodeId,
     proof: Tm,
-    // A denial introduced by projecting one side of a conjunction
-    // must not be used backwards to deny its other side.
-    from_conjunct: bool,
+    // A proof built from parts of this formula can prove a different
+    // formula, but cannot be fed back to decide its own parts.
+    from_parts: bool,
 }
 
 impl Known {
+    fn independent(self, n: NodeId) -> bool {
+        self.node != n || !self.from_parts
+    }
+
+    fn prefer(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(x), Some(y)) if x.from_parts && !y.from_parts => Some(y),
+            _ => a.or(b),
+        }
+    }
+
     fn new(node: NodeId, proof: Tm) -> Self {
         Self {
             node,
             proof,
-            from_conjunct: false,
+            from_parts: false,
         }
     }
 }
@@ -160,8 +171,8 @@ enum Undo {
         fails: Option<Known>,
     },
     Link(NodeId, NodeId),
-    Holds(NodeId),
-    Fails(NodeId),
+    Holds(NodeId, Option<Known>),
+    Fails(NodeId, Option<Known>),
     Split(NodeId),
     Opened(NodeId),
     Asked(NodeId),
@@ -466,8 +477,8 @@ impl Table {
                 Undo::Later => {
                     self.later.pop();
                 }
-                Undo::Holds(n) => self.nodes[n as usize].holds = None,
-                Undo::Fails(n) => self.nodes[n as usize].fails = None,
+                Undo::Holds(n, old) => self.nodes[n as usize].holds = old,
+                Undo::Fails(n, old) => self.nodes[n as usize].fails = old,
                 Undo::Split(n) => {
                     self.split.remove(&n);
                     self.stated.pop();
@@ -539,12 +550,23 @@ impl Table {
 
     /// `proof` proves the term of `n`.
     fn hold(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
+        self.record_hold(st, n, proof, false);
+    }
+
+    fn record_hold(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_parts: bool) {
         let class = self.class(n);
-        if self.of(class).holds.is_some() {
+        let old = self.of(class).holds;
+        // An independent fact can appear after the formula was built.
+        // Restore the earlier proof when that fact leaves scope.
+        if old.is_some_and(|k| from_parts || !k.from_parts) {
             return;
         }
-        self.nodes[class as usize].holds = Some(Known::new(n, proof));
-        self.undo.push(Undo::Holds(class));
+        self.nodes[class as usize].holds = Some(Known {
+            node: n,
+            proof,
+            from_parts,
+        });
+        self.undo.push(Undo::Holds(class, old));
         self.decided(st, class);
     }
 
@@ -553,17 +575,18 @@ impl Table {
         self.record_failure(st, n, proof, false);
     }
 
-    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_conjunct: bool) {
+    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_parts: bool) {
         let class = self.class(n);
-        if self.of(class).fails.is_some() {
+        let old = self.of(class).fails;
+        if old.is_some_and(|k| from_parts || !k.from_parts) {
             return;
         }
         self.nodes[class as usize].fails = Some(Known {
             node: n,
             proof,
-            from_conjunct,
+            from_parts,
         });
-        self.undo.push(Undo::Fails(class));
+        self.undo.push(Undo::Fails(class, old));
         let term = self.term(n);
         if compares(st, term) {
             self.numbers.push((tm!(st, [pi term ["False"]]), proof));

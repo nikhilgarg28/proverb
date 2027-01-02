@@ -171,3 +171,55 @@ fn listed_copies_are_read_together_at_exits() {
         Some("P0312"),
     );
 }
+
+#[test]
+fn connective_origins_distinguish_given_from_built() {
+    check(
+        "logic fn or_left(p: Prop, q: Prop, s: Prop, a: @(p), b: @(!p), m: @((p || q) ==> s)) -> @(q) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn or_right(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), m: @((p || q) ==> s)) -> @(p) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn imp_back(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), m: @((p ==> q) ==> s)) -> @(!p) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn imp_on(p: Prop, q: Prop, s: Prop, a: @(p), b: @(!p), m: @((p ==> q) ==> s)) -> @(q) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn iff(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), c: @(p), m: @((p <==> q) ==> s)) -> @(!p) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn or_denied(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), m: @((!p || !q) ==> s)) -> @(!p) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn given_or(p: Prop, q: Prop, h: @(p || q), b: @(!p)) -> @(q) { _ }",
+        None,
+    );
+    check(
+        "logic fn given_imp(p: Prop, q: Prop, h: @(p ==> q), b: @(!q)) -> @(!p) { _ }",
+        None,
+    );
+    check(
+        "logic fn build_or(p: Prop, q: Prop, s: Prop, a: @(p), m: @((p || q) ==> s)) -> @(s) { _ }",
+        None,
+    );
+    check(
+        "logic fn build_imp(p: Prop, q: Prop, s: Prop, a: @(q), m: @((p ==> q) ==> s)) -> @(s) { _ }",
+        None,
+    );
+    check(
+        "logic fn late(p: Prop, q: Prop, s: Prop, a: @(p), b: @(!p), m: @((p || q) ==> s), h: @(p || q)) -> @(q) { _ }",
+        None,
+    );
+    check(
+        "logic fn late_imp(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), m: @((p ==> q) ==> s), h: @(p ==> q)) -> @(!p) { _ }",
+        None,
+    );
+}
