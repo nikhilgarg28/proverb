@@ -207,6 +207,9 @@ impl Item<'_, '_> {
             }
             DeclKind::LogicFn(_) | DeclKind::Prop(_) => self.note(d.node, "logical declaration"),
             DeclKind::Fn(f) => {
+                if f.attrs.const_fn {
+                    return Err("const fn is not supported yet".into());
+                }
                 if test && !matches!(d.ty(f.ret), Ty::Tuple(parts) if parts.is_empty()) {
                     return Err("only unit tests returning () are supported".into());
                 }

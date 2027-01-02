@@ -270,6 +270,13 @@ fn publish_only_checked_changes() {
         "{unsupported}"
     );
     assert_eq!(next, snapshot(&out));
+    write(&source, "const fn answer() -> u32 { 42 }");
+    let unsupported = emit(false);
+    assert!(
+        unsupported.contains("P0901") && unsupported.contains("const fn"),
+        "{unsupported}"
+    );
+    assert_eq!(next, snapshot(&out));
     write(&source, BYTES);
     let error = run(
         command(root, "bytes").env("RUSTFLAGS", "-Fmissing-docs"),
