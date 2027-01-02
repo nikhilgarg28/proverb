@@ -1,4 +1,28 @@
 allocator/no-global-allocator.reject.prvb: std::alloc
+bytes-class/align-parameter-padding.reject.prvb: foundation::mem
+bytes-class/bool-field-any-bytes.reject.prvb: foundation::mem
+bytes-class/bool-field.accept.prvb: foundation::mem foundation::mem
+bytes-class/byte-order-other.reject.prvb: foundation::mem
+bytes-class/byte-order.accept.prvb: foundation::mem P0101
+bytes-class/drop.reject.prvb: foundation::mem
+bytes-class/enum-payload-into.reject.prvb: foundation::mem
+bytes-class/extern-struct.accept.prvb: foundation::mem foundation::mem
+bytes-class/generic-aligned.reject.prvb: foundation::mem
+bytes-class/generic-one-type.accept.prvb: foundation::mem
+bytes-class/generic-padding.reject.prvb: foundation::mem
+bytes-class/generic-without-bound.reject.prvb: foundation::mem
+bytes-class/padding-from.accept.prvb: foundation::mem foundation::mem
+bytes-class/padding-into.reject.prvb: foundation::mem
+bytes-class/payload-proof.reject.prvb: foundation::mem
+bytes-class/plain-struct.accept.prvb: foundation::mem foundation::mem
+bytes-class/pointer-field.reject.prvb: foundation::mem
+bytes-class/proof-field.reject.prvb: foundation::mem
+bytes-class/round-trip-over-limit.reject.prvb: foundation::mem foundation::mem foundation::mem foundation::mem
+bytes-class/round-trip.accept.prvb: foundation::mem foundation::mem foundation::mem foundation::mem foundation::mem
+bytes-class/same-model-same-bytes.reject.prvb: foundation::mem
+bytes-class/without-derive.reject.prvb: foundation::mem
+bytes-class/without-repr.reject.prvb: foundation::mem
+bytes-class/written-by-hand.reject.prvb: foundation::mem
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
@@ -16,6 +40,10 @@ gen-trait/bounded-equality-dispatch.reject.prvb: P0112 P0112 P0110
 gen-trait/interface-keyword.reject.prvb: P0017
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0103 Raw Read
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Raw Device
+layout-repr/c-offset-is-padded.reject.prvb: Row count
+layout-repr/c-struct.accept.prvb: Row count last
+layout-repr/offset-of-a-proof.reject.prvb: Even h
+layout-repr/offset-without-repr.reject.prvb: Row count
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
@@ -98,6 +126,31 @@ perm-struct/remains-linear-dropped.reject.prvb: Remains
 static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
+transmute/bool-known.accept.prvb: foundation::mem
+transmute/bool-unknown.reject.prvb: foundation::mem
+transmute/char-above-surrogates.accept.prvb: foundation::mem
+transmute/char-known.accept.prvb: foundation::mem
+transmute/char-surrogate.reject.prvb: foundation::mem
+transmute/enum-tags-in-a-row.accept.prvb: foundation::mem foundation::mem
+transmute/generic-any-bytes.accept.prvb: foundation::mem foundation::mem
+transmute/generic-size-unknown.reject.prvb: foundation::mem foundation::mem
+transmute/generic-some-bytes.reject.prvb: foundation::mem foundation::mem
+transmute/int-to-float.accept.prvb: foundation::mem
+transmute/packet.accept.prvb: foundation::mem foundation::mem
+transmute/signed-to-bool.reject.prvb: foundation::mem
+transmute/sizes-differ.reject.prvb: foundation::mem
+transmute/target-from-context.accept.prvb: foundation::mem
+transmute/target-not-fixed.reject.prvb: foundation::mem
+transmute/try-bool.accept.prvb: foundation::mem
+transmute/try-sizes-differ.reject.prvb: foundation::mem
+transmute/two-bools-by-hand.accept.prvb: foundation::mem foundation::mem foundation::mem foundation::mem foundation::mem
+transmute/two-bools.reject.prvb: foundation::mem foundation::mem
+transmute/view-holds-the-place.reject.prvb: foundation::mem
+transmute/view-mut-bool.reject.prvb: foundation::mem
+transmute/view-mut-row.accept.prvb: foundation::mem foundation::mem
+transmute/view-over-limit.reject.prvb: foundation::mem
+transmute/view-page.accept.prvb: foundation::mem foundation::mem
+transmute/view-unaligned.reject.prvb: foundation::mem
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
