@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn first(x: &u32, y: &u32) -> Option<&u32> { Some(*x) }\n"
+    "app/main.prvb": "fn first(x: &u32, y: &u32) -> Option<&u32> { Some(x) }\n"
   },
   "error": {
     "path": "app/main.prvb",
