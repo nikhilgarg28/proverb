@@ -256,7 +256,8 @@ def cases : List (TraitCase × Option Int) := [
   (alignedCase "a type parameter's struct aligned to a number" "size_of" (at_ T A) u8 64, some 64),
   (alignedCase "a type parameter's struct aligned to less than it is" "align_of" (at_ T A) (.ptr u8) 4, some 8),
   (alignedCase "a type parameter's struct aligned with no bytes" "align_of" (at_ T A) unit 64, some 1),
-  (alignedCase "a type parameter's struct aligned over a pointer, or nothing" "size_of" (maybe (at_ T A)) (.ptr u8) 64, some 128),
+  -- The pointer's spare null value stores None even with extra alignment (layout.enum.spare).
+  (alignedCase "a type parameter's struct aligned over a pointer, or nothing" "size_of" (maybe (at_ T A)) (.ptr u8) 64, some 64),
   (alignedCase "a type parameter's struct aligned as a pointer, or nothing" "size_of" (maybe (at_ T A)) (.ptr u8) 8, some 8),
   (case_ "a value in a type parameter's struct aligned to a number" (structs := [atDecl])
     (let_ "r" u8 (call "aligned" [u8] [.val (int 9 8 false)]) <| .ret (.copy (loc "r")) [])
