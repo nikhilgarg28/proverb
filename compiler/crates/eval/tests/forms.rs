@@ -298,6 +298,7 @@ fn a_static_variant_contains_an_array() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "Pair".into(),
             fields: vec![TypeId(1)],
         }],
@@ -601,6 +602,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "A".into(),
             fields: vec![],
         }],
@@ -789,6 +791,7 @@ fn admission_follows_addresses_to_writable_statics() {
         foreign: false,
         align: None,
         shared_writes: true,
+        numbers: vec![],
         fields: vec![],
     });
     p.statics.push(Static {
@@ -939,6 +942,7 @@ fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![],
     });
     assert_eq!(
@@ -1096,6 +1100,7 @@ fn offset_uses_the_target_layout_even_in_a_static() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![
             Field {
                 name: "flag".into(),
