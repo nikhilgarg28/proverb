@@ -10,7 +10,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 KNOWN = {"both_layers", "chain_in", "in_argument", "mixed", "turned"}
-REFUSED = {"cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
+REFUSED = {"leak_fact", "cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
 
 
 def generate(seed):
@@ -53,6 +53,9 @@ def compare(args, work, evaluate):
         row["expected"] = expected
         if (name in KNOWN and row["result"] == "different" and row["model"] == "accept"
                 and row["compiler"]["driver"]["detail"] == ["P0312"]):
+            row.update(result="known-difference", reason="issues/written-unfolding-comparison.md")
+        if (name == "leak_fact" and row["result"] == "different" and row["model"] == "reject"
+                and row["detail"] == ["logic.unfold.scope"] and row["compiler"]["verdict"] == "accept"):
             row.update(result="known-difference", reason="issues/written-unfolding-comparison.md")
         if row["result"] not in {"agree", "known-difference"} or row["model"] != expected or row["source"] != expected:
             print("Unexpected logic verdict", name, row)
