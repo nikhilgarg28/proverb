@@ -139,6 +139,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
+        ++ CoreSpec.Kernel.CellLitmus.madePrograms base
         ++ CoreSpec.Kernel.CellLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
         ++ CoreSpec.Kernel.ReinterpretLitmus.programs base
@@ -155,7 +156,7 @@ def main (args : List String) : IO UInt32 := do
       let tasks := chosen.map fun (name, fixture) => (name, Task.spawn fun _ => do
         let f ← fixture ()
         let kind := if !f.accept then "reject"
-          else if (CoreSpec.Kernel.InstanceLitmus.onlyChecked ++ CoreSpec.Kernel.KernelLitmus.onlyChecked).contains name then "check"
+          else if name.startsWith "made statics, " || (CoreSpec.Kernel.InstanceLitmus.onlyChecked ++ CoreSpec.Kernel.KernelLitmus.onlyChecked).contains name then "check"
           else "accept"
         pure (kind, (Lean.toJson f).compress, CoreSpec.Print.program f.program))
       for (name, task) in tasks do

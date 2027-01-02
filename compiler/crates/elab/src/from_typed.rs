@@ -1885,6 +1885,7 @@ impl Env {
                     mutable,
                     shared,
                     init,
+                    ..
                 } => statics.push((path, d, *ty, *mutable, *shared, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
@@ -3048,6 +3049,7 @@ fn takes_evidence(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
 /// The static that holds a text a function writes out.
 fn text_place(name: &str, value: &str) -> c::StaticDecl {
     c::StaticDecl {
+        thread: false,
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
@@ -3299,6 +3301,7 @@ pub struct SourceError {
 /// typed proposition and its node, including during incremental builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMessage {
+    UnstorableStatic,
     Unsupported(Box<str>),
     Plain(&'static str),
     Text(Box<str>),
@@ -3372,6 +3375,9 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
+            Self::UnstorableStatic => {
+                "the initializer returned a value that cannot be stored".into()
+            }
             Self::Unfound(e) => e.message.clone(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
@@ -4056,9 +4062,67 @@ fn elaborate_with_reads(
             mutable,
             shared,
             init,
+            run_locals,
         } => {
+            if let Some(abort) = run_locals.first() {
+                let mut entry = d.clone();
+                let maker = format!("{name}$init");
+                entry.paths[d.path.0 as usize] = maker.clone().into();
+                entry.kind = t::DeclKind::Fn(t::FnDecl {
+                    attrs: t::FnAttrs {
+                        const_fn: true,
+                        ..Default::default()
+                    },
+                    opaque: vec![],
+                    type_params: vec![],
+                    wheres: vec![],
+                    generic: vec![],
+                    params: vec![],
+                    needs: vec![t::Need {
+                        local: t::LocalId(0),
+                        mode: t::Mode::Shr,
+                        ty: abort.ty,
+                        after: None,
+                    }],
+                    ret: init.ty,
+                    ret_mode: t::Mode::Val,
+                    ret_places: vec![],
+                    result: None,
+                    result_parts: vec![],
+                    logical_results: vec![],
+                    gives: vec![],
+                    passed_on: vec![],
+                    decreases: None,
+                    decidable: None,
+                    locals: run_locals.clone(),
+                    unwritten: vec![],
+                    body: Some(t::Block {
+                        node: init.node,
+                        ty: init.ty,
+                        stmts: vec![],
+                        tail: Some(Box::new(init.clone())),
+                    }),
+                });
+                let Elaborated::Fn(mut f) = elaborate_with_reads(st, env, &entry, reads, None)?
+                else {
+                    return bug(d.node, "initializer did not yield a function");
+                };
+                f.placed.push(c::StaticDecl {
+                    name,
+                    ty: tys.ty(st, d.node, *ty)?,
+                    shared: *shared,
+                    mutable: *mutable,
+                    thread: false,
+                    init: c::Datum::Run {
+                        f: maker,
+                        x: Box::new(c::Datum::Absent),
+                    },
+                });
+                return Ok(Elaborated::Fn(f));
+            }
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
+                thread: false,
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
@@ -4192,6 +4256,7 @@ fn elaborate_with_reads(
                 conditions.extend(reading(given).conditions(st));
             }
             let s = c::StructDecl {
+                root: d.lang.clone().filter(|lang| lang.starts_with("root.")),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 closed: closed_params(&s.type_params),
@@ -8809,10 +8874,11 @@ impl Types<'_> {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
-        value.update(c::print::datum(&init).as_bytes());
+        value.update(c::print::datum(st, &init).as_bytes());
         let name = format!("{PLACED}{}", value.finalize());
         if placed.iter().all(|d| d.name != name) {
             placed.push(c::StaticDecl {
+                thread: false,
                 name: name.clone(),
                 ty,
                 mutable: false,

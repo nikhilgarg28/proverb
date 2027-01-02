@@ -285,6 +285,7 @@ fn random_aggregate_layouts() {
                         }
                         types.push(nominal);
                         structs.push(StructDecl {
+                            root: None,
                             cell: None,
                             fixed_layout: false,
                             coerce_field: None,

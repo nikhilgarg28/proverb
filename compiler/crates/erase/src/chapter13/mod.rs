@@ -231,6 +231,7 @@ impl<'p> Checked13<'p> {
 /// The declarations of a program, by name: the frozen input every work item
 /// reads.
 pub(crate) struct Cx<'p> {
+    initializer: Option<&'p c::check::RunInputs>,
     pub(crate) p: &'p c::Program,
     /// The store of the program's terms, read only: erasure makes no term
     /// (indices are erased), and only prints types that mention one.
@@ -360,6 +361,9 @@ impl<'p> Cx<'p> {
     /// A function's body: declared, or the built-in tuple scope's
     /// (`Kernel.Program.bodyOf`).
     pub(crate) fn body(&self, name: &str) -> Option<c::Reading<'p>> {
+        if self.initializer.is_some_and(|inputs| !inputs.follows(name)) {
+            return None;
+        }
         match self.fn_id(name) {
             Some(_) => self.declared_body(name),
             None => self
@@ -410,6 +414,7 @@ impl<'p> Cx<'p> {
         functions: c::check::FunctionPositions,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
+            initializer: None,
             p,
             st,
             target,

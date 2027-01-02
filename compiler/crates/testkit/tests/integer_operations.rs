@@ -408,3 +408,19 @@ fn main() -> u32 needs(Abort) {
     source.push_str("    42\n}\n");
     compare_with_c_portable(&source, "returns 42", true);
 }
+
+#[test]
+fn made_wide_and_signed_integers() {
+    compare_with_c_portable("const fn make() -> (i8, i64, i128, u128) {
+    (-7, -9223372036854775808, -170141183460469231731687303715884105728, 0xabcd_1234_5678_9999_ffff_0000_0000_0001)
+}
+static mut X: (i8, i64, i128, u128) = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let (a,b,c,d) = (s.get().0, s.get().1, s.get().2, s.get().3);
+    X.release(s);
+    if a == -7 && b == -9223372036854775808
+        && c == -170141183460469231731687303715884105728
+        && d == 0xabcd_1234_5678_9999_ffff_0000_0000_0001 { 42 } else { 2 }
+}", "returns 42", true);
+}

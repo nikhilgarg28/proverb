@@ -1,10 +1,10 @@
 rule	rfc	left
 const.eval.order	0243	Order initializers using transitive body dependencies.
-const.expr	0243	Check arguments and available permissions at constant call sites.
+const.expr	0243	Made initializers admit calls. Plain constants and lengths remain.
 const.fn	0243	The reference parser recognizes the mark. The shared type model still lacks checks of calls and implicit drops in const bodies.
-const.fn.bounds	0243	Apply evaluator limits to each constant expression and diagnose failures.
-const.fn.call	0243	Check arguments and available permissions at constant call sites.
-const.fn.dependents	0243	Track computed values and array lengths across module edits.
+const.fn.bounds	0243	Static runs use the evaluator limits. Apply them to plain constants, lengths and array blocks.
+const.fn.call	0243	Made initializers admit calls. Plain constants and lengths remain.
+const.fn.dependents	0243	Made initializers reuse identical projections. Track plain constant values and lengths across edits.
 const.fn.order	0243	Order initializers using transitive body dependencies.
 const.fn.value	0243	Evaluate plain constants and expose only their values to proofs.
 core.check.alias	0227	The build comes in steps, and none has finished this rule.
@@ -15,9 +15,9 @@ core.check.fn-address.lifetime	0227	The build comes in steps, and none has finis
 core.check.hold.exit	0227	The build comes in steps, and none has finished this rule.
 core.check.join	0227	The build comes in steps, and none has finished this rule.
 core.check.join.release	0227	The build comes in steps, and none has finished this rule.
-core.check.run	0243	Check that runs stand on their own, including runs in array blocks.
-core.check.static.made	0243	Check the initializer and the shape of the data of a made static.
-core.syntax.static.made	0243	Represent the run and its data in the core.
+core.check.run	0243	Runs in array blocks and their closed arguments remain.
+core.check.static.made	0243	Finish erasure for empty and null pointers and projected addresses.
+core.syntax.static.made	0243	Finish erasure for empty and null pointers and projected addresses.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
 fn.accessor	0227	The build comes in steps, and none has finished this rule.
@@ -158,8 +158,8 @@ rustout.unwind	0248	Rust publication and validation remain unbuilt.
 rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.
 rustout.update	0248	Rust publication and validation remain unbuilt.
 rustout.validate	0248	Rust publication and validation remain unbuilt.
-static.made	0243	Evaluate source initializers and lower the resulting data.
-static.mut.init	0243	Evaluate source initializers and lower the resulting data.
+static.made	0243	Thread-local values, empty containers and constructors not yet present in std remain.
+static.mut.init	0243	Complete support for pointers in the result of a run.
 syntax.data	0248	Rust publication and validation remain unbuilt.
 syntax.expr	0229	`.*` goes.
 syntax.fn	0248	Rust publication and validation remain unbuilt.

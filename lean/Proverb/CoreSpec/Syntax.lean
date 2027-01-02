@@ -189,34 +189,6 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
-/-- What a static starts with: a constant expression, evaluated
-(`const.expr`). It holds data only, and its type gives the types of its
-parts. -/
-inductive Datum where
-  | const (c : Const)
-  /-- A tuple's components or a struct's fields, in the type's order. In a
-  shared static, also the one content of a cell. -/
-  | fields (xs : List Datum)
-  /-- A variant of an enum or a union, with its payload. -/
-  | variant (v : String) (xs : List Datum)
-  | array (xs : List Datum)
-  /-- An array of one value at every index. -/
-  | repeated (x : Datum)
-  /-- The address of the static `x`, declared before the static this is in. At
-  the type `static [T]`, of an array as a slice of all its elements. -/
-  | address (x : String)
-  /-- Data written in the module `m`, as a constant of that module is: it
-  builds the sealed structs of `m` (`core.check.sealed`). -/
-  | within (m : String) (x : Datum)
-  deriving Repr, Inhabited
-
-/-- The statics whose addresses the data holds. -/
-partial def Datum.addresses : Datum → List String
-  | .const _ => []
-  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
-  | .repeated x | .within _ x => x.addresses
-  | .address x => [x]
-
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. The place is the local `place`, or
 with `fields` the field below it they lead to, `x.f -> v`: the rest of the

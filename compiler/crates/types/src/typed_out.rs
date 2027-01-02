@@ -9984,9 +9984,19 @@ fn emit_static(
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
-        return unsupported(decl, "this static initializer");
+    let run = crate::statics::made(&reader, sigs, id);
+    let body = if run {
+        let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
+        let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, true);
+        let checked = crate::check::check_initializer(&cx, id);
+        if checked.diags.iter().any(|(_, d)| !d.is_warning()) {
+            return unsupported(decl, "an invalid static initializer");
+        }
+        checked.body
+    } else {
+        None
     };
+    let types = body.as_ref().or(types);
     let empty = Body::default();
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
@@ -10016,7 +10026,38 @@ fn emit_static(
         _ => value_ty,
     };
     let at = crate::constants::initializer(decl).unwrap_or(decl);
-    let mut init = e.constant_expr(at, &value, declared, None)?;
+    let mut init = if run {
+        let Some(abort) = reader.std().lang_item("root.abort") else {
+            return unsupported(decl, "a static initializer without std's Abort");
+        };
+        let path = e.path(item_path(resolved, sigs, abort));
+        let ty = e.intern(t::Ty::Adt {
+            path,
+            args: vec![],
+            indices: vec![],
+        });
+        e.locals.push(t::LocalDecl {
+            name: "$abort".into(),
+            ty,
+            mutable: false,
+            node: t::NodeId(item.node),
+            opaque_linear: false,
+        });
+        e.moves = true;
+        let expr = e.expr(at)?;
+        e.drops(decl, &crate::check::item_scope(item, declared))?;
+        expr
+    } else {
+        let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
+            return unsupported(decl, "this static initializer");
+        };
+        e.constant_expr(at, &value, declared, None)?
+    };
+    let run_locals = if run {
+        std::mem::take(&mut e.locals)
+    } else {
+        vec![]
+    };
     // the type as it is written, which may hold logical arguments
     init.ty = value_ty;
     e.type_impls(decl)?;
@@ -10025,6 +10066,7 @@ fn emit_static(
         item.file,
         item.node,
         t::DeclKind::Static {
+            run_locals,
             ty,
             mutable: decl.child(K::Mut).is_some(),
             shared: crate::statics::is_shared(

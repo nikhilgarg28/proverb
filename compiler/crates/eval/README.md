@@ -1,8 +1,9 @@
 # Evaluating checked code
 
 This crate runs specialized erased code on trees. Its reference is
-[TreeRun.lean](../../../lean/Proverb/CoreSpec/TreeRun.lean). No compiler
-stage uses the evaluator yet.
+[TreeRun.lean](../../../lean/Proverb/CoreSpec/TreeRun.lean). Elaboration runs each
+made initializer after checking its inputs. The final core check validates
+the resulting static data independently.
 
 ## Contract
 

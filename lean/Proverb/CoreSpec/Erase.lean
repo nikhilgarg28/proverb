@@ -2567,7 +2567,19 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
     return .variant i (← each (vs[i]!).2 xs)
   | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
   | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
-  | .within _ x, _ => datumInit T x
+  | .within _ x, _ | .run _ x, _ => datumInit T x
+  | .absent, .tuple [] .. => pure (.value .unit)
+  | .absent, .tuple us .. => .parts <$> each us (us.map fun _ => .absent)
+  | .absent, .array u (.lit n) =>
+    if n == 0 then pure (.parts []) else return .parts (List.replicate n (← datumInit u .absent))
+  | .absent, .named .. => do
+    if !(← rty P T).isRuntime then return .parts []
+    let us := (← structFields P T).map (·.2)
+    .parts <$> each us (us.map fun _ => .absent)
+  | .absent, _ | .proof _, _ => pure (.parts [])
+  | .unwritten, _ => pure (.variant 0 [])
+  | .pointer (.staticAddr (.stat x)), _ => datumInit T (.address x)
+  | .pointer (.fnAddr g [] [] []), _ => pure (.value (.function g))
   | .address x, .static U => do
     let some d := P.statics.find? (·.name == x)
       | throw (unsupported "the address of a static the program does not declare")

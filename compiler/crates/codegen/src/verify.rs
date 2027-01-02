@@ -632,6 +632,18 @@ impl Verify<'_> {
                 }
                 self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
             }
+            Type::Float(width) => match (width, rest.0.next()) {
+                (32, Some(Operand::U32(_))) => {}
+                (
+                    64,
+                    Some(Operand::Integer {
+                        bits: 64,
+                        signed: false,
+                        value,
+                    }),
+                ) if value.fits(64, false) => {}
+                _ => return Err(differs(s)),
+            },
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
                 if !matches!(o, Operand::Address(_)) {

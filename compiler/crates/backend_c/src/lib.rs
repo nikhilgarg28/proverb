@@ -682,8 +682,15 @@ fn generate(
         let constant = |o: &Operand, ty: TypeId| -> Result<String> {
             Ok(match *o {
                 Operand::U32(n) => format!("UINT32_C({n})"),
-                Operand::Integer { bits: 128, .. } => {
-                    return Err("a 128-bit static initializer is not supported".into());
+                Operand::Integer {
+                    bits: 128,
+                    signed,
+                    value,
+                } => {
+                    let tag = if signed { "I128" } else { "U128" };
+                    let hi = value.bits() >> 64;
+                    let lo = value.bits() as u64;
+                    format!("PV_INIT_{tag}(UINT64_C({hi}), UINT64_C({lo}))")
                 }
                 Operand::Integer { .. } => emit::constant(o),
                 Operand::Bool(b) => b.to_string(),
@@ -830,6 +837,12 @@ fn initializer(
     constant: &impl Fn(&Operand, TypeId) -> Result<String>,
 ) -> Result<Option<String>> {
     let parts = match p.types[t.0] {
+        Type::Unit => {
+            // Unit occupies an IR operand but no C field.
+            let unit = scalars.next();
+            debug_assert_eq!(unit, Some(&Operand::Unit));
+            return Ok(None);
+        }
         Type::Array(t, n) => {
             let mut parts = vec![];
             let mut whole = true;

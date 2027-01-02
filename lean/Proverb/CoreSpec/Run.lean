@@ -1517,6 +1517,8 @@ inductive Outcome where
 /-- The cells of the data `d` of type `T`, as those of the value a function
 builds. -/
 partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
+  | .run .. | .absent | .unwritten | .null | .empty | .pointer _ | .proof _ =>
+    stuck "a made static has no runtime lowering yet"
   | .const c => pure (constCells c)
   | .fields xs => do
     let some fs := storedOf P T | stuck "a static of a type that has no fields"

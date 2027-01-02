@@ -2630,6 +2630,7 @@ pub struct Kernel<'p> {
     /// value that does ([`Kernel::declares_own`]).
     own_inside: Rc<RefCell<std::collections::HashMap<String, bool>>>,
     /// What each struct and enum asked about reaches ([`Kernel::reached`]).
+    pub(super) checking_roots: bool,
     pub(super) reached: Rc<RefCell<super::send::ReachTable>>,
     /// The relations whose laws the proof search reads, by the definition
     /// of each (`logic.hole.laws`): the search finds them when it first
@@ -2945,6 +2946,7 @@ impl<'p> Shared<'_, 'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
+            checking_roots: false,
             reached: Rc::default(),
             relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
             open: Rc::default(),
@@ -5566,7 +5568,7 @@ impl<'p> Kernel<'p> {
     /// logic. No judgement and no function decides that, so it does not index
     /// the functions: it is made for each type, and an index takes time in
     /// proportion to the program.
-    pub(super) fn of_types(program: &'p Program) -> Kernel<'p> {
+    pub fn of_types(program: &'p Program) -> Kernel<'p> {
         let none = Unadmitted {
             decl: String::new(),
             why: "the logic is not admitted here".into(),
@@ -5620,6 +5622,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
+            checking_roots: false,
             reached: Rc::default(),
             relations: Rc::default(),
             open: Rc::default(),
@@ -5861,6 +5864,7 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             recursive: Rc::clone(&self.recursive),
             own_inside: Rc::clone(&self.own_inside),
+            checking_roots: self.checking_roots,
             reached: Rc::clone(&self.reached),
             relations: Rc::clone(&self.relations),
             open: Rc::clone(&self.open),
@@ -10336,6 +10340,13 @@ impl<'p> Kernel<'p> {
         self.with_classes(st, |c| c.copy(t))
     }
 
+    /// A made result omits permissions and every zero-sized value.
+    pub fn no_bytes(&self, st: &mut Store, t: &Ty) -> bool {
+        self.phantom(st, t)
+            || super::layout::dimensions(&mut self.layout_declarations(st), t)
+                .is_some_and(|(n, _)| n == 0)
+    }
+
     /// `Classes::phantom` under the type parameters in scope.
     pub fn phantom(&self, st: &mut Store, t: &Ty) -> bool {
         self.with_classes(st, |c| c.phantom(t))
@@ -10492,7 +10503,7 @@ impl<'p> Kernel<'p> {
 
     /// `T`, if `t` is the union `Slot<T>` (`mem.slot`): a variant without a
     /// payload, then one with a `T` (`Kernel.slotOf`).
-    fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+    pub fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
         let [(_, empty), (_, full)] = &self.union(st, t)?[..] else {
             return None;
         };
@@ -10677,6 +10688,13 @@ impl<'p> Kernel<'p> {
                 let x = self.datum_in(st, elem, x, place, held)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
+            Datum::Run { .. }
+            | Datum::Absent
+            | Datum::Unwritten
+            | Datum::Empty
+            | Datum::Null
+            | Datum::Pointer { .. }
+            | Datum::Proof { .. } => Err("only the data of a run can contain this form"),
             Datum::Within { m, x } => self.datum_in(st, &t, x, (Some(m), place.1), held),
             Datum::Address { x } => {
                 let Ty::Static { target } = &t else {
@@ -10685,7 +10703,7 @@ impl<'p> Kernel<'p> {
                 let d = (self.program)
                     .static_position(x)
                     .map(|i| &self.program.statics[i])
-                    .filter(|d| !d.mutable && !d.shared)
+                    .filter(|d| !d.mutable && !d.shared && !d.thread)
                     .ok_or("the initializer is not the address of an immutable static")?;
                 let of = self.norm_ty(st, &d.ty);
                 let mut value = |st: &mut Store| match held.get(&**x) {

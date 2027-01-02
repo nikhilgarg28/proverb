@@ -1915,7 +1915,7 @@ pub fn load_in(
                 reference_source,
                 &fresh,
                 &library.env,
-                &library.program,
+                library.base(),
             );
             // The session chose the order of the functions, never what
             // each of them is.
@@ -1958,7 +1958,7 @@ pub fn load_in(
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
             "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
-            "fresh": cache.early(), "environment_reused": cache.environment_reused(),
+            "static_runs": cache.static_runs(), "fresh": cache.early(), "environment_reused": cache.environment_reused(),
             "sparse": cache.sparse(), "visited": if cache.sparse() { misses } else { hits+misses }, "materialized":if cache.sparse(){misses}else{hits+misses}
         }));
     }

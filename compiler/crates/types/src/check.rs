@@ -1855,9 +1855,9 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     }
 }
 
-pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> FnResult {
     let Some(ty) = cx.sigs.declared(&cx.reader, id) else {
-        return vec![];
+        return FnResult::default();
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
@@ -1866,6 +1866,8 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         ..item_scope(item, ty)
     };
     let shared = crate::statics::is_shared(&cx.reader, cx.sigs, &scope, id);
+    let mut scope = scope;
+    scope.const_fn = shared || decl.child(K::Mut).is_some();
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
@@ -1884,13 +1886,13 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
             item.name_span,
             "the value would never be consumed",
         ));
-    } else if shared {
+    } else if scope.const_fn {
         fcx.shared_class(ty, item.name_span);
     } else if decl.child(K::Mut).is_none() {
         // the value of a `static mut` may change (`static.mut`)
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
-    fcx.finish().diags
+    fcx.finish()
 }
 
 /// What `Self` stands for in a constant or a static that a function of an
@@ -12640,6 +12642,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // A read of an associated constant can lower to a call to
+            // its initializer (const.use).
+            && self.cx.reader.node(f.file, f.node).kind() != K::ConstItem
             // Brackets on arrays and slices are supplied, even when the
             // ordinary check uses the Index or IndexMut signature.
             && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|

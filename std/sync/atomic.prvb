@@ -13,7 +13,7 @@ pub struct Atomic<T: Atom + Copy> {
 }
 
 impl<T: Atom + Copy> Atomic<T> {
-    pub fn new(v: T) -> Atomic<T>;
+    pub const fn new(v: T) -> Atomic<T>;
 
     // The last value. Whoever has the atomic itself is the only one left.
     pub fn into_inner(self) -> T;

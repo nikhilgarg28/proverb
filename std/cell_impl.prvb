@@ -36,7 +36,7 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         self.id
     }
 
-    fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
+    const fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
         gives(@(Self::id(snap!(c)) === i), @(r.value === snap!(v)))
     {
         let (id, right, is) =
@@ -110,7 +110,7 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
 }
 
 #[attr(Lang { item: "mem.cell_new" })]
-fn put<T: ?Discard + ?Send, i: CellId>(v: T) -> Content<i, T>;
+const fn put<T: ?Discard + ?Send, i: CellId>(v: T) -> Content<i, T>;
 
 #[attr(Lang { item: "mem.cell_into" })]
 fn take<T: ?Discard + ?Send, i: CellId>(held: Content<i, T>) -> T;
@@ -278,7 +278,7 @@ struct Cell<T: ?Discard + ?Send> {
 }
 
 impl<T: ?Discard + ?Send> Cell<T> {
-    fn new(v: T) -> Cell<T> {
+    const fn new(v: T) -> Cell<T> {
         let (i, cell, right) = PrimitiveCell::new(v);
         Cell { cell, i, is: _, right: right.into_local() }
     }

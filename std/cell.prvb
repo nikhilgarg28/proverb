@@ -34,7 +34,7 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     pub logic fn id(self: Snap<Self>) -> CellId;
 
     // The cell, the right to it, and the id that names both.
-    pub fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
+    pub const fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
         gives(@(Self::id(snap!(c)) === i), @(r.value === snap!(v)));
 
     pub fn into_inner(self) -> T;
@@ -209,7 +209,7 @@ pub struct Cell<T: ?Discard + ?Send> {
 }
 
 impl<T: ?Discard + ?Send> Cell<T> {
-    pub fn new(v: T) -> Cell<T>;
+    pub const fn new(v: T) -> Cell<T>;
 
     pub fn into_inner(self) -> T;
 

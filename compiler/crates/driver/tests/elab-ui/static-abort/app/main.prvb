@@ -1,0 +1,7 @@
+use std::ops::abort;
+
+const fn half(n: u32) -> u32 needs(&Abort) {
+    if n % 2 == 1 { abort() }
+    n / 2
+}
+static mut HALF: u32 = half(7);
