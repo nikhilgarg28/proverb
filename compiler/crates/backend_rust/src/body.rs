@@ -557,17 +557,21 @@ impl Body<'_, '_, '_> {
                     && then.stmts.is_empty()
                     && let (Some(tail), Some(other)) = (then.tail.as_deref(), els.as_deref())
                 {
-                    let op = syntax.children().filter(|n| n.is_token()).find_map(|n| {
-                        match n.text(&self.item.file.text) {
-                            "&&" if matches!(other.kind, E::Lit(Lit::Bool(false))) => {
-                                Some(("&&", tail))
-                            }
-                            "||" if matches!(tail.kind, E::Lit(Lit::Bool(true))) => {
-                                Some(("||", other))
-                            }
-                            _ => None,
+                    // The syntax tree stores each punctuation mark separately.
+                    let mut tokens = syntax.children().filter(|n| n.is_token()).map(|n| n.kind());
+                    let op = match (tokens.next(), tokens.next(), tokens.next()) {
+                        (Some(Kind::Amp), Some(Kind::Amp), None)
+                            if matches!(other.kind, E::Lit(Lit::Bool(false))) =>
+                        {
+                            Some(("&&", tail))
                         }
-                    });
+                        (Some(Kind::Pipe), Some(Kind::Pipe), None)
+                            if matches!(tail.kind, E::Lit(Lit::Bool(true))) =>
+                        {
+                            Some(("||", other))
+                        }
+                        _ => None,
+                    };
                     if let Some((op, rhs)) = op {
                         let value = format!(
                             "{} {op} {}",
