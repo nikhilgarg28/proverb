@@ -66,6 +66,8 @@ jobs:
           cache-workspace-crates: 'false'
           save-if: 'false'
       - name: Restore the Lean toolchain and build
+        # Commands such as lake env lean can use imports without rebuilding.
+        # Only make compiled imports available for exactly these sources.
         if: >-
           inputs.restore-cache && runner.arch == 'X64' && hashFiles('lean/lean-toolchain') != '' &&
           (contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean'))
@@ -75,7 +77,6 @@ jobs:
             ~/.elan
             lean/.lake
           key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-
       - name: Install Lean
         # Also for a shell command or a script that calls Lake.
         if: contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean')

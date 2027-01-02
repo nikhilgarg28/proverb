@@ -79,8 +79,9 @@ labels, title and body to the same guards used for a regular PR run.
 Cargo checks dependency fingerprints and builds the workspace crates from
 the submitted snapshot. The cache excludes workspace artifacts. Lean jobs
 on x86-64 restore the same toolchain and Lake build used by the model jobs.
-The exact Lean key includes the sources. Lake checks its build traces when
-restoring a matching toolchain with older source outputs.
+The Lean key includes the sources and build configuration. Agent jobs
+restore only an exact match because commands such as `lake env lean` can
+consume compiled imports without checking Lake's build traces.
 
 Agent dispatches have read-only cache tokens, including dispatches on the
 main ref. The automatic compiler and model jobs on main keep the shared
