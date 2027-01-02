@@ -1,6 +1,8 @@
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 #include "leveldb/cache.h"
@@ -13,9 +15,40 @@ static void del(const Slice& k, void* v) {
 }
 static unsigned long long s = 88172645463325252ULL;
 static unsigned rnd(unsigned n) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s % n; }
+
+static std::vector<void*> released_values;
+
+static void RecordRelease(const Slice&, void* value) {
+  released_values.push_back(value);
+}
+
+static void CheckHandles() {
+  int original = 1;
+  int replacement = 2;
+  std::unique_ptr<Cache> cache(NewLRUCache(64));
+  auto* inserted = cache->Insert("key", &original, 1, RecordRelease);
+  auto* looked_up = cache->Lookup("key");
+  auto* replaced = cache->Insert("key", &replacement, 1, RecordRelease);
+  cache->Erase("key");
+  if (looked_up == nullptr || cache->Lookup("key") != nullptr ||
+      cache->Value(inserted) != &original ||
+      cache->Value(looked_up) != &original ||
+      cache->Value(replaced) != &replacement || !released_values.empty()) {
+    std::abort();
+  }
+  cache->Release(inserted);
+  if (!released_values.empty()) std::abort();
+  cache->Release(looked_up);
+  cache->Release(replaced);
+  if (released_values != std::vector<void*>{&original, &replacement}) {
+    std::abort();
+  }
+}
+
 int main(int argc, char** argv) {
   bool bench = argc > 1;
   if (!bench) {
+    CheckHandles();
     for (int round = 0; round < 3000; round++) {
       size_t cap = rnd(3) == 0 ? rnd(20) : rnd(2000);
       Cache* c = NewLRUCache(cap);

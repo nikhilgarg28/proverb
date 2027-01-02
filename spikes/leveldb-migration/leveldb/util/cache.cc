@@ -5,8 +5,8 @@
 #include "leveldb/cache.h"
 
 #include <cassert>
-#include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 #include "leveldb_prvb.h"
 #include "port/port.h"
@@ -22,8 +22,8 @@ Cache::~Cache() {}
 namespace {
 
 // The cache's table and lists are written in Proverb, in cache.prvb. This file
-// keeps what C++ needs: an entry's key, value and deleter, and the mutex of each
-// shard, held around every call into Proverb.
+// keeps the key, value, deleter, and public handle in C++. The shard lock
+// covers both the C++ payload table and the Proverb slot table.
 
 struct LRUHandle {
   void* value;
@@ -36,40 +36,39 @@ struct LRUHandle {
   Slice key() const { return Slice(key_data, key_length); }
 };
 
-LRUHandle* AsCpp(cache_entry* e) { return reinterpret_cast<LRUHandle*>(e); }
-const LRUHandle* AsCpp(const cache_entry* e) {
-  return reinterpret_cast<const LRUHandle*>(e);
-}
-
 }  // namespace
 }  // namespace leveldb
 
-struct cache_lookup {
-  const cache_entry* found;
+// C++ finds each handle by its returned slot. It owns the handle and payload
+// for their entire lifetime.
+struct cache_entries {
+  std::vector<leveldb::LRUHandle*> handles;
+
+  leveldb::LRUHandle* At(size_t slot) const {
+    if (slot >= handles.size() || handles[slot] == nullptr) std::abort();
+    return handles[slot];
+  }
+
+  void Install(size_t slot, leveldb::LRUHandle* handle) {
+    if (slot >= handles.size()) {
+      handles.resize(slot + 1, nullptr);
+    }
+    if (handles[slot] != nullptr) std::abort();
+    handles[slot] = handle;
+  }
 };
 
-bool cache_entry_matches(const cache_entry* e, const uint8_t* key,
-                         size_t key_len) {
-  return leveldb::AsCpp(e)->key() ==
+bool cache_entry_matches(const cache_entries* entries, size_t slot,
+                         const uint8_t* key, size_t key_len) {
+  return entries->At(slot)->key() ==
          leveldb::Slice(reinterpret_cast<const char*>(key), key_len);
 }
 
-bool cache_entry_same_key(const cache_entry* a, const cache_entry* b) {
-  return leveldb::AsCpp(a)->key() == leveldb::AsCpp(b)->key();
-}
-
-void cache_entry_set_slot(cache_entry* e, size_t slot) {
-  leveldb::AsCpp(e)->slot = slot;
-}
-
-void cache_entry_delete(cache_entry* e) {
-  leveldb::LRUHandle* h = leveldb::AsCpp(e);
-  (*h->deleter)(h->key(), h->value);
-  free(h);
-}
-
-void cache_lookup_found(cache_lookup* out, const cache_entry* e) {
-  out->found = e;
+void cache_entry_delete(cache_entries* entries, size_t slot) {
+  auto* handle = entries->At(slot);
+  entries->handles[slot] = nullptr;
+  (*handle->deleter)(handle->key(), handle->value);
+  free(handle);
 }
 
 namespace leveldb {
@@ -79,11 +78,11 @@ namespace {
 class LRUCache {
  public:
   LRUCache() : rep_(lru_new(0)) {}
-  ~LRUCache() { lru_free(rep_); }
+  ~LRUCache() { lru_free(rep_, &entries_); }
 
   // Separate from constructor so caller can easily make an array of LRUCache
   void SetInitialCapacity(size_t capacity) {
-    lru_set_capacity(rep_, capacity);
+    lru_set_capacity(rep_, &entries_, capacity);
   }
 
   // Like Cache methods, but with an extra "hash" parameter.
@@ -95,11 +94,11 @@ class LRUCache {
   void Erase(const Slice& key, uint32_t hash);
   void Prune() {
     MutexLock l(&mutex_);
-    lru_prune(rep_);
+    lru_prune(rep_, &entries_);
   }
   void SetCapacity(size_t capacity) {
     MutexLock l(&mutex_);
-    lru_set_capacity(rep_, capacity);
+    lru_set_capacity(rep_, &entries_, capacity);
   }
   size_t TotalCharge() const {
     MutexLock l(&mutex_);
@@ -111,21 +110,22 @@ class LRUCache {
     return reinterpret_cast<const uint8_t*>(s.data());
   }
 
-  // mutex_ protects what rep_ points to.
+  // mutex_ protects the payload table and what rep_ points to.
   mutable port::Mutex mutex_;
   ::LruCache* const rep_ GUARDED_BY(mutex_);
+  cache_entries entries_ GUARDED_BY(mutex_);
 };
 
 Cache::Handle* LRUCache::Lookup(const Slice& key, uint32_t hash) {
   MutexLock l(&mutex_);
-  cache_lookup out = {nullptr};
-  lru_lookup(rep_, Bytes(key), key.size(), hash, &out);
-  return reinterpret_cast<Cache::Handle*>(const_cast<cache_entry*>(out.found));
+  const size_t slot = lru_lookup(rep_, &entries_, Bytes(key), key.size(), hash);
+  return slot == 0 ? nullptr
+                   : reinterpret_cast<Cache::Handle*>(entries_.At(slot));
 }
 
 void LRUCache::Release(Cache::Handle* handle) {
   MutexLock l(&mutex_);
-  lru_release(rep_, reinterpret_cast<LRUHandle*>(handle)->slot);
+  lru_release(rep_, &entries_, reinterpret_cast<LRUHandle*>(handle)->slot);
 }
 
 Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
@@ -142,13 +142,16 @@ Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
   e->key_length = key.size();
   std::memcpy(e->key_data, key.data(), key.size());
 
-  lru_insert(rep_, reinterpret_cast<cache_entry*>(e), hash, charge);
+  const size_t slot =
+      lru_insert(rep_, &entries_, Bytes(key), key.size(), hash, charge);
+  e->slot = slot;
+  entries_.Install(slot, e);
   return reinterpret_cast<Cache::Handle*>(e);
 }
 
 void LRUCache::Erase(const Slice& key, uint32_t hash) {
   MutexLock l(&mutex_);
-  lru_erase(rep_, Bytes(key), key.size(), hash);
+  lru_erase(rep_, &entries_, Bytes(key), key.size(), hash);
 }
 
 static const int kNumShardBits = 4;
