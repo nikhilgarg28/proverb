@@ -8,7 +8,7 @@
 
  logic fn placed<K: Copy + Key, V: Copy>(xs: Table<K, V>, k: ModelOf<K>, v: ModelOf<V>) -> Prop {
      visible<K, V>(xs, k, v)
-@@ -61,20 +61,12 @@
+@@ -118,20 +118,12 @@
          subst(prove!(placed(xs, key, v) === unfold!(placed(xs, key, v))), |p: Prop| p, wrote);
      // A full table for this key would have a different live key at every
      // index, including the one that witnesses visibility.
@@ -118,3 +118,35 @@
          found,
      )
  }
+@@ -315,21 +294,13 @@
+                 visible<K, V>(before, key, v) ==> visible<K, V>(after, key, v)
+ ) {
+     |key, different, v, hit| {
+-        let Exists::Witness(i) @ _both =
++        let Visible::At(i) @ (b, clear, cell) =
+             subst(
+                 prove!(visible<K, V>(before, key, v) === unfold!(visible<K, V>(before, key, v))),
+                 |p: Prop| p,
+                 hit,
+             );
+-        let b: @(i < length(before)) = _;
+         let a: @(i < length(after)) = _;
+-        let live: @(
+-            forall |h: @(i < length(before))|
+-                prefix<K, V>(before, key, true, rank<K>(key, length(before), i))
+-                    && Slot<K, V>::model(read_at(before, i, h)) === Slot::Live(key, v)
+-        ) = _;
+-        let _hit = live(b);
+-        let cell: @(Slot<K, V>::model(read_at(before, i, b)) === Slot::Live(key, v)) = _;
+         let apart: @(!(i === pos)) =
+             |_eq| {
+                 let same: @(read_at(before, i, b) === read_at(before, pos, prev)) = prove!(_)
+@@ -348,7 +319,7 @@
+                 |s: Snap<Slot<K, V>>| Slot<K, V>::model(s) === Slot::Live(key, v),
+                 cell,
+             );
+-        let path = earlier_cells<K, V>(before, key, true, rank<K>(key, length(before), i), _);
++        let path = earlier_cells<K, V>(before, key, true, rank<K>(key, length(before), i), clear);
+         let earlier =
+             build_prefix<K, V>(
+                 after,

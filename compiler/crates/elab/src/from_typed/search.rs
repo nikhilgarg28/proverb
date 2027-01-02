@@ -8656,7 +8656,7 @@ mod comparison_tests {
         let read = tm!(st, ["Nat.le" j len]);
         for goal in [length, reverse, read] {
             let target = super::prop(goal);
-            let proof = solve_new_scope(&k, st, &scope, &target).unwrap();
+            let proof = solve_hole(&k, st, &scope, &target).unwrap();
             k.check(st, &scope, &proof, &target).unwrap();
             // Reflexivity could prove the same fact by counting the entire list.
             assert!(occurs(st, known, proof));

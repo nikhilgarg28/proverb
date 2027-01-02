@@ -278,13 +278,12 @@ let Visible::At(j) @ (b, prev, placed) =
 
 I now have the index, its bound, the earlier probes and the exact pair.
 Previously I had to restate a quantified claim, apply it to the bound and
-ask for the two components separately. The new proof saves 15 lines net
-over the three files. It still needs an explicit conversion across the
-opaque predicate. At first the compiler warned that `Visible` was
+ask for the two components separately. The patch also uses this pattern
+when proving that a write preserves other keys. It still needs an explicit
+conversion across the opaque predicate. At first the compiler warned that `Visible` was
 unused when only the arm used the import. Removing the import then made
 the arm fail to resolve. [The resolver fix](https://github.com/nikhilgarg28/proverb/commit/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8)
-counts that use. This version checks with `--deny-warnings` and needs no
-extra annotation.
+counts that use. The original version checked with `--deny-warnings`.
 
 The [driver tests](https://github.com/nikhilgarg28/proverb/blob/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8/compiler/crates/driver/tests/build_commands.rs#L15122) check construction and elimination across
 packages, including edits to the constructor condition. Replacing a live
@@ -297,8 +296,10 @@ for repeated updates. In `show_visible`, changing `Visible::At(i)` to
 This checks the connection to the chosen slot. It leaves the existing
 limitations on deletion and growth unchanged.
 
-To reproduce, use a clean copy of #952 with the driver from
-[`ddefaad7a`](https://github.com/nikhilgarg28/proverb/commit/ddefaad7a055f0b43838841eb8bf06c4a01e7ee8) on the path.
+The current patch gives the witness an explicit type in `show_visible`
+before using `subst` to close the predicate. All ten tests pass with and
+without the patch. To try it, start at the repository root with a clean
+copy of the example and the matching driver on the path.
 
 ```sh
 git apply examples/hashmap/visible.patch
