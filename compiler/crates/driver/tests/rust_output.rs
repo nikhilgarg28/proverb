@@ -166,6 +166,10 @@ fn checked_libraries() {
     }
     assert!(
         hash.contains("// The last one to three bytes.")
+            && hash.contains("use super::coding::fixed32;")
+            && hash.contains("fixed32(data, i)")
+            && !hash.contains("crate::util::coding::fixed32")
+            && !coding.contains("allow(dead_code)")
             && hash.contains("wrapping_mul")
             && !hash.contains("prove("),
         "{hash}"
@@ -307,4 +311,85 @@ fn publish_only_checked_changes() {
     let before = snapshot(&out);
     assert!(emit(false).contains("was edited"));
     assert_eq!(before, snapshot(&out));
+}
+
+#[test]
+fn source_anchors_and_imports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let text = r#"//! Byte utilities.
+
+/// Evidence for a clear low bit.
+prop Even(n: Nat) { Double(k: Nat) => { n === k + k } }
+
+/// Keep the least significant bit.
+pub fn low(x: u32) -> u32 { x & 1 }
+
+pub mod bits {
+    use super::low as bit;
+
+    pub extern fn combine(x: u32) -> u32 {
+        let first = bit(x); // bit zero
+
+        // Now shift.
+        let rest = x.wrapping_shr(
+            1u32, // one place
+        );
+        first | bit(rest) // both inputs
+    }
+}
+
+/// Only logical.
+prop End { Done => { 1 === 1 } }
+"#;
+    fixture(root, "anchors", &[("lib.prvb", text)]);
+    run(&mut command(root, "anchors"), true);
+    let out = root.join("anchors-out");
+    cargo(&out, &["check", "--locked"], true);
+    let rust = fs::read_to_string(out.join("anchors/src/lib.rs")).unwrap();
+    for fragment in [
+        "//! Byte utilities.",
+        "// Evidence for a clear low bit.",
+        "/// Keep the least significant bit.",
+        "use super::low as bit;",
+        "let first = bit(x); // bit zero\n\n        // Now shift.",
+        "// one place\n        let rest = x.wrapping_shr(1u32);",
+        "first | bit(rest) // both inputs",
+        "// Only logical.",
+    ] {
+        assert!(rust.contains(fragment), "missing {fragment:?} in {rust}");
+    }
+    assert!(
+        !rust.contains("/// Evidence") && !rust.contains("/// Only logical"),
+        "{rust}"
+    );
+    assert_eq!(rust.matches("allow(dead_code)").count(), 1, "{rust}");
+    assert!(
+        rust.starts_with("#![no_std]\n#![allow(dead_code)]"),
+        "{rust}"
+    );
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert_eq!(
+        report.matches("documentation of erased item").count(),
+        2,
+        "{report}"
+    );
+    assert!(
+        report.contains("comment moved before its statement: // one place"),
+        "{report}"
+    );
+    assert!(
+        !report.contains("bit zero") && !report.contains("both inputs"),
+        "{report}"
+    );
+
+    write(
+        root.join("anchors/src/lib.prvb"),
+        "pub fn identity(gen: u32) -> u32 { gen }",
+    );
+    let log = run(&mut command(root, "anchors"), false);
+    assert!(
+        log.contains("P0901") && log.contains("Rust 2024 reserves `gen`") && log.contains("Rename"),
+        "{log}"
+    );
 }

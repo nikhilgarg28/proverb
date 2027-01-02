@@ -25,6 +25,11 @@ Unsupported selections or operations stop publication.
 The printer joins each typed declaration with its physical source by
 file and source span. Inline modules share a file. The written syntax
 supplies the order, comments, parentheses and literal spellings.
+Calls keep local imports and aliases when they name the resolved function.
+Unsupported imports and Rust keywords get a diagnostic before formatting.
+Trailing comments stay on their lines. The report records comments moved
+out of expressions and documentation kept as ordinary comments when
+a logical declaration disappears.
 `proverb-source-print` supplies path components and contract documentation
 for both source printers. A resolved primitive, callee or constructor
 determines the operation. A user function called `truncate` is still a

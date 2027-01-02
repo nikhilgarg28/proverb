@@ -2,6 +2,11 @@
 //! Physical syntax orders declarations and comments. Operations and types
 //! always come from the declaration passed to elaboration.
 mod body;
+mod imports;
+mod trivia;
+
+use imports::Imports;
+use trivia::Trivia;
 
 use proverb_resolve::{FileId, Resolved, organization::Rows, package::File};
 use proverb_source_print::{Documentation, leaf};
@@ -35,6 +40,19 @@ fn name(s: &str) -> Result<&str> {
     {
         return Err(format!("unsupported Rust identifier `{s}`"));
     }
+    const RESERVED: &[&str] = &[
+        "_", "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn",
+        "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+        "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+        "use", "where", "while", "async", "await", "dyn", "abstract", "become", "box", "do",
+        "final", "gen", "macro", "override", "priv", "try", "typeof", "unsized", "virtual",
+        "yield",
+    ];
+    if RESERVED.contains(&s) {
+        return Err(format!(
+            "Rust 2024 reserves `{s}`. Rename it before printing Rust"
+        ));
+    }
     Ok(s)
 }
 
@@ -64,45 +82,11 @@ fn sigil(mode: Mode) -> &'static str {
     }
 }
 
-struct Trivia<'s> {
-    text: &'s str,
-    spans: &'s [Span],
-    path: &'s Path,
-    notes: &'s mut Vec<Note>,
-}
-
-impl Trivia<'_> {
-    fn note(&mut self, start: u32, reason: impl Into<String>) {
-        self.notes.push(Note {
-            file: self.path.to_owned(),
-            line: self.text[..start as usize]
-                .bytes()
-                .filter(|&b| b == b'\n')
-                .count()
-                + 1,
-            reason: reason.into(),
-        });
-    }
-
-    fn before(&mut self, at: u32, out: &mut String) {
-        while let Some((span, rest)) = self.spans.split_first()
-            && span.end <= at
-        {
-            let raw = &self.text[span.start as usize..span.end as usize];
-            if !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(raw);
-            out.push('\n');
-            self.spans = rest;
-        }
-    }
-}
-
 struct Item<'s, 't> {
     decl: &'s TypedDecl,
     file: &'s File,
     names: &'s BTreeSet<&'s str>,
+    imports: &'s Imports,
     comments: &'s mut Trivia<'t>,
 }
 
@@ -195,10 +179,12 @@ impl Item<'_, '_> {
                     let Some(n) = fields.next() else {
                         return Err("cannot locate a record field".into());
                     };
-                    self.comments
-                        .before(written(self.file, n.span()).start, &mut out);
+                    let span = written(self.file, n.span());
+                    self.comments.before(span.start, &mut out);
+                    let start = out.len();
                     let vis = if field.public { "pub " } else { "" };
-                    out += &format!("{vis}{}: {},\n", name(&field.name)?, self.ty(field.ty)?);
+                    out += &format!("{vis}{}: {},", name(&field.name)?, self.ty(field.ty)?);
+                    self.comments.finish(span.end, &mut out, start);
                 }
                 out += "}";
             }
@@ -269,7 +255,7 @@ impl Item<'_, '_> {
                             "internal function requires proof"
                         },
                     );
-                    out += "#[allow(dead_code)]\npub(crate) ";
+                    out += "pub(crate) ";
                 } else if visibility == "pub(crate)" {
                     out += "pub(crate) ";
                 }
@@ -317,14 +303,21 @@ type Declarations<'d> = BTreeMap<u32, (&'d TypedDecl, &'d File)>;
 
 fn module(
     list: Node<'_>,
+    path: &mut Vec<String>,
     decls: &mut Declarations<'_>,
     names: &BTreeSet<&str>,
     comments: &mut Trivia<'_>,
     out: &mut String,
 ) -> Result<()> {
+    let imports = Imports::collect(list, comments.text, path)?;
     for node in list.children().filter(|n| !n.is_token()) {
         let span = node.span();
-        comments.before(span.start, out);
+        let erased = decls.get(&span.end).is_some_and(|(d, _)| match &d.kind {
+            DeclKind::LogicFn(_) | DeclKind::Prop(_) => true,
+            DeclKind::Fn(f) => f.attrs.erased || f.attrs.erase,
+            _ => false,
+        });
+        comments.leading(span.start, out, erased);
         let mut test = false;
         for a in node.children().filter(|n| n.kind() == Kind::Attr) {
             let text = a.text(comments.text);
@@ -351,7 +344,9 @@ fn module(
                 out.push_str(&format!("{vis} mod {}", name(n.text(comments.text))?));
                 if let Some(body) = node.child(Kind::ItemList) {
                     out.push_str(" {\n");
-                    module(body, decls, names, comments, out)?;
+                    path.push(n.text(comments.text).to_owned());
+                    module(body, path, decls, names, comments, out)?;
+                    path.pop();
                     comments.before(span.end, out);
                     out.push_str("}\n");
                 } else {
@@ -359,7 +354,11 @@ fn module(
                 }
             }
             Kind::UseItem if vis.is_empty() => {
-                comments.note(span.start, "private import replaced by resolved paths")
+                out.push_str(node.text(comments.text));
+                // The original tree already includes comments inside the use.
+                comments.spans =
+                    &comments.spans[comments.spans.partition_point(|s| s.end <= span.end)..];
+                comments.finish(span.end, out, out.len());
             }
             Kind::FnItem | Kind::StructItem | Kind::PropItem => {
                 let (decl, file) = decls.remove(&span.end).ok_or_else(|| {
@@ -378,13 +377,16 @@ fn module(
                     decl,
                     file,
                     names,
+                    imports: &imports,
                     comments,
                 };
                 let value = item
                     .print(vis, test)
                     .map_err(|e| format!("in `{}`: {e}", decl.path_of(decl.path)))?;
+                let start = out.len();
                 out.push_str(&value);
-                out.push_str("\n\n");
+                comments.finish(span.end, out, start);
+                out.push('\n');
             }
             _ => {
                 return Err(format!(
@@ -455,7 +457,7 @@ pub fn emit(
         let original = parse_module(source);
         let mut out = String::new();
         if relative == root {
-            out.push_str("#![no_std]\n");
+            out.push_str("#![no_std]\n#![allow(dead_code)]\n");
         }
         let mut comments = Trivia {
             text: source,
@@ -465,6 +467,7 @@ pub fn emit(
         };
         module(
             original.tree.root(),
+            &mut file.module.logical_path.clone(),
             &mut decls,
             &names,
             &mut comments,

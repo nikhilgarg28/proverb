@@ -20,7 +20,6 @@ mod testing {
     }
 
     #[track_caller]
-    #[allow(dead_code)]
     pub(crate) fn check(ok: bool) {
         if !ok {
             ASSERTION.with(|flag| flag.set(true));

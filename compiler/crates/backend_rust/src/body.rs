@@ -59,8 +59,17 @@ impl Body<'_, '_, '_> {
                 Stmt::Expr(e) => e.node,
                 Stmt::Let { pat, .. } => pat.node,
             };
-            let at = self.item.span(node).start;
-            self.item.comments.before(at, &mut out);
+            let syntax = self.item.file.parsed.tree.node(node.0);
+            let span = crate::written(
+                self.item.file,
+                syntax
+                    .parent()
+                    .filter(|n| n.kind() == Kind::LetStmt)
+                    .unwrap_or(syntax)
+                    .span(),
+            );
+            self.item.comments.before(span.start, &mut out);
+            let start = out.len();
             match stmt {
                 Stmt::Let {
                     pat,
@@ -70,6 +79,7 @@ impl Body<'_, '_, '_> {
                 } => {
                     if matches!(self.item.decl.ty(pat.ty), Ty::Proof(_)) {
                         self.erase_proof(e)?;
+                        self.item.comments.erased(span.end, &mut out);
                         continue;
                     }
                     let PatKind::Bind {
@@ -103,7 +113,7 @@ impl Body<'_, '_, '_> {
                         ty = format!(": {}{}", crate::sigil(loan), self.item.ty(pat.ty)?);
                     }
                     out.push_str(&format!(
-                        "let {mutable}{}{ty} = {value};\n",
+                        "let {mutable}{}{ty} = {value};",
                         self.local(local)?
                     ));
                 }
@@ -115,10 +125,12 @@ impl Body<'_, '_, '_> {
                                 && matches!(place.kind, E::Local(_)) =>
                         {
                             self.erase_proof(value)?;
+                            self.item.comments.erased(span.end, &mut out);
                             continue;
                         }
                         E::Prove(_) | E::Hole => {
                             self.erase_proof(e)?;
+                            self.item.comments.erased(span.end, &mut out);
                             continue;
                         }
                         E::Lit(Lit::Unit) => continue,
@@ -128,9 +140,9 @@ impl Body<'_, '_, '_> {
                     if !matches!(e.kind, E::If { .. } | E::While { .. } | E::Block(_)) {
                         out.push(';');
                     }
-                    out.push('\n');
                 }
             }
+            self.item.comments.finish(span.end, &mut out, start);
         }
         if let Some(e) = &block.tail
             && !matches!(e.kind, E::Lit(Lit::Unit))
@@ -138,8 +150,11 @@ impl Body<'_, '_, '_> {
             self.item
                 .comments
                 .before(self.item.span(e.node).start, &mut out);
+            let start = out.len();
             out.push_str(&self.expr(e, 0)?);
-            out.push('\n');
+            self.item
+                .comments
+                .finish(self.item.span(e.node).end, &mut out, start);
         }
         self.item
             .comments
@@ -281,7 +296,10 @@ impl Body<'_, '_, '_> {
                     if needs.iter().any(|n| matches!(n, Entry::Perm { .. })) {
                         return Err(format!("permission on call to {path}"));
                     }
-                    let target = self.item.reference(path)?;
+                    let target = match self.item.imports.spelling(self.item.written(e.node), path) {
+                        Some(alias) => alias,
+                        None => self.item.reference(path)?,
+                    };
                     let args = args
                         .iter()
                         .map(|a| self.expr(a, 0))

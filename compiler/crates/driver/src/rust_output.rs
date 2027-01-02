@@ -228,7 +228,11 @@ path = {path}
         let tools = rust_toolchain::for_output(folder, options.platform.triple(), options.offline)?;
         let bin = tools.join("bin");
         // Do not take formatting options from the output's parent.
-        fs::write(scratch.join("rustfmt.toml"), "").map_err(|e| Failure::io(&scratch, e))?;
+        fs::write(
+            scratch.join("rustfmt.toml"),
+            "reorder_imports = false\nreorder_modules = false\n",
+        )
+        .map_err(|e| Failure::io(&scratch, e))?;
         timings.measure("rustfmt", || {
             let mut fmt = Command::new(bin.join("rustfmt"));
             fmt.current_dir(&stage)
