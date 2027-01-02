@@ -252,3 +252,14 @@ each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 n
   contain `$layout.enum`, which adds up to 9 KB once per program, and the other 135 together got 22 KB smaller. So the limit of 2 percent
   holds for a program of some size, but not for a very small one that computes a layout.
 - Editing a type in a live session rebuilds the layouts that hold it: `chapter13_live_edits_of_types_reach_the_layouts_passed_to_generic_code`.
+
+### 2027-01-01, milestone 3, started
+
+- The rule for the run of ruled out numbers is written twice, `SpareValues.conditioned` in Lean and `layout::conditioned` in
+  `proverb_target`. Lean proves that no number that meets the conditions is dropped (`kept_sound`), and the Rust one is compared with a
+  count of all numbers of a byte.
+- Left for the work on constants with arguments (RFC 0213, PR 1210) and on const parameters of other types (RFC 0211, PR 1142): the
+  examples whose bound is such a constant or parameter. Everything else in `layout.spare.read` is built without them.
+- **Found:** `layout.spare.read` says that `5 - 10` on `Nat` is 0, and `logic.hole.linear.split` says so too. The compiler proves
+  `a - b === -5` for these and refuses `a - b === 0`: `Nat - Nat` is the `Int` `Int.subNatNat`. Nikhil is asked which should hold. The
+  build gives a bound the value that it has in the proof. With that, `read-subtraction.accept` has no spare value and would change.

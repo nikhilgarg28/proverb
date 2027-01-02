@@ -82,6 +82,81 @@ impl Spare {
     }
 }
 
+/// How a number in a struct compares with a bound in each value of the
+/// struct (`core.check.spare`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Compare {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+}
+
+/// Where a bound is among the numbers of a type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    /// Less than each of them.
+    Below,
+    /// So much more than the smallest.
+    At(u128),
+    /// More than each of them.
+    Above,
+}
+
+/// The spare values of an integer of `bytes` bytes that meets these
+/// conditions (`layout.spare.read`): the longest run of numbers that it
+/// can't be, where the smallest number follows the largest. Of equally long ones it is the
+/// one that starts with the smallest number. None where no number is left.
+pub fn conditioned(bytes: u32, signed: bool, conditions: &[(Compare, Bound)]) -> Option<Spare> {
+    let max = u128::MAX >> (128 - 8 * bytes);
+    // the numbers that are left, as distances from the smallest one
+    let (mut low, mut high, mut cuts) = (0, max, vec![]);
+    for &(compare, bound) in conditions {
+        use Compare::*;
+        match (compare, bound) {
+            (Lt | Le, Bound::Above) | (Gt | Ge, Bound::Below) => {}
+            (Ne, Bound::Below | Bound::Above) => {}
+            (_, Bound::Below | Bound::Above) => return None,
+            (Lt, Bound::At(b)) => high = high.min(b.checked_sub(1)?),
+            (Le, Bound::At(b)) => high = high.min(b),
+            (Gt, Bound::At(b)) => low = low.max(b.checked_add(1)?),
+            (Ge, Bound::At(b)) => low = low.max(b),
+            (Eq, Bound::At(b)) => (low, high) = (low.max(b), high.min(b)),
+            (Ne, Bound::At(b)) => cuts.push(b),
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut runs = vec![];
+    let mut next = Some(low);
+    for cut in cuts.into_iter().filter(|cut| (low..=high).contains(cut)) {
+        let from = next?;
+        if from < cut {
+            runs.push((from, cut - 1));
+        }
+        next = cut.checked_add(1);
+    }
+    runs.extend(next.filter(|from| *from <= high).map(|from| (from, high)));
+    let (first, last) = (runs.first()?.0, runs.last()?.1);
+    // each gap as its length, its first number, and the values around it
+    let around = (
+        first + (max - last),
+        if last == max { 0 } else { last + 1 },
+        last,
+        first,
+    );
+    let between = (runs.windows(2)).map(|w| (w[1].0 - w[0].1 - 1, w[0].1 + 1, w[0].1, w[1].0));
+    let (_, _, before, after) = between.fold(around, |best, gap| {
+        let better = gap.0 > best.0 || (gap.0 == best.0 && gap.1 < best.1);
+        if better { gap } else { best }
+    });
+    let smallest = if signed { max / 2 + 1 } else { 0 };
+    let bits = |distance: u128| distance.wrapping_add(smallest) & max;
+    Spare::new(bytes, bits(after), bits(before))
+}
+
 /// Parts being placed one after another, or one over another: the bytes used
 /// so far, the exponent of the largest alignment, one more than that of the
 /// first part with bytes (0 without one), the spare values of the part with the

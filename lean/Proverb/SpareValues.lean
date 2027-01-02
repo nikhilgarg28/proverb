@@ -77,6 +77,99 @@ theorem value_read {m first last n x : Nat} (hf : first < m) (hl : last < m) (_h
   cases front m first last n <;> simp only [Bool.false_eq_true, ite_false, ite_true] <;>
     unfold back at * <;> (try unfold on at *) <;> grind
 
+/-! ## Numbers that conditions rule out (`layout.spare.read`, `core.check.spare`) -/
+
+/-- How a number in a struct compares with a bound in each value of the struct. -/
+inductive Compare where
+  | lt | le | gt | ge | eq | ne
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+def Compare.holds (c : Compare) (x b : Int) : Bool :=
+  match c with
+  | .lt => x < b
+  | .le => x ≤ b
+  | .gt => x > b
+  | .ge => x ≥ b
+  | .eq => x == b
+  | .ne => x != b
+
+/-- The numbers of an integer type of `bytes` bytes. -/
+def range (bytes : Nat) (signed : Bool) : Int × Int :=
+  let m : Int := numbers bytes
+  if signed then (-(m / 2), m / 2 - 1) else (0, m - 1)
+
+/-- The numbers from `low` to `high` that meet the conditions, as runs in order. Each condition but `ne` keeps
+one run a run, and `ne` cuts one in two. -/
+def kept (low high : Int) (conditions : List (Compare × Int)) : List (Int × Int) :=
+  conditions.foldl (init := [(low, high)]) fun runs (c, b) =>
+    (runs.flatMap fun (l, h) => match c with
+      | .lt => [(l, min h (b - 1))]
+      | .le => [(l, min h b)]
+      | .gt => [(max l (b + 1), h)]
+      | .ge => [(max l b, h)]
+      | .eq => [(max l b, min h b)]
+      | .ne => if l ≤ b && b ≤ h then [(l, b - 1), (b + 1, h)] else [(l, h)]).filter fun (l, h) => l ≤ h
+
+/-- A condition drops no number that meets it. -/
+theorem kept_sound {low high x : Int} {conditions : List (Compare × Int)} (hl : low ≤ x) (hh : x ≤ high)
+    (meets : ∀ c ∈ conditions, c.1.holds x c.2 = true) :
+    ∃ r ∈ kept low high conditions, r.1 ≤ x ∧ x ≤ r.2 := by
+  unfold kept
+  suffices ∀ runs : List (Int × Int), (∃ r ∈ runs, r.1 ≤ x ∧ x ≤ r.2) →
+      ∃ r ∈ conditions.foldl (init := runs) (fun runs (c, b) =>
+        (runs.flatMap fun (l, h) => match c with
+          | .lt => [(l, min h (b - 1))]
+          | .le => [(l, min h b)]
+          | .gt => [(max l (b + 1), h)]
+          | .ge => [(max l b, h)]
+          | .eq => [(max l b, min h b)]
+          | .ne => if l ≤ b && b ≤ h then [(l, b - 1), (b + 1, h)] else [(l, h)]).filter
+            fun (l, h) => l ≤ h), r.1 ≤ x ∧ x ≤ r.2 from
+    this _ ⟨(low, high), by simp, hl, hh⟩
+  induction conditions with
+  | nil => intro runs h; simpa using h
+  | cons c cs ih =>
+    intro runs ⟨(l, h), hr, h1, h2⟩
+    have m := meets c (by simp)
+    refine ih (fun d hd => meets d (by simp [hd])) _ ?_
+    obtain ⟨c, b⟩ := c
+    simp only [List.mem_filter, List.mem_flatMap]
+    cases c <;> simp only [Compare.holds, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at m
+    case ne =>
+      by_cases inside : l ≤ b ∧ b ≤ h
+      · by_cases below : x < b
+        · exact ⟨(l, b - 1), ⟨⟨(l, h), hr, by simp [inside]⟩, by simp; omega⟩, by simp; omega⟩
+        · exact ⟨(b + 1, h), ⟨⟨(l, h), hr, by simp [inside]⟩, by simp; omega⟩, by simp; omega⟩
+      · refine ⟨(l, h), ⟨⟨(l, h), hr, ?_⟩, by simp; omega⟩, by simp; omega⟩
+        simp [inside]
+    all_goals
+      refine ⟨_, ⟨⟨(l, h), hr, List.mem_singleton.mpr rfl⟩, ?_⟩, ?_⟩ <;> simp <;> omega
+
+/-- The spare values of a number of `bytes` bytes that meets the conditions: the longest run of
+numbers that it can't be, where the smallest number follows the largest, and of
+equally long ones the one that starts with the smallest number. -/
+def conditioned (bytes : Nat) (signed : Bool) (conditions : List (Compare × Int)) : Option Spare :=
+  let (low, high) := range bytes signed
+  let m : Int := numbers bytes
+  let runs := kept low high conditions
+  match runs.head?, runs.getLast? with
+  | some (first, _), some (_, last) =>
+    -- each gap as its length, its first number, and the values around it
+    let around := (first - low + (high - last), if last == high then low else last + 1, last, first)
+    let between := (runs.zip runs.tail).map fun ((_, h), (l, _)) => (l - h - 1, h + 1, h, l)
+    let (_, _, before, after) := between.foldl (init := around) fun best gap =>
+      if gap.1 > best.1 || (gap.1 == best.1 && gap.2.1 < best.2.1) then gap else best
+    { bytes, first := (after % m).toNat, last := (before % m).toNat : Spare }.some?
+  | _, _ => none
+
+example : (conditioned 4 false [(.lt, 1000000000)] == some ⟨0, 4, 0, 999999999⟩) = true := by decide
+example : (conditioned 1 false [(.ge, 48), (.le, 57)] == some ⟨0, 1, 48, 57⟩) = true := by decide
+example : (conditioned 1 true [(.ge, -5), (.le, 5)] == some ⟨0, 1, 251, 5⟩) = true := by decide
+example : (conditioned 4 false [(.ne, 0)] == some ⟨0, 4, 1, 4294967295⟩) = true := by decide
+example : (conditioned 1 false [(.ne, 3), (.ne, 9)] == some ⟨0, 1, 4, 2⟩) = true := by decide
+example : (conditioned 1 false [(.lt, 0)] == none) = true := by decide
+example : (conditioned 1 false [(.lt, 300)] == none) = true := by decide
+
 structure Layout where
   size : Nat := 0
   align : Nat := 1
