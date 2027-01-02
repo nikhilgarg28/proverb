@@ -173,6 +173,37 @@ impl Body<'_, '_, '_> {
         Ok(())
     }
 
+    // Proverb never reduces a shift count modulo the word width. Keep
+    // the normal spelling for small constants. For a large count even
+    // the high bits of a u64 or u128 count matter. Signed right shifts
+    // replicate the sign, so W - 1 shifts are sufficient.
+    fn wide_shift(&mut self, left: bool, a: &Expr, b: &Expr) -> Result<Option<String>> {
+        let Ty::Int(t) = self.item.decl.ty(a.ty) else {
+            return Err("shift of a non-integer".into());
+        };
+        let ty = integer(*t);
+        let width = ty[1..].parse::<u32>().unwrap_or(16);
+        if matches!(&b.kind, E::Lit(Lit::Int(v)) if v.parse::<u32>().is_ok_and(|n| n < width)) {
+            return Ok(None);
+        }
+        let x = self.expr(a, POSTFIX)?;
+        let count = self.expr(b, POSTFIX)?;
+        let n = match self.item.decl.ty(b.ty) {
+            Ty::Int(proverb_typed::IntTy::U32) => count,
+            Ty::Int(t) if integer(*t).starts_with('u') => {
+                format!("({count} as u128).min(128) as u32")
+            }
+            _ => return Err("shift count must be unsigned".into()),
+        };
+        Ok(Some(if left {
+            format!("{x}.unbounded_shl({n})")
+        } else if ty.starts_with('i') {
+            format!("({x} >> ({n}).min({ty}::BITS - 1))")
+        } else {
+            format!("{x}.unbounded_shr({n})")
+        }))
+    }
+
     fn expr(&mut self, e: &Expr, min: u8) -> Result<String> {
         let item = self.item.decl;
         let (mut text, precedence) = match &e.kind {
@@ -263,6 +294,12 @@ impl Body<'_, '_, '_> {
                 POSTFIX,
             ),
             E::Prim { op, args, .. } => {
+                if matches!(op, PrimOp::Shl | PrimOp::Shr)
+                    && let [a, b] = args.as_slice()
+                    && let Some(shift) = self.wide_shift(*op == PrimOp::Shl, a, b)?
+                {
+                    return Ok(shift);
+                }
                 let (symbol, prec) = operator(*op);
                 let value = match args.as_slice() {
                     [a] if prec == PREFIX => format!("{symbol}{}", self.expr(a, PREFIX)?),
@@ -331,6 +368,12 @@ impl Body<'_, '_, '_> {
                         ) if owner.starts_with("prim::impl#")
                             && matches!(item.ty(e.ty), Ty::Int(_)) =>
                         {
+                            if matches!(method, "wrapping_shl" | "wrapping_shr")
+                                && let Some(shift) =
+                                    self.wide_shift(method == "wrapping_shl", a, b)?
+                            {
+                                return Ok(shift);
+                            }
                             (
                                 format!(
                                     "{}.{method}({})",

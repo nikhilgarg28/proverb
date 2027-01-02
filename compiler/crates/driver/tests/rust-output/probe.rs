@@ -10,6 +10,10 @@ fn main() {
         let hash = hash_bytes(part, 42);
         let len = coding_varint_length(hash.into());
         let value = coding_get_varint64(part).value;
-        println!("{x} {hash} {len} {value}");
+        let count = if n == 64 { 1u64 << 40 } else { n as u64 };
+        let bits = bytes::carry(137, n as u32);
+        let hi = bytes::high(-137, count);
+        let lo = bytes::low(137, count);
+        println!("{x} {hash} {len} {value} {bits} {hi} {lo}");
     }
 }

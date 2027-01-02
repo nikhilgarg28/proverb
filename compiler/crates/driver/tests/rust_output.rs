@@ -104,7 +104,17 @@ fn compare_with_c(root: &Path, client: &Path) {
 fn checked_libraries() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    fixture(root, "bytes", &[("lib.prvb", BYTES)]);
+    let with_shifts = format!(
+        "{BYTES}{}",
+        r#"
+pub extern fn carry(x: u32, n: u32) -> u32 {
+    x.wrapping_shl(n) | x.wrapping_shr(n)
+}
+pub extern fn high(x: i32, n: u64) -> i32 { x >> n }
+pub extern fn low(x: u32, n: u64) -> u32 { x >> n }
+"#
+    );
+    fixture(root, "bytes", &[("lib.prvb", &with_shifts)]);
     fixture(
         root,
         "leveldb",

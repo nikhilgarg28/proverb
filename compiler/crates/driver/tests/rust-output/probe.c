@@ -9,8 +9,10 @@ int main(void) {
     for (size_t n = 0; n <= sizeof(data); ++n) {
         Option_u8 x = byte(data, n, 4);
         uint32_t hash = hash_bytes(data, n, 42);
-        printf("%d %" PRIu32 " %zu %" PRIu64 "\n", x.tag ? -1 : (int)x.some, hash,
-               coding_varint_length(hash), coding_get_varint64(data, n).value);
+        uint64_t count = n == 64 ? UINT64_C(1) << 40 : n;
+        printf("%d %" PRIu32 " %zu %" PRIu64 " %" PRIu32 " %" PRId32 " %" PRIu32 "\n",
+               x.tag ? -1 : (int)x.some, hash, coding_varint_length(hash),
+               coding_get_varint64(data, n).value, carry(137, n), high(-137, count), low(137, count));
     }
     return 0;
 }
