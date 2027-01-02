@@ -89,6 +89,8 @@ fn listed(ls: &[Listed], p: Is<'_>) -> bool {
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
+            RVal::ArrayMade { f, .. } => terms(&f.indices, p),
+            RVal::ArrayConst { f, model, .. } => terms(&f.indices, p) || p.tm(model),
             RVal::Term { value } => p.tm(value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),
             RVal::Call {

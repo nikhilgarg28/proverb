@@ -3361,6 +3361,28 @@ fn solve_reporting(
     if new && has_parts(st, goal) {
         return by_parts(k, st, l, goal);
     }
+    // Once the index and its bound are in scope, rewrite a read
+    // of a repeated literal by its proved equation.
+    let replicate = mk::c(st, "List.replicate", &[1]);
+    if occurs(st, replicate, goal) {
+        let mut reads = vec![];
+        replace(st, goal, &|_, _| false, &mut |st, t, _| {
+            if args_of::<4>(st, t, "List.get").is_some() && !has_loose(st, t) {
+                reads.push(t);
+            }
+            None
+        });
+        for t in reads {
+            if let Some((x, at, proof)) = super::arrays::repeated_element(st, t) {
+                let (simple, back) = moved_goal(st, goal, &[at.along(t, x, proof)]);
+                if !back.is_empty()
+                    && let Some(p) = solve_t(k, st, l, simple)
+                {
+                    return Some(moved_back(st, back, p));
+                }
+            }
+        }
+    }
     // The library's `pow(2, n)` is the prelude's `pow2(n)`, which Core's
     // shifts state and `linear` computes at numerals: the goal and the
     // facts are read at `pow2`, moved along the theorem elaboration

@@ -96,6 +96,10 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
             ty.iter().for_each(|t| f(Written::Ty(t)));
             elems.iter().for_each(|o| operand(o, f));
         }
+        RVal::ArrayMade { f: callee, n, .. } | RVal::ArrayConst { f: callee, n, .. } => {
+            f(Written::Const(n));
+            target(callee, f);
+        }
         RVal::Repeated { o, n } => {
             f(Written::Const(n));
             operand(o, f);
@@ -285,7 +289,7 @@ impl<'p> Consts<'p> {
         ts: impl IntoIterator<Item = &'t Ty>,
     ) -> Chk<()> {
         if scope.iter().any(|q| {
-            let marked = q.maybe_linear || q.maybe_local || q.copy || q.phantom;
+            let marked = q.maybe_linear || q.maybe_local || q.copy || q.literal || q.phantom;
             q.r#const && (marked || q.any_level || !q.bounds.is_empty())
         }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));

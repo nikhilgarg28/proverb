@@ -240,6 +240,83 @@ pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Cons
     Eval::new(ConstCx::of_body(reader, sigs)).item(id)
 }
 
+/// The ordinary constant-expression grammar, extended only at calls whose
+/// resolved signature permits a run (const.fn.call). Inspect every arm.
+pub(crate) fn made_expression(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    id: ItemId,
+    body: &crate::Body,
+) -> R<()> {
+    let eval = Eval::new(ConstCx::of_body(reader, sigs));
+    let spot = Spot::Item(id);
+    let (file, decl) = spot.declaration(reader);
+    let element = initializer(decl).ok_or(NoValue::Unsupported)?;
+    let want = eval.declared_ty(file, decl, spot.owner(reader));
+    constant_parts(&eval, file, element, want, false, |i| {
+        body.calls
+            .get(&i)
+            .is_some_and(|call| sigs.fns[call.function.0 as usize].const_fn)
+    })
+}
+
+fn constant_parts<'r>(
+    eval: &Eval<'_, 'r>,
+    file: FileId,
+    element: Node<'r>,
+    want: Want<'r>,
+    parameters: bool,
+    callable: impl Fn(u32) -> bool,
+) -> R<()> {
+    let reader = eval.reader;
+    let mut todo = vec![(element, want)];
+    while let Some((e, want)) = todo.pop() {
+        if let Shape::Static(target) = eval.shape(&want) {
+            match eval.forms(file, e, &target)? {
+                Formed::Static(_) => continue,
+                Formed::Value(x) => {
+                    eval.is_constant(file, x, &target)?;
+                    continue;
+                }
+                Formed::Own => {}
+            }
+        }
+        if matches!(e.kind(), K::CallExpr | K::MethodCall) && callable(e.index()) {
+            if e.kind() == K::MethodCall {
+                let recv = e
+                    .children()
+                    .find(|x| !x.is_token())
+                    .ok_or(NoValue::Unsupported)?;
+                todo.push((recv, Want::Unknown));
+            }
+            let args = e.child(K::Args).ok_or(NoValue::Unsupported)?;
+            todo.extend(
+                args.children()
+                    .filter(|x| !x.is_token())
+                    .map(|x| (x, Want::Unknown)),
+            );
+            continue;
+        }
+        if e.kind() == K::PathExpr
+            && let Some(name) = name_of(e)
+            && let Some(Def::Item(item)) = reader.def(file, name.index())
+            && reader.item(item).kind == ItemKind::Fn
+        {
+            continue;
+        }
+        if parameters
+            && e.kind() == K::PathExpr
+            && let Some(tok) = name_of(e)
+            && let Some(Def::Local(l)) = reader.def(file, tok.index())
+            && l.kind == LocalKind::Generic
+        {
+            continue;
+        }
+        todo.extend(eval.parts(file, e, &want)?.into_iter().rev());
+    }
+    Ok(())
+}
+
 /// The value of the constant or static at `spot`, where it is declared: it
 /// takes no more than [`BYTES`] (`const.eval`).
 pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<ConstValue> {
@@ -422,6 +499,20 @@ impl<'e, 'r> Within<'e, 'r> {
             owner: self.owner,
             ..Eval::new(ConstCx::of_body(self.reader, self.sigs))
         }
+    }
+
+    pub(crate) fn array_expression(
+        self,
+        file: FileId,
+        element: Node<'r>,
+        ty: Ty,
+        callable: impl Fn(u32) -> bool,
+    ) -> R<()> {
+        constant_parts(&self.eval(), file, element, Want::Type(ty), true, callable)
+    }
+
+    pub(crate) fn literal_element(self, file: FileId, element: Node<'r>, ty: Ty) -> R<ConstValue> {
+        self.eval().expr(file, element, &Want::Type(ty))
     }
 
     /// Whether `e` forms a handle where a `Static<target>` is expected

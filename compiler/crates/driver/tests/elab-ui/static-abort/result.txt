@@ -1,0 +1,8 @@
+exit: 1
+error[P0330]: the static initializer aborts while calling `half`
+ --> app/main.prvb:7:1
+  |
+7 | static mut HALF: u32 = half(7);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Use a constant initializer that returns a value within the evaluation limits.
+

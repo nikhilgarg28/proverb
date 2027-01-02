@@ -262,6 +262,7 @@ struct Machine<'p, 'h> {
     cells: Vec<Val>,
     identities: Vec<usize>,
     next: usize,
+    calls: Vec<usize>,
     nesting: usize,
     /// What is left of each bound.
     left: Budget,
@@ -323,7 +324,19 @@ impl<'p> Prepared<'p> {
         budget: Budget,
         host: &mut (dyn Host + Send),
     ) -> (Run<Val>, Budget) {
-        on_worker(move || self.evaluate_here(args, budget, host))
+        self.evaluate_traced(args, budget, host, &mut Vec::new())
+    }
+
+    /// On failure, leave the active calls in outermost-first order.
+    pub fn evaluate_traced(
+        &self,
+        args: Vec<Val>,
+        budget: Budget,
+        host: &mut (dyn Host + Send),
+        calls: &mut Vec<usize>,
+    ) -> (Run<Val>, Budget) {
+        calls.clear();
+        on_worker(move || self.evaluate_here(args, budget, host, calls))
     }
 
     fn evaluate_here(
@@ -331,6 +344,7 @@ impl<'p> Prepared<'p> {
         args: Vec<Val>,
         budget: Budget,
         host: &mut dyn Host,
+        calls: &mut Vec<usize>,
     ) -> (Run<Val>, Budget) {
         let mut m = self
             .plan
@@ -347,6 +361,9 @@ impl<'p> Prepared<'p> {
             m.identities.extend_from_slice(&self.plan.static_ids);
             m.call(self.entry, args)
         })();
+        if result.is_err() {
+            *calls = std::mem::take(&mut m.calls);
+        }
         (result, m.used(budget))
     }
 }
@@ -431,6 +448,7 @@ impl<'p> Plan<'p> {
             cells: Vec::new(),
             identities: Vec::new(),
             next: p.statics.len(),
+            calls: Vec::new(),
             nesting: MAX_NESTING,
             left: budget,
             low: budget,
@@ -1120,7 +1138,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
             }
         }
+        self.calls.push(g);
         let flow = self.exec(fr, body)?;
+        self.calls.pop();
         self.cells.truncate(fr.base);
         self.identities.truncate(fr.base);
         self.left.depth += 1;
@@ -1267,7 +1287,7 @@ pub fn run_with(
             Ok(m) => m,
             Err(stop) => return (Err(stop), nothing),
         };
-        prepared.evaluate_here(args, budget, host)
+        prepared.evaluate_here(args, budget, host, &mut Vec::new())
     };
     on_worker(on_thread)
 }

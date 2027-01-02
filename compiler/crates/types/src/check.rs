@@ -558,6 +558,7 @@ pub enum BuiltinOp {
 /// token that declares it. A type made for the body alone is in `local`.
 #[derive(Default, Clone)]
 pub struct Body {
+    pub literal_blocks: Vec<u32>,
     pub local: Interner,
     pub exprs: FastMap<u32, Ty>,
     /// A projection before choosing its private representation. Ownership
@@ -967,6 +968,14 @@ struct ContractResult {
 /// each binder's parameter with the variable its initializer fixed.
 type LetSome = (Span, Ty, Vec<(u32, Ty)>);
 
+/// Save the context of an array element until inference has finished.
+struct ArrayBlock<'r> {
+    element: Node<'r>,
+    ty: Ty,
+    calls: std::ops::Range<usize>,
+    logical: bool,
+}
+
 struct Fcx<'c, 'r> {
     /// What a returned value is checked against: the result type with
     /// each opaque type of the function's own `Some` a variable, whose
@@ -1030,6 +1039,7 @@ struct Fcx<'c, 'r> {
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// Repetition uses the element's source class after inference.
     repeats: Vec<(Span, Ty, Ty)>,
+    array_blocks: Vec<ArrayBlock<'r>>,
     /// Compare the inferred receiver once all numeric defaults and later uses are known.
     /// Each runtime comparison: its key, the comparison or chain it is a
     /// link of, the operator and the operands' type.
@@ -1500,6 +1510,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             diags: Vec::new(),
             literals: Vec::new(),
             repeats: Vec::new(),
+            array_blocks: Vec::new(),
             comparisons: Vec::new(),
             pattern_literals: Vec::new(),
             link_types: Vec::new(),
@@ -1855,9 +1866,9 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     }
 }
 
-pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> FnResult {
     let Some(ty) = cx.sigs.declared(&cx.reader, id) else {
-        return vec![];
+        return FnResult::default();
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
@@ -1866,6 +1877,8 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         ..item_scope(item, ty)
     };
     let shared = crate::statics::is_shared(&cx.reader, cx.sigs, &scope, id);
+    let mut scope = scope;
+    scope.const_fn = shared || decl.child(K::Mut).is_some();
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
@@ -1884,13 +1897,13 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
             item.name_span,
             "the value would never be consumed",
         ));
-    } else if shared {
+    } else if scope.const_fn {
         fcx.shared_class(ty, item.name_span);
     } else if decl.child(K::Mut).is_none() {
         // the value of a `static mut` may change (`static.mut`)
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
-    fcx.finish().diags
+    fcx.finish()
 }
 
 /// What `Self` stands for in a constant or a static that a function of an
@@ -5405,6 +5418,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let hidden = self
             .hidden_results(&let_hidden)
             .map(|types| HiddenTypes::new(self.tys.view(), &types));
+        let literal_blocks = self.check_blocks();
         for (span, elem, len) in std::mem::take(&mut self.repeats) {
             let elem = self.final_type(elem);
             if self.kind(len).number() != Some(1)
@@ -6177,6 +6191,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             callees,
             exposure: self.exposure,
             body: body.map(|(exprs, pats, locals, calls, chains)| Body {
+                literal_blocks,
                 local: self.tys.into_local(),
                 source_projections,
                 exprs,
@@ -12640,6 +12655,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // A read of an associated constant can lower to a call to
+            // its initializer (const.use).
+            && self.cx.reader.node(f.file, f.node).kind() != K::ConstItem
             // Brackets on arrays and slices are supplied, even when the
             // ordinary check uses the Index or IndexMut signature.
             && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
@@ -18733,16 +18751,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `[a; n]`, with `a` where `elem` is expected.
     fn repeated(&mut self, n: Node<'r>, elem: Option<&Exp<'r>>) -> Ty {
         let parts = exprs(n);
+        let block = n.child(K::Const).is_some();
+        let first = self.calls.len();
+        let outer = self.f.const_fn;
+        if block && !outer {
+            self.f.to_mut().const_fn = true;
+        }
         let elem = match parts.first() {
             Some(e) => self.check(*e, elem),
             None => self.unknown(),
         };
+        if block {
+            self.f.to_mut().const_fn = outer;
+            if let Some(e) = parts.first() {
+                self.array_blocks.push(ArrayBlock {
+                    element: *e,
+                    ty: elem,
+                    calls: first..self.calls.len(),
+                    logical: self.logic || self.f.logic || self.f.erase,
+                });
+            }
+        }
         let len = match parts.get(1) {
             Some(l) => self.repeat_count(*l),
             None => self.unknown(),
         };
         // logical code names one value many times and copies nothing
-        if !self.logic {
+        if !block && !self.logic {
             self.repeats.push((n.span(), elem, len));
         }
         self.mk(Kind::Array(elem, len))

@@ -124,7 +124,18 @@ impl Rows {
         match elaborated {
             Elaborated::Fn(f) => {
                 rows.origins.push(FnOrigins::of_function(identity, d, &f));
+                for entry in &f.arrays {
+                    let mut origin = FnOrigins::of_function(identity, d, &f);
+                    origin.array_run = entry.run;
+                    origin.name = entry.body.name().to_owned();
+                    origin.decl = entry.node;
+                    origin.origins = entry.origins.clone();
+                    origin.unwritten.clear();
+                    origin.contract = None;
+                    rows.origins.push(origin);
+                }
                 let ElabFn {
+                    arrays,
                     adapter,
                     name,
                     sig,
@@ -146,6 +157,10 @@ impl Rows {
                     let restate::Adapter { sig, body, origins } = *pair;
                     rows.fns.push((origins.name, sig));
                     rows.bodies.push(body);
+                }
+                for a in arrays {
+                    rows.fns.push((a.body.name().to_owned(), a.sig));
+                    rows.bodies.push(a.body);
                 }
                 rows.bodies.extend(body);
                 rows.unfilled.signature = sig_holes;

@@ -1219,7 +1219,7 @@ def glueParts (p : IPlace) (ts : List Kernel.Ty) (proj : Nat → Proj) :
   pure out
 
 /-- Visit each array element in order without unrolling the array. -/
-def arrayLoop (n : Nat) (step : Nat → FxM IStmt) : FxM IStmt := do
+def arrayLoop (start n : Nat) (step : Nat → FxM IStmt) : FxM IStmt := do
   let i ← temp (← wordR)
   let done ← temp .bool
   let fx ← get
@@ -1230,7 +1230,7 @@ def arrayLoop (n : Nat) (step : Nat → FxM IStmt) : FxM IStmt := do
   let body := IStmt.block [.assign ⟨done, []⟩ (.prim .eq .checked (.read ⟨i, []⟩) (← wordC n)),
     .ite (.read ⟨done, []⟩) (.brk label) (.block []), work,
     .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (← wordC 1))]
-  return .block [.assign ⟨i, []⟩ (.use (← wordC 0)), .loop label body]
+  return .block [.assign ⟨i, []⟩ (.use (← wordC start)), .loop label body]
 
 /-- The glue's work on the value at `p`, of the closed type `t` that has
 cleanup and no `Drop` implementation (`dropOwn` else; the compiler's
@@ -1241,7 +1241,7 @@ def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
     -- Each element's glue, first to last, in a loop over the index.
     let .lit n := len | throw (EraseError.of (unsupported "an unsubstituted const parameter"))
     let g ← glue P elem
-    return ← arrayLoop n fun i =>
+    return ← arrayLoop 0 n fun i =>
       glueCall g { p with path := p.path ++ [.element (.local i)] }
   let calls ← match t with
     | .tuple ts .. => glueParts P p ts .field
@@ -2567,7 +2567,19 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
     return .variant i (← each (vs[i]!).2 xs)
   | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
   | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
-  | .within _ x, _ => datumInit T x
+  | .within _ x, _ | .run _ x, _ => datumInit T x
+  | .absent, .tuple [] .. => pure (.value .unit)
+  | .absent, .tuple us .. => .parts <$> each us (us.map fun _ => .absent)
+  | .absent, .array u (.lit n) =>
+    if n == 0 then pure (.parts []) else return .parts (List.replicate n (← datumInit u .absent))
+  | .absent, .named .. => do
+    if !(← rty P T).isRuntime then return .parts []
+    let us := (← structFields P T).map (·.2)
+    .parts <$> each us (us.map fun _ => .absent)
+  | .absent, _ | .proof _, _ => pure (.parts [])
+  | .unwritten, _ => pure (.variant 0 [])
+  | .pointer (.staticAddr (.stat x)), _ => datumInit T (.address x)
+  | .pointer (.fnAddr g [] [] []), _ => pure (.value (.function g))
   | .address x, .static U => do
     let some d := P.statics.find? (·.name == x)
       | throw (unsupported "the address of a static the program does not declare")
@@ -4268,7 +4280,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
   -- drop entry of the element, even when its size is zero.
   if let .array elem (.lit n) := t then
     let (stride, _) ← liftM (witness P elem)
-    return ← liftM (arrayLoop n fun i => do
+    return ← liftM (arrayLoop 0 n fun i => do
       let off ← temp (← wordR)
       let step := IStmt.assign ⟨off, []⟩ (.prim .mul .proved (.read ⟨i, []⟩) stride)
       let (work, _) ← (dropParts P x [elem] [some (.read ⟨off, []⟩)]).run #[]
@@ -4457,7 +4469,7 @@ partial def payloadDrop (t : Kernel.Ty) (p : Place KTm KTy) : LM IValue := do
   if let .array elem len := t then
     let .lit n := len | throwE (unsupported "an unsubstituted const parameter")
     let .whole path _ ← place P p | throwE (unsupported "a drop of a place that is not whole")
-    let loopStmt ← liftM (arrayLoop n fun i => do
+    let loopStmt ← liftM (arrayLoop 0 n fun i => do
       let names := (← get).names
       let key := s!"$element{i}"
       let atIndex := path.then (.element (.local i))
@@ -4644,7 +4656,7 @@ partial def packageBody (body : Kernel.Ty) (v : IOperand) : LM IOperand := do
     let .lit n := len | throwE (unsupported "an unsubstituted const parameter")
     let .read path := v | throwE (unsupported "a compound payload without a place")
     let dst ← liftM (temp rt)
-    let loopStmt ← liftM (arrayLoop n fun i => do
+    let loopStmt ← liftM (arrayLoop 0 n fun i => do
       let ix := Proj.element (.local i)
       let src := IOperand.read { path with path := path.path ++ [ix] }
       let (part, pre) ← (packageBody elem src).run #[]
@@ -4681,6 +4693,43 @@ partial def packageBody (body : Kernel.Ty) (v : IOperand) : LM IOperand := do
       parts := parts ++ [← packageBody field (.read p)]
   let tmp ← liftM (temp rt)
   emit (.assign ⟨tmp, []⟩ (.struct rt.show parts))
+  return .read ⟨tmp, []⟩
+
+/-- Materialize checked data in locals. The initializer itself is never called. -/
+partial def arrayData (t : Kernel.Ty) (x : Datum) : LM IOperand := do
+  let t := normTy P t
+  let rt ← liftE (rty P t)
+  let parts (us : List Kernel.Ty) (xs : List Datum) : LM (List IOperand) := (us.zip xs).filterMapM fun (u, y) => do
+    if (← liftE (rty P u)).isRuntime then return some (← arrayData u y)
+    return none
+  let value : IValue ← match x, t with
+    | .const c, .float _ => do pure (.floatBits (← liftE (constant c)))
+    | .const c, _ => do pure (.use (← liftE (constant c)))
+    | .pointer _, _ | .address _, _ => do
+      let a := match x with
+        | .pointer op => op
+        | .address g => .staticAddr (.stat g)
+        | _ => .const .unit
+      let some op ← operand P a | throwE (unsupported "an erased address")
+      pure (.use op)
+    | .fields xs, .tuple ts .. => do pure (.struct rt.show (← parts ts xs))
+    | .fields xs, _ => do pure (.struct rt.show (← parts ((← liftE (structFields P t)).map (·.2)) xs))
+    | .variant v xs, _ => do
+      let vs ← liftE (enumVariants P t)
+      let some i := vs.findIdx? (·.1 == v) | throwE (unsupported "an unknown variant")
+      pure (.enum rt.show i (← parts (vs[i]!).2 xs))
+    | .array xs, .array u _ => do pure (.array (← xs.mapM (arrayData u)))
+    | .repeated y, .array u _ => do pure (.arrayRepeat (← arrayData u y))
+    | .absent, .array _ (.lit 0) => do pure (.array [])
+    | .absent, _ => do
+      let some v ← zero P t | throwE (unsupported "an erased element")
+      pure v
+    | .null, _ => pure .nullPtr
+    | .empty, _ => pure .emptyPtr
+    | .unwritten, _ => pure (.enum rt.show 0 [])
+    | _, _ => throwE (unsupported "this array element")
+  let tmp ← liftM (temp rt)
+  emit (.assign ⟨tmp, []⟩ value)
   return .read ⟨tmp, []⟩
 
 def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
@@ -4739,6 +4788,23 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if rt matches .tuple [] then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .arrayMade _ x _ => do
+    let .array u (.lit n) := t | throwE (unsupported "an open array")
+    if n == 0 then return some (.array [])
+    if !(← liftE (rty P u)).isRuntime then return none
+    return some (.arrayRepeat (← arrayData P u x))
+  | .arrayConst f _ _ => do
+    let .array u (.lit n) := t | throwE (unsupported "an open array")
+    if n == 0 then return some (.array [])
+    let some v ← call P f [] | return none
+    let first ← liftM (temp (← liftE (rty P u)))
+    emit (.assign ⟨first, []⟩ v)
+    let init := IValue.arrayRepeat (.read ⟨first, []⟩)
+    if n == 1 then return some init
+    let dst ← liftM (temp (← liftE (rty P t)))
+    emit (.assign ⟨dst, []⟩ init)
+    emit (← liftM (arrayLoop 1 n fun i => pure (.assign ⟨dst, [.element (.local i)]⟩ v)))
+    return some (.use (.read ⟨dst, []⟩))
   | .repeated o _ => do
     match ← operand P o with
     | some o =>

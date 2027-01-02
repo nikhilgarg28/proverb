@@ -393,15 +393,27 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-pub fn datum(d: &Datum) -> String {
-    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+pub fn datum(st: &Store, d: &Datum) -> String {
+    let all = |xs: &[Datum]| {
+        xs.iter()
+            .map(|d| datum(st, d))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match d {
+        Datum::Run { f, x } => format!("run {f} = {}", datum(st, x)),
+        Datum::Absent => "absent".into(),
+        Datum::Unwritten => "unwritten".into(),
+        Datum::Null => "null".into(),
+        Datum::Empty => "empty".into(),
+        Datum::Pointer { o } => operand(st, o),
+        Datum::Proof { t } => format!("proof {}", term(st, t)),
         Datum::Const { c } => constant(c),
         Datum::Fields { xs } => format!("({})", all(xs)),
         Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
         Datum::Array { xs } => format!("[{}]", all(xs)),
-        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
-        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(st, x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(st, x)),
         Datum::Address { x } => format!("&static {x}"),
     }
 }
@@ -641,6 +653,18 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
+        RVal::ArrayMade { f, x, n } => format!(
+            "[run {} = {}; {}]",
+            target(st, f),
+            datum(st, x),
+            const_arg(n)
+        ),
+        RVal::ArrayConst { f, model, n } => format!(
+            "[const {} = {}; {}]",
+            target(st, f),
+            term(st, model),
+            const_arg(n)
+        ),
         RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
@@ -1000,6 +1024,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.maybe_local {
         bounds.push("?Send");
     }
+    if p.literal {
+        bounds.push("Literal");
+    }
     if p.copy {
         bounds.push("Copy");
     }
@@ -1268,12 +1295,13 @@ fn condition(st: &Store, k: &Condition) -> String {
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}{}struct {}{} {{ {} }}\n",
         (s.conditions.iter())
             .map(|k| condition(st, k))
             .collect::<String>(),
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
+        if s.literal { "#[literal]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
         drop_attr(&s.drop),
         if s.c_abi { "#[c_abi]\n" } else { "" },
@@ -1297,9 +1325,10 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.linear { "#[linear]\n" } else { "" },
+        if e.literal { "#[literal]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
         e.tag
             .as_ref()
@@ -1402,13 +1431,14 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
         match (s.mutable, s.shared) {
+            _ if s.thread => "thread ",
             (true, _) => "mut ",
             (_, true) => "shared ",
             _ => "",
         },
         s.name,
         ty(st, &s.ty),
-        datum(&s.init)
+        datum(st, &s.init)
     )
 }
 

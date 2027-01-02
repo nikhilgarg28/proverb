@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "struct Slot { used: bool, next: u32 }\nimpl Slot { const fn new() -> Slot { Slot { used: false, next: 0 } } }\nstruct Table { slots: [Slot; 16] }\nimpl Table { const fn new() -> Table { Table { slots: [const { Slot::new() }; 16] } } }\nstatic mut TABLE: Table = Table::new();\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }

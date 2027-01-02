@@ -19,6 +19,180 @@ fn corpus() -> PathBuf {
 }
 
 #[test]
+fn made_static_addresses_include_projected_places() {
+    use super::{Datum, Operand, Place};
+    let pointer = |p| Datum::Pointer {
+        o: Box::new(Operand::StaticAddr { p }),
+    };
+    let data = Datum::Run {
+        f: "make".into(),
+        x: Box::new(Datum::Fields {
+            xs: vec![
+                pointer(Place::Stat { x: "A".into() }),
+                pointer(Place::Field {
+                    p: Box::new(Place::Stat { x: "TABLE".into() }),
+                    f: "x".into(),
+                }),
+            ],
+        }),
+    };
+    assert_eq!(data.addresses(), ["A", "TABLE"]);
+}
+
+/// Pin both sides of the trusted boundary independently of the exporter.
+#[test]
+fn made_statics() {
+    use super::error::Rule::{CheckRun, CheckStatic, CheckStaticMade};
+    for (case, expected) in [
+        ("cell-with-checked-contents", None),
+        ("cell-without-bytes", None),
+        ("the-abort-loan", None),
+        ("callback-reading-its-own-static", None),
+        ("callback-with-no-body", None),
+        ("thread-local-number", None),
+        ("safe-helper", None),
+        ("a-parameter", Some(CheckRun)),
+        ("a-missing-initializer", Some(CheckRun)),
+        ("an-open-type", Some(CheckRun)),
+        ("shared-access", Some(CheckRun)),
+        ("shared-access-through-a-helper", Some(CheckRun)),
+        ("data-that-omits-a-number", Some(CheckStaticMade)),
+        ("forged-nested-run", Some(CheckStaticMade)),
+        ("a-globals-loan", Some(CheckRun)),
+        ("a-false-entry", Some(CheckRun)),
+        ("reads-its-own-proof", Some(CheckRun)),
+        ("an-erased-helper-reads-the-proof", Some(CheckRun)),
+        ("bodyless-bound-names-shared-access", Some(CheckRun)),
+        ("shared-access-through-a-parameter-bound", Some(CheckRun)),
+        ("a-function-pointer-call", Some(CheckRun)),
+        ("a-trait-value-call", Some(CheckRun)),
+        ("an-erased-member-reads-the-proof", Some(CheckRun)),
+        ("a-machine-query", Some(CheckRun)),
+        ("a-c-call", Some(CheckRun)),
+        ("an-open-type-marked-closed", Some(CheckRun)),
+        ("a-different-result-type", Some(CheckStaticMade)),
+        ("unwritten-number", Some(CheckStaticMade)),
+        ("out-of-range-content", Some(CheckStaticMade)),
+        ("data-that-omits-a-cell", Some(CheckStaticMade)),
+        ("callback-of-another-type", Some(CheckStaticMade)),
+        ("a-non-send-value", Some(CheckStatic)),
+        ("handle-into-a-thread-local", Some(CheckStatic)),
+    ] {
+        let kind = if expected.is_none() {
+            "check"
+        } else {
+            "reject"
+        };
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(
+            &mut st,
+            read(&corpus().join(format!("made-statics-{case}.{kind}.json"))),
+        );
+        let p = fixture.program.complete_after(&mut st, super::prelude());
+        let got = super::check::check_program(&mut st, &p);
+        assert_eq!(got.err().map(|e| e.rule), expected, "{case}");
+    }
+}
+
+/// The initializer is unchanged. Only a helper body begins using shared
+/// storage. A live checker must reject it and recover on the next edit.
+#[test]
+fn made_static_helper_edit() {
+    helper_edit(
+        "statics",
+        "safe-helper.check",
+        "shared-access-through-a-helper.reject",
+        "probe",
+    );
+}
+
+/// A helper starts calling the function which uses its result in an array.
+#[test]
+fn made_array_helper_edit() {
+    helper_edit(
+        "arrays",
+        "through-a-helper.check",
+        "helper-calls-the-enclosing-function.reject",
+        "helper",
+    );
+}
+
+fn helper_edit(group: &str, safe: &str, bad: &str, name: &str) {
+    let mut st = super::new_store();
+    let mut load = |case: &str| -> Fixture {
+        from_json(
+            &mut st,
+            read(&corpus().join(format!("made-{group}-{case}.json"))),
+        )
+    };
+    let safe = load(safe);
+    let bad = load(bad);
+    let mut p = safe.program.complete_after(&mut st, super::prelude());
+    let mut session = super::check::Session::default();
+    session.check(&mut st, &p, 1).unwrap();
+    let i = p.bodies.position(name).unwrap();
+    let original = p.bodies.read(i).into_owned();
+    let changed = bad.program.bodies.find(name).unwrap().read().into_owned();
+    p.bodies.replace(i, &changed);
+    let fresh = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(fresh.rule, super::error::Rule::CheckRun);
+    assert_eq!(session.check(&mut st, &p, 1).unwrap_err(), fresh);
+    p.bodies.replace(i, &original);
+    session.check(&mut st, &p, 1).unwrap();
+    super::check::check_program(&mut st, &p).unwrap();
+}
+
+#[test]
+fn made_arrays() {
+    use super::error::Rule::{CheckArrayMade, CheckJoin, CheckRun};
+    for (case, expected) in [
+        ("three-numbers", None),
+        ("zero-elements", None),
+        ("variable-count", None),
+        ("noncopy-cells", None),
+        ("noncopy-literal", None),
+        ("known-element", None),
+        ("generic-literal", None),
+        ("false-model-at-zero", Some(CheckArrayMade)),
+        ("concrete-type", None),
+        ("concrete-logical-argument", None),
+        ("through-a-helper", None),
+        ("through-a-second-block", None),
+        ("missing-literal", Some(CheckArrayMade)),
+        ("false-model", Some(CheckArrayMade)),
+        ("no-model", Some(CheckArrayMade)),
+        ("data-proves-nothing", Some(CheckJoin)),
+        ("bad-data-at-zero", Some(CheckArrayMade)),
+        ("unknown-maker", Some(CheckRun)),
+        ("a-proof-from-its-own-result", Some(CheckRun)),
+        ("direct-cycle", Some(CheckRun)),
+        ("two-blocks-form-a-cycle", Some(CheckRun)),
+        ("helper-calls-the-enclosing-function", Some(CheckRun)),
+        ("open-parameter", Some(CheckRun)),
+        ("closed-parameter", Some(CheckRun)),
+        ("hidden-parameter", Some(CheckRun)),
+        ("variable-length-in-argument", Some(CheckRun)),
+        ("open-logical-argument", Some(CheckRun)),
+        ("erased-body", Some(CheckRun)),
+        ("run-in-a-constant", Some(CheckArrayMade)),
+    ] {
+        let kind = if expected.is_none() {
+            "check"
+        } else {
+            "reject"
+        };
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(
+            &mut st,
+            read(&corpus().join(format!("made-arrays-{case}.{kind}.json"))),
+        );
+        let p = fixture.program.complete_after(&mut st, super::prelude());
+        let got = super::check::check_program(&mut st, &p);
+        assert_eq!(got.err().map(|e| e.rule), expected, "{case}");
+    }
+}
+
+#[test]
 fn structural_class_depth() {
     use super::{Len, Ty, TyParam, kernel::Kernel};
     let mut st = super::new_store();
@@ -1009,6 +1183,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         evidence: Default::default(),
     };
     sig.type_params.push(TyParam {
+        literal: false,
         any_level: false,
         name: "T".into(),
         r#const: false,
@@ -2017,6 +2192,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             maybe_linear: false,
             maybe_local: false,
             copy: false,
+            literal: false,
             r#const: false,
             bounds: vec![Bound {
                 r#trait: tr.name.clone().into(),
@@ -2105,6 +2281,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        literal: false,
         bounds: vec![at("Sub", vec![("key".into(), key("T"))].into())],
     }]);
     let context = k.scope_context(st);

@@ -321,6 +321,262 @@ def shapes : List (String × Sg) := [
   ("a content lent mutably by a shared right", { cellSig .cellGetMut with params := (cellSig .cellGet).params }),
   ("a value put in that is no cell afterwards", { cellSig .cellNew with ret := .owned T })]
 
+/-! ## A shared static initialized by a closed function -/
+
+def makeLog : S :=
+  newU32 "c" 7 <|
+  let_ "b" beside (.struct beside [("tag", int 1 32 false), ("c", .move (loc "c"))] []) <|
+  .ret (.move (loc "b")) []
+
+def logData : Datum := .fields [.const (.int 1 32 false false), .fields [.const (.int 7 32 false false)]]
+
+def madePrograms (base : Program) : List (String × Program) :=
+  let make : Sg := { ret := .owned beside }
+  let plain := runProgram base u32 zero32
+  let P := { plain with fns := ("log", logSig) :: plain.fns,
+                        structs := plain.structs ++ localDecls, oneThread := some "OneThread" }
+  let test := fun (n : String) (sg : Sg) (body : S) (data : Datum) =>
+    ("made statics, " ++ n, { P with
+      statics := [{ logStatic with init := .run "make" data }]
+      fns := ("make", sg) :: P.fns, bodies := ("make", body) :: P.bodies })
+  let extra := fun (p : String × Program) (sig : Sg) (body : Option S) =>
+    (p.1, { p.2 with fns := ("probe", sig) :: p.2.fns,
+                      bodies := (body.toList.map fun b => ("probe", b)) ++ p.2.bodies })
+  let via := let_ "out" u32 (call "probe" [] []) makeLog
+  let probe : Sg := { ret := .owned u32 }
+  let ptr : Ty := .fnPtr [] [] u32
+  let address : Operand KTm KTy := .fnAddr "probe" [] [] []
+  let load := withRight <| atLog <| .release "l" [] <| endRight <| zero32
+  let forbidden := test "shared access through a helper" make via logData
+  let typed := fun (n : String) (t : Ty) (v : Operand KTm KTy) (x : Datum) =>
+    let u := t
+    let t := content u
+    let body := let_ "c" t (call "cell_new" [u] [.val v]) <|
+      .ret (.move (loc "c")) []
+    ("made statics, " ++ n, { P with
+      statics := [{ logStatic with ty := t, init := .run "make" (.fields [x]) }]
+      fns := ("make", { ret := .owned t }) :: P.fns.filter (·.1 != "log")
+      bodies := ("make", body) :: P.bodies })
+  let callback := typed "callback reading its own static" ptr address (.pointer address)
+  let callback := (callback.1, { callback.2 with
+    fns := ("log", { logSig with ret := .places [(false, content ptr)] }) :: callback.2.fns })
+  let right := fun (n lang : String) =>
+    let ty : Ty := .named "Right" [] [] []
+    let q := test n { make with params := [("r", .shr, ty)] } makeLog logData
+    (q.1, { q.2 with structs := { name := "Right", fields := [], phantom := true,
+                                  sealed := some "authority", root := some lang } :: q.2.structs })
+  let one := test "a non Send value" { ret := .owned localTy } makeLog localDatum
+  let holder : Ty := .named "RunProofHolder" [] [] []
+  let impossible := c "False"
+  let holderDecl : StructDecl := {
+    name := "RunProofHolder", plain := true, proofs := ["h"]
+    fields := [("c", content u32), ("h", .logical (.ty impossible) .plain)] }
+  let holderData : Datum := .fields [.fields [.const (.int 7 32 false false)], .absent]
+  let build := fun (h : KTm) => newU32 "c" 7 <|
+    let_ "b" holder (.struct holder [("c", .move (loc "c"))] [("h", h)]) <| .ret (.move (loc "b")) []
+  let proofCase := fun (n : String) (sg : Sg) (body : S) =>
+    ("made statics, " ++ n, { plain with
+       structs := holderDecl :: plain.structs
+       statics := [{ logStatic with ty := holder, init := .run "make" holderData }]
+       fns := ("make", { sg with ret := .owned holder }) ::
+              ("log", { logSig with ret := .places [(false, holder)] }) :: plain.fns
+       bodies := ("make", body) :: plain.bodies })
+  let readProof := withRight <| atLog <| .letE "h" (.ty impossible) (.field (.var "l") "h") <|
+    .release "l" [] <| endRight <| build (.var "h")
+  let erased := proofCase "an erased helper reads the proof" make
+    (let_ "out" unit (.call { callee := .fn "probe" } [] [] ["h"] []) (build (.var "h")))
+  let erasedSig : Sg := { erased := true, gives := [("p", .ty impossible)] }
+  let erasedBody := withRight <| atLog <| .ret (.const .unit) [.term (.field (.var "l") "h")]
+  let through := sharedProgram base [{ logStatic with init := .run "make" logData }] logSig zero32
+  let atBound := withRight <| let_ "tag" u32 (.call { callee := .fn "tag_of", types := [u32], evidence := [.impl "where_u32" [] [] []] } [.shr (loc "r")] [] [] []) <| endRight <| makeLog
+  let thread := { plain with
+    statics := [{ name := "LOCAL", ty := u32, thread := true, init := .run "start" (.const (.int 0 32 false false)) }],
+    fns := ("start", probe) :: plain.fns, bodies := ("start", zero32) :: plain.bodies }
+  let readLocal := let_ "h" (.static u32) (.use (.staticAddr (.stat "LOCAL"))) zero32
+  let missing := test "a missing initializer" make makeLog logData
+  let bounded : Sg := { typeParams := [{ name := "T", bounds := ["Where"] }], erased := true }
+  let byBound := let_ "out" unit (.call { callee := .fn "probe", types := [u32], evidence := [.impl "where_u32" [] [] []] } [] [] [] []) makeLog
+  let reads : TraitDecl := { name := "Reads", interface := .lam (.sort 1) boolTy, members := [("read", erasedSig)] }
+  let readsImpl : Impl := { name := "reads_u32", ty := u32, trait := "Reads", witness := star, members := [("read", "probe")] }
+  let throughErased := proofCase "an erased member reads the proof" make
+    (let_ "out" unit (.call { callee := .fn "run_via_erased", types := [u32], evidence := [.impl "reads_u32" [] [] []] }
+      [] [] ["h"] []) (build (.var "h")))
+  let viaSig : Sg := { erasedSig with typeParams := [{ name := "T", bounds := ["Reads"] }] }
+  let viaBody := let_ "out" unit (.call { callee := .member "Reads" [T] "read", evidence := [.bound T 0 []] }
+      [] [] ["h"] []) (.ret (.const .unit) [.term (.var "h")])
+  let viaProgram := (extra throughErased erasedSig (some erasedBody)).2
+  let callbackType : Ty := .any [([("Invoke", [], [])], false)] [] u32
+  let invoke : TraitDecl := { name := "Invoke", interface := .lam (.sort 1) boolTy, members := [("apply", probe)] }
+  let impl : Impl := { name := "invoke_u32", ty := u32, trait := "Invoke", witness := star, members := [("apply", "probe")] }
+  let dynBody := let_ "obj" callbackType (.anyMk callbackType [u32] [] [.impl "invoke_u32" [] [] []] (int 0 32 false)) <|
+    .openAny (loc "obj") callbackType ["X"] [] <|
+    let_ "out" u32 (.call { callee := .member "Invoke" [.param "X"] "apply", evidence := [.bound (.param "X") 0 []] }
+        [] [] [] []) makeLog
+  let dynCall := extra (test "a trait value call" make dynBody logData) probe (some zero32)
+  [test "cell with checked contents" make makeLog logData,
+   test "data that omits a cell" make makeLog .absent,
+   test "data that omits a number" make makeLog (.fields [.absent, .fields [.const (.int 7 32 false false)]]),
+   test "forged nested run" make makeLog (.fields [.run "make" .absent, .fields [.const (.int 7 32 false false)]]),
+   test "unwritten number" make makeLog (.fields [.unwritten, .fields [.const (.int 7 32 false false)]]),
+   test "out of range content" make makeLog (.fields [.const (.int 1 32 false false), .fields [.const (.int (-1) 32 false false)]]),
+   test "a different result type" probe zero32 logData,
+   right "the abort loan" "root.abort",
+   right "a globals loan" "root.globals",
+   extra (test "safe helper" make via logData) probe (some zero32),
+   test "a parameter" { make with params := [("a", .val, u32)] } makeLog logData,
+   proofCase "a false entry" { make with needs := [⟨"h", .ty impossible⟩] } (build (.var "h")),
+   proofCase "reads its own proof" make readProof,
+   extra erased erasedSig (some erasedBody),
+   (throughErased.1, { viaProgram with
+       traits := viaProgram.traits ++ [reads], impls := viaProgram.impls ++ [readsImpl]
+       fns := ("run_via_erased", viaSig) :: viaProgram.fns, bodies := ("run_via_erased", viaBody) :: viaProgram.bodies }),
+   (dynCall.1, { dynCall.2 with traits := dynCall.2.traits ++ [invoke], impls := dynCall.2.impls ++ [impl] }),
+   ("made statics, shared access through a parameter bound", { through with
+       fns := ("make", make) :: through.fns, bodies := ("make", atBound) :: through.bodies }),
+   ("made statics, bodyless bound names shared access", { through with
+       fns := ("make", make) :: ("probe", bounded) :: through.fns,
+       bodies := ("make", byBound) :: through.bodies }),
+   (missing.1, { missing.2 with bodies := P.bodies }),
+   ("made statics, thread local number", thread),
+   ("made statics, handle into a thread local", { thread with
+      bodies := ("reader", readLocal) :: thread.bodies, fns := ("reader", probe) :: thread.fns }),
+   test "an open type" { make with typeParams := [{name := "T"}] } makeLog logData,
+   test "an open type marked Closed" { make with typeParams := [{name := "T"}], closed := ["T"] } makeLog logData,
+   test "shared access" make (withRight <| atLog <| .release "l" [] <| endRight <| makeLog) logData,
+   extra forbidden probe (some load),
+   extra (test "a machine query" make via logData) probe none,
+   extra (test "a C call" make via logData) { probe with cAbi := true } none,
+   extra (test "a function pointer call" make (let_ "out" u32 (.callPtr address []) makeLog) logData) probe (some zero32),
+   extra callback probe (some load),
+   ("made statics, cell without bytes", { plain with
+       statics := [{ logStatic with ty := content unit, init := .run "make" .absent }]
+       fns := ("make", { ret := .owned (content unit) }) :: plain.fns
+       bodies := ("make", let_ "c" (content unit) (call "cell_new" [unit] [.val (.const .unit)]) <|
+         .ret (.move (loc "c")) []) :: plain.bodies }),
+   extra (typed "callback with no body" ptr address (.pointer address)) probe none,
+   extra (typed "callback of another type" ptr address (.pointer (.fnAddr "make" [] [] []))) probe (some zero32),
+   (one.1, { one.2 with
+       statics := [{ logStatic with ty := localTy, init := .run "make" localDatum }],
+       fns := one.2.fns.filter (·.1 != "log") })]
+
+/-- Array blocks are checked even for zero elements. A made element
+does not provide a proof of its value, unlike the model of a constant. -/
+def arrayPrograms (P : Program) : List (String × Program) :=
+  let number : Sg := { ret := .owned u32 }
+  let value := intConst 0 32 false
+  let h := refl (intTy 32 false) value
+  let constant : S := .ret (int 0 32 false) [.term h]
+  let data : Datum := .const (.int 0 32 false false)
+  let run := fun (f : String) (n : Len) (x : Datum) => let_ "a" (.array u32 n) (.arrayMade { callee := .fn f } x n)
+  let block := fun (f : String) => run f (.lit 3) data zero32
+  let constBlock := fun (m : KTm) =>
+    withArray 3 (.arrayConst { callee := .fn "make" } m (.lit 3)) (readAt 2 h)
+  let testIn := fun (P : Program) (name : String) (body : S) (sig : Sg) (maker : S) (useSig : Sg) =>
+    ("made arrays, " ++ name, { P with
+      fns := ("build", useSig) :: ("make", sig) :: P.fns
+      bodies := ("build", body) :: ("make", maker) :: P.bodies })
+  let test := testIn P
+  let simple := fun name body => test name body number zero32 number
+  let via := fun (name : String) (helper : S) =>
+    let (n, p) := test name (block "make") number
+      (let_ "r" u32 (call "helper" [] []) (.ret (.copy (loc "r")) [])) number
+    (n, { p with fns := ("helper", number) :: p.fns, bodies := ("helper", helper) :: p.bodies })
+  let generic : Sg := { number with typeParams := [{ name := "T" }] }
+  let empty := run "make" (.lit 0) data zero32
+  let atType := fun (t : Ty) => let_ "a" (.array u32 (.lit 0))
+    (.arrayMade { callee := .fn "make", types := [t] } data (.lit 0)) zero32
+  let indexed : Sg := { number with generic := [("i", .ty (c "Nat"))] }
+  let atIndex := fun (i : KTm) => let_ "a" (.array u32 (.lit 0))
+    (.arrayMade { callee := .fn "make", indices := [i] } data (.lit 0)) zero32
+  let literalAt := fun (m : KTm) => withArray 0
+    (.arrayConst { callee := .fn "make", indices := [.var "i"] } m (.lit 0)) zero32
+  let getter : Sg := { u32Main 0 with generic := indexed.generic }
+  let erased : Sg := { erased := true }
+  let dead := let_ "a" (.array (.tuple []) (.lit 1)) (.arrayMade { callee := .fn "make" } .absent (.lit 1)) (.ret (.const .unit) [])
+  let holder : Ty := .named "ProofFromArray" [] [] []
+  let holderDecl : StructDecl := {
+    name := "ProofFromArray", plain := true, copy := true, proofs := ["h"]
+    fields := [("n", u32), ("h", .logical (.ty (c "False")) .plain)] }
+  let ownProof := let_ "a" (.array holder (.lit 3))
+    (.arrayMade { callee := .fn "build" } (.fields [data, .absent]) (.lit 3))
+    (.ret (.copy (.elem (loc "a") (ixc 0) (embed (numeralLe 1 3)))) [])
+  let typed := fun (name : String) (mark : Bool) =>
+    let decl : StructDecl := { name := "Entry", plain := true, literal := mark, fields := [("x", u32)] }
+    let t : Ty := .named "Entry" [] [] []
+    let Q := { P with structs := decl :: P.structs }.withSnapshots
+    let m := (logic Q).struct t [("x", value)]
+    let E := image Q t
+    let sig : Sg := { ret := .owned t, gives := [("same", .ty (eq E (v "result") m))] }
+    let maker := let_ "e" t (.struct t [("x", int 0 32 false)] [])
+      (.ret (.move (loc "e")) [.term (refl E m)])
+    let body := let_ "a" (.array t (.param "N"))
+      (.arrayConst { callee := .fn "make" } m (.param "N")) zero32
+    let pair := test name body sig maker { number with typeParams := ConstParamLitmus.onN }
+    (pair.1, { pair.2 with structs := Q.structs })
+  let execute := fun (name : String) (init : RVal KTm KTy) (sig : Sg) (maker : S) =>
+    ("array execution, " ++ name, { P with
+      fns := ("main", number) :: ("make", sig) :: P.fns
+      bodies := ("main", withArray 3 init (.ret (.copy (.elem (loc "a") (ixc 2) (embed (numeralLe 3 3)))) [])) :: ("make", maker) :: P.bodies })
+  let x := intConst 42 32 false
+  [execute "run" (.arrayMade { callee := .fn "make" } (.const (.int 42 32 false false)) (.lit 3))
+     number (.ret (int 42 32 false) []),
+   execute "literal" (.arrayConst { callee := .fn "make" } x (.lit 3))
+     (u32Main 42) (.ret (int 42 32 false) [.term (refl (intTy 32 false) x)]),
+   simple "three numbers" (block "make"),
+   simple "zero elements" empty,
+   test "variable count" (run "make" (.param "N") data zero32) number zero32
+     { number with typeParams := ConstParamLitmus.onN },
+   testIn (runProgram P u32 zero32) "noncopy cells" (let_ "a" (.array beside (.lit 4)) (.arrayMade { callee := .fn "make" } logData (.lit 4)) zero32)
+     { ret := .owned beside } makeLog number,
+   typed "noncopy literal" true,
+   typed "missing literal" false,
+   test "known element" (constBlock value) (u32Main 0) constant (u32Main 0),
+   test "generic literal" (literalAt value) getter constant indexed,
+   test "false model at zero" (literalAt (intConst 1 32 false)) getter constant indexed,
+   test "false model" (constBlock (intConst 1 32 false)) (u32Main 0) constant (u32Main 0),
+   test "no model" (constBlock value) number zero32 (u32Main 0),
+   test "data proves nothing" (run "make" (.lit 3) data (readAt 2 h)) number zero32 (u32Main 0),
+   simple "bad data at zero" (run "make" (.lit 0) .absent zero32),
+   simple "unknown maker" (block "missing"),
+   ("made arrays, a proof from its own result", { P with
+      structs := holderDecl :: P.structs, fns := ("build", { ret := .owned holder }) :: P.fns,
+      bodies := ("build", ownProof) :: P.bodies }),
+   simple "direct cycle" (block "build"),
+   test "two blocks form a cycle" (block "make") number (block "build") number,
+   via "through a helper" zero32,
+   via "through a second block" (block "leaf") |>.map id (fun p =>
+     { p with fns := ("leaf", number) :: p.fns, bodies := ("leaf", zero32) :: p.bodies }),
+   via "helper calls the enclosing function" (let_ "r" u32 (call "build" [] []) zero32),
+   test "concrete type" (atType u32) generic zero32 number,
+   test "open parameter" (atType T) generic zero32 generic,
+   test "closed parameter" (atType T) generic zero32 { generic with closed := ["T"] },
+   test "hidden parameter" (atType (.ptr T)) generic zero32 generic,
+   test "variable length in argument" (atType (.array u32 (.param "N"))) generic zero32
+     { number with typeParams := ConstParamLitmus.onN },
+   test "concrete logical argument" (atIndex (.nat 1)) indexed zero32 number,
+   test "open logical argument" (atIndex (.var "i")) indexed zero32 indexed,
+   test "erased body" dead {} (.ret (.const .unit) []) erased,
+   test "run in a constant" (constBlock value) (u32Main 0)
+     (run "build" (.lit 3) data constant) (u32Main 0)]
+
+/-- A seeded mix of plain calls and array blocks. Plant a back edge
+at the last helper. Even a zero-length block must break the cycle. -/
+def arrayGraph (base : Program) (seed : Nat) (cycle : Bool) : Program := Id.run do
+  let mut p := base
+  let mut x := seed
+  let count := 2 + seed % 13
+  for i in [:count] do
+    x := (x * 1664525 + 1013904223) % 2^32
+    let g := s!"node{i}"
+    let next := s!"node{(i + 1) % count}"
+    let n := Len.lit (x % 5)
+    let body := if i + 1 == count && !cycle then zero32
+      else if i == 0 || x % 3 == 0 then
+        let_ "a" (.array u32 n) (.arrayMade { callee := .fn next } (.const (.int 0 32 false false)) n) zero32
+      else let_ "r" u32 (call next [] []) zero32
+    p := { p with fns := (g, { ret := .owned u32 }) :: p.fns, bodies := (g, body) :: p.bodies }
+  return p
+
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   cases.map (fun t => (s!"cells, {t.name}", traitProgram P t))

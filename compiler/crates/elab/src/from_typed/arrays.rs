@@ -21,6 +21,21 @@ use super::term::{
     plain_parts, replace, spine, split_last, tm, under,
 };
 
+/// Read a repeated element even when the length and index are variables.
+pub(super) fn repeated_element(st: &mut Store, t: Tm) -> Option<(Tm, At, Tm)> {
+    let [e, mut list, i, h] = args_of(st, t, "List.get")?;
+    if let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
+        && let Some([_, _, xs, _]) = args_of(st, pair, "PSigma.mk")
+    {
+        list = xs;
+    }
+    let [_, n, x] = args_of(st, list, WRITTEN)?;
+    let (_, levels, _) = spine(st, list)?;
+    let [u] = levels[..] else { return None };
+    let proof = tm!(st, ["List.get_replicate" @[u] e n x i h]);
+    Some((x, At { ty: e, level: u }, proof))
+}
+
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
 /// elements, the length and `x`.
 fn list_of_array(st: &mut Store, t: Tm) -> Option<(Elems, Tm, Tm)> {

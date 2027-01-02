@@ -157,7 +157,12 @@ impl<'p> Kernel<'p> {
         let Some(d) = self.declared_parts(&name) else {
             return r;
         };
-        if self.program.one_thread.as_deref() == Some(name.as_str()) {
+        let seed = if self.checking_roots {
+            declared(&self.program.structs, &name).is_some_and(|d| d.root.is_some())
+        } else {
+            self.program.one_thread.as_deref() == Some(name.as_str())
+        };
+        if seed {
             return one();
         }
         for t in &d.parts {
@@ -322,7 +327,8 @@ impl<'p> Kernel<'p> {
     /// (`core.check.instance`).
     pub fn has_classes(&self, st: &mut Store, q: &TyParam, t: &Ty) -> bool {
         q.r#const
-            || (!q.copy || self.copy(st, t))
+            || (!q.literal || self.literal(st, t))
+                && (!q.copy || self.copy(st, t))
                 && (q.maybe_linear || self.discard(st, 64, t))
                 && (q.maybe_local || self.send(st, t))
     }

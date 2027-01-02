@@ -819,7 +819,10 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
                 RVal::Tuple { elems, .. }
                 | RVal::Array { elems, .. }
                 | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                RVal::Term { .. } | RVal::Len { .. } => {}
+                RVal::ArrayMade { .. }
+                | RVal::ArrayConst { .. }
+                | RVal::Term { .. }
+                | RVal::Len { .. } => {}
             },
             Stmt::OpenAny { ty, types, .. } => visit(Ask::Opens { ty, types }, path),
             _ => {}

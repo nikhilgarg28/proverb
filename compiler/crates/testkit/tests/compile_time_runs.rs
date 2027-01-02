@@ -109,6 +109,99 @@ fn main() -> u32 { let _ = shifted(); 0 }",
 }
 
 #[test]
+fn a_static_is_made_by_the_real_atomic_constructor() {
+    use proverb_core::chapter13::Datum;
+    checked::with_program(
+        "use std::sync::Atomic;
+static N: Atomic<u32> = Atomic::new(0);
+fn main() {}",
+        Target::host(),
+        |checked, _| {
+            let n = checked
+                .program()
+                .statics
+                .iter()
+                .find(|s| s.name.ends_with("::N"))
+                .unwrap();
+            assert!(n.shared && matches!(n.init, Datum::Run { .. }));
+            let ir = erase_with(
+                &checked,
+                Target::host(),
+                Specialization::AlwaysSpecialize,
+                1,
+            )
+            .unwrap();
+            let data = ir.statics.iter().find(|s| s.name == n.name).unwrap();
+            assert_eq!(data.init, [proverb_erase::Operand::U32(0)]);
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_made_static_can_borrow_abort() {
+    let source = "use std::sync::Atomic;
+const fn counter() -> Atomic<u32> needs(&Abort) { Atomic::new(42) }
+static N: Atomic<u32> = counter();
+fn main() {}";
+    checked::with_program(source, Target::host(), |checked, _| {
+        let p = checked.program();
+        for lang in ["root.abort", "root.globals"] {
+            assert!(
+                p.structs.iter().any(|s| s.root.as_deref() == Some(lang)),
+                "missing {lang}"
+            );
+        }
+        let ir = erase_with(
+            &checked,
+            Target::host(),
+            Specialization::AlwaysSpecialize,
+            1,
+        )
+        .unwrap();
+        let n = ir.statics.iter().find(|s| s.name.ends_with("::N")).unwrap();
+        assert_eq!(n.init, [proverb_erase::Operand::U32(42)]);
+    })
+    .unwrap();
+}
+
+#[test]
+fn the_core_rejects_a_made_result_reaching_globals() {
+    use proverb_core::chapter13 as c;
+    let source = "use std::sync::Atomic;
+struct Hidden { count: Atomic<u32>, key: Option<Globals> }
+const fn hidden() -> Hidden { Hidden { count: Atomic::new(7), key: None } }
+fn main() {}";
+    let (mut store, mut p) = checked::elaborated(source, Target::host()).unwrap();
+    let (g, sig) = p.fns.iter().find(|(g, _)| g.ends_with("::hidden")).unwrap();
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        panic!()
+    };
+    // Go past source admission to exercise the independent core check.
+    p.statics.push(c::StaticDecl {
+        name: "H".into(),
+        ty: ty.clone(),
+        mutable: false,
+        shared: true,
+        thread: false,
+        init: c::Datum::Run {
+            f: g.clone(),
+            x: Box::new(c::Datum::Absent),
+        },
+    });
+    let lib = proverb_sysroot::ensure(Target::host(), &mut |_| {}).unwrap();
+    let error = c::check::check_and_fill(
+        &mut store,
+        &mut p,
+        &proverb_elab::from_typed::FactSearch,
+        lib.kernel.as_deref(),
+        1,
+    )
+    .unwrap_err();
+    assert_eq!(error.rule, c::error::Rule::CheckRun, "{error:?}");
+}
+
+#[test]
 fn a_generic_caller_supplies_a_blanket_implementation() {
     // Only A is in scope in forward. Its call to read needs B, whose
     // implementation calls A again after specialization.
@@ -118,4 +211,81 @@ fn a_generic_caller_supplies_a_blanket_implementation() {
     .unwrap();
     let source = case["files"]["app/src/lib.prvb"].as_str().unwrap();
     assert_eq!(result(source, "main"), Ok(Val::Int(42)));
+}
+
+#[test]
+fn array_block_literals() {
+    assert_eq!(
+        numbers(
+            "fn table() -> [f32; 2] { [const { -0.0 }; 2] }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![1 << 31; 2]
+    );
+    for (element, answer) in [("40 + 2", 42), ("N", 3)] {
+        let source = format!(
+            "fn fill<const N: usize>() -> [usize; N] {{ [const {{ {element} }}; N] }}
+fn table() -> [usize; 3] {{ fill<3>() }}
+fn main() {{ let _ = table(); }}"
+        );
+        assert_eq!(numbers(&source, "table"), vec![answer; 3]);
+    }
+}
+
+#[test]
+fn array_block_values() {
+    assert_eq!(
+        numbers(
+            "struct Entry { n:u32 }
+const fn make() -> Entry { Entry { n: 7 } }
+fn fill<const N: usize>() -> [Entry; N] { [const { make() }; N] }
+fn table() -> [Entry; 3] { fill<3>() }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![7, 7, 7]
+    );
+}
+
+#[test]
+fn array_block_inside_another_run() {
+    assert_eq!(
+        numbers(
+            "const fn seed() -> u32 { 21 }
+const fn row() -> [u32; 2] { [const { seed() }; 2] }
+fn table() -> [[u32; 2]; 2] { [const { row() }; 2] }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![21; 4]
+    );
+}
+
+#[test]
+fn array_block_inside_an_initializer() {
+    let source = "use std::sync::Atomic;
+struct Counters<const N: usize> { each: [Atomic<u32>; N] }
+impl<const N: usize> Counters<N> {
+    const fn new() -> Counters<N> { Counters { each: [const { Atomic::new(7) }; N] } }
+}
+static FOUR: Counters<4> = Counters::new();
+fn main() {}";
+    checked::with_program(source, Target::host(), |checked, _| {
+        let ir = erase_with(
+            &checked,
+            Target::host(),
+            Specialization::AlwaysSpecialize,
+            1,
+        )
+        .unwrap();
+        let words = &ir
+            .statics
+            .iter()
+            .find(|s| s.name.ends_with("::FOUR"))
+            .unwrap()
+            .init;
+        assert_eq!(words, &vec![proverb_erase::Operand::U32(7); 4]);
+    })
+    .unwrap();
 }

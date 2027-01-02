@@ -1,0 +1,9 @@
+fn build<const N: usize>() -> (result: val u32) {
+    var a: [u32; N];
+    a := [run make = 0u32; N];
+    return (0u32)
+}
+
+fn make() -> (result: val u32) {
+    return (0u32)
+}

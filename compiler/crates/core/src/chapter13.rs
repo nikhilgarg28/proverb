@@ -680,6 +680,21 @@ pub enum Datum {
     Address {
         x: String,
     },
+    /// Only at the root of a made static. Its data gives no logical value.
+    Run {
+        f: String,
+        x: Box<Datum>,
+    },
+    Absent,
+    Unwritten,
+    Null,
+    Empty,
+    Pointer {
+        o: Box<Operand>,
+    },
+    Proof {
+        t: Tm,
+    },
 }
 
 impl Datum {
@@ -694,7 +709,31 @@ impl Datum {
     /// The statics whose addresses the data holds.
     pub fn addresses(&self) -> Vec<&str> {
         match self {
-            Datum::Const { .. } => vec![],
+            Datum::Const { .. }
+            | Datum::Absent
+            | Datum::Unwritten
+            | Datum::Null
+            | Datum::Empty
+            | Datum::Proof { .. } => vec![],
+            Datum::Pointer { o } => {
+                let Operand::StaticAddr { p } = o.as_ref() else {
+                    return vec![];
+                };
+                let mut place = p;
+                loop {
+                    match place {
+                        Place::Stat { x } => return vec![x],
+                        Place::Loc { .. } => return vec![],
+                        Place::Field { p, .. }
+                        | Place::Elem { p, .. }
+                        | Place::Range { p, .. }
+                        | Place::Fixed { p, .. }
+                        | Place::Payload { p, .. }
+                        | Place::AnyPayload { p } => place = p,
+                    }
+                }
+            }
+            Datum::Run { x, .. } => x.addresses(),
             Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
                 xs.iter().flat_map(Datum::addresses).collect()
             }
@@ -1190,6 +1229,18 @@ pub enum RVal {
         #[serde(default)]
         evidence: Vec<Ev>,
         o: Operand,
+    },
+    /// Checked bytes, with no logical fact about any element.
+    ArrayMade {
+        f: Target,
+        x: Box<Datum>,
+        n: Len,
+    },
+    /// A checked Literal constant with its element model.
+    ArrayConst {
+        f: Target,
+        model: Tm,
+        n: Len,
     },
 }
 
@@ -1709,6 +1760,8 @@ pub struct TyParam {
     /// (`core.check.generic`).
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// Bounded `Phantom` (`types.class.phantom`): its values have no
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -2172,6 +2225,8 @@ pub struct EnumDecl {
     /// holds and every payload is Copy.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
     #[serde(default)]
@@ -2232,6 +2287,9 @@ impl EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Resolved root language item, independent of spelling.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub root: Option<String>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub fixed_layout: bool,
@@ -2276,6 +2334,8 @@ pub struct StructDecl {
     /// holds and every field is Copy.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
     #[serde(default)]
@@ -2732,6 +2792,9 @@ pub enum BoundDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
+    /// The declaration stores the per-thread T of ThreadLocal<T>.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub thread: bool,
     pub name: String,
     pub ty: Ty,
     pub init: Datum,
@@ -3220,6 +3283,7 @@ mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
+mod made;
 pub use functions::Functions;
 mod idle;
 pub mod ids;

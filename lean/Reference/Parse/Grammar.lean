@@ -1822,7 +1822,14 @@ partial def atom : P Nat := do
     bump
     let ns ← enterBrackets
     let mut kind := "ArrayExpr"
-    if !(← at_ "RBracket") then
+    if ← eat "Const" then
+      expect "LBrace"
+      expr
+      expect "RBrace"
+      expect "Semi"
+      expr
+      kind := "RepeatExpr"
+    else if !(← at_ "RBracket") then
       expr
       if ← eat "Semi" then
         expr

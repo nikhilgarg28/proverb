@@ -105,6 +105,10 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Variant { fields: os, .. }
         | RVal::Tuple { elems: os, .. }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
+        RVal::ArrayMade { .. } | RVal::ArrayConst { .. } => Err(CoreError::new(
+            Rule::CheckRun,
+            "an array block in an erased body",
+        )),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
@@ -251,7 +255,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
 pub fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
         Stmt::Assign {
-            r: RVal::Call { f, .. },
+            r: RVal::Call { f, .. } | RVal::ArrayConst { f, .. },
             ..
         }
         | Stmt::HoldCall { f, .. }

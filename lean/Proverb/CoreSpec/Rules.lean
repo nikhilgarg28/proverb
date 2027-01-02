@@ -712,6 +712,20 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | repeated {S S1 o T t n} :
       OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
       RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
+  /-- Only the length is known. The fresh snapshot has the array type. -/
+  | arrayMade {S f x n T r} :
+      D.runType f = some T → D.dataShape T x = true → S.fresh r →
+      RValOk S (.arrayMade f x n) (.array T n) (K.var r) (S.addLogic [(r, K.snap (.array T n))])
+  /-- Check the constant's promise at a fresh result. No promise enters
+  the continuation, since the array can have length zero. -/
+  | arrayConst {S f model n fs σ R T r h A B} :
+      Passes K D S f [] [] [] fs σ S [] [] →
+      fs.ret = .owned R → fs.results = 0 → fs.gives = [(h, A)] →
+      T = K.substTy σ R → D.constantBody f.callee T = true →
+      K.hasType S.logic model (K.snap T) → S.fresh r →
+      K.eqAt (S.logic ++ [(r, K.snap T)]) (K.var r) model = some B →
+      K.conv (S.logic ++ [(r, K.snap T)]) [] (K.subst (σ.bind fs.result (K.var r)) A) B →
+      RValOk S (.arrayConst f model n) (.array T n) (K.repeated T model n) S
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →

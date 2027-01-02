@@ -403,6 +403,7 @@ pub struct Checker<'k, 'p, 'x> {
     /// The values found for the listed variables of each such join point,
     /// by the hole of its placeholder.
     defines: Vec<(u32, Vec<(String, Tm)>)>,
+    inputs_only: bool,
     reads: BodyReads,
     /// The module of the function being checked, for sealing
     /// (`perm.struct`).
@@ -419,11 +420,18 @@ struct BodyReads {
     /// (`logic.strategy.crate`). Everything else reads an opaque definition
     /// by its type.
     ran: std::collections::BTreeSet<String>,
+    /// The block entry and any helpers inspected for core.check.run.
+    array: Vec<String>,
+    /// In the private initializer pass, track each run separately.
+    runs: Vec<(String, std::ops::Range<usize>)>,
 }
 
 impl BodyReads {
     fn is_empty(&self) -> bool {
-        self.statics.is_empty() && self.signatures.is_empty() && self.ran.is_empty()
+        self.statics.is_empty()
+            && self.signatures.is_empty()
+            && self.ran.is_empty()
+            && self.array.is_empty()
     }
 
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
@@ -703,6 +711,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fills: Filled::default(),
             splices: vec![],
             defines: vec![],
+            inputs_only: false,
             reads: BodyReads::default(),
             module: None,
         }
@@ -1794,7 +1803,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 )),
                 None => fail!(Rule::Ctx, "no local {x}"),
             },
-            Place::Stat { x } => match self.reads.lookup(k, x).filter(|d| !d.shared) {
+            Place::Stat { x } => match self.reads.lookup(k, x).filter(|d| !d.shared && !d.thread) {
                 Some(d) => Ok((
                     RPlace::root(Root::Stat(x.clone())),
                     Cow::Owned(d.ty.clone()),
@@ -4338,6 +4347,93 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::ArrayMade { f, x, n } => {
+                let bad =
+                    || CoreError::new(Rule::CheckRun, "the initializer does not stand on its own");
+                let Callee::Fn { g } = &f.callee else {
+                    return Err(bad());
+                };
+                let closed = k.scoped(vec![]);
+                let (sig, _) = closed.functions().runtime(g).ok_or_else(bad)?;
+                if !super::made::closed(self.st, f) {
+                    return Err(bad());
+                }
+                let inst = Checker::new(&closed, self.st)
+                    .instantiate(&[], &sig.type_params, &sig.generic, f)
+                    .map_err(|_| bad())?;
+                let mut seen = Default::default();
+                let t =
+                    super::made::instance(&closed, self.st, g, &inst, &mut seen).ok_or_else(bad)?;
+                if self.inputs_only {
+                    let start = self.reads.array.len();
+                    self.reads
+                        .runs
+                        .push((g.to_string(), start..start + seen.len()));
+                }
+                self.reads.array.extend(seen);
+                need!(
+                    self.inputs_only && matches!(**x, super::Datum::Absent)
+                        || super::made::shape(&closed, self.st, &t, x),
+                    Rule::CheckArrayMade,
+                    "the data does not match the element type"
+                );
+                // Snap of the array constrains the length alone. Never turn
+                // the supplied bytes (or a missing proof) into a term.
+                let ty = Ty::Array {
+                    elem: Box::new(t),
+                    len: n.clone(),
+                };
+                let r = self.fresh(&s)?;
+                let s = s.add_logic([(r.clone(), k.snap(self.st, &ty))]);
+                Ok((ty, var(self.st, &r), s))
+            }
+            RVal::ArrayConst { f, model, n } => {
+                let bad = || {
+                    CoreError::new(
+                        Rule::CheckArrayMade,
+                        "the constant must give its element model",
+                    )
+                };
+                let (fs, inst, _, _, _) = self.passes(s.clone(), f, &[], &[], &[])?;
+                let (Callee::Fn { g }, FnResult::Owned { ty }, [(_, promise)]) =
+                    (&f.callee, &fs.ret, fs.gives.as_slice())
+                else {
+                    return Err(bad());
+                };
+                let t = k.subst_ty(self.st, &inst, ty);
+                let snap = k.snap(self.st, &t);
+                if fs.results != 0
+                    || !super::made::constant(k, self.st, g, &t)
+                    || !k.has_type_in(self.st, &s.logic, model, &snap)
+                {
+                    return Err(bad());
+                }
+                self.reads.array.push(g.to_string());
+                // Check the equation with a fresh result in a private context.
+                // No postcondition escapes, even for a zero length array.
+                let r = self.fresh(&s)?;
+                let v = var(self.st, &r);
+                let mut l = s.logic.clone();
+                l.push((r, snap));
+                let (a, u) = k.type_of(self.st, &l, &v).ok_or_else(bad)?;
+                let eq = super::kernel::c(self.st, "Eq", &[u]);
+                let expected = LogicalTy::Ty {
+                    r#type: super::kernel::apps(self.st, eq, [a, v, *model]),
+                };
+                let actual = k.subst(self.st, &inst.bind(&fs.result, v), promise);
+                if !k.conv(self.st, &l, &actual, &expected) {
+                    return Err(bad());
+                }
+                let v = k.repeated(self.st, &t, model, n);
+                Ok((
+                    Ty::Array {
+                        elem: Box::new(t),
+                        len: n.clone(),
+                    },
+                    v,
+                    s,
+                ))
+            }
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
@@ -6192,6 +6288,7 @@ pub enum Passes {
 /// How the holes of the bodies are filled.
 #[derive(Clone, Copy)]
 struct Filling<'s> {
+    inputs_only: bool,
     search: &'s dyn Search,
     passes: Passes,
     written: Option<Written<'s>>,
@@ -6206,6 +6303,7 @@ pub type Written<'s> = &'s (dyn Fn(&str) -> Option<(u32, u32)> + Sync);
 /// Fill with `search`, in two passes.
 fn twice(search: &dyn Search) -> Filling<'_> {
     Filling {
+        inputs_only: false,
         search,
         passes: Passes::Two,
         written: None,
@@ -6232,13 +6330,14 @@ fn check_recorded<'k>(
     body: &Stmt,
     filling: Option<Filling<'k>>,
 ) -> Chk<BodyResult> {
-    let mut result = check_pass(k, st, sig, body, filling.map(|f| f.search))?;
+    let inputs_only = filling.is_some_and(|f| f.inputs_only);
+    let mut result = check_pass(k, st, sig, body, filling.map(|f| f.search), inputs_only)?;
     let again = filling.is_some_and(|f| f.passes == Passes::Two);
     if again && !result.fills.is_empty() {
         // Do this before a worker publishes solutions for session reuse.
         let mut filled = body.clone();
         result.fills.apply(st, k.snaps(), &mut filled);
-        let checked = check_pass(k, st, sig, &filled, None)?;
+        let checked = check_pass(k, st, sig, &filled, None, inputs_only)?;
         // The job's signature log already spans both passes. A search can
         // consult statics that the explicit proof no longer mentions.
         let (reads, more) = (&mut result.reads.statics, checked.reads.statics);
@@ -6258,6 +6357,7 @@ fn check_pass<'k>(
     sig: &FnSig,
     body: &Stmt,
     search: Option<&'k dyn Search>,
+    inputs_only: bool,
 ) -> Chk<BodyResult> {
     need!(
         sig.params
@@ -6274,6 +6374,7 @@ fn check_pass<'k>(
     }
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
+    c.inputs_only = inputs_only;
     c.module = sig.module.clone();
     c.search = search;
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
@@ -6619,7 +6720,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                             && q.r#const == r.r#const
                         // the default may ask more classes than the trait:
                         // a call of it gives them (`member_bounds`)
-                        && (q.copy || !r.copy)
+                        && (q.copy || !r.copy) && (q.literal || !r.literal)
                         && (r.maybe_linear || !q.maybe_linear)
                         && (r.maybe_local || !q.maybe_local)
                         && q.phantom == r.phantom
@@ -9437,7 +9538,7 @@ fn drop_ok(
     };
     let drops = super::kernel::drop_trait(p);
     let same = |(q, p): (&super::TyParam, &super::TyParam)| {
-        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
+        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy, q.literal);
         q.name == p.name
             && binder(q) == binder(p)
             && (q.any_level == p.any_level || (derived && p.any_level))
@@ -9627,6 +9728,7 @@ pub fn check_and_fill_written(
     written: Option<Written<'_>>,
 ) -> Chk<()> {
     let filling = Some(Filling {
+        inputs_only: false,
         search,
         passes: Passes::Two,
         written,
@@ -9634,6 +9736,59 @@ pub fn check_and_fill_written(
     let (fills, _) = check_program_bodies(st, p, filling, library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(())
+}
+
+/// A separate session for initializer inputs. Its verdicts cannot be
+/// reused by a final check, which must see the completed data.
+#[derive(Default)]
+pub struct RunInputs(Session, std::collections::HashSet<String>);
+
+impl RunInputs {
+    /// The transitive dependencies of each block, including any nested
+    /// initializer which must have completed before its parent runs.
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
+        self.0.previous.iter().flat_map(|p| p.reads.runs())
+    }
+
+    /// Only taking the address of a function leaves its body out of the
+    /// run. A session without a retained directory has no such filter.
+    pub fn follows(&self, name: &str) -> bool {
+        self.0
+            .runtime
+            .as_ref()
+            .is_none_or(|base| base.run_functions.contains(name) || self.1.contains(name))
+    }
+
+    /// Only the data yet to be computed is absent on this private copy.
+    pub fn check(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        search: &dyn Search,
+        library: Option<&super::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> Chk<FunctionPositions> {
+        p.share_clients();
+        let filling = Filling {
+            inputs_only: true,
+            ..twice(search)
+        };
+        let (fills, directory) = check_program_bodies(
+            st,
+            p,
+            Some(filling),
+            library,
+            threads,
+            Some(&mut self.0),
+            None,
+        )?;
+        self.0.fill_revision(st, p, fills, threads);
+        self.1 = self
+            .runs()
+            .flat_map(|(_, _, names)| names.iter().cloned())
+            .collect();
+        Ok(directory)
+    }
 }
 
 /// [`check_and_fill`] in as many passes as given, with where each function
@@ -9647,6 +9802,7 @@ pub fn check_and_fill_indexed(
     threads: usize,
 ) -> Chk<FunctionPositions> {
     let filling = Some(Filling {
+        inputs_only: false,
         search,
         passes,
         written: None,
@@ -10053,6 +10209,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
     ) -> Chk<(usize, FunctionPositions)> {
         let mut logic = self.elaborated.take();
         let filling = Filling {
+            inputs_only: false,
             search: &self.search,
             passes: self.passes,
             written,
@@ -10067,18 +10224,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             logic.is_some().then_some(&mut logic),
         )?;
         let session = &mut self.session;
-        // The other bodies are those of the last revision, filled in.
-        if let Some(placed) = session.placed.take() {
-            let filled = session.runtime.as_ref().and_then(|b| b.filled.clone());
-            let (mut bodies, erased) = filled.expect("the last revision was filled");
-            placed.apply(&mut bodies, &p.bodies);
-            p.bodies = bodies;
-            p.erased_fns = erased;
-        }
-        apply_fills(st, p, fills, threads);
-        if let Some(base) = &mut session.runtime {
-            base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
-        }
+        session.fill_revision(st, p, fills, threads);
         Ok((session.reused, directory))
     }
 
@@ -10104,6 +10250,21 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 }
 
 impl Session {
+    fn fill_revision(&mut self, st: &mut Store, p: &mut Program, fills: Answers, threads: usize) {
+        // The other bodies are those of the last revision, filled in.
+        if let Some(placed) = self.placed.take() {
+            let filled = self.runtime.as_ref().and_then(|b| b.filled.clone());
+            let (mut bodies, erased) = filled.expect("the last revision was filled");
+            placed.apply(&mut bodies, &p.bodies);
+            p.bodies = bodies;
+            p.erased_fns = erased;
+        }
+        apply_fills(st, p, fills, threads);
+        if let Some(base) = &mut self.runtime {
+            base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
+        }
+    }
+
     pub fn admission_work(&self) -> AdmissionWork {
         self.work
     }
@@ -10317,7 +10478,7 @@ pub(super) fn foreign_value(
 /// hold only `()` and `Phantom` structs of the same kind. Its indices are not
 /// looked at, so for which rights a function may list Core relies on the type
 /// checker.
-fn foreign_right(p: &Program, t: &Ty) -> bool {
+pub(super) fn foreign_right(p: &Program, t: &Ty) -> bool {
     matches!(t, Ty::Named { name, args, .. }
     if args.is_empty()
         && declared(&p.structs, name).is_some_and(|s| {
@@ -10692,9 +10853,11 @@ fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<(
 /// built and are not proved again here: a stored library may hide the
 /// definitions those proofs read.
 fn declaration_checks(
+    inputs_only: bool,
     k: &Kernel<'_>,
     st: &mut Store,
     library: Option<&super::kernel::LibraryKernel>,
+    seen: &mut std::collections::HashSet<String>,
 ) -> Chk<usize> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
@@ -10754,7 +10917,9 @@ fn declaration_checks(
         results_ok(k, st, row)?;
     }
     addresses_end(p, 0..p.statics.len())?;
-    p.statics.iter().try_for_each(|d| static_ok(k, st, d))?;
+    p.statics
+        .iter()
+        .try_for_each(|d| static_ok(inputs_only, k, st, d, seen))?;
     Ok(proved)
 }
 
@@ -10951,7 +11116,13 @@ fn addresses_end(p: &Program, from: impl IntoIterator<Item = usize>) -> Chk<()> 
     Ok(())
 }
 
-fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+fn static_ok(
+    inputs_only: bool,
+    k: &Kernel<'_>,
+    st: &mut Store,
+    d: &super::StaticDecl,
+    seen: &mut std::collections::HashSet<String>,
+) -> Chk<()> {
     need!(
         k.type_level_ok(st, &[], &d.ty, false),
         Rule::LevelCheck,
@@ -10985,7 +11156,27 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     if !k.discard(st, 64, &ty) {
         return Err(refuse("its value would never be consumed"));
     }
-    k.datum(st, &ty, &d.init, d.shared).map_err(refuse)?;
+    let made = |detail| CoreError::new(Rule::CheckStaticMade, detail).in_decl(&d.name);
+    if d.thread && (d.mutable || d.shared) {
+        return Err(made("thread-local storage has another storage class"));
+    }
+    if let super::Datum::Run { f, x } = &d.init {
+        let result = super::made::entry(k, st, f, seen).ok_or_else(|| {
+            CoreError::new(Rule::CheckRun, "the initializer does not stand on its own")
+                .in_decl(&d.name)
+        })?;
+        if !(d.mutable || d.shared || d.thread)
+            || result != ty
+            || (d.mutable && !k.send(st, &ty))
+            || !(inputs_only && matches!(**x, super::Datum::Absent)
+                || super::made::shape(k, st, &ty, x))
+        {
+            return Err(made("the type or data does not match the run"));
+        }
+    } else {
+        k.datum(st, &ty, &d.init, d.shared || d.thread)
+            .map_err(refuse)?;
+    }
     if !k.static_aligned(st, &place) {
         let most = proverb_target::STATIC_ALIGN;
         let detail = format!("its type is aligned to more than {most}");
@@ -11010,6 +11201,9 @@ type ErasedFns = super::LayeredVec<(String, (FnSig, Option<Stmt>))>;
 /// cannot certify a change set. Only shared immutable pages can skip
 /// comparison. Never carry provisional edits across a failed check.
 struct RuntimeBase {
+    /// Runtime and erased bodies read by run declarations. Retain names
+    /// across a move of a body to another row.
+    run_functions: std::collections::HashSet<String>,
     /// The program as it was given.
     program: Program,
     /// Its definitions, with a constant for each trait value type.
@@ -11347,6 +11541,19 @@ impl Session {
                 }
             }
         }
+        // A helper body can add a run edge without changing its signature.
+        // Declaration changes can also change dispatch or a data shape.
+        let all = !read.is_empty() || !statics.is_empty() || !retyped.is_empty();
+        let helpers = edits
+            .iter()
+            .flat_map(|&i| [last.get(i), given.get(i)])
+            .flatten()
+            .map(|row| row.name());
+        for name in old.reads.array_users(all, helpers) {
+            if let Some(b) = body(name.as_str()) {
+                checks.entry(b).or_insert(false);
+            }
+        }
         placed.moved.retain(|(to, _)| !checks.contains_key(to));
         placed.checked.extend(checks.keys());
 
@@ -11519,6 +11726,33 @@ impl Session {
                 shared_place_ok(&k, st, name, sig).ok()?;
             }
         }
+        // A body edit can invalidate an unchanged run without changing a
+        // signature. On unrelated body edits inspect just the edited names.
+        let changed_run = statics.positions.iter().any(|&i| {
+            p.statics
+                .get(i)
+                .is_some_and(|d| matches!(d.init, super::Datum::Run { .. }))
+        });
+        let revisit = changed_run
+            || (!base.run_functions.is_empty()
+                && (!statics.is_empty()
+                    || !signatures.is_empty()
+                    || !retyped.is_empty()
+                    || differ != 0
+                    || edits.iter().any(|&i| {
+                        [given.get(i), last.get(i)]
+                            .into_iter()
+                            .flatten()
+                            .any(|row| base.run_functions.contains(row.name()))
+                    })));
+        let mut seen = std::collections::HashSet::new();
+        if revisit {
+            for d in &p.statics {
+                if matches!(d.init, super::Datum::Run { .. }) {
+                    static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen).ok()?;
+                }
+            }
+        }
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
@@ -11538,7 +11772,10 @@ impl Session {
                             return None;
                         }
                         static_levels(&k, st, d).ok()?;
-                        static_ok(&k, st, d).ok()?;
+                        if !matches!(d.init, super::Datum::Run { .. }) {
+                            static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen)
+                                .ok()?;
+                        }
                     }
                 }
                 Table::Impl => impls.push(&p.impls[i]),
@@ -11649,6 +11886,9 @@ impl Session {
         let base = self.runtime.as_mut().expect("the base of this revision");
         if let Some(named) = base.named.get_mut() {
             named.follow(&base.program, &next, &places);
+        }
+        if revisit {
+            base.run_functions = seen;
         }
         base.program = next;
         base.definitions = definitions;
@@ -11770,17 +12010,16 @@ fn check_named(
         threads,
     )?;
     let directory = functions.directory.clone();
-    let runtime =
-        (session.is_some() && p.fns.shared_clients() && p.bodies.shared_clients()).then(|| {
-            RuntimeBase {
-                program: given.clone(),
-                definitions: p.definitions.clone(),
-                filled: None,
-                directory: functions.directory.clone(),
-                client_jobs: bodies.iter().filter(|b| !b.checked).count(),
-                named: Default::default(),
-                naming: None,
-            }
+    let mut runtime = (session.is_some() && p.fns.shared_clients() && p.bodies.shared_clients())
+        .then(|| RuntimeBase {
+            run_functions: Default::default(),
+            program: given.clone(),
+            definitions: p.definitions.clone(),
+            filled: None,
+            directory: functions.directory.clone(),
+            client_jobs: bodies.iter().filter(|b| !b.checked).count(),
+            named: Default::default(),
+            naming: None,
         });
     super::foreign::check(st, p, base)?;
     // Match only after generating the trait-value declarations: a
@@ -11845,10 +12084,25 @@ fn check_named(
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
+    let mut seen = std::collections::HashSet::new();
     let mut declarations = || {
         let primitives = match declarations_reused {
-            true => 0,
-            false => declaration_checks(&k, st, library)?,
+            true => {
+                // This path reuses the declaration environment, not the bodies.
+                for d in &p.statics {
+                    if matches!(d.init, super::Datum::Run { .. }) {
+                        static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen)?;
+                    }
+                }
+                0
+            }
+            false => declaration_checks(
+                filling.is_some_and(|f| f.inputs_only),
+                &k,
+                st,
+                library,
+                &mut seen,
+            )?,
         };
         if !erased_graph_reused {
             let erased_bodies: Vec<_> = bodies
@@ -11905,7 +12159,20 @@ fn check_named(
                     || (erased_graph_reused && job.sig.erased)
                     || old.has_body(job)
                 {
-                    if delta.affects(job, &old.reads) {
+                    // The general path has no body edit list. Compare the
+                    // ordinary helpers by name, as for the job itself.
+                    let array_changed = old.reads.get(job.name).is_some_and(|r| {
+                        !r.array.is_empty()
+                            && (!declarations_reused
+                                || r.array.iter().any(|g| {
+                                    let Some(before) = old.bodies.get(g) else {
+                                        return false;
+                                    };
+                                    let now = directory.positions(g).and_then(|x| x.1);
+                                    now.is_none_or(|i| !exactly(|| p.bodies.row(i) == *before))
+                                }))
+                    });
+                    if array_changed || delta.affects(job, &old.reads) {
                         invalidated.push(job.name);
                         continue;
                     }
@@ -12025,6 +12292,9 @@ fn check_named(
         };
         session.reused = reused;
         session.placed = None;
+        if let Some(base) = &mut runtime {
+            base.run_functions = seen;
+        }
         session.runtime = runtime;
         fills.append(&mut replay);
         return Ok((fills, directory));

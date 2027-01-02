@@ -1,0 +1,9 @@
+fn build<T>() -> (result: val u32) {
+    var a: [u32; 0];
+    a := [run make<Ptr<T>> = 0u32; 0];
+    return (0u32)
+}
+
+fn make<T>() -> (result: val u32) {
+    return (0u32)
+}

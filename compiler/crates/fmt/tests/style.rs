@@ -422,3 +422,11 @@ fn constant_function_headers() {
         "pub trusted \"layout\"\nconst fn read<T>(n: T) -> T needs(&Globals) gives(@(true)) where T: Copy {\n    n\n}\n",
     );
 }
+
+#[test]
+fn constant_array_elements() {
+    golden(
+        "fn f(){let x=[const{make(1)};4];}",
+        "fn f() {\n    let x = [const { make(1) }; 4];\n}\n",
+    );
+}

@@ -2,6 +2,8 @@
  * Both types carry unsigned bits. Signed operations interpret the high bit
  * as a two's-complement sign without relying on the host's signed arithmetic. */
 typedef pv_u128 pv_i128;
+#define PV_INIT_U128(h, l) { .hi = (h), .lo = (l) }
+#define PV_INIT_I128(h, l) PV_INIT_U128(h, l)
 
 static inline pv_u128 pv_from_bits_u128(uint64_t hi, uint64_t lo) {
     return (pv_u128){.hi = hi, .lo = lo};

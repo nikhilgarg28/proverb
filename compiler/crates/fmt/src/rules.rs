@@ -265,7 +265,9 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         if block {
             return Line;
         }
-        if matches!(k, StructExpr | StructPat | NamedPerms) {
+        if matches!(k, StructExpr | StructPat | NamedPerms)
+            || (k == RepeatExpr && (p == LBrace || c == RBrace))
+        {
             return Wrap;
         }
         return Soft;

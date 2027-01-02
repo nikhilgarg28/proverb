@@ -11,7 +11,7 @@ struct Atomic<T: Atom + Copy> {
 }
 
 impl<T: Atom + Copy> Atomic<T> {
-    fn new(v: T) -> Atomic<T> {
+    const fn new(v: T) -> Atomic<T> {
         let (i, cell, right) = PrimitiveCell::new(v);
         Atomic { cell, i, is: _, right: right.into_atomic() }
     }

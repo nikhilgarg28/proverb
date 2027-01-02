@@ -7,6 +7,8 @@ use crate::intern::{FxMap, FxSet, Name};
 #[derive(Default)]
 pub(super) struct Readers {
     reads: Dependencies,
+    /// Array users by the helper whose body they depend on.
+    arrays: FxMap<String, FxSet<Name>>,
     /// Made when an edit first asks who read something.
     index: Option<Index>,
 }
@@ -82,9 +84,52 @@ impl Readers {
         self.reads.get(body)
     }
 
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
+        self.arrays
+            .values()
+            .flatten()
+            .copied()
+            .collect::<FxSet<_>>()
+            .into_iter()
+            .flat_map(|body| {
+                let r = &self.reads[body.as_str()];
+                r.runs
+                    .iter()
+                    .map(move |(f, range)| (body.as_str(), f.as_str(), &r.array[range.clone()]))
+            })
+    }
+
+    pub fn array_users<'a>(
+        &self,
+        all: bool,
+        changed: impl Iterator<Item = &'a str>,
+    ) -> FxSet<Name> {
+        if self.arrays.is_empty() {
+            return FxSet::default();
+        }
+        if all {
+            return self.arrays.values().flatten().copied().collect();
+        }
+        changed
+            .filter_map(|g| self.arrays.get(g))
+            .flatten()
+            .copied()
+            .collect()
+    }
+
     pub fn remove(&mut self, body: &str) {
-        let reads = self.reads.remove(body);
-        if let Some((index, reads)) = self.index.as_mut().zip(reads) {
+        let Some(reads) = self.reads.remove(body) else {
+            return;
+        };
+        for g in &reads.array {
+            if let Some(users) = self.arrays.get_mut(g) {
+                users.remove(&Name::new(body));
+                if users.is_empty() {
+                    self.arrays.remove(g);
+                }
+            }
+        }
+        if let Some(index) = &mut self.index {
             index.remove(Name::new(body), &reads);
         }
     }
@@ -94,6 +139,12 @@ impl Readers {
             self.remove(&body);
             if let Some(index) = &mut self.index {
                 index.add(Name::new(&body), &reads);
+            }
+            for g in &reads.array {
+                self.arrays
+                    .entry(g.clone())
+                    .or_default()
+                    .insert(Name::new(&body));
             }
             self.reads.insert(body, reads);
         }

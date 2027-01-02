@@ -232,6 +232,7 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            root: _,
             fixed_layout: _,
             coerce_field: _,
             closed: _,
@@ -248,6 +249,7 @@ impl StructDecl {
             plain: _,
             linear: _,
             copy: _,
+            literal: _,
             drop: _,
             model,
             own,
@@ -294,6 +296,7 @@ impl EnumDecl {
             variants,
             plain: _,
             copy: _,
+            literal: _,
             drop: _,
             model,
             storage,
@@ -385,9 +388,25 @@ impl Impl {
     }
 }
 
+impl super::Datum {
+    fn ids(&mut self, m: &mut dyn Ids) {
+        use super::Datum::*;
+        match self {
+            Pointer { o } => o.map(&mut Every(m)),
+            Proof { t } => *t = m.tm(*t),
+            Fields { xs } | Variant { xs, .. } | Array { xs } => {
+                xs.iter_mut().for_each(|x| x.ids(m))
+            }
+            Run { x, .. } | Repeated { x } | Within { x, .. } => x.ids(m),
+            Const { .. } | Address { .. } | Absent | Unwritten | Null | Empty => {}
+        }
+    }
+}
+
 impl StaticDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.ty.ids(m);
+        self.init.ids(m);
     }
 }
 

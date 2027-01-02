@@ -886,6 +886,7 @@ mod tests {
                     linear: false,
                     plain: true,
                     copy: true,
+                    literal: false,
                     drop: None,
                     model: None,
                     union: false,

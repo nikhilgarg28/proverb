@@ -1391,6 +1391,7 @@ impl<'p> Fx<'_, 'p> {
     /// Visit each element in order without unrolling the array.
     fn array_loop(
         &mut self,
+        start: u64,
         n: u64,
         each: impl FnOnce(&mut Self, LocalId) -> Result<StmtId>,
     ) -> Result<StmtId> {
@@ -1398,7 +1399,7 @@ impl<'p> Fx<'_, 'p> {
         let cx = self.cx;
         let word_const = |v: u64| cx.usize_const(v);
         let i = self.temp(word);
-        let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(0))));
+        let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(start))));
         let done = self.temp(RTy::bool());
         let test = self.emit(Stmt::Assign(
             Place::local(done),
@@ -1474,7 +1475,7 @@ impl<'p> Fx<'_, 'p> {
             // Each element's glue, first to last, in a loop over the index.
             let n = super::ty::number(len)?;
             let g = self.glue(elem)?;
-            return self.array_loop(n, |fx, i| Ok(call(fx, g, p.element(Index::Local(i)))));
+            return self.array_loop(0, n, |fx, i| Ok(call(fx, g, p.element(Index::Local(i)))));
         }
         let calls = match t {
             Ty::Tuple { elems, .. } => parts(self, &p, elems, &Proj::Field)?,
@@ -2356,6 +2357,102 @@ impl<'p> Fx<'_, 'p> {
         Ok(ops)
     }
 
+    /// Materialize one closed element from its checked data. No call or
+    /// shared place is left in the runtime construction of a made array.
+    fn array_data(&mut self, t: &Ty, x: &c::Datum) -> Result<Operand> {
+        use c::Datum as D;
+        let rt = self.rty(t)?;
+        let value = match (x, t) {
+            (D::Const { c }, ty) => {
+                let o = self
+                    .operand(&c::Operand::Const { c: c.clone() })?
+                    .ok_or_else(|| unsupported("an erased constant"))?;
+                if matches!(ty, Ty::Float { .. }) {
+                    Value::FloatBitConversion(o)
+                } else {
+                    Value::Use(o)
+                }
+            }
+            (D::Pointer { o }, _) => Value::Use(
+                self.operand(o)?
+                    .ok_or_else(|| unsupported("an erased address"))?,
+            ),
+            (D::Address { x }, Ty::Static { target }) => {
+                let PlaceL::Whole(p, stored) = self.place(&c::Place::Stat { x: x.clone() })? else {
+                    return Err(unsupported("an erased static"));
+                };
+                match (&**target, &stored) {
+                    (
+                        Ty::Slice { .. },
+                        Ty::Array {
+                            len: c::Len::Lit { n },
+                            ..
+                        },
+                    ) => Value::Range(p, Index::Literal(0), Index::Literal(*n)),
+                    _ if self.cx.descriptor(&stored)? => Value::Use(Operand::Read(p)),
+                    _ => Value::Address(p),
+                }
+            }
+            (D::Fields { xs }, _) => {
+                let fields = match t {
+                    Ty::Tuple { elems, .. } => elems.to_vec(),
+                    _ => self
+                        .cx
+                        .struct_fields(t)?
+                        .into_iter()
+                        .map(|(_, u)| u)
+                        .collect(),
+                };
+                let ops = self.data_parts(&fields, xs)?;
+                Value::Struct(self.type_id(rt).0, ops)
+            }
+            (D::Variant { v, xs }, _) => {
+                let variants = self.cx.enum_variants(t)?;
+                let i = variants
+                    .iter()
+                    .position(|(w, _)| w == v)
+                    .ok_or_else(|| unsupported("an unknown variant"))?;
+                Value::Enum(self.type_id(rt).0, i, self.data_parts(&variants[i].1, xs)?)
+            }
+            (D::Array { xs }, Ty::Array { elem, .. }) => Value::Array(
+                xs.iter()
+                    .map(|x| self.array_data(elem, x))
+                    .collect::<Result<_>>()?,
+            ),
+            (D::Repeated { x }, Ty::Array { elem, .. }) => {
+                Value::ArrayRepeat(self.array_data(elem, x)?)
+            }
+            (
+                D::Absent,
+                Ty::Array {
+                    len: c::Len::Lit { n: 0 },
+                    ..
+                },
+            ) => Value::Array(vec![]),
+            (D::Absent, Ty::Array { elem, .. }) => Value::ArrayRepeat(self.array_data(elem, x)?),
+            (D::Absent, _) => self
+                .zero(t)?
+                .ok_or_else(|| unsupported("an erased element"))?,
+            (D::Null, _) => Value::NullPtr,
+            (D::Empty, _) => Value::EmptyPtr,
+            (D::Unwritten, _) => Value::Enum(self.type_id(rt).0, 0, vec![]),
+            _ => return Err(unsupported("this array element")),
+        };
+        let tmp = Place::local(self.temp(rt));
+        self.emit(Stmt::Assign(tmp.clone(), value));
+        Ok(Operand::Read(tmp))
+    }
+
+    fn data_parts(&mut self, ts: &[Ty], xs: &[c::Datum]) -> Result<Vec<Operand>> {
+        let mut ops = vec![];
+        for (u, x) in ts.iter().zip(xs) {
+            if self.rty(u)?.is_runtime() {
+                ops.push(self.array_data(u, x)?);
+            }
+        }
+        Ok(ops)
+    }
+
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk {
@@ -2459,6 +2556,55 @@ impl<'p> Fx<'_, 'p> {
                 }
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
+            c::RVal::ArrayMade { x, .. } => {
+                let Ty::Array {
+                    elem,
+                    len: c::Len::Lit { n },
+                } = t
+                else {
+                    return Err(unsupported("an open array"));
+                };
+                if *n == 0 {
+                    Some(Value::Array(vec![]))
+                } else if !self.rty(elem)?.is_runtime() {
+                    None
+                } else {
+                    Some(Value::ArrayRepeat(self.array_data(elem, x)?))
+                }
+            }
+            c::RVal::ArrayConst { f, .. } => {
+                let Ty::Array {
+                    len: c::Len::Lit { n },
+                    elem,
+                } = t
+                else {
+                    return Err(unsupported("an open array"));
+                };
+                if *n == 0 {
+                    return Ok(Some(Value::Array(vec![])));
+                }
+                let Some(value) = self.call(f, &[])? else {
+                    return Ok(None);
+                };
+                // An element write requires initialized array storage in
+                // the tree evaluator. Seed it from the first use, then
+                // evaluate the remaining uses into their own positions.
+                let one = Place::local(self.temp(self.rty(elem)?));
+                self.emit(Stmt::Assign(one.clone(), value.clone()));
+                let init = Value::ArrayRepeat(Operand::Read(one));
+                if *n == 1 {
+                    return Ok(Some(init));
+                }
+                let dst = Place::local(self.temp(self.rty(t)?));
+                self.emit(Stmt::Assign(dst.clone(), init));
+                let first = self.stmts.len();
+                let block = self.array_loop(1, *n, |fx, i| {
+                    Ok(fx.emit(Stmt::Assign(dst.clone().element(Index::Local(i)), value)))
+                })?;
+                // Only the outer block belongs in the enclosing statement list.
+                self.branch_arms.extend(first..block.0);
+                Some(Value::Use(Operand::Read(dst)))
+            }
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
                 // The operand was evaluated before this assignment.
                 // Runtime repetition requires a first element to copy.

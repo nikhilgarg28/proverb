@@ -771,6 +771,38 @@ def atomicResult (op : AtomicOp) (int : Option (Nat × Bool)) (a b : Cell) : Opt
     | _ => none
   | _, _, _ => none
 
+/-- The cells of the data `d` of type `T`, as those of the value a function
+builds. -/
+partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
+  | .run _ x => datumCells P T x
+  | .absent | .proof _ | .unwritten => do return List.replicate (← sizeM P T) .empty
+  | .pointer (.fnAddr g ts _ es) => pure [.fn g ts es]
+  | .pointer (.staticAddr (.stat x)) => datumCells P T (.address x)
+  | .null | .empty | .pointer _ => stuck "unsupported static pointer"
+  | .const c => pure (constCells c)
+  | .fields xs => do
+    let some fs := storedOf P T | stuck "a static of a type that has no fields"
+    return (← (fs.zip xs).mapM fun (f, x) => datumCells P f.2 x).flatten
+  | .variant v xs => do
+    let some vs := variantsOf P T | stuck "a static of a type that has no variants"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let payload := (← ((vs[i]!).2.zip xs).mapM fun (U, x) => datumCells P U x).flatten
+    pure (.tag i :: payload ++ List.replicate ((← sizeM P T) - 1 - payload.length) .empty)
+  | .array xs => do
+    let .array U _ := T | stuck "a static of a type that is not an array"
+    return (← xs.mapM (datumCells P U)).flatten
+  | .repeated x => do
+    let .array U (.lit n) := T | stuck "a static of a type that is not an array"
+    let cs ← datumCells P U x
+    return (List.replicate n cs).flatten
+  | .within _ x => datumCells P T x
+  | .address x => do
+    let some (.at l U len) := (← get).statics.lookup x | stuck s!"no static {x}"
+    let len := match T, Kernel.normTy P U with
+      | .static (.slice _), .array _ (.lit n) => some n
+      | _, _ => len
+    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -1348,6 +1380,16 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .arrayMade f x n => do
+    let some T := Made.runType P f | stuck "invalid initializer"
+    let cs ← datumCells P T x
+    return (List.replicate (← constValue fr n) cs).flatten
+  | .arrayConst f _ n => do
+    let mut chunks := []
+    for _ in [: (← constValue fr n)] do
+      let some (.ret cs) ← call P fr f [] | stuck "a constant did not return"
+      chunks := cs :: chunks
+    return chunks.reverse.flatten
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
@@ -1513,33 +1555,6 @@ inductive Outcome where
   | stuck (why : String)
   | outOfFuel
   deriving Inhabited
-
-/-- The cells of the data `d` of type `T`, as those of the value a function
-builds. -/
-partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
-  | .const c => pure (constCells c)
-  | .fields xs => do
-    let some fs := storedOf P T | stuck "a static of a type that has no fields"
-    return (← (fs.zip xs).mapM fun (f, x) => datumCells P f.2 x).flatten
-  | .variant v xs => do
-    let some vs := variantsOf P T | stuck "a static of a type that has no variants"
-    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
-    let payload := (← ((vs[i]!).2.zip xs).mapM fun (U, x) => datumCells P U x).flatten
-    pure (.tag i :: payload ++ List.replicate ((← sizeM P T) - 1 - payload.length) .empty)
-  | .array xs => do
-    let .array U _ := T | stuck "a static of a type that is not an array"
-    return (← xs.mapM (datumCells P U)).flatten
-  | .repeated x => do
-    let .array U (.lit n) := T | stuck "a static of a type that is not an array"
-    let cs ← datumCells P U x
-    return (List.replicate n cs).flatten
-  | .within _ x => datumCells P T x
-  | .address x => do
-    let some (.at l U len) := (← get).statics.lookup x | stuck s!"no static {x}"
-    let len := match T, Kernel.normTy P U with
-      | .static (.slice _), .array _ (.lit n) => some n
-      | _, _ => len
-    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
 
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=

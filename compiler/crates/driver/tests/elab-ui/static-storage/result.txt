@@ -1,0 +1,8 @@
+exit: 1
+error[P0330]: the initializer returned a value that cannot be stored as `fn(u32) -> u32`
+ --> app/main.prvb:3:1
+  |
+3 | static mut X: fn(u32) -> u32 = keep(id);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Use a handle to a whole plain static. For a generic function, store the address of a non-generic wrapper.
+

@@ -3,6 +3,9 @@ __extension__ typedef unsigned __int128 pv_u128;
 __extension__ typedef __int128 pv_i128;
 #define PV_I128_MAX ((pv_i128)(((pv_u128)1 << 127) - 1))
 #define PV_I128_MIN (-PV_I128_MAX - 1)
+/* File-scope initializers must be constant expressions. */
+#define PV_INIT_U128(h, l) (((pv_u128)(h) << 64) | (l))
+#define PV_INIT_I128(h, l) ((h) >> 63 ? -1 - (pv_i128)~PV_INIT_U128(h, l) : (pv_i128)PV_INIT_U128(h, l))
 static inline pv_u128 pv_from_bits_u128(uint64_t hi, uint64_t lo) {
     return ((pv_u128)hi << 64) | lo;
 }

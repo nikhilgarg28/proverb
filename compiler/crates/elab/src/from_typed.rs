@@ -1247,6 +1247,7 @@ pub fn drop_sig() -> c::FnSig {
             maybe_linear: false,
             maybe_local: true,
             copy: false,
+            literal: false,
             byte_extent: false,
             phantom: false,
             maybe_foreign: false,
@@ -1885,6 +1886,7 @@ impl Env {
                     mutable,
                     shared,
                     init,
+                    ..
                 } => statics.push((path, d, *ty, *mutable, *shared, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
@@ -3048,6 +3050,7 @@ fn takes_evidence(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
 /// The static that holds a text a function writes out.
 fn text_place(name: &str, value: &str) -> c::StaticDecl {
     c::StaticDecl {
+        thread: false,
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
@@ -3299,6 +3302,7 @@ pub struct SourceError {
 /// typed proposition and its node, including during incremental builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMessage {
+    UnstorableStatic,
     Unsupported(Box<str>),
     Plain(&'static str),
     Text(Box<str>),
@@ -3372,6 +3376,9 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
+            Self::UnstorableStatic => {
+                "the initializer returned a value that cannot be stored".into()
+            }
             Self::Unfound(e) => e.message.clone(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
@@ -3550,6 +3557,10 @@ impl Elaborated {
         match self {
             Elaborated::Fn(f) => {
                 f.sig.ids(m);
+                for a in &mut f.arrays {
+                    a.sig.ids(m);
+                    a.body.ids(m);
+                }
                 if let Some(pair) = &mut f.adapter {
                     pair.sig.ids(m);
                     pair.body.ids(m);
@@ -3719,6 +3730,8 @@ impl PendingDecider {
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElabFn {
+    /// Entry functions of constant array blocks, in declaration order.
+    arrays: Vec<ArrayEntry>,
     adapter: Option<Box<restate::Adapter>>,
     pub name: String,
     pub sig: c::FnSig,
@@ -3741,6 +3754,15 @@ pub struct ElabFn {
     pub sig_holes: Vec<holes::Hole>,
     /// The `needs` entries and named proofs no source names (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ArrayEntry {
+    run: bool,
+    node: t::NodeId,
+    sig: c::FnSig,
+    body: c::SharedBody,
+    origins: Arc<Origins>,
 }
 
 /// A `needs` entry or a named proof that no source names: its name in the
@@ -3911,10 +3933,12 @@ fn elaborate_with_reads(
             let mut strings = BTreeMap::new();
             let mut placed = Vec::new();
             let mut pointers = BTreeMap::new();
+            let mut arrays = vec![];
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
+                    arrays = body.arrays;
                     strings = body.strings;
                     placed = body.constants;
                     pointers = body.pointers;
@@ -3966,6 +3990,7 @@ fn elaborate_with_reads(
                 None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
+                arrays,
                 adapter,
                 sig,
                 body: body.map(|body| c::SharedBody::new(name.clone(), &body)),
@@ -4056,9 +4081,67 @@ fn elaborate_with_reads(
             mutable,
             shared,
             init,
+            run_locals,
         } => {
+            if let Some(abort) = run_locals.first() {
+                let mut entry = d.clone();
+                let maker = format!("{name}$init");
+                entry.paths[d.path.0 as usize] = maker.clone().into();
+                entry.kind = t::DeclKind::Fn(t::FnDecl {
+                    attrs: t::FnAttrs {
+                        const_fn: true,
+                        ..Default::default()
+                    },
+                    opaque: vec![],
+                    type_params: vec![],
+                    wheres: vec![],
+                    generic: vec![],
+                    params: vec![],
+                    needs: vec![t::Need {
+                        local: t::LocalId(0),
+                        mode: t::Mode::Shr,
+                        ty: abort.ty,
+                        after: None,
+                    }],
+                    ret: init.ty,
+                    ret_mode: t::Mode::Val,
+                    ret_places: vec![],
+                    result: None,
+                    result_parts: vec![],
+                    logical_results: vec![],
+                    gives: vec![],
+                    passed_on: vec![],
+                    decreases: None,
+                    decidable: None,
+                    locals: run_locals.clone(),
+                    unwritten: vec![],
+                    body: Some(t::Block {
+                        node: init.node,
+                        ty: init.ty,
+                        stmts: vec![],
+                        tail: Some(Box::new(init.clone())),
+                    }),
+                });
+                let Elaborated::Fn(mut f) = elaborate_with_reads(st, env, &entry, reads, None)?
+                else {
+                    return bug(d.node, "initializer did not yield a function");
+                };
+                f.placed.push(c::StaticDecl {
+                    name,
+                    ty: tys.ty(st, d.node, *ty)?,
+                    shared: *shared,
+                    mutable: *mutable,
+                    thread: false,
+                    init: c::Datum::Run {
+                        f: maker,
+                        x: Box::new(c::Datum::Absent),
+                    },
+                });
+                return Ok(Elaborated::Fn(f));
+            }
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
+                thread: false,
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
@@ -4192,6 +4275,8 @@ fn elaborate_with_reads(
                 conditions.extend(reading(given).conditions(st));
             }
             let s = c::StructDecl {
+                literal: s.literal,
+                root: d.lang.clone().filter(|lang| lang.starts_with("root.")),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 closed: closed_params(&s.type_params),
@@ -4261,6 +4346,7 @@ fn elaborate_with_reads(
                 plain: !e.linear && (!e.drops || e.derived_drop),
                 linear: e.linear,
                 copy: e.copy,
+                literal: e.literal,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 derived_drop: e.derived_drop,
                 union: e.union,
@@ -5756,6 +5842,8 @@ fn assoc_families(
 /// one too, without statements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FnOrigins {
+    /// An entry whose successful execution is required even in dead code.
+    pub(crate) array_run: bool,
     /// The originating source declaration, where an identity index exists.
     pub identity: Option<proverb_types::identity::Identity>,
     pub name: String,
@@ -5842,6 +5930,7 @@ impl FnOrigins {
         f: &ElabFn,
     ) -> Self {
         FnOrigins {
+            array_run: false,
             identity,
             name: f.name.clone(),
             file: d.file,
@@ -5862,6 +5951,7 @@ impl FnOrigins {
         s: &c::StaticDecl,
     ) -> Self {
         FnOrigins {
+            array_run: false,
             identity,
             name: s.name.clone(),
             file: d.file,
@@ -5901,6 +5991,7 @@ impl FnOrigins {
         let any =
             proof_result.is_some() || !logical_bindings.is_empty() || def.proof_sites.is_some();
         any.then(|| FnOrigins {
+            array_run: false,
             identity,
             name: d.path_of(d.path).to_owned(),
             file: d.file,
@@ -8809,10 +8900,11 @@ impl Types<'_> {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
-        value.update(c::print::datum(&init).as_bytes());
+        value.update(c::print::datum(st, &init).as_bytes());
         let name = format!("{PLACED}{}", value.finalize());
         if placed.iter().all(|d| d.name != name) {
             placed.push(c::StaticDecl {
+                thread: false,
                 name: name.clone(),
                 ty,
                 mutable: false,
@@ -9831,6 +9923,7 @@ impl Types<'_> {
                     maybe_linear: p.maybe_linear,
                     maybe_local: p.maybe_local,
                     copy: p.copy,
+                    literal: p.literal,
                     byte_extent: self.byte_view(),
                     phantom: false,
                     maybe_foreign: p.maybe_foreign,
@@ -11984,6 +12077,7 @@ struct JoinDrops {
 }
 
 struct Body<'a> {
+    arrays: Vec<ArrayEntry>,
     st: &'a mut Store,
     tys: Types<'a>,
     /// The logical locals the body defines (`let x = t`), with their
@@ -12558,6 +12652,145 @@ fn lent_roots(a: &c::Arg) -> Vec<String> {
 }
 
 impl<'a> Body<'a> {
+    /// Build a separate entry even inside an uncalled or generic body.
+    /// The length never enters the function that computes the element.
+    fn array_block(
+        &mut self,
+        node: t::NodeId,
+        value: &t::Expr,
+        n: c::Len,
+        block: &t::ArrayBlock,
+    ) -> R<c::RVal> {
+        let mut entry = self.tys.d.clone();
+        let t::DeclKind::Fn(owner) = &entry.kind else {
+            return bug(node, "array block outside a function");
+        };
+        let mut locals = owner.locals.clone();
+        let mut needs = vec![];
+        let mut params = vec![];
+        let mut types = vec![];
+        let name = entry.path_of(entry.path);
+        let maker = match block {
+            t::ArrayBlock::Run(abort) => {
+                needs.push(t::Need {
+                    local: t::LocalId(locals.len() as u32),
+                    mode: t::Mode::Shr,
+                    ty: *abort,
+                    after: None,
+                });
+                locals.push(t::LocalDecl {
+                    name: "$abort".into(),
+                    ty: *abort,
+                    mutable: false,
+                    node,
+                    opaque_linear: false,
+                });
+                format!("{name}$array{}", self.arrays.len())
+            }
+            t::ArrayBlock::Literal => {
+                for q in &owner.type_params {
+                    if q.r#const {
+                        params.push(q.clone());
+                        types.push(c::Ty::Const {
+                            arg: c::Len::Param {
+                                name: q.name.clone().into(),
+                            },
+                        });
+                    }
+                }
+                format!("{name}$literal{}", self.arrays.len())
+            }
+        };
+        entry.path = t::PathId(entry.paths.len() as u32);
+        entry.paths.push(maker.clone().into());
+        entry.node = node;
+        entry.kind = t::DeclKind::Fn(t::FnDecl {
+            attrs: t::FnAttrs {
+                const_fn: true,
+                ..Default::default()
+            },
+            opaque: vec![],
+            type_params: params,
+            wheres: vec![],
+            generic: vec![],
+            params: vec![],
+            needs,
+            ret: value.ty,
+            ret_mode: t::Mode::Val,
+            ret_places: vec![],
+            result: None,
+            result_parts: vec![],
+            logical_results: vec![],
+            gives: vec![],
+            passed_on: vec![],
+            decreases: None,
+            decidable: None,
+            locals,
+            unwritten: vec![],
+            body: Some(t::Block {
+                node,
+                ty: value.ty,
+                stmts: vec![],
+                tail: Some(Box::new(value.clone())),
+            }),
+        });
+        let Elaborated::Fn(mut helper) =
+            elaborate_with_reads(self.st, self.tys.env, &entry, self.tys.reads, None)?
+        else {
+            return bug(node, "missing array initializer");
+        };
+        let Some(mut body) = helper.body.take() else {
+            return bug(node, "array initializer without a body");
+        };
+        let f = c::Target {
+            callee: c::Callee::Fn { g: maker.into() },
+            types: types.into(),
+            indices: Default::default(),
+            evidence: Default::default(),
+        };
+        let result = match block {
+            t::ArrayBlock::Run(_) => c::RVal::ArrayMade {
+                f,
+                x: Box::new(c::Datum::Absent),
+                n,
+            },
+            t::ArrayBlock::Literal => {
+                let snapshot = self.tys.static_value(value)?;
+                let model = self.id(&snapshot);
+                let a = self.tys.snapshot_type(node, value.ty)?;
+                let ty = self.id(&a);
+                let r = c::terms::mk::var(self.st, &helper.sig.result);
+                let eq = c::kernel::eq(self.st, ty, r, model);
+                helper
+                    .sig
+                    .gives
+                    .push(("$same".into(), c::LogicalTy::Ty { r#type: eq }));
+                let t = c::kernel::refl(self.st, ty, model);
+                body.edit(|b| {
+                    b.each_mut(&mut |s| {
+                        if let c::Stmt::Ret { gives, .. } = s {
+                            gives.push(c::LArg::Term { t })
+                        }
+                    })
+                });
+                c::RVal::ArrayConst { f, model, n }
+            }
+        };
+        self.prims.extend(helper.prims);
+        self.pointers.extend(helper.pointers);
+        self.constants.extend(helper.placed);
+        self.strings.extend(helper.strings);
+        self.arrays.extend(helper.arrays);
+        self.arrays.push(ArrayEntry {
+            run: matches!(block, t::ArrayBlock::Run(_)),
+            node,
+            sig: helper.sig,
+            body,
+            origins: helper.origins,
+        });
+        Ok(result)
+    }
+
     /// `t` interned in the program's store.
     fn id(&mut self, t: &c::TmTree) -> c::Tm {
         c::tree::id(self.st, t)
@@ -13084,6 +13317,7 @@ impl<'a> Body<'a> {
             written: Writes::default(),
         };
         Ok(Body {
+            arrays: vec![],
             split_result: tys.split_result(f),
             ret_ty: match &sig.ret {
                 c::FnResult::Owned { ty } => Some(ty.clone()),
@@ -23091,7 +23325,16 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
-            K::Repeat { value, len } => c::RVal::Repeated {
+            K::Repeat {
+                value,
+                len,
+                block: Some(block),
+            } => self.array_block(e.node, value, logic::core_len(len), block)?,
+            K::Repeat {
+                value,
+                len,
+                block: None,
+            } => c::RVal::Repeated {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
             },
@@ -26517,6 +26760,7 @@ impl<'a> Body<'a> {
                     maybe_linear: b.1.maybe_linear,
                     maybe_local: b.1.maybe_local,
                     copy: false,
+                    literal: false,
                     byte_extent: false,
                 });
             }

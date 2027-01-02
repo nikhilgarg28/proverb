@@ -1,0 +1,3 @@
+fn id<T>(x: T) -> T { x }
+const fn keep(f: fn(u32) -> u32) -> fn(u32) -> u32 { f }
+static mut X: fn(u32) -> u32 = keep(id);

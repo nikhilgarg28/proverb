@@ -484,6 +484,7 @@ pub(super) fn link_with<M: Send>(
         // Batch linking reserves all source statics in declaration order.
         for i in 0..cx.statics.len() {
             linker.source(i);
+            linker.callbacks(i, |job| jobs.push(job))?;
         }
     }
     // Preserve diagnostic precedence. Discovery failures precede any
@@ -548,6 +549,7 @@ pub(super) struct Linker<'a, 'p> {
     pub drawings: Option<&'a Drawings>,
     /// The types of data get their numbers after those of every function.
     data: Vec<(usize, Data)>,
+    scanned: FxSet<usize>,
     /// The data of the program as it was that got another value.
     changed: std::collections::BTreeSet<usize>,
     statics: usize,
@@ -575,6 +577,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             program,
             drawings: None,
             data: vec![],
+            scanned: Default::default(),
             changed: Default::default(),
             statics,
             common: FxMap::default(),
@@ -652,8 +655,51 @@ impl<'a, 'p> Linker<'a, 'p> {
         })
     }
 
+    /// Function addresses in a made static are imports of the data, even
+    /// when the only selected root is a reader of that static.
+    pub fn callbacks(&mut self, id: usize, mut queue: impl FnMut(Job)) -> Result<()> {
+        use c::Datum;
+        let Datum::Run { x, .. } = &self.cx.statics[id].decl.init else {
+            return Ok(());
+        };
+        if !self.scanned.insert(id) {
+            return Ok(());
+        }
+        let mut todo = vec![x.as_ref()];
+        while let Some(d) = todo.pop() {
+            match d {
+                Datum::Pointer { o } => {
+                    if let c::Operand::FnAddr { g, .. } = o.as_ref() {
+                        let sig = self
+                            .cx
+                            .signature(g)
+                            .ok_or_else(|| unsupported("an unknown callback"))?;
+                        let callback = Instance::root(g, &sig)
+                            .ok_or_else(|| unsupported("a generic callback"))?;
+                        if let Some(job) = self.job(&callback) {
+                            queue(job)
+                        }
+                    }
+                }
+                Datum::Fields { xs } | Datum::Array { xs } | Datum::Variant { xs, .. } => {
+                    todo.extend(xs.iter().rev())
+                }
+                Datum::Repeated { x } => todo.push(x),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Ask for what a body refers to.
     pub fn discover(&mut self, l: &LocalSlots, pending: &mut Pending<Job>) -> Result<Imports> {
+        for data in &l.data {
+            if let super::body::Data::Static(name) = data {
+                self.callbacks(self.cx.static_ids[name.as_str()], |job| {
+                    pending.push(job);
+                })?;
+            }
+        }
         let callees = l.callees.iter().map(|i| self.import(i, pending)).collect();
         for (name, member) in &l.members {
             let family = self.family(*name)?;
@@ -1071,6 +1117,12 @@ impl<'a, 'p> Linker<'a, 'p> {
                 Data::Source(i) => {
                     let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
                     for word in &mut recipe.item.init {
+                        if let Operand::Function(f) = word {
+                            *f = self
+                                .index
+                                .function(&recipe.imports[*f].key)
+                                .ok_or_else(|| unsupported("a callback without a function slot"))?;
+                        }
                         if let Operand::Address(held) = word {
                             *held = self.source(recipe.statics[*held]);
                         }

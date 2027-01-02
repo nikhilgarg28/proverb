@@ -107,3 +107,14 @@ fn find(
     }
     None
 }
+
+/// An existing literal initializer of a mutable static needs no run.
+pub(crate) fn made(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> bool {
+    let item = reader.item(id);
+    let Some(ty) = sigs.declared(reader, id) else {
+        return false;
+    };
+    is_shared(reader, sigs, &crate::check::item_scope(item, ty), id)
+        || (reader.node(item.file, item.node).child(K::Mut).is_some()
+            && crate::constants::item_value(reader, sigs, id).is_err())
+}

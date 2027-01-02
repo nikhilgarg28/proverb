@@ -271,6 +271,27 @@ impl<'a> Declarations<'a> {
             let mut leads = FastMap::default();
             for (&id, _) in values {
                 let item = world.item(id);
+
+                if item.kind == ItemKind::Static && crate::statics::made(&cx.reader, sigs, id) {
+                    let run =
+                        crate::body_context(crate::Reader::new(resolved), sigs, &foreign, true);
+                    let checked = crate::check::check_initializer(&run, id);
+                    let value =
+                        checked
+                            .body
+                            .as_ref()
+                            .ok_or(NoValue::Unsupported)
+                            .and_then(|body| {
+                                crate::constants::made_expression(&cx.reader, sigs, id, body)
+                            });
+                    let mut found = checked.diags;
+                    if matches!(value, Err(NoValue::NotConstant(..))) {
+                        found.retain(|(_, d)| d.code != crate::codes::CONST_FN);
+                    }
+                    settle(Spot::Item(id), item.file, item.name_span, found, value);
+                    continue;
+                }
+                let found = crate::check::check_initializer(&cx, id).diags;
                 let value = declared_value(&cx.reader, sigs, Spot::Item(id));
                 if item.kind == ItemKind::Static
                     && let Ok(value) = &value
@@ -281,7 +302,6 @@ impl<'a> Declarations<'a> {
                         leads.insert(id, to);
                     }
                 }
-                let found = crate::check::check_initializer(&cx, id);
                 settle(
                     Spot::Item(id),
                     item.file,

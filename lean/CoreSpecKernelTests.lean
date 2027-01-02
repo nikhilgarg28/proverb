@@ -583,6 +583,17 @@ private def sharedSupertraits (env : Lean.Environment) : Bool :=
     (P.closureAt (.param "T") root).map (·.trait) == ["Root", "Left", "Middle", "Right", "Shared", "Parent", "Base"] &&
     path "Base" == some (0, [0, 0, 0, 0]) && (path "Missing").isNone
 
+private def arrayChecks (base : Program) : IO Nat := do
+  let mut bad := 0
+  for seed in [:64] do
+    for cycle in [false, true] do
+      let p := CellLitmus.arrayGraph base seed cycle
+      if (Made.runType p { callee := .fn "node1" }).isSome == cycle then
+        IO.println s!"FAIL array runs at seed {seed}, cycle {cycle}"
+        bad := bad + 1
+  IO.println s!"128 array run graphs, {bad} wrong verdicts"
+  return bad
+
 -- Acyclicity of actual witnesses is separate from the search rank.
 -- Neither the inner premise nor the second declaration can be skipped.
 run_cmd do
@@ -663,6 +674,13 @@ what the checker says about it. -/
 def main (args : List String) : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let base := Exact.withExactTypes (Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env }))))))
+  if args == ["made arrays"] then
+    for (name, p) in CellLitmus.arrayPrograms base do
+      IO.println (match p.check with
+        | .ok _ => s!"{name}: ok"
+        | .error e => s!"{name}: {e}")
+    return if (← arrayChecks base) == 0 then 0 else 1
+
   if args.isEmpty || args.head? == some "blanket 0244" then
     unless ← checkBlankets base do return 1
   if let some text := args.head? then
@@ -675,7 +693,7 @@ def main (args : List String) : IO UInt32 := do
   let P := withDecls base
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
-  let mut bad := 0
+  let mut bad ← arrayChecks base
   unless floatChecks base 32 0x7f800000 && floatChecks base 64 0x7ff0000000000000 do
     IO.println "FAIL floating snapshot or logical model"
     bad := bad + 1

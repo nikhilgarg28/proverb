@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::sync::Atomic;\n\nstruct Counters<const N: usize> { each: [Atomic<u64>; N] }\nimpl<const N: usize> Counters<N> {\n    const fn new() -> Counters<N> { Counters { each: [const { Atomic::new(0) }; N] } }\n}\nstatic FOUR: Counters<4> = Counters::new();\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }

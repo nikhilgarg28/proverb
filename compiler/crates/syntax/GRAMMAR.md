@@ -217,7 +217,7 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `(` name `:` expr `)`      -- named condition
             | path `{` list( name (`:` expr)? ) `}`
             | `(` `)` | `(` expr `)` | `(` expr `,` list(expr) `)`
-            | `[` list(expr) `]` | `[` expr `;` expr `]`
+            | `[` list(expr) `]` | `[` expr `;` expr `]` | `[` `const` `{` expr `}` `;` expr `]`
             | block
             | `if` (name `:`)? condition block (`else` (if | block))?
             | `match` expr `{` ( (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
@@ -570,6 +570,7 @@ fn inspect(x: Value) {
 fn values() {
     let a = [1, 2, 3];
     let b = [0; 4];
+    let slots = [const { first(1) }; 4];
     let p = Point { x: a[0], y: 2 };
     let f = |x: u32| x + 1;
     let c = (f(p.x)?, -3.5, 'a');

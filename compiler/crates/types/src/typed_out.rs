@@ -2816,6 +2816,7 @@ impl<'a> Emit<'a> {
         if let Some((_, member)) = member {
             for i in own..crate::items::projected(self.sigs, member).len() {
                 type_params.push(t::TyParam {
+                    literal: false,
                     name: format!("$where{i}"),
                     bounds: vec![],
                     default: None,
@@ -3540,6 +3541,7 @@ impl<'a> Emit<'a> {
                 maybe_linear: declared.is_some_and(|a| !a.discard),
                 maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
+                literal: false,
                 logical: false,
                 closed: false,
                 maybe_foreign: false,
@@ -3591,6 +3593,7 @@ impl<'a> Emit<'a> {
                 maybe_linear: g.maybe_linear,
                 maybe_local: g.maybe_local,
                 copy: g.copy,
+                literal: g.literal,
                 logical: g.logical,
                 closed: g.closed,
                 maybe_foreign: self_ty
@@ -5050,6 +5053,7 @@ impl<'a> Emit<'a> {
                     return Err(wrong());
                 };
                 t::ExprKind::Repeat {
+                    block: None,
                     value: Box::new(self.constant_expr(at, value, elem, scope)?),
                     len,
                 }
@@ -5151,6 +5155,7 @@ impl<'a> Emit<'a> {
                     return Err(wrong());
                 };
                 t::ExprKind::Repeat {
+                    block: None,
                     value: Box::new(self.constant_expr(at, value, elem, scope)?),
                     len,
                 }
@@ -6275,12 +6280,46 @@ impl<'a> Emit<'a> {
             }
             K::RepeatExpr => {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
-                let value = Box::new(self.value(value)?);
+                let block = if n.child(K::Const).is_none() {
+                    None
+                } else if self.body.literal_blocks.contains(&value.index()) {
+                    Some(t::ArrayBlock::Literal)
+                } else {
+                    let path = self.lang_path("root.abort");
+                    Some(t::ArrayBlock::Run(self.intern(t::Ty::Adt {
+                        path,
+                        args: vec![],
+                        indices: vec![],
+                    })))
+                };
+                // Fold closed literal expressions with the ordinary constant
+                // arithmetic. A symbolic parameter keeps its proof obligations.
+                let folded = if matches!(block, Some(t::ArrayBlock::Literal))
+                    && let Some(&ty) = self.body.exprs.get(&value.index())
+                {
+                    let reader = crate::items::Reader::new(self.resolved);
+                    let within = crate::constants::Within {
+                        reader: &reader,
+                        sigs: self.sigs,
+                        local: self.view.local,
+                        owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+                    };
+                    within
+                        .literal_element(self.file, value, ty)
+                        .ok()
+                        .map(|x| (x, ty))
+                } else {
+                    None
+                };
+                let value = Box::new(match folded {
+                    Some((x, ty)) => self.constant_expr(value, &x, ty, None)?,
+                    None => self.value(value)?,
+                });
                 let ty = self.expr_ty(n)?;
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return unsupported(n, "a repeated value of another type than an array");
                 };
-                t::ExprKind::Repeat { value, len }
+                t::ExprKind::Repeat { block, value, len }
             }
             K::Block => t::ExprKind::Block(self.passing_block(n)?),
             K::IfExpr => {
@@ -9784,6 +9823,7 @@ pub fn emit_adt(
                 // inductive would allow unrestricted projection and copying.
                 logical: adt.logical,
                 copy: adt.copy,
+                literal: adt.literal,
                 linear: adt.not_discard,
                 drops,
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
@@ -9829,6 +9869,7 @@ pub fn emit_adt(
                 tag_values: adt.tag_values.clone(),
                 logical: adt.logical,
                 copy: adt.copy,
+                literal: adt.literal,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
@@ -9984,9 +10025,19 @@ fn emit_static(
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
-        return unsupported(decl, "this static initializer");
+    let run = crate::statics::made(&reader, sigs, id);
+    let body = if run {
+        let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
+        let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, true);
+        let checked = crate::check::check_initializer(&cx, id);
+        if checked.diags.iter().any(|(_, d)| !d.is_warning()) {
+            return unsupported(decl, "an invalid static initializer");
+        }
+        checked.body
+    } else {
+        None
     };
+    let types = body.as_ref().or(types);
     let empty = Body::default();
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
@@ -10016,7 +10067,38 @@ fn emit_static(
         _ => value_ty,
     };
     let at = crate::constants::initializer(decl).unwrap_or(decl);
-    let mut init = e.constant_expr(at, &value, declared, None)?;
+    let mut init = if run {
+        let Some(abort) = reader.std().lang_item("root.abort") else {
+            return unsupported(decl, "a static initializer without std's Abort");
+        };
+        let path = e.path(item_path(resolved, sigs, abort));
+        let ty = e.intern(t::Ty::Adt {
+            path,
+            args: vec![],
+            indices: vec![],
+        });
+        e.locals.push(t::LocalDecl {
+            name: "$abort".into(),
+            ty,
+            mutable: false,
+            node: t::NodeId(item.node),
+            opaque_linear: false,
+        });
+        e.moves = true;
+        let expr = e.expr(at)?;
+        e.drops(decl, &crate::check::item_scope(item, declared))?;
+        expr
+    } else {
+        let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
+            return unsupported(decl, "this static initializer");
+        };
+        e.constant_expr(at, &value, declared, None)?
+    };
+    let run_locals = if run {
+        std::mem::take(&mut e.locals)
+    } else {
+        vec![]
+    };
     // the type as it is written, which may hold logical arguments
     init.ty = value_ty;
     e.type_impls(decl)?;
@@ -10025,6 +10107,7 @@ fn emit_static(
         item.file,
         item.node,
         t::DeclKind::Static {
+            run_locals,
             ty,
             mutable: decl.child(K::Mut).is_some(),
             shared: crate::statics::is_shared(

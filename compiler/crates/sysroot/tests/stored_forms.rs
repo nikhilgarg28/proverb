@@ -88,6 +88,7 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                root: None,
                 fixed_layout: false,
                 coerce_field: None,
                 closed: vec![],
@@ -104,6 +105,7 @@ fn fields_left_out_of_json_read_back() {
                 plain: true,
                 linear: false,
                 copy: true,
+                literal: false,
                 drop: None,
                 derived_drop: false,
                 model: None,
@@ -126,6 +128,7 @@ fn a_static_reads_back_shared_or_not() {
         round_trip(
             st,
             &c::StaticDecl {
+                thread: false,
                 name: "LIMIT".into(),
                 ty: u32_ty(),
                 init: c::Datum::Const {
