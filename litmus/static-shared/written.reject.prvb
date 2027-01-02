@@ -1,0 +1,10 @@
+//~ question: may a plain field of a shared static be assigned?
+//~ spec: static.shared
+use std::perm::Globals;
+use std::sync::Atomic;
+
+struct Stats { hits: Atomic<u64>, limit: u64 }
+
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };
+
+fn raise() needs(&Globals) { STATS.limit = 20; } //~ error[P0228]: other threads may be reading it

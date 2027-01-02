@@ -483,8 +483,14 @@ logic-call-infer/written-form-only.reject.prvb:11 P0281: reported
 logic-capture/argument-not-switched.reject.prvb:10 P0200: reported
 logic-capture/comparison-not-switched.reject.prvb:8 P0200: reported
 logic-capture/field-not-switched.reject.prvb:9 P0200: reported
+logic-capture/logical-receiver.reject.prvb:9 P0269: reported
 logic-capture/model-method-hidden.reject.prvb:6 P0203: reported
+logic-capture/model-self-over-model.reject.prvb:21 P0203: reported
+logic-capture/receiver-and-argument.reject.prvb:10 P0200: reported
 logic-capture/receiver-not-switched.reject.prvb:12 P0200: reported
+logic-capture/runtime-receiver.reject.prvb:8 P0269: wrong: accepted
+logic-capture/trait-receiver.reject.prvb:6 P0269: wrong: accepted
+logic-capture/two-forms.reject.prvb:11 P0219: reported
 logic-decide/a-named-decision.reject.prvb:4 P0312: reported
 logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
@@ -832,6 +838,7 @@ machine/size-of-snapshot-generic.reject.prvb:9 P0312: reported
 machine/size-of-snapshot-part.reject.prvb:11 P0312: reported
 machine/size-of-snapshot.reject.prvb:9 P0312: reported
 machine/size-of-union.reject.prvb:11 P0312: reported
+machine/size-option-of-cell.reject.prvb:8 P0312: reported
 machine/size-option-of-parameter.reject.prvb:8 P0312: reported
 machine/size-over-limit.reject.prvb:9 P0312: reported
 machine/stake-in-a-cell.reject.prvb:14 P0336: wrong: reported on line 10
@@ -1265,6 +1272,11 @@ static-mut-cell/page-unaligned.reject.prvb:14 P0312: reported
 static-mut-cell/static-past-the-limit.reject.prvb:9 P0901: reported
 static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
+static-shared/cell-of-one-thread.reject.prvb:5 P0225: reported
+static-shared/in-a-proposition.reject.prvb:7 P0230: reported
+static-shared/start-of-another-type.reject.prvb:5 P0200: reported
+static-shared/way-to-an-abort.reject.prvb:8 P0225: reported
+static-shared/written.reject.prvb:10 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 transmute/align-to-bool.reject.prvb:10 P0225: reported

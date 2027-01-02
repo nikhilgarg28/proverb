@@ -1,0 +1,25 @@
+//~ question: Does an explicit model receiver find View's method past Meter's snapshot method?
+//~ spec: logic.method.lookup
+//~ rfc: 0246
+
+use std::logical::ModelOf;
+use std::marker::Logical;
+
+#[derive(Logical)]
+pub struct View { pub v: Nat }
+
+struct Meter { v: u32 }
+
+impl Model for Meter {
+    type M = View;
+    logic fn model(s: Snap<Self>) -> View { View { v: 0 } }
+}
+
+impl View { logic fn read(self) -> Prop { true === true } }
+
+impl Meter {
+    logic fn read(self: Snap<Self>) -> Nat { 1 }
+    logic fn summary(self: ModelOf<Self>) -> Prop { self.read() }
+}
+
+fn main() {}

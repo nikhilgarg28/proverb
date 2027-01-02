@@ -1,0 +1,15 @@
+//~ question: Does a method's snapshot parameter leave a plain argument as the model?
+//~ spec: logic.capture, logic.fn.signature, logic.capture.written
+//~ rfc: 0246
+
+trait Compare {
+    logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop;
+}
+
+fn check<T: Compare>(x: &T, y: &T)
+    needs(@(x.same(y))) //~ error[P0200]: a name here is the model, and this takes a snapshot
+{}
+
+fn main() {}
+
+//~ if-run: The contract would silently compare the snapshot of y.

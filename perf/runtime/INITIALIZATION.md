@@ -1,4 +1,4 @@
-# Array initialization baseline
+# Arrays without initialization
 
 Run `run.py --proverb PATH --only scratch --only sparse --only build`
 on Linux. Use `objdump -dr` on the matching objects under `build/`
@@ -18,14 +18,117 @@ Reversing the fill changes the answer.
 | build | 1024 | all, backward in a function returning the array by value | 1024 through 1021 |
 
 C leaves storage unwritten in both variants. Rust starts with zeros in
-idiomatic and uses MaybeUninit in optimized. Proverb starts with zeros
-in both variants until the slot implementation is available. Every read
-is within the written prefix. Inlining the builder is allowed.
+idiomatic and uses MaybeUninit in optimized. Proverb starts with zeros in
+idiomatic and with `[Slot::Uninit; N]` in optimized. Every read is within
+the written prefix. In Proverb's optimized variant that is proved: `fold`
+requires that the slots it reads are `Init`, and the fills promise it.
+Inlining the builder is allowed.
 
-## Results on AArch64 Linux
+`build` returns `[Slot<u32>; 1024]` with a proof that every slot is full.
+Turning that into `[u32; 1024]` needs `slot_image`, which is a later step.
+
+## Results with slots
+
+Job 2097 on 2027-01-01 used the compiler at bcd873f330 (PR 1187), on the same
+shared AArch64 machine. All configurations passed validation. The medians are
+ns per call over nine shuffled rounds. Harness overhead was 0.60 ns and is
+included.
+
+| Workload | C | Rust zero | Rust MaybeUninit | Proverb zero | Proverb slots |
+|---|---:|---:|---:|---:|---:|
+| scratch | 1538.54 | 1378.58 | 1433.45 | 1387.63 | 1338.65 |
+| sparse | 27.22 | 113.42 | 44.87 | 115.55 | **25.94** |
+| build | 1623.40 | 1357.27 | 1361.87 | 1361.99 | 1426.01 |
+
+Proverb is a release build here. C and the Rust MaybeUninit column are from the
+optimized variant. The machine was busy: the quartiles of most rows are 5 to
+35% apart, and those of Rust MaybeUninit on sparse are 30.4 and 55.1. So
+**sparse shows the gain, 4.5 times**, and the other differences say nothing. In
+scratch and build the array is filled completely, and the first fill is a small
+part of the time.
+
+In a debug build slots take 16196 against 19700 ns on scratch, 470 against 988
+on sparse, and 14927 against 20313 on build.
+
+**The assembly has no trace of initialization.** None of the three release
+objects has a call, so there is no memset and no memcpy. The only stores are
+the program's own, the saved frame registers, and one `str xzr, [sp]` per page
+of stack, which is the stack probe. The array that `build` returns is not copied. C copies its 4096 bytes.
+The proofs leave nothing behind, and neither loop has a bounds check.
+
+sparse, complete:
+
+```asm
+  0: cmp w0, #0x1, lsl #12
+  4: b.ls 0x10 <bench+0x10>
+  8: mov w0, #-0x1
+  c: ret
+  10: cbz w0, 0xc <bench+0xc>
+  14: stp x29, x30, [sp, #-0x10]!
+  18: mov x29, sp
+  1c: sub sp, sp, #0x1, lsl #12
+  20: str xzr, [sp]
+  24: sub sp, sp, #0x1, lsl #12
+  28: str xzr, [sp]
+  2c: sub sp, sp, #0x1, lsl #12
+  30: str xzr, [sp]
+  34: sub sp, sp, #0x1, lsl #12
+  38: mov w8, w0
+  3c: mov x9, sp
+  40: str xzr, [sp]
+  44: mov x10, x8
+  48: add w11, w0, w0, lsl #5
+  4c: subs x10, x10, #0x1
+  50: str w0, [x9], #0x4
+  54: add w0, w11, #0x1
+  58: b.ne 0x48 <bench+0x48>
+  5c: mov w0, wzr
+  60: mov x9, sp
+  64: ldr w10, [x9], #0x4
+  68: subs x8, x8, #0x1
+  6c: sub w10, w10, w0
+  70: add w0, w10, w0, lsl #5
+  74: b.ne 0x64 <bench+0x64>
+  78: add sp, sp, #0x4, lsl #12
+  7c: ldp x29, x30, [sp], #0x10
+  80: ret
+```
+
+The two loops of scratch and build:
+
+```asm
+  28: add w10, w0, w0, lsl #5
+  2c: str w0, [x9, x8]
+  30: add x8, x8, #0x4
+  34: cmp x8, #0x1, lsl #12
+  38: add w0, w10, #0x1
+  3c: b.ne 0x28 <bench+0x28>
+  40: mov x8, xzr
+  44: mov w0, wzr
+  48: mov x9, sp
+  4c: ldr w10, [x9, x8]
+  50: add x8, x8, #0x4
+  54: cmp x8, #0x1, lsl #12
+  58: sub w10, w10, w0
+  5c: add w0, w10, w0, lsl #5
+  60: b.ne 0x4c <bench+0x4c>
+```
+
+build differs only in the first loop, which counts down:
+
+```asm
+  28: add w10, w0, w0, lsl #5
+  2c: str w0, [x9, x8]
+  30: sub x8, x8, #0x4
+  34: cmn x8, #0x4
+  38: add w0, w10, #0x1
+  3c: b.ne 0x28 <bench+0x28>
+```
+
+## The baseline before slots
 
 Job 708 on 2026-12-30 used the compiler at 7c4656e8b8 with the benchmark
-sources in 069b355e39. All 61 configurations passed validation, including
+sources in 069b355e39, where both Proverb variants started with zeros. All 61 configurations passed validation, including
 the timed checksums. Medians below are ns per call over nine shuffled
 rounds pinned to one CPU. Harness overhead was 0.72 ns and is included.
 This was a shared queue machine. The results establish a baseline only.

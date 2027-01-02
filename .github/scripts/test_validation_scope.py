@@ -58,7 +58,8 @@ class ValidationScope(unittest.TestCase):
 
     def test_rule_tables_are_repository_metadata(self):
         self.assertTrue(scope.skip_implementation([
-            'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv']))
+            'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv',
+            'lean/Reference/rule-unbuilt.tsv']))
         self.assertFalse(scope.design_only([
             'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/Check.lean']))
 
