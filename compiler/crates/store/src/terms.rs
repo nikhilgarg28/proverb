@@ -757,6 +757,16 @@ pub fn kept(old: &[Layer], new: &[Layer]) -> (u32, u32, u32) {
     cut
 }
 
+/// Whether everything made under the lineage `old` keeps its meaning under
+/// `new`.
+pub fn keeps_all(old: &[Layer], new: &[Layer]) -> bool {
+    let (nodes, names, lists) = kept(old, new);
+    old.last().is_none_or(|top| {
+        let (n, s, l) = top.counts;
+        n <= nodes && s <= names && l <= lists
+    })
+}
+
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn next_serial() -> u64 {

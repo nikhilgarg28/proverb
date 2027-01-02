@@ -1,0 +1,13 @@
+//~ question: Is the sum in an index still read after search splits a fact that the sum's own proof uses?
+//~ spec: logic.hole.linear.split
+//~ rfc: 0047
+
+fn smooth() -> u32 {
+    let mut data = [0u32; 64];
+    for i in 0usize..62usize {
+        data[i + 1] = data[i].wrapping_add(data[i + 2]);
+    }
+    data[3]
+}
+
+fn main() {}

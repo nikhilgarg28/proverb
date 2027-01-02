@@ -2186,6 +2186,7 @@ impl CheckedLogicEnv {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
             kernel.primitive_types = k.primitive_types.clone();
+            if std::env::var_os("PX_EMPTY").is_none() {
             kernel.contexts = k.contexts.clone();
             kernel.inferred = k.inferred.clone();
             kernel.types = k.types.clone();
@@ -2194,6 +2195,7 @@ impl CheckedLogicEnv {
             kernel.compared = k.compared.clone();
             kernel.shifted = k.shifted.clone();
             kernel.substituted = k.substituted.clone();
+            }
             kernel.next_context = k.next_context;
             self.definitions.clone()
         } else {

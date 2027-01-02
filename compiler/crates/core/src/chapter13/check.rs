@@ -8024,6 +8024,50 @@ fn check_local(
         }
     };
     let mut out = vec![];
+    if std::env::var_os("PRVB_DBG").is_some() {
+        let only = std::env::var("PRVB_BODIES").unwrap_or_default();
+        let only: Vec<&str> = only.split(',').filter(|x| !x.is_empty()).collect();
+        if std::env::var_os("PRVB_LIST").is_some() {
+            for b in &bodies {
+                eprintln!("BODY {}", b.name);
+            }
+            return Ok(out);
+        }
+        let todo: Vec<_> = bodies
+            .into_iter()
+            .filter(|b| {
+                !b.checked
+                    && only.iter().any(|o| match o.strip_prefix('=') {
+                        Some(o) => b.name == o,
+                        None => b.name.contains(o),
+                    })
+            })
+            .collect();
+        let mut bad = 0;
+        for b in todo {
+            let t = std::time::Instant::now();
+            eprintln!("START {}", b.name);
+            k.scope = super::any::fn_scope(st, b.sig, b.body);
+            let r = check_job(&k, st, b.sig, b.body, search);
+            eprintln!("BODY {:7.2}s {} {}", t.elapsed().as_secs_f64(), b.name, if r.is_ok() { "ok" } else { "FAIL" });
+            match r {
+                Ok(BodyResult { fills, .. }) => {
+                    if !fills.is_empty() {
+                        out.push((b.slot, fills));
+                    }
+                }
+                Err(e) => {
+                    bad += 1;
+                    if bad == 1 && std::env::var_os("PRVB_KEEP").is_none() {
+                        return Err(e.in_decl(b.name));
+                    }
+                    eprintln!("  {}", e.in_decl(b.name));
+                }
+            }
+        }
+        return Ok(out);
+    }
+    eprintln!("PX before bodies: {} nodes, {} MB", st.len(), std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<u64>().unwrap() / 256);
     let schedule = plan.schedule;
     let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
     if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
@@ -8069,8 +8113,13 @@ fn check_local(
                         kernel.record_signatures();
                     }
                     let mut local = Store::over_sealed(shared.clone());
+                    let px_fresh = std::env::var_os("PX_FRESH").is_some();
+                    let px_max: u32 = std::env::var("PX_MAX").ok().and_then(|x| x.parse().ok()).unwrap_or(u32::MAX);
                     move |i: usize| {
                         let job = &jobs[i];
+                        if px_fresh || local.len() - shared.len() > px_max {
+                            local = Store::over_sealed(shared.clone());
+                        }
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.sig, job.body, search)?;
@@ -8128,9 +8177,40 @@ fn check_local(
         if checked {
             continue;
         }
+        if let Some(f) = std::env::var_os("PDBG_ONLY") {
+            if !f.to_str().unwrap().split(',').any(|f| name.contains(f)) {
+                continue;
+            }
+        }
         k.scope = super::any::fn_scope(st, sig, body);
-        match check_job(&k, st, sig, body, search) {
-            Ok(BodyResult { fills, reads }) => {
+        let __t = std::time::Instant::now();
+        let __n = st.len();
+        eprintln!("START {name}");
+        let __r = check_job(&k, st, sig, body, search);
+        if std::env::var_os("PDBG_BODIES").is_some() {
+            let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|x| x.split(' ').nth(1).and_then(|y| y.parse::<u64>().ok())).unwrap_or(0) / 256;
+            eprintln!("BODY {:.2} {} {} {} {name} {}", __t.elapsed().as_secs_f64(), st.len() - __n, st.len(), rss, __r.is_ok());
+            if __r.is_err() { continue; }
+        }
+        match __r {
+            Ok(BodyResult { mut fills, reads }) => {
+                if std::env::var_os("PDBG_HASH").is_some() {
+                    use std::hash::{Hash, Hasher};
+                    let mut into = proverb_store::terms::Store::new();
+                    let mut copy = proverb_store::terms::Copying::new(st, &into);
+                    let ids: Vec<u32> = fills
+                        .terms_mut()
+                        .map(|t| into.copy(st, t.0, &mut copy).0)
+                        .collect();
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (into.write(), ids).hash(&mut h);
+                    eprintln!("HASH {name} {:016x} {}", h.finish(), into.len());
+                    if std::env::var("PDBG_DUMP").is_ok_and(|d| d == name) {
+                        for t in fills.terms_mut() {
+                            eprintln!("FILL {:#?}", crate::chapter13::tree::tree(st, *t));
+                        }
+                    }
+                }
                 record(name, reads);
                 if !fills.is_empty() {
                     out.push((slot, fills));

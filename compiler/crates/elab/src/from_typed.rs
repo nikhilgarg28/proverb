@@ -4077,8 +4077,38 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
+        let dbg = std::env::var_os("PRVB_DBG").is_some();
+        let dbg_only = std::env::var("PRVB_DEFS").unwrap_or_default();
+        let selected = dbg_only.split(',').any(|o| match o.strip_prefix('=') {
+            Some(o) => name == o,
+            None => !o.is_empty() && name.contains(o),
+        });
+        if dbg && !selected && def.level == 0 && def.fuel.is_none() {
+            let ty = c::tree::lower_closed_at(&env.model_inductives, &def.ty)
+                .or_else(|_| unsupported(node, "dbg type"))?;
+            let d = proverb_core::proof_kernel::Definition {
+                value: ty.clone(),
+                r#type: ty,
+                name,
+                opaque_body: true,
+            };
+            k.dbg_checked(st, d.clone())
+                .or_else(|_| unsupported(node, "dbg admit"))?;
+            p.definitions.push(d);
+            continue;
+        }
+        let started = std::time::Instant::now();
         let value = c::tree::id(st, &def.value);
-        let value = match holes::fill(k.view(), st, value) {
+        let filled = holes::fill(k.view(), st, value);
+        if dbg && (selected || started.elapsed().as_millis() > 300) {
+            eprintln!(
+                "DEF {:7.2}s {} {}",
+                started.elapsed().as_secs_f64(),
+                name,
+                if filled.is_ok() { "filled" } else { "FAIL" }
+            );
+        }
+        let value = match filled {
             Ok(v) => Ok(c::tree::tree(st, v)),
             Err(holes::Unfilled::Unproved(id)) => {
                 let h = def.holes.iter().find(|h| h.id == id);
@@ -4194,8 +4224,12 @@ fn fill_definitions(
             name,
             opaque_body: def.opaque,
         };
+        let started = std::time::Instant::now();
         k.admit_definition_located(st, d.clone())
             .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+        if dbg && started.elapsed().as_millis() > 300 {
+            eprintln!("  admitted {:7.2}s {}", started.elapsed().as_secs_f64(), d.name);
+        }
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.

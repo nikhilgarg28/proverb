@@ -373,6 +373,20 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     }
 }
 
+fn dbg_source(krate: &str, path: &str, text: &str) -> String {
+    match std::env::var("PRVB_ROOT") {
+        Ok(root) => {
+            let path = path.strip_prefix(&format!("{krate}/")).unwrap_or(path);
+            let f = format!("{root}/{krate}/{path}");
+            std::fs::read_to_string(&f).unwrap_or_else(|_| {
+                eprintln!("DBG embedded {f}");
+                text.to_string()
+            })
+        }
+        Err(_) => text.to_string(),
+    }
+}
+
 pub fn organized_foundation() -> organization::OrganizedCrate {
     embedded_foundation().clone()
 }
@@ -382,7 +396,7 @@ fn embedded_foundation() -> &'static organization::OrganizedCrate {
     CRATE.get_or_init(|| {
         let files = proverb_std::FOUNDATION_FILES
             .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .map(|(path, text)| (path.to_string(), dbg_source("foundation", path, text)))
             .collect();
         organization::read_embedded_standard(
             "foundation",
@@ -409,7 +423,7 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
     VARIANTS[index].get_or_init(|| {
         let mut files: Vec<_> = proverb_std::FILES
             .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .map(|(path, text)| (path.to_string(), dbg_source("std", path, text)))
             .collect();
         proverb_std::specialize(&mut files, target);
         organization::read_embedded_standard(

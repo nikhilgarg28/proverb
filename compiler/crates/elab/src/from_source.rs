@@ -343,6 +343,10 @@ fn build_library(
         .unwrap_or_else(|_| e.to_string());
         format!("the standard library does not check: {detail}")
     })?;
+    if std::env::var_os("PRVB_DBG").is_some() && std::env::var_os("PRVB_CLIENT").is_none() {
+        eprintln!("DBG done");
+        std::process::exit(0);
+    }
     // the library's view, which a client extends with its own layer
     // (`Env::freeze`), as the sysroot's is
     let mut env = env;
