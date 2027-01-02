@@ -5303,6 +5303,11 @@ def signatureScopeCases : List TraitCase :=
           (.unpack (loc "h") (.bind "q" (.field (loc "h") "pf") (.ret (.const (.bool false)) [.term (v "q")])))))) },
     declared "a logical parameter has a name that belongs to a type parameter"
       { typeParams := [{ name := "T", bounds := ["Flag"] }], generic := [("T::Flag", .ty boolTy)], ret := .owned .bool } yes,
+    declared "a body gives a value a name spelled as a type's, and has no such type" { ret := .owned .bool }
+      (.letE "$some0::model" (.ty boolTy) T yes) "ok",
+    declared "a body opens a type by a name that belongs to its type parameter"
+      { typeParams := [{ name := "T" }], params := [("x", .shr, .any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0)))], ret := .owned .bool }
+      (.openAny (loc "x") (.any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0))) ["T::model"] [] yes),
     declared "a body binds the name of its type parameter" { typeParams := [{ name := "T" }], ret := .owned .bool }
       (.letE "T" (.ty boolTy) T yes),
     declared "a body binds the name of its const parameter" { typeParams := [{ name := "N", const := true }], ret := .owned .bool }

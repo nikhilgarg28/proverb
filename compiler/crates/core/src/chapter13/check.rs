@@ -12023,7 +12023,14 @@ fn check_job(
         let shared = "two types that a body opens have one name";
         return Err(CoreError::new(Rule::AnyOpen, shared).here());
     }
-    if let Some(x) = super::names::of_a_type(body, |x| k.scope.iter().any(|p| *p.name == *x)) {
+    // The logic has variables for each type in scope: `T`, `T::model` and so on.
+    let of_scope = |x: &str| {
+        (k.scope.iter()).any(|p| {
+            x.strip_prefix(&*p.name)
+                .is_some_and(|y| y.is_empty() || y.starts_with("::"))
+        })
+    };
+    if let Some(x) = super::names::of_a_type(body, of_scope) {
         let taken = format!("the name {x} is a type's");
         return Err(CoreError::new(Rule::SyntaxFunctions, taken).here());
     }

@@ -7554,10 +7554,10 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
-/-- Every name the statements bind. Without `types`, those of the types that an
-`open` brings are left out. -/
-partial def stmtNames (s : Stmt KTm KTy) (types : Bool := true) : List String :=
-  let go (s : Stmt KTm KTy) := stmtNames s types
+/-- Every name the statements bind, but for those of the types that an `open`
+brings (`Stmt.openedScope`). -/
+partial def stmtNames (s : Stmt KTm KTy) : List String :=
+  let go (s : Stmt KTm KTy) := stmtNames s
   match s with
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: go s
   | .assign _ (.call _ _ _ xs _) s => xs ++ go s
@@ -7573,7 +7573,7 @@ partial def stmtNames (s : Stmt KTm KTy) (types : Bool := true) : List String :=
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ go b ++ go s
   | .loop _ xs ps _ ys qs b s =>
     (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ go b ++ go s
-  | .openAny _ _ xs ys b => (if types then xs else []) ++ ys ++ go b
+  | .openAny _ _ _ ys b => ys ++ go b
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 
 /-- `FnChecks` for a function of the program, decided. The types that the
@@ -7583,8 +7583,8 @@ def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit
   let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   unless (P.scope.map (·.name)).Nodup do
     throw (err "core.any.open" "two types that a body opens have one name").here
-  -- the logic has a variable for each type in scope, by the type's name
-  if let some x := (stmtNames body (types := false)).find? fun x => P.scope.any (·.name == x) then
+  -- the logic has variables for each type in scope: `T`, `T::model` and so on
+  if let some x := (stmtNames body).find? fun x => P.scope.any fun q => x == q.name || x.startsWith (q.name ++ "::") then
     throw (err "core.syntax.functions" s!"the name {x} is a type's").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
@@ -8411,15 +8411,17 @@ def sigNames (sig : FnSig KTm KTy) : List String :=
   sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
     ++ sig.needs.map (·.name) ++ [sig.result] ++ sig.gives.map (·.1)
 
-/-- Every name a declaration of the program binds, with the declaration's. -/
-def Program.names (P : Program) : List (String × List String) :=
-  P.sigs.map (fun f => (f.1, sigNames f.2)) ++ P.bodies.map (fun b => (b.1, stmtNames b.2))
-    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map stmtNames).getD []))
-    ++ P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))
+/-- Every name a declaration of the program binds, with the declaration's. Those
+that a body gives to values are apart, last. -/
+def Program.names (P : Program) : List (String × List String × List String) :=
+  let ofBody (b : Stmt KTm KTy) := ((b.openedScope (logic P)).map (·.name), stmtNames b)
+  P.sigs.map (fun f => (f.1, sigNames f.2, [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
+    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [])))
+    ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
     ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)
       ++ t.assocParams.flatMap (·.2.map (·.1))))
-    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1) ++ i.assocBinders.flatMap (·.2)))
+    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1) ++ i.assocBinders.flatMap (·.2))))
 
 /-- The types a signature's parameters and result have. -/
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
@@ -8939,8 +8941,8 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.syntax.decls", detail := "duplicate static declaration" }
     staticNames := staticNames.insert d.name
   -- `final x` and a field as its siblings call it are no program's names
-  for (decl, xs) in P.names do
-    if let some x := xs.find? reservedName then
+  for (decl, xs, values) in P.names do
+    if let some x := (xs.find? fun x => reservedName x || belongsToType x) <|> values.find? reservedName then
       throw { decl, rule := "core.syntax.functions", detail := s!"the name {x} is reserved" }
   -- A signature's types and entries name what it binds, and a call or an
   -- implementation puts arguments in by name, so each name is bound once:

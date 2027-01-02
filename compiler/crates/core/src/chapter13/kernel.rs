@@ -674,11 +674,16 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name, for what
-/// belongs to a type parameter, as `T::model` does, or for a binder of a trait
-/// value type.
+/// A name kept for what [`final_name`] and [`field_name`] name, or for a
+/// binder of a trait value type.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ") || x.starts_with("%any") || x.contains("::")
+    is_final(x) || x.starts_with("field ") || x.starts_with("%any")
+}
+
+/// `belongsToType`: a name spelled as what belongs to a type parameter, such
+/// as `T::model`. A body may give one to a value where no type in scope has it.
+pub(super) fn belongs_to_type(x: &str) -> bool {
+    x.contains("::")
 }
 
 pub use super::terms::mk::{app, apps, c};
