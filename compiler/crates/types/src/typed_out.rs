@@ -2337,6 +2337,8 @@ impl<'a> Emit<'a> {
                         || self.resolved.world.lang_item("macros.type") == Some(item)
                         || self.resolved.world.lang_item("macros.some") == Some(item)
                         || self.resolved.world.lang_item("macros.impl") == Some(item)
+                        || self.resolved.world.lang_item("macros.generated_enum")
+                            == Some(item)
                         || self.resolved.world.lang_item("macros.record") == Some(item)
                         || self.resolved.world.lang_item("macros.fn") == Some(item)
                         || self.resolved.world.lang_item("macros.var") == Some(item)) =>

@@ -517,6 +517,10 @@ pub(super) fn stages(
         record,
         resolved
             .world
+            .lang_item("macros.generated_enum")
+            .filter(|_| is_helper),
+        resolved
+            .world
             .lang_item("macros.type")
             .filter(|_| is_helper),
         subject,
@@ -1086,7 +1090,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn splice_entry(&mut self, value: Node<'r>, singleton: &str, expected: &Exp<'r>) {
         let ty = self.check(value, None);
         if !matches!(self.kind(self.shallow(ty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id, singleton)
-            || (singleton=="macros.record" && self.cx.reader.is_lang(id,"macros.impl")))
+            || (singleton=="macros.record" && ["macros.generated_enum", "macros.fn", "macros.impl"].iter().any(|key|self.cx.reader.is_lang(id,key))))
         {
             self.expect(value, ty, Some(expected));
         }
@@ -1135,6 +1139,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let value = self.cx.reader.node(self.file, at);
                 let singleton = if self.fragment_list(expected.ty, "macros.field") {
                     "macros.field"
+                } else if self.fragment_list(expected.ty, "macros.variant") {
+                    "macros.variant"
                 } else {
                     "macros.record"
                 };
@@ -1186,7 +1192,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.report(*stage(n, "expected a field sequence"));
                         return;
                     };
-                    let args = self.tys.mk_list(&[field]);
+                    let element = if operand
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .is_some_and(|p| p.kind() == K::VariantList)
+                    {
+                        let Some(tag) = std.lang_item("macros.variant") else {
+                            return;
+                        };
+                        self.mk(Kind::Adt(tag, empty))
+                    } else {
+                        field
+                    };
+                    let args = self.tys.mk_list(&[element]);
                     let ty = self.mk(Kind::Adt(sequence, args));
                     self.check(operand, Some(&Exp { ty, why: None }));
                     continue;
@@ -1504,6 +1522,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some("macros.record")
                 } else if self.fragment_list(expected.ty, "macros.field") {
                     Some("macros.field")
+                } else if self.fragment_list(expected.ty, "macros.variant") {
+                    Some("macros.variant")
                 } else {
                     None
                 })
@@ -1549,7 +1569,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let [member] = members
                     && match &member.declaration {
                         crate::items::members::Declaration::Record(_) => {
-                            std.lang_item("macros.record") == Some(id)
+                            std.lang_item(if n.child(K::EnumItem).is_some() {
+                                "macros.generated_enum"
+                            } else {
+                                "macros.record"
+                            }) == Some(id)
                         }
                         crate::items::members::Declaration::Forwarded { .. } => {
                             std.lang_item("macros.fn") == Some(id)
@@ -1563,20 +1587,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.member_operands(n, members, None);
                     return expected.ty;
                 }
-                let fields = n.child(K::Field).is_some();
+                let fields = n.child(K::Field).is_some() || n.child(K::Variant).is_some();
+                let tag = if n.child(K::Variant).is_some() {
+                    "macros.variant"
+                } else if fields {
+                    "macros.field"
+                } else {
+                    "macros.fn"
+                };
                 if fields
                     && members.len() == 1
                     && let Some(expected) = exp
                     && let Kind::Adt(id, _) = self.kind(self.shallow(expected.ty))
-                    && std.lang_item("macros.field") == Some(id)
+                    && std.lang_item(tag) == Some(id)
                 {
                     self.member_operands(n, members, None);
                     return expected.ty;
                 }
-                let (Some(sequence), Some(tag)) = (
-                    std.lang_item("macros.fragments"),
-                    std.lang_item(if fields { "macros.field" } else { "macros.fn" }),
-                ) else {
+                let (Some(sequence), Some(tag)) =
+                    (std.lang_item("macros.fragments"), std.lang_item(tag))
+                else {
                     self.report(*stage(n, "expected the item sequence type"));
                     return self.error_ty();
                 };

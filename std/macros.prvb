@@ -25,6 +25,11 @@ pub struct Pat<T: ?Discard> {}
 #[attr(Lang { item: "macros.record" })]
 struct GeneratedStruct {}
 
+// A generated enum is distinct from a read-only Enum<S> subject.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.generated_enum" })]
+struct GeneratedEnum {}
+
 /// A function declaration in a module.
 #[derive(Copy)]
 #[attr(Lang { item: "macros.fn" })]

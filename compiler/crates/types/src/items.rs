@@ -3925,13 +3925,18 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             .is_err()
                     }) || callback()
                 };
-                // Bare Struct denotes one generated declaration, not a
-                // view of an unspecified subject. Never form Struct<>.
-                if item.name == "Struct"
-                    && self.reader.std().lang_item("macros.struct") == Some(id)
+                // Bare Struct and Enum denote generated declarations.
+                // Only the parameterized forms describe input subjects.
+                let marker = match item.name.as_str() {
+                    "Struct" => Some(("macros.struct", "macros.record")),
+                    "Enum" => Some(("macros.enum", "macros.generated_enum")),
+                    _ => None,
+                };
+                if let Some((view, generated)) = marker
+                    && self.reader.std().lang_item(view) == Some(id)
                     && last_args(n).is_none()
                     && descriptor()
-                    && let Some(record) = self.reader.std().lang_item("macros.record")
+                    && let Some(record) = self.reader.std().lang_item(generated)
                 {
                     let args = self.interner.mk_list(&[]);
                     return self.mk(Kind::Adt(record, args));

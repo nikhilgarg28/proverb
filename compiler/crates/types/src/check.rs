@@ -3631,6 +3631,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Slice(e) => format!("[{}]", self.show_at(e, level)),
             Kind::Adt(id, l) => {
                 let name = &self.cx.reader.item(id).name;
+                if name == "GeneratedEnum" && self.cx.reader.is_lang(id, "macros.generated_enum") {
+                    return "Enum".to_owned();
+                }
                 if name == "GeneratedStruct" && self.cx.reader.is_lang(id, "macros.record") {
                     return "Struct".to_owned();
                 }
@@ -18479,6 +18482,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if (adt.name == "Some" && self.cx.reader.is_lang(id, "macros.some"))
             || (adt.name == "Type" && self.cx.reader.std().lang_item("macros.type") == Some(id))
             || (adt.name == "Pat" && self.cx.reader.std().lang_item("macros.pat") == Some(id))
+            || (adt.name == "GeneratedEnum" && self.cx.reader.is_lang(id, "macros.generated_enum"))
             || (adt.name == "GeneratedStruct" && self.cx.reader.is_lang(id, "macros.record"))
             || (adt.name == "Impl" && self.cx.reader.std().lang_item("macros.impl") == Some(id))
             || (adt.name == "Enum" && self.cx.reader.std().lang_item("macros.enum") == Some(id))

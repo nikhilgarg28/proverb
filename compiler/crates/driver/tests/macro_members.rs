@@ -3227,3 +3227,62 @@ fn generated_logic_prove_in_a_spliced_arm_requires_an_exact_fact() {
     );
     run(&src, 43, None);
 }
+
+#[test]
+fn guest_declaration_name_only_items_run_helpers() {
+    let source = r#"
+use std::macros::{Items, Name, concat};
+fn suffix(n: Name) -> Name { concat(n, "Value") }
+fn select(n: Name, enabled: bool) -> Items {
+    if enabled { return `struct $n { n: u32 }`; }
+    `struct Hidden {}`
+}
+macro fn build(n: Name) -> Items {
+    let output = suffix(n);
+    select(output, true)
+}
+build!("Answer");
+fn main() -> u32 { AnswerValue { n: 43u32 }.n }
+"#;
+    program_runner()(source, 43, None);
+}
+
+#[test]
+fn guest_declaration_enum_variants_follow_a_loop_over_the_subject() {
+    let src = r#"
+use std::macros::{Enum, Name, Variant, Variants, concat};
+fn label(n: Name) -> Name { concat(n, "Tag") }
+macro fn tags<S>(e: Enum<S>) -> Enum {
+    let name = label(e.name);
+    let mut variants: Variants = ``;
+    for v in e.variants {
+        let unit: Variant = `$(v.name)(u32),`;
+        variants += `$unit`;
+    }
+    `enum $name { $variants }`
+}
+#[derive(tags)] enum Color { Red, Blue(u32) }
+fn main() -> u32 {
+    match ColorTag::Blue(43u32) { ColorTag::Red(_) => 0u32, ColorTag::Blue(n) => n }
+}
+"#;
+    let run = program_runner();
+    run(src, 43, None);
+    run(&src.replace("Blue", "Green"), 43, None);
+}
+
+#[test]
+fn guest_declaration_preserves_mixed_item_lists() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-fragments.prvb");
+    program_runner()(src, 43, None);
+}
+
+#[test]
+fn guest_declaration_rejects_fields_in_variant_lists() {
+    let src = r#"
+use std::macros::{Field, Variants};
+fn bad(slot: Field) -> Variants { `$slot` }
+fn main() -> u32 { 43u32 }
+"#;
+    program_runner()(src, 1, Some(("error[P0200]", "slot")));
+}

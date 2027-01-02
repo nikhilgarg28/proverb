@@ -988,7 +988,7 @@ fn prepare(
                 && evaluator.is_some()
                 && matches!(
                     result,
-                    ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
+                    ResultKind::Items | ResultKind::One(K::StructItem | K::EnumItem | K::FnItem)
                 )
                 && let Some(input) = parameter(w, names, n)
             {
@@ -1147,6 +1147,8 @@ fn prepare(
                         site.span(),
                         if *expected == K::FnItem {
                             "expected exactly one generated function"
+                        } else if *expected == K::EnumItem {
+                            "expected exactly one generated enum"
                         } else {
                             "expected exactly one generated struct"
                         },

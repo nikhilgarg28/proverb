@@ -796,7 +796,10 @@ impl DeclarationOp {
                 .filter(|n| n.kind() == K::Bounds)
                 .flat_map(|n| n.children())
                 .any(|n| n.child(K::Bang).is_some());
-            if let Some(list) = decl.child(K::FieldList) {
+            if let Some(list) = decl
+                .child(K::FieldList)
+                .or_else(|| decl.child(K::VariantList))
+            {
                 for field in list.children().filter(|n| !n.is_token()) {
                     layout.push(
                         field
@@ -1576,6 +1579,7 @@ impl<'a> Emit<'a> {
     pub(super) fn entry_splices(&self, n: Node<'a>) -> Option<Vec<Node<'a>>> {
         if self.fragment_list(n, "macros.fn")
             || self.fragment_list(n, "macros.field")
+            || self.fragment_list(n, "macros.variant")
             || self.fragment_list(n, "macros.arm")
         {
             crate::templates::entry_splices(n)
@@ -2972,7 +2976,9 @@ impl Program {
             crate::templates::result_payload(world, sigs, signature.ret).unwrap_or(signature.ret);
         let category = match sigs.interner.global_kind(output) {
             Kind::Adt(item, _)
-                if world.is_lang(item, "macros.record") || world.is_lang(item, "macros.fn") =>
+                if world.is_lang(item, "macros.record")
+                    || world.is_lang(item, "macros.generated_enum")
+                    || world.is_lang(item, "macros.fn") =>
             {
                 item
             }
@@ -3000,7 +3006,10 @@ impl Program {
         if views.next().is_some() {
             return;
         }
-        if world.is_lang(category, "macros.fn") || world.is_lang(category, "macros.record") {
+        if world.is_lang(category, "macros.fn")
+            || world.is_lang(category, "macros.record")
+            || world.is_lang(category, "macros.generated_enum")
+        {
             self.member_inputs
                 .insert(path.to_owned(), view.map(|(index, _)| index));
             return;

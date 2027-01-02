@@ -867,12 +867,17 @@ impl Record {
     ) -> Option<Self> {
         let uses = &resolved.files[file.0 as usize].uses;
         let input = parameter(&resolved.world, uses, owner).unwrap_or(Input::None);
-        if decl.kind() != K::StructItem
+        if !matches!(decl.kind(), K::StructItem | K::EnumItem)
             || decl.children().any(|n| {
                 !n.is_token()
                     && !matches!(
                         n.kind(),
-                        K::Vis | K::Splice | K::Bounds | K::FieldList | K::TupleFieldList
+                        K::Vis
+                            | K::Splice
+                            | K::Bounds
+                            | K::FieldList
+                            | K::TupleFieldList
+                            | K::VariantList
                     )
             })
             || decl
@@ -907,17 +912,18 @@ impl Record {
         let mut names = FastSet::default();
         let list = decl
             .child(K::FieldList)
-            .or_else(|| decl.child(K::TupleFieldList))?;
+            .or_else(|| decl.child(K::TupleFieldList))
+            .or_else(|| decl.child(K::VariantList))?;
         for field in list.children().filter(|n| !n.is_token()) {
             match field.kind() {
-                K::Field => {
+                K::Field | K::Variant => {
                     let name = field.child(K::Ident)?.text(&resolved.world.file(file).text);
                     if !names.insert(name) {
                         return None;
                     }
                 }
                 K::TupleField => {}
-                K::Splice if list.kind() == K::FieldList => continue,
+                K::Splice if matches!(list.kind(), K::FieldList | K::VariantList) => continue,
                 _ => return None,
             }
             closed_member(&resolved.world, uses, input, field, &mut changes)?;

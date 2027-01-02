@@ -231,16 +231,22 @@ impl FieldSite {
         field: Node<'a>,
     ) -> Option<(Self, Option<Node<'a>>)> {
         let uses = &resolved.files[file.0 as usize].uses;
-        if field.children().any(|n| {
-            !n.is_token()
-                && !n.kind().is_type_node()
-                && n.kind() != K::Splice
-                && !(n.kind() == K::Vis && n.child(K::LParen).is_none())
-        }) {
+        if field.kind() == K::Field
+            && field.children().any(|n| {
+                !n.is_token()
+                    && !n.kind().is_type_node()
+                    && n.kind() != K::Splice
+                    && !(n.kind() == K::Vis && n.child(K::LParen).is_none())
+            })
+        {
             return None;
         }
-        let root = field.children().find(|n| n.kind().is_type_node())?;
-        if !root.subtree().any(|n| n.kind() == K::MacroType) {
+        let root = if field.kind() == K::Variant {
+            field
+        } else {
+            field.children().find(|n| n.kind().is_type_node())?
+        };
+        if field.kind() == K::Variant || !root.subtree().any(|n| n.kind() == K::MacroType) {
             let mut changes = Vec::new();
             fragments::closed_member(&resolved.world, uses, Input::None, field, &mut changes)?;
             return Some((
@@ -269,18 +275,28 @@ impl FieldSite {
         ))
     }
 
-    fn selected<'a>(&self, w: &'a World, name: &str, input: Option<u32>) -> Option<Piece<'a>> {
+    fn selected<'a>(
+        &self,
+        w: &'a World,
+        expected: K,
+        name: &str,
+        input: Option<u32>,
+    ) -> Option<Piece<'a>> {
         let file = w.files.get(self.file.0 as usize)?;
         let decl = file
             .parsed
             .tree
             .all()
-            .find(|n| n.index() == self.node && n.kind() == K::Field)?;
+            .find(|n| n.index() == self.node && n.kind() == expected)?;
         let label = decl.child(K::Ident).or_else(|| decl.child(K::Splice))?;
         if label.kind() == K::Ident && label.text(&file.text) != name {
             return None;
         }
-        let root = decl.children().find(|n| n.kind().is_type_node())?;
+        let root = if decl.kind() == K::Variant {
+            decl
+        } else {
+            decl.children().find(|n| n.kind().is_type_node())?
+        };
         let mut header = Header {
             text: &file.text,
             decl,
@@ -394,7 +410,7 @@ impl Record {
         let decl = file.parsed.tree.all().find(|n| n.index() == self.node)?;
         if !matches!(
             (decl.kind(), value),
-            (K::StructItem, None) | (K::ConstItem, Some(_))
+            (K::StructItem | K::EnumItem, None) | (K::ConstItem, Some(_))
         ) {
             return None;
         }
@@ -417,17 +433,24 @@ impl Record {
         let members = if lists.is_empty() {
             None
         } else {
-            let list = decl.child(K::FieldList)?;
+            let list = decl
+                .child(K::FieldList)
+                .or_else(|| decl.child(K::VariantList))?;
+            let expected = if list.kind() == K::VariantList {
+                K::Variant
+            } else {
+                K::Field
+            };
             let mut slots = lists.into_iter();
             let mut pieces = Vec::new();
             for member in list.children().filter(|n| !n.is_token()) {
                 match member.kind() {
                     K::Splice => {
                         for (site, label, input) in slots.next()? {
-                            pieces.push(site.selected(w, &label, input)?);
+                            pieces.push(site.selected(w, expected, &label, input)?);
                         }
                     }
-                    K::Field => {
+                    K::Field | K::Variant => {
                         let field_name = member.child(K::Ident)?;
                         let mut local = Vec::new();
                         while changes
@@ -698,13 +721,9 @@ fn mark_inputs(world: &mut World, done: usize) {
             let decl = world.file(file).parsed.tree.node(node);
             if matches!(
                 entry.result,
-                ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
-            ) && match parameter(world, &plan.names, decl) {
-                Some(Input::Subject { .. }) => true,
-                Some(Input::Function(_)) => true,
-                Some(Input::Name(_) | Input::None) => matches!(entry.result, ResultKind::One(_)),
-                _ => false,
-            } {
+                ResultKind::Items | ResultKind::One(K::StructItem | K::EnumItem | K::FnItem)
+            ) && parameter(world, &plan.names, decl).is_some()
+            {
                 // Only a direct quotation can be published without running
                 // the computation. Never select a different interpreter
                 // because a helper, binding or loop has a familiar shape.

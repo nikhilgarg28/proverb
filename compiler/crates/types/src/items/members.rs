@@ -396,7 +396,7 @@ fn collect_one<'r>(
             None,
         ));
     }
-    if member.kind() == K::Field {
+    if matches!(member.kind(), K::Field | K::Variant) {
         // The module header pass checks entry quotations. Helpers
         // also need this guarantee even if no caller selects the field.
         if owner.kind() == K::FnItem {
@@ -422,7 +422,7 @@ fn collect_one<'r>(
             None,
         ));
     }
-    if member.kind() == K::StructItem {
+    if matches!(member.kind(), K::StructItem | K::EnumItem) {
         // Record the resolved name reads made by the layout checker.
         for token in owner
             .children()
@@ -444,6 +444,7 @@ fn collect_one<'r>(
                 name,
                 fields: member
                     .child(K::FieldList)
+                    .or_else(|| member.child(K::VariantList))
                     .into_iter()
                     .flat_map(|list| list.children())
                     .filter(|n| n.kind() == K::Splice)
@@ -622,6 +623,8 @@ pub(super) fn collect(
             };
             if !attaches
                 && list.child(K::FnItem).is_none()
+                && list.child(K::Variant).is_none()
+                && list.child(K::EnumItem).is_none()
                 && list.child(K::Field).is_none()
                 && list.child(K::StructItem).is_none()
                 && list.child(K::ConstItem).is_none()
