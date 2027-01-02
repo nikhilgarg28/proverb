@@ -244,6 +244,8 @@ pub(super) fn expand(
     let mut close_args = Tokens::default();
     let mut finish_args = Tokens::default();
     let mut moves = Tokens::default();
+    let mut images = Tokens::default();
+    let relation = quote!([lib] "::partial::reinterprets");
     let mut leaves = Leaves {
         library: quote!([lib]),
         ..Leaves::default()
@@ -276,6 +278,7 @@ pub(super) fn expand(
         let slot;
         let image;
         let forward;
+        let obtain;
         finish_args.splice(&quote!([evidence] ","));
         if let Some(child) = derived(world, id, ty) {
             // Name a local companion directly. An unresolved associated
@@ -283,6 +286,7 @@ pub(super) fn expand(
             // potential representations during the size-cycle check.
             slot = companion_path(world, file.module, child, ty, input, false)?;
             let constructor = companion_path(world, file.module, child, ty, input, true)?;
+            obtain = quote!([t] "::converts()");
             image = quote!([t] "::opened(v." [field] ")");
             let mut bindings = Tokens::default();
             let nested = nested_empty(
@@ -310,6 +314,7 @@ pub(super) fn expand(
             );
         } else {
             slot = quote!([lib] "::partial::Slot<" [t] ">");
+            obtain = quote!([lib] "::partial::slot_image<" [t] ">()");
             image = quote!([lib] "::partial::Slot::Init(v." [field] ")");
             leaves.add(&field);
             close_args
@@ -326,6 +331,24 @@ pub(super) fn expand(
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
+        // Lift each field law to a law on snapshots of the whole record.
+        let laws = Tokens::ident(format!("_laws{}", parts.len()));
+        let to = Tokens::ident(format!("to{}", parts.len()));
+        let from = Tokens::ident(format!("from{}", parts.len()));
+        let project = if derived(world, id, ty).is_some() {
+            quote!([t] "::opened(x)")
+        } else {
+            quote!([lib] "::partial::Slot::Init(x)")
+        };
+        let up = Tokens::ident(format!("_up{}", parts.len()));
+        let down = Tokens::ident(format!("_down{}", parts.len()));
+        images.splice(&quote!(
+            "let" [laws] "=" [obtain] ";"
+            "let" [to] ": @(forall |x: Snap<" [t] ">|" [relation] "<" [t] "," [slot] ">(x," [project] ")) = _;"
+            "let" [from] ": @(forall |x: Snap<" [t] ">|" [relation] "<" [slot] "," [t] ">(" [project] ",x)) = _;"
+            "let" [up] ": @(forall |v: Snap<Self>|" [relation] "<" [t] "," [slot] ">(v." [field] "," [image] ")) = |v: Snap<Self>|" [to] "(v." [field] ");"
+            "let" [down] ": @(forall |v: Snap<Self>|" [relation] "<" [slot] "," [t] ">(" [image] ",v." [field] ")) = |v: Snap<Self>|" [from] "(v." [field] ");"
+        ));
         finish.splice(&quote!([field] ":" [part] ","));
         parts.push((field, slot, forward));
     }
@@ -352,6 +375,21 @@ pub(super) fn expand(
         [companion] "{" [empty] "} } }"
         )
     };
+    let partial = quote!([companion][args]);
+    let size = quote!([lib] "::mem::layout_size");
+    let align = quote!([lib] "::mem::layout_align");
+    let show = quote!([lib] "::partial::internal_images");
+    let converts = quote!(
+        "#[attr(Erase)] fn converts() -> ("
+        "to: @(forall |v: Snap<Self>|" [relation] "<Self," [partial] ">(v, Self::opened(v))),"
+        "from: @(forall |v: Snap<Self>|" [relation] "<" [partial] ", Self>(Self::opened(v), v)),"
+        "size: @(" [size] "<" [partial] ">() ===" [size] "<Self>()),"
+        "align: @(" [align] "<" [partial] ">() ===" [align] "<Self>()),"
+        ") {" [images]
+        [show] "<Self, Self," [partial] ">(|v: Snap<Self>| v, |v: Snap<Self>| Self::opened(v));"
+        [show] "<Self," [partial] ", Self>(|v: Snap<Self>| Self::opened(v), |v: Snap<Self>| v);"
+        "(_, _, _, _) }"
+    );
     Some(quote!(
         [repr] [public] "struct" [companion] [written] "{" [fields] "}"
         [constructor]
@@ -367,7 +405,7 @@ pub(super) fn expand(
         "logic fn closes(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) {"
         [full_fields] [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
         "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }"
-        "}"
+        [converts] "}"
         "impl" [written] [companion] [args] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
         [original] [args] "::opened(v) === p) {" [restore] "}"

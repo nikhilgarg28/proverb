@@ -1,6 +1,8 @@
 // Slots have a logical variant. Every read needs evidence for Init.
 pub use std::heap::Slot;
-use foundation::mem::reinterprets;
+pub use foundation::mem::reinterprets;
+use foundation::mem::{layout_size, layout_align, reinterpret, view_as, view_mut_from};
+use foundation::logical::{subst, sym, trans};
 
 #[attr(Erase)]
 pub trusted "a filled slot stores its value at offset 0, and nothing else"
@@ -99,6 +101,14 @@ pub trait Partible {
 
     logic fn returns(v: Snap<Self>)
         -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Self::Partial>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Self::Partial, Self>(Self::opened(v), v)),
+        size: @(layout_size<Self::Partial>() === layout_size<Self>()),
+        align: @(layout_align<Self::Partial>() === layout_align<Self>()),
+    );
 }
 
 pub type Partial<T: Partible> = <T as Partible>::Partial;
@@ -108,6 +118,115 @@ pub type Partial<T: Partible> = <T as Partible>::Partial;
 pub fn internal_end_empty<T: ?Discard + ?Send>(s: Slot<T>)
     needs(@(s === Slot::Uninit))
 {
+}
+
+// Lift a fieldwise conversion at a call, where the checker can open
+// the linked pair of records.
+#[attr(Erase)]
+pub fn internal_images<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    get: Snap<X> -> Snap<A>, put: Snap<X> -> Snap<B>,
+)
+    needs(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))))
+    gives(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))))
+{
+}
+
+logic fn full_image<T: Partible + ?Discard>(
+    p: Snap<Partial<T>>,
+    h: @(T::full(p)),
+    from: @(forall |v: Snap<T>| reinterprets<Partial<T>, T>(T::opened(v), v)),
+) -> @(reinterprets<Partial<T>, T>(p, T::value(p, h))) {
+    let v = T::value(p, h);
+    subst(T::closes(p, h), |q: Snap<Partial<T>>| reinterprets<Partial<T>, T>(q, v), from(v))
+}
+
+logic fn unique<T: Partible + ?Discard>(
+    y: Snap<T>,
+    z: Snap<T>,
+    same: @(T::opened(y) === T::opened(z)),
+) -> @(y === z) {
+    let known: @(T::full(T::opened(y)) ==> T::value(T::opened(y), T::opens(y)) === y) = |_h| T::returns(y);
+    let moved: @(T::full(T::opened(z)) ==> T::value(T::opened(z), T::opens(z)) === y) =
+        subst(same, |p: Snap<Partial<T>>| T::full(p) ==> T::value(p, _) === y, known);
+    trans(sym(moved(T::opens(z))), T::returns(z))
+}
+
+pub fn finish<T: Partible + ?Discard>(p: Partial<T>) -> (v: T)
+    needs(h: @(T::full(snap!(p))))
+    gives(@(T::opened(snap!(v)) === snap!(p)))
+{
+    let images = T::converts();
+    let closed = T::closes(snap!(p), h);
+    let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p),h))) = full_image<T>(snap!(p), h, _);
+    reinterpret<Partial<T>, T>(p, T::value(snap!(p), h)) # (image)
+}
+
+pub fn open<T: Partible + ?Discard>(v: T) -> (p: Partial<T>)
+    gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
+{
+    let images = T::converts();
+    let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
+    let x = snap!(v);
+    let full = T::opens(x);
+    let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
+    reinterpret<T, Partial<T>>(v, T::opened(x)) # (image)
+}
+
+pub fn finish_ref<T: Partible + ?Discard>(p: &Partial<T>) -> (v: &T)
+    needs(h: @(T::full(snap!(p))))
+    gives(@(T::opened(snap!(v)) === snap!(p)))
+{
+    let images = T::converts();
+    let closed = T::closes(snap!(p), h);
+    let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p),h))) = full_image<T>(snap!(p), h, _);
+    view_as<Partial<T>, T>(&p, T::value(snap!(p), h)) # (image, _)
+}
+
+pub fn open_ref<T: Partible + ?Discard>(v: &T) -> (p: &Partial<T>)
+    gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
+{
+    let images = T::converts();
+    let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
+    let x = snap!(v);
+    let full = T::opens(x);
+    let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
+    view_as<T, Partial<T>>(&v, T::opened(x)) # (image, _)
+}
+
+
+pub fn finish_mut<T: Partible + ?Discard>(p: &mut Partial<T>) -> (v: &mut T)
+    needs(h: @(T::full(snap!(p))))
+    gives(
+        @(T::opened(snap!(v)) === snap!(p)),
+        @(snap!(final!(p)) === T::opened(snap!(final!(v)))),
+        @(T::full(snap!(final!(p)))),
+    )
+{
+    let images = T::converts();
+    let q = snap!(p);
+    let one: @(forall |y: Snap<T>| forall |z: Snap<T>| T::opened(y) === T::opened(z) ==> y === z) =
+        |y, z, same| unique<T>(y, z, same);
+    let write: Snap<T> -> Snap<Partial<T>> = |x: Snap<T>| T::opened(x);
+    let all: @(forall |x: Snap<T>| T::full(write(x))) = |x| T::opens(x);
+    let full: @(forall |x: Snap<T>| forall |r: Snap<Partial<T>>| r === write(x) ==> T::full(r)) =
+        |x, r, e| subst(sym(e), |u: Snap<Partial<T>>| T::full(u), T::opens(x));
+    view_mut_from<Partial<T>, T>(&mut p, T::value(q, h), write)
+        # (_, T::closes(q, h), one, _, _)
+}
+
+#[attr(Erase)]
+fn scalar_images<T: ?Discard + ?Send>() -> (
+    to: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+    from: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+    size: @(layout_size<Slot<T>>() === layout_size<T>()),
+    align: @(layout_align<Slot<T>>() === layout_align<T>()),
+) {
+    let _images = slot_image<T>();
+    let to: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))) = _;
+    let from: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)) = _;
+    let size: @(layout_size<Slot<T>>() === layout_size<T>()) = _;
+    let align: @(layout_align<Slot<T>>() === layout_align<T>()) = _;
+    (to, from, size, align)
 }
 
 //#each
@@ -164,5 +283,15 @@ impl Partible for {T} {
         -> @(Self::value(Self::opened(v), Self::opens(v)) === v)
     {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<{T}>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<{T}>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<{T}>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<{T}>>() === layout_align<Self>()),
+    ) {
+        scalar_images<{T}>()
     }
 }

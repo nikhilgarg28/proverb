@@ -2,7 +2,9 @@
 
 // Slots have a logical variant. Every read needs evidence for Init.
 pub use std::heap::Slot;
-use foundation::mem::reinterprets;
+pub use foundation::mem::reinterprets;
+use foundation::mem::{layout_size, layout_align, reinterpret, view_as, view_mut_from};
+use foundation::logical::{subst, sym, trans};
 
 #[attr(Erase)]
 pub trusted "a filled slot stores its value at offset 0, and nothing else"
@@ -123,6 +125,14 @@ pub trait Partible {
     );
 
     logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Self::Partial>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Self::Partial, Self>(Self::opened(v), v)),
+        size: @(layout_size<Self::Partial>() === layout_size<Self>()),
+        align: @(layout_align<Self::Partial>() === layout_align<Self>()),
+    );
 }
 
 pub type Partial<T: Partible> = <T as Partible>::Partial;
@@ -130,6 +140,116 @@ pub type Partial<T: Partible> = <T as Partible>::Partial;
 // A field can be known empty by an equation about its model. Use
 // that equation at the call and check the selection on the parameter.
 pub fn internal_end_empty<T: ?Discard + ?Send>(s: Slot<T>) needs(@(s === Slot::Uninit)) {}
+
+// Lift a fieldwise conversion at a call, where the checker can open
+// the linked pair of records.
+#[attr(Erase)]
+pub fn internal_images<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    get: Snap<X> -> Snap<A>,
+    put: Snap<X> -> Snap<B>,
+)
+    needs(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))))
+    gives(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))))
+{}
+
+logic fn full_image<T: Partible + ?Discard>(
+    p: Snap<Partial<T>>,
+    h: @(T::full(p)),
+    from: @(forall |v: Snap<T>| reinterprets<Partial<T>, T>(T::opened(v), v)),
+) -> @(reinterprets<Partial<T>, T>(p, T::value(p, h))) {
+    let v = T::value(p, h);
+    subst(T::closes(p, h), |q: Snap<Partial<T>>| reinterprets<Partial<T>, T>(q, v), from(v))
+}
+
+logic fn unique<T: Partible + ?Discard>(
+    y: Snap<T>,
+    z: Snap<T>,
+    same: @(T::opened(y) === T::opened(z)),
+) -> @(y === z) {
+    let known: @(T::full(T::opened(y)) ==> T::value(T::opened(y), T::opens(y)) === y) =
+        |_h| T::returns(y);
+    let moved: @(T::full(T::opened(z)) ==> T::value(T::opened(z), T::opens(z)) === y) =
+        subst(same, |p: Snap<Partial<T>>| T::full(p) ==> T::value(p, _) === y, known);
+    trans(sym(moved(T::opens(z))), T::returns(z))
+}
+
+pub fn finish<T: Partible + ?Discard>(p: Partial<T>) -> (v: T)
+    needs(h: @(T::full(snap!(p))))
+    gives(@(T::opened(snap!(v)) === snap!(p)))
+{
+    let images = T::converts();
+    let closed = T::closes(snap!(p), h);
+    let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p), h))) =
+        full_image<T>(snap!(p), h, _);
+    reinterpret<Partial<T>, T>(p, T::value(snap!(p), h)) # (image)
+}
+
+pub fn open<T: Partible + ?Discard>(v: T) -> (p: Partial<T>)
+    gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
+{
+    let images = T::converts();
+    let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
+    let x = snap!(v);
+    let full = T::opens(x);
+    let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
+    reinterpret<T, Partial<T>>(v, T::opened(x)) # (image)
+}
+
+pub fn finish_ref<T: Partible + ?Discard>(p: &Partial<T>) -> (v: &T)
+    needs(h: @(T::full(snap!(p))))
+    gives(@(T::opened(snap!(v)) === snap!(p)))
+{
+    let images = T::converts();
+    let closed = T::closes(snap!(p), h);
+    let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p), h))) =
+        full_image<T>(snap!(p), h, _);
+    view_as<Partial<T>, T>(&p, T::value(snap!(p), h)) # (image, _)
+}
+
+pub fn open_ref<T: Partible + ?Discard>(v: &T) -> (p: &Partial<T>)
+    gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
+{
+    let images = T::converts();
+    let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
+    let x = snap!(v);
+    let full = T::opens(x);
+    let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
+    view_as<T, Partial<T>>(&v, T::opened(x)) # (image, _)
+}
+
+pub fn finish_mut<T: Partible + ?Discard>(p: &mut Partial<T>) -> (v: &mut T)
+    needs(h: @(T::full(snap!(p))))
+    gives(
+        @(T::opened(snap!(v)) === snap!(p)),
+        @(snap!(final!(p)) === T::opened(snap!(final!(v)))),
+        @(T::full(snap!(final!(p)))),
+    )
+{
+    let images = T::converts();
+    let q = snap!(p);
+    let one: @(forall |y: Snap<T>| forall |z: Snap<T>| T::opened(y) === T::opened(z) ==> y === z) =
+        |y, z, same| unique<T>(y, z, same);
+    let write: Snap<T> -> Snap<Partial<T>> = |x: Snap<T>| T::opened(x);
+    let all: @(forall |x: Snap<T>| T::full(write(x))) = |x| T::opens(x);
+    let full: @(forall |x: Snap<T>| forall |r: Snap<Partial<T>>| r === write(x) ==> T::full(r)) =
+        |x, r, e| subst(sym(e), |u: Snap<Partial<T>>| T::full(u), T::opens(x));
+    view_mut_from<Partial<T>, T>(&mut p, T::value(q, h), write) # (_, T::closes(q, h), one, _, _)
+}
+
+#[attr(Erase)]
+fn scalar_images<T: ?Discard + ?Send>() -> (
+    to: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+    from: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+    size: @(layout_size<Slot<T>>() === layout_size<T>()),
+    align: @(layout_align<Slot<T>>() === layout_align<T>()),
+) {
+    let _images = slot_image<T>();
+    let to: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))) = _;
+    let from: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)) = _;
+    let size: @(layout_size<Slot<T>>() === layout_size<T>()) = _;
+    let align: @(layout_align<Slot<T>>() === layout_align<T>()) = _;
+    (to, from, size, align)
+}
 
 impl Partible for u8 {
     type Partial = Slot<u8>;
@@ -183,6 +303,16 @@ impl Partible for u8 {
 
     logic fn returns(v: Snap<u8>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<u8>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<u8>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<u8>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<u8>>() === layout_align<Self>()),
+    ) {
+        scalar_images<u8>()
     }
 }
 
@@ -240,6 +370,16 @@ impl Partible for u16 {
     logic fn returns(v: Snap<u16>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<u16>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<u16>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<u16>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<u16>>() === layout_align<Self>()),
+    ) {
+        scalar_images<u16>()
+    }
 }
 
 impl Partible for u32 {
@@ -295,6 +435,16 @@ impl Partible for u32 {
 
     logic fn returns(v: Snap<u32>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<u32>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<u32>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<u32>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<u32>>() === layout_align<Self>()),
+    ) {
+        scalar_images<u32>()
     }
 }
 
@@ -352,6 +502,16 @@ impl Partible for u64 {
     logic fn returns(v: Snap<u64>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<u64>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<u64>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<u64>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<u64>>() === layout_align<Self>()),
+    ) {
+        scalar_images<u64>()
+    }
 }
 
 impl Partible for u128 {
@@ -407,6 +567,16 @@ impl Partible for u128 {
 
     logic fn returns(v: Snap<u128>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<u128>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<u128>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<u128>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<u128>>() === layout_align<Self>()),
+    ) {
+        scalar_images<u128>()
     }
 }
 
@@ -464,6 +634,16 @@ impl Partible for usize {
     logic fn returns(v: Snap<usize>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<usize>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<usize>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<usize>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<usize>>() === layout_align<Self>()),
+    ) {
+        scalar_images<usize>()
+    }
 }
 
 impl Partible for i8 {
@@ -518,6 +698,16 @@ impl Partible for i8 {
 
     logic fn returns(v: Snap<i8>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<i8>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<i8>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<i8>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<i8>>() === layout_align<Self>()),
+    ) {
+        scalar_images<i8>()
     }
 }
 
@@ -575,6 +765,16 @@ impl Partible for i16 {
     logic fn returns(v: Snap<i16>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<i16>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<i16>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<i16>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<i16>>() === layout_align<Self>()),
+    ) {
+        scalar_images<i16>()
+    }
 }
 
 impl Partible for i32 {
@@ -630,6 +830,16 @@ impl Partible for i32 {
 
     logic fn returns(v: Snap<i32>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<i32>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<i32>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<i32>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<i32>>() === layout_align<Self>()),
+    ) {
+        scalar_images<i32>()
     }
 }
 
@@ -687,6 +897,16 @@ impl Partible for i64 {
     logic fn returns(v: Snap<i64>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<i64>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<i64>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<i64>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<i64>>() === layout_align<Self>()),
+    ) {
+        scalar_images<i64>()
+    }
 }
 
 impl Partible for i128 {
@@ -742,6 +962,16 @@ impl Partible for i128 {
 
     logic fn returns(v: Snap<i128>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<i128>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<i128>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<i128>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<i128>>() === layout_align<Self>()),
+    ) {
+        scalar_images<i128>()
     }
 }
 
@@ -799,6 +1029,16 @@ impl Partible for isize {
     logic fn returns(v: Snap<isize>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<isize>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<isize>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<isize>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<isize>>() === layout_align<Self>()),
+    ) {
+        scalar_images<isize>()
+    }
 }
 
 impl Partible for bool {
@@ -854,6 +1094,16 @@ impl Partible for bool {
 
     logic fn returns(v: Snap<bool>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<bool>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<bool>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<bool>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<bool>>() === layout_align<Self>()),
+    ) {
+        scalar_images<bool>()
     }
 }
 
@@ -911,6 +1161,16 @@ impl Partible for char {
     logic fn returns(v: Snap<char>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<char>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<char>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<char>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<char>>() === layout_align<Self>()),
+    ) {
+        scalar_images<char>()
+    }
 }
 
 impl Partible for f32 {
@@ -967,6 +1227,16 @@ impl Partible for f32 {
     logic fn returns(v: Snap<f32>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
     }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<f32>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<f32>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<f32>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<f32>>() === layout_align<Self>()),
+    ) {
+        scalar_images<f32>()
+    }
 }
 
 impl Partible for f64 {
@@ -1022,5 +1292,15 @@ impl Partible for f64 {
 
     logic fn returns(v: Snap<f64>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
         _
+    }
+
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Slot<f64>>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Slot<f64>, Self>(Self::opened(v), v)),
+        size: @(layout_size<Slot<f64>>() === layout_size<Self>()),
+        align: @(layout_align<Slot<f64>>() === layout_align<Self>()),
+    ) {
+        scalar_images<f64>()
     }
 }
