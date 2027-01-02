@@ -2200,7 +2200,7 @@ def ownModelCases : List TraitCase :=
     "a tuple in a tuple with a struct" ++
   at_ (.tuple [flip, .bool]) (tup [.shapeTy bools, boolTy]) (swapped := true)
     "a tuple whose model type is its snapshot type, with a struct" ++
-  at_ (.array flip (.lit 2)) (listTy (c "Pair")) "an array of structs" ++
+  at_ (.array flip (.lit 2)) (listTy 1 (c "Pair")) "an array of structs" ++
   (at_ (.named "Hold" [] [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
   (at_ (.named "Some1" [] [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
 
@@ -6429,7 +6429,7 @@ def arithCases : List Case := [
 /-- `List.length (fst b) = n` for `b : [u8; 2]`. -/
 def arrayLenIs (n : Nat) : KTm :=
   let E := intTy 8 false
-  apps (c "Eq" [1]) [c "Nat", listLen E (arrayList E (.nat 2) (v "b")), .nat n]
+  apps (c "Eq" [1]) [c "Nat", listLen 1 E (arrayList 1 E (.nat 2) (v "b")), .nat n]
 
 /-- `fn main(b: [u8; 2]) -> bool gives(@(len(b) = n)) { true # (snd b) }`:
 the length of an array's list is its type's, a fact its snapshot carries.
@@ -6437,7 +6437,7 @@ The list is the prelude's (`Lists.withLists`). -/
 def listCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
   let E := intTy 8 false
-  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy 1 E, arrayRange 1 E (.nat 2), v "b"]
   let main (n : Nat) : Sig :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
   let case (name : String) (n : Nat) (expect : String) : TraitCase :=
@@ -6791,7 +6791,7 @@ def logicFormCases (P : Program) : List TraitCase :=
   -- `struct Shown<T> { v: T }` with the model `List<ModelOf<T>>`, whose
   -- definition gives the empty list
   let shownOwn : OwnModel :=
-    { ty := listTy (.var (modelName "T")), fn := "shown_model", form := .parts [.model (.param "T")] }
+    { ty := listTy 1 (.var (modelName "T")), fn := "shown_model", form := .parts [.model (.param "T")] }
   let shown : StructDecl := { wrapDecl with name := "Shown", own := some shownOwn }
   let shownDef : ProofKernel.Definition :=
     let L := typeVarContext (2 ^ 63 - 1) "T"
@@ -6799,7 +6799,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     let (names, types) := telescope snaps L
     let shape : KTm := .shapeTy (.named "Shown" (.ofList [.var "T"]))
     let M : KTm := .var (modelName "T")
-    match lower snaps L names [] (.lam shape (.app (c "List.Nil" [1]) M)), lower snaps L names [] (.pi shape (listTy M)) with
+    match lower snaps L names [] (.lam shape (.app (c "List.Nil" [1]) M)), lower snaps L names [] (.pi shape (listTy 1 M)) with
     | .ok v, .ok t => { name := "shown_model", type := closePi types t, value := closeLam types v }
     | _, _ => { name := "shown_model", type := .sort 0, value := .sort 0 }
   -- `struct Marked<T> { b: bool }`
@@ -6833,7 +6833,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     { f { typeParams := [{ name := "T" }], params := [], ret := .owned .bool, needs := [{ name := "h", ty := .ty (eqE E E) }] } with
       name, body := call [X] (exact GX), expect }
   let T : Ty := .param "T"
-  let list (A : KTm) (form : Form KTm KTy) : Ty := as (listTy A) (.parts [form])
+  let list (A : KTm) (form : Form KTm KTy) : Ty := as (listTy 1 A) (.parts [form])
   let modelT := as (.var (modelName "T")) (.model T)
   let snapT := as (.var "T") (.snap T)
   let moves (name : String) (from_ to : Ty) (expect : String) : TraitCase :=
@@ -6863,7 +6863,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     same "the model of an integer type is `Nat`" (as nat (.model u8)) logicalNat,
     same "the snapshot type of a snapshot type" (as nat8 (.snap (as nat8 (.snap u8)))) (as nat8 (.snap u8)),
     same "`Snap<usize>` and `Snap<u64>`" (as (intTy 64 false) (.snap usize)) (as (intTy 64 false) (.snap u64)),
-    same "the model of a slice is the list of models" (as (listTy nat) (.model (.slice (wrapOf u8)))) (list nat (.model (wrapOf u8))),
+    same "the model of a slice is the list of models" (as (listTy 1 nat) (.model (.slice (wrapOf u8)))) (list nat (.model (wrapOf u8))),
     same "the model of a tuple is the tuple of models" (as unitTy (.model (.tuple [u8, wrapOf u8])))
       (as unitTy (.parts [.plain, .model (wrapOf u8)])),
     same "the snapshot type of a tuple is not the tuple of them" (as unitTy (.snap (.tuple [logicalNat, logicalNat])))
@@ -6876,8 +6876,8 @@ def logicFormCases (P : Program) : List TraitCase :=
     at_ "a parameter's snapshot type at a handle" (.ptr snapT) (.static u8) (.ptr (as nat8 (.snap u8))),
     same "lists of models of two types" (list nat (.model (wrapOf usize))) (list nat (.model (wrapOf u64))) other,
     same "lists of a type and of its snapshots" (list nat8 (.self u8)) (list nat8 (.snap u8)) other,
-    same "the model that a type declares" (as (listTy nat) (.model (shownOf u8))) (list nat .plain),
-    same "the model that a type declares, of another type's model" (as (listTy nat) (.model (shownOf (wrapOf u8)))) (list nat .plain) other,
+    same "the model that a type declares" (as (listTy 1 nat) (.model (shownOf u8))) (list nat .plain),
+    same "the model that a type declares, of another type's model" (as (listTy 1 nat) (.model (shownOf (wrapOf u8)))) (list nat .plain) other,
     same "two types with one mark" (as nat (.model (wrapOf u8))) (as boolTy (.model (wrapOf u8))) other,
     -- the exact type of a type in generic code, at a type argument
     at_ "a parameter's model at a struct" (.ptr modelT) (wrapOf u8) (.ptr (as (modelImage P (wrapOf u8)) (.model (wrapOf u8)))),
@@ -6889,7 +6889,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     at_ "a list of a parameter at a tuple" (.ptr (list (.var "T") (.self T))) (.tuple [logicalNat, logicalNat])
       (.ptr (list (image P (.tuple [logicalNat, logicalNat])) (.parts [.plain, .plain]))),
     at_ "a list of a parameter's models at a type that declares its own" (.ptr (list (.var (modelName "T")) (.model T))) (shownOf u8)
-      (.ptr (list (listTy nat) (.parts [.plain]))),
+      (.ptr (list (listTy 1 nat) (.parts [.plain]))),
     -- a value is of the type that it is to proofs, a type's argument is not
     moves "a value of a type of the logic at another form" (as nat (.model (wrapOf u8))) logicalNat "ok",
     moves "a struct of a type of the logic at another form" (markedOf (as nat (.model (wrapOf u8)))) (markedOf logicalNat) "core.check.return",
@@ -7107,7 +7107,7 @@ def propCases : List TraitCase :=
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
   let E := intTy 8 false
-  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy 1 E, arrayRange 1 E (.nat 2), v "b"]
   let main : Sig :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
   let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
@@ -7143,7 +7143,7 @@ def putSig : Sig :=
 /-- Test both the machine result and the range proof in the snapshot. -/
 def sliceLengthAt (width : Nat) : TraitCase :=
   let E := intTy 8 false
-  let n := listLen E (seqList E (sliceRange width E) (v "s"))
+  let n := listLen 1 E (seqList 1 E (sliceRange width 1 E) (v "s"))
   let size := CTy.int width false true
   { name := s!"slice length at {width} bits"
     sig := { params := [("s", .shr, .slice u8)], ret := .owned size
@@ -7161,10 +7161,10 @@ def coverCases : List TraitCase :=
   let three := arr (.lit 3)
   let listOf (T : Ty) (t : KTm) : KTm :=
     match T with
-    | .array _ n => seqList E (arrayRange E (lenTm n)) t
-    | _ => seqList E (sliceRange 64 E) t
+    | .array _ n => seqList 1 E (arrayRange 1 E (lenTm n)) t
+    | _ => seqList 1 E (sliceRange 64 1 E) t
   let sl : Ty := .slice u32
-  let same (a b : KTm) : KTy := .ty (eq (listTy E) a b)
+  let same (a b : KTm) : KTy := .ty (eq (listTy 1 E) a b)
   /- `fn take(x: &mut [u32], s: &[u32]) -> ((); h: @(final x's elements = s's))` -/
   let take : Sig :=
     { params := [("x", .mut, sl), ("s", .shr, sl)], ret := .owned (.tuple [])
@@ -7193,9 +7193,9 @@ def coverCases : List TraitCase :=
   let pair := .tuple [three, .bool]
   let rows := arr (.lit 3)
   let grid : Ty := .array rows (.lit 2)
-  let gridE := seqTy E (arrayRange E (.nat 3))
+  let gridE := seqTy 1 E (arrayRange 1 E (.nat 3))
   let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
-    apps (c "List.get" [1]) [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
+    apps (c "List.get" [1]) [gridE, seqList 1 gridE (arrayRange 1 gridE (.nat 2)) t, .nat i, h]
   let n : Len := .param "n"
   let wide := arr n
   [ case "an array lent whole as a slice holds what the callee left" left
@@ -7252,8 +7252,8 @@ def coverCases : List TraitCase :=
     case "one array of an array lent whole as a slice, not another"
       (main [("a", .mut, grid), ("s", .shr, sl)]
         (listOf rows (row (fin "a") 1 (apps (c "List.index_lt" [1]) [gridE,
-          seqList gridE (arrayRange gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
-          seqProof gridE (arrayRange gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
+          seqList 1 gridE (arrayRange 1 gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
+          seqProof 1 gridE (arrayRange 1 gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
       (call "take" [.mut (part (.elem (loc "a") (ixc 0) (embed (numeralLe 1 2))) 0 3), .shr (loc "s")]
         "h" [] (done (v "h"))) "core.check.join",
     case "an array lent whole in a tuple of places"
@@ -7288,13 +7288,117 @@ def descriptorCases : List TraitCase :=
     case "an accessor yields a struct around a slice exclusively" (wrapOf (.slice u32)) true
       (.field · "v") ]
 
+/-- Tuples and arrays that hold a `Note` are at its level, one above ordinary
+types, and so are the models of their values
+(`types.logical.model.structural`): a call to `seen` states a fact about the
+model of `p`. -/
+def sequenceModelAtItsLevelCases : List TraitCase :=
+  let base := flipCase [] [] "ok" "" (own := true)
+  let note : Ty := .named "Note" [] [] []
+  let at_ (u : ProofKernel.Univ) (A t : KTm) : KTm := apps (.const "Eq" [u]) [A, t, t]
+  let case (T : Ty) (M value : KTm) (expect name : String) (u : ProofKernel.Univ := 2)
+      (typeParams : List TyParam := []) : TraitCase :=
+    let m := KTm.app (.var (modelFnName "T")) (v "x")
+    let level := ProofKernel.Univ.param 1
+    { base with
+        name, expect, structs := base.structs ++ [noteDecl], inductives := base.inductives ++ bigInductives
+        fns := [("pair_get", pairGetSig),
+          ("seen", { typeParams := [{ name := "T", anyLevel := true }], params := [("x", .shr, .param "T")], ret := .owned .bool
+                     gives := [("pf", .ty (at_ level (.var (modelName "T")) m))] })]
+        bodies := [("pair_get", pairGetBody),
+          ("seen", .ret (.const (.bool true)) [.term (apps (.const "Eq.refl" [level]) [.var (modelName "T"), m])])]
+        sig := { typeParams, params := [("p", .shr, T)], ret := .owned .bool, gives := [("pf", .ty (at_ u M value))] }
+        body := .var "r" .bool
+          (.assign (loc "r") (.call { callee := .fn "seen", types := [T] } [.shr (loc "p")] [] ["h"] [])
+            (.ret (.copy (loc "r")) [.term (v "h")])) }
+  let tup (Ms : List KTm) := positional "()" (Ms.map .scalar)
+  let noteM := c "NoteM"
+  let byte := tup [noteM, c "Nat"]
+  -- an array of `(Flip, Note)`: each element's model swaps the `Flip`
+  let mixed : Ty := .tuple [.named "Flip" [] [] [], note]
+  let mixedS := positional "()" [.named "Flip" .nil, .named "Note" .nil]
+  let mixedM := tup [c "Pair", noteM]
+  let mapped (u v : ProofKernel.Univ) (x y : String) : KTm :=
+    let flip := KTm.field (.bound 0) "0"
+    listMap u v (.shapeTy mixedS) (.shapeTy mixedM)
+      (.lam (.shapeTy mixedS) (.record mixedM (.ofList
+        [apps (c "Pair.mk") [.field flip x, .field flip y], .app (c "NoteM.mk") (.field (.field (.bound 0) "1") "seen")])))
+      (arrayList 2 (.shapeTy mixedS) (.nat 2) (.var "p"))
+  [case (.tuple [note, u8]) (.shapeTy byte) (.model (v "p") (.shapeTy byte)) "ok" "the model of a tuple that holds a record",
+   case (.tuple [note, u8]) (.shapeTy byte) (.model (v "p") (.shapeTy byte)) (u := 1) "core.check.join"
+     "the model of a tuple that holds a record, at the level of ordinary types",
+   case (.tuple [.tuple [u8, note], note]) (.shapeTy (tup [.shapeTy (tup [c "Nat", noteM]), noteM]))
+     (.model (v "p") (.shapeTy (tup [.shapeTy (tup [c "Nat", noteM]), noteM]))) "ok"
+     "the model of a tuple in a tuple that hold records",
+   case (.tuple [note, .param "A", note]) (.shapeTy (tup [noteM, .var (modelName "A"), noteM]))
+     (.model (v "p") (.shapeTy (tup [noteM, .var (modelName "A"), noteM]))) "ok" (typeParams := [{ name := "A" }])
+     "the model of a tuple of records and a type parameter",
+   case (.array note (.lit 2)) (listTy 2 noteM) (.model (v "p") (listTy 2 noteM)) "ok" "the model of an array of records",
+   case (.array note (.lit 2)) (listTy 1 noteM) (.model (v "p") (listTy 1 noteM)) "core.check.join"
+     "the model of an array of records, as a list of ordinary values",
+   case (.slice note) (listTy 2 noteM) (.model (v "p") (listTy 2 noteM)) "ok" "the model of a slice of records",
+   case (.array (.array note (.lit 2)) (.lit 3)) (listTy 2 (listTy 2 noteM)) (.model (v "p") (listTy 2 (listTy 2 noteM))) "ok"
+     "the model of an array of arrays of records",
+   case (.array mixed (.lit 2)) (listTy 2 (.shapeTy mixedM)) (mapped 2 2 "b" "a") "ok"
+     "the model of an array of tuples of a record and a struct with its own model",
+   case (.array mixed (.lit 2)) (listTy 2 (.shapeTy mixedM)) (mapped 2 2 "a" "b") "core.check.join"
+     "the model of an array of tuples of a record and a struct with its own model, not its fields in order"]
+
+/-- What an array or a slice of `Note` holds is a list at the level of
+`Note` (`core.check.len`, `core.check.element`): of an array built of `n` and
+`m`, of one with an element replaced, of one repeated, of a slice's length, and of
+an array of a type parameter that any level may be given for. -/
+def sequenceAtItsLevelCases : List TraitCase :=
+  let note : Ty := .named "Note" [] [] []
+  let N := KTm.shapeTy (.named "Note" .nil)
+  let arr : Ty := .array note (.lit 2)
+  let R := arrayRange 2 N (.nat 2)
+  let get (i : Nat) : KTm :=
+    apps (c "List.get" [2]) [N, seqList 2 N R (v "result"), .nat i,
+      apps (c "List.index_lt" [2]) [N, seqList 2 N R (v "result"), .nat i, .nat 2, embed (numeralLe (i + 1) 2),
+        seqProof 2 N R (v "result")]]
+  let case (i : Nat) (which : String) (body : S) (expect name : String) : TraitCase :=
+    { name, expect, structs := [{ noteDecl with model := none, copy := true }], inductives := bigInductives.take 1
+      sig := { params := [("n", .val, note), ("m", .val, note)], ret := .owned arr
+               gives := [("pf", .ty (apps (c "Eq" [2]) [N, get i, v which]))] }
+      body := .var "a" arr body }
+  let done (which : String) : S := .ret (.copy (loc "a")) [.term (apps (c "Eq.refl" [2]) [N, v which])]
+  let built (rest : S) : S := .assign (loc "a") (.array note [.copy (loc "n"), .copy (loc "m")]) rest
+  let write (rest : S) : S :=
+    .assign (loc "a") (.array note [.copy (loc "n"), .copy (loc "n")])
+      (.var "o" note (.assign (loc "o") (.replace (.elem (loc "a") (ixc 1) (embed (numeralLe 2 2))) (.copy (loc "m"))) rest))
+  let sR := sliceRange 64 2 N
+  let len (u : ProofKernel.Univ) (expect name : String) : TraitCase :=
+    let n := listLen u N (seqList 2 N sR (v "s"))
+    { name, expect, structs := [{ noteDecl with model := none }], inductives := bigInductives.take 1
+      sig := { params := [("s", .shr, .slice note)], ret := .owned usz
+               gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") n))] }
+      body := .var "r" usz (.assign (loc "r") (.len (loc "s")) (.ret (.copy (loc "r")) [.term (refl (c "Nat") n)])) }
+  -- `fn f<T>(p: &[T; 2])`, for a `T` at any level
+  let generic (u : ProofKernel.Univ) (expect name : String) : TraitCase :=
+    let E := KTm.var "T"
+    let l := seqList u E (arrayRange u E (.nat 2)) (v "p")
+    { name, expect
+      sig := { typeParams := [{ name := "T", anyLevel := true }], params := [("p", .shr, .array (.param "T") (.lit 2))]
+               ret := .owned .bool, gives := [("pf", .ty (apps (c "Eq" [u]) [listTy u E, l, l]))] }
+      body := .ret (.const (.bool true)) [.term (apps (c "Eq.refl" [u]) [listTy u E, l])] }
+  [generic (.param 0) "ok" "the list of an array of a type at any level",
+   generic 1 "core.check.join" "the list of an array of a type at any level, as one of ordinary values",
+   case 1 "m" (built (done "m")) "ok" "an element of an array of records",
+   case 1 "n" (built (done "n")) "core.check.join" "another element of an array of records",
+   case 1 "m" (write (done "m")) "ok" "an element replaced in an array of records",
+   case 1 "n" (write (done "n")) "core.check.join" "an element replaced in an array of records, said to keep its value",
+   case 0 "n" (.assign (loc "a") (.repeated (.copy (loc "n")) (.lit 2)) (done "n")) "ok" "an element of a repeated record",
+   len 2 "ok" "the length of a slice of records",
+   len 1 "core.check.join" "the length of a slice of records, as a list of ordinary values"]
+
 /-- The contents of slices, ranges and array values (`core.check.len`,
 `core.check.element`): lists of the prelude, which the kernel computes
 where they are built of constants. -/
 def seqCases : List TraitCase :=
   let E8 := intTy 8 false
   let E32 := intTy 32 false
-  let sList := seqList E8 (sliceRange 64 E8) (v "s")
+  let sList := seqList 1 E8 (sliceRange 64 1 E8) (v "s")
   let lenSig (want : KTm) : Sig :=
     { params := [("s", .shr, .slice u8)], ret := .owned usz
       gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") want))] }
@@ -7317,7 +7421,7 @@ def seqCases : List TraitCase :=
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
       expect }
   let loan (name : String) (width : Nat) (ex : Bool) (expect : String) : TraitCase :=
-    let h := eq (c "Nat") (listLen E8 sList) (.nat 2)
+    let h := eq (c "Nat") (listLen 1 E8 sList) (.nat 2)
     case name
       { params := [("s", .shr, .slice u8)], ret := .owned .bool, needs := [{ name := "h", ty := .ty h }] }
       (.hold "a" ex (.fixed (loc "s") (.lit width) (v "h")) [] (.release "a" [] (retBool true))) expect
@@ -7325,8 +7429,8 @@ def seqCases : List TraitCase :=
    loan "a slice lent with evidence for a different width" 1 false "core.check.array-loan",
    loan "an array loan cannot upgrade a shared slice" 2 true "core.check.hold",
    textLength 6 "ok", textLength 2 "core.check.join",
-   case "a slice's len is its list's length" (lenSig (listLen E8 sList))
-     (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
+   case "a slice's len is its list's length" (lenSig (listLen 1 E8 sList))
+     (lenBody (loc "s") (refl (c "Nat") (listLen 1 E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
      (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
    case "an element of an array literal, computed" (u32Main 2)
@@ -7343,7 +7447,7 @@ def seqCases : List TraitCase :=
      body := withArray 3 lit (put 1 (readAt 1 (v "h"))), expect := "ok" },
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }] ++ coverCases ++
-  descriptorCases
+  descriptorCases ++ sequenceModelAtItsLevelCases ++ sequenceAtItsLevelCases
 
 /-- `fn f(a: &mut [Opt; 2], i: u64, j: u64; hi: @(i < 2), hj: @(j < 2)) -> bool` -/
 def twoIndexSig : Sig :=
@@ -7785,7 +7889,7 @@ def unionCases : List TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
   let observation (payload : KTm) : EnumDecl :=
     let source := KTm.shapeTy (.named "Slot" (.ofList [payload]))
-    let bytes := listTy (intTy 8 false)
+    let bytes := listTy 1 (intTy 8 false)
     let body := KTm.lam bytes (.lam source (.lam (c "Nat") (.lam (c "Nat") (.bound 3))))
     { slotDecl true with fixedLayout := true, storage := some body }
   [ case_ "a shared observation at the declared snapshot" (observation (.var "T")) (readSig "Full")
