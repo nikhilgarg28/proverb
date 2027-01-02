@@ -103,3 +103,71 @@ fn a_copy_can_use_a_guard_before_the_branch() {
         None,
     );
 }
+
+#[test]
+fn listed_copies_are_read_together_at_exits() {
+    let verify = |body: &str, expected| {
+        let pre = "fn g(x: u32) needs(@(x > 0)) {}
+                   fn l(x: u32, y: u32) needs(@(x < y)) {}";
+        check(&format!("{pre}\n{body}"), expected);
+    };
+    // two places in one fact
+    verify(
+        "fn two_places(n: u32, m: u32, c: bool) -> u32 {
+            let mut y: u32 = 0; let mut z: u32 = 0;
+            if c { y = n; z = m; if y < z { } else { return 1; } }
+            else { y = m; z = n; if y < z { } else { return 1; } }
+            l(y, z); n
+        }",
+        None,
+    );
+    // a join inside an arm
+    verify(
+        "fn nested(n: u32, m: u32, c: bool, d: bool) -> u32 {
+            let mut y: u32 = 0;
+            if c { if d { y = n; } else { y = m; } if y > 0 { } else { return 1; } }
+            else { y = m; if y > 0 { } else { return 1; } }
+            g(y); n
+        }",
+        None,
+    );
+    // the test comes before the copy and names its source
+    verify(
+        "fn src_then_copy(n: u32, m: u32, c: bool) -> u32 {
+            let mut y: u32 = 0;
+            if c { if n > 0 { } else { return 1; } y = n; }
+            else { if m > 0 { } else { return 1; } y = m; }
+            g(y); n
+        }",
+        None,
+    );
+    // two places that hold one value, at two exits
+    verify(
+        "fn loop_three(n: u32, m: u32) -> u32 {
+            let mut y: u32 = 0; let mut z: u32 = 0;
+            loop { y = m; z = y; if z > 0 { break; } y = n; z = y; if y > 0 { break; } }
+            g(z); g(y); n
+        }",
+        None,
+    );
+    // the copy is overwritten after the test
+    verify(
+        "fn stale_src(n: u32, m: u32, c: bool) -> u32 {
+            let mut y: u32 = 0;
+            if c { y = n; if y > 0 { } else { return 1; } y = m; }
+            else { y = m; if y > 0 { } else { return 1; } }
+            g(y); n
+        }",
+        Some("P0312"),
+    );
+    // each arm tests another place
+    verify(
+        "fn other_place(n: u32, m: u32, c: bool) -> u32 {
+            let mut y: u32 = 0; let mut z: u32 = 0;
+            if c { y = n; if y > 0 { } else { return 1; } }
+            else { z = m; if z > 0 { } else { return 1; } }
+            g(y); n
+        }",
+        Some("P0312"),
+    );
+}

@@ -286,24 +286,33 @@ fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -
         } else {
             *r#type
         };
-        // A copy of a still-visible variable has two names. Keep the
-        // original reading above and also try each listed place whose
-        // final content is that variable. Never chain substitutions
-        // through a place that was overwritten on the way to the join.
+        // A comparison may name two copied subjects. Consider each
+        // separately and both at once. Always substitute into the
+        // original reading so a later write cannot chain two copies.
+        let mut copies = Vec::new();
         for (value, place) in e.contents {
             let View::Var { x: source } = st.tm_view(*value) else {
                 continue;
             };
             let source = st.name(source);
-            if source == place || !read.any_var(st, &|v| v == source) {
-                continue;
+            if source != place && read.any_var(st, &|v| v == source) {
+                copies.push((source.to_owned(), mk::var(st, place)));
             }
-            let binding = (source.to_owned(), mk::var(st, place));
+        }
+        let mut offer = |bindings: &[(String, c::Tm)]| {
             out.push(Known {
                 name: x.clone(),
-                read: read.subst(st, &[binding]),
+                read: read.subst(st, bindings),
                 stated: *r#type,
             });
+        };
+        for (i, copy) in copies.iter().enumerate() {
+            offer(std::slice::from_ref(copy));
+            for other in &copies[..i] {
+                if copy.0 != other.0 {
+                    offer(&[copy.clone(), other.clone()]);
+                }
+            }
         }
     }
     out
