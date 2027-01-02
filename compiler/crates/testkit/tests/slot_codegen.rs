@@ -215,3 +215,32 @@ fn main(x: u32) -> u32 {
         }
     }
 }
+
+#[test]
+fn struct_conversions_erase_to_the_argument() {
+    let source = r#"
+use std::partial::{Partible, finish, open};
+
+#[derive(Partible)]
+struct Inner<T> { value: T }
+#[derive(Partible)]
+struct Outer { inner: Inner<u32> }
+
+fn main(x: u32) -> u32 {
+    let p = open(Outer { inner: Inner { value: x } });
+    let v: Outer = finish<Outer>(p);
+    v.inner.value
+}
+"#;
+    let ir = kernel(source, true);
+    let (llvm, _) = native(&ir, true);
+    let (_, rest) = llvm.split_once("@probe(").expect("exported conversion");
+    let (body, _) = rest.split_once('}').unwrap();
+    let instructions: Vec<_> = body
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.ends_with(':'))
+        .collect();
+    assert_eq!(instructions, ["ret i32 %a0"], "{llvm}");
+}
