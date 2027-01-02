@@ -142,8 +142,8 @@ impl Catalog {
             _ => None,
         };
         let head = a.receiver.head();
-        // an implementation with no head of its own is refused, but a match
-        // must not depend on that
+        // A blanket competes with every concrete receiver. For an open
+        // receiver the first bucket already includes all blankets.
         let open = head.and(found).map(|t| (t, None));
         found
             .map(|t| (t, head))
