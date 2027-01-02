@@ -254,7 +254,9 @@ path = {path}
             }
             Err(why) => format!("c-api unavailable: {why}"),
         };
-        let report = serde_json::json!({"package":name,"library":"core","notes":printed.notes,"c_api":c_api});
+        let tier = if printed.needs_std { "std" } else { "core" };
+        let report =
+            serde_json::json!({"package":name,"library":tier,"notes":printed.notes,"c_api":c_api});
         write(
             &stage,
             Path::new("report.json"),

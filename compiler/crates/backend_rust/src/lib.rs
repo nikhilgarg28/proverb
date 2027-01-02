@@ -1,4 +1,4 @@
-//! Source output for the checked, allocation-free subset of RFC 0248.
+//! Source output for the checked subset of RFC 0248.
 //! Physical syntax orders declarations and comments. Operations and types
 //! always come from the declaration passed to elaboration.
 mod body;
@@ -7,6 +7,7 @@ mod environment;
 pub use environment::adapters;
 mod host;
 mod imports;
+mod storage;
 mod trivia;
 
 use constants::Constants;
@@ -33,6 +34,7 @@ pub struct Note {
 
 #[derive(Default)]
 pub struct Output {
+    pub needs_std: bool,
     pub files: BTreeMap<PathBuf, String>,
     pub notes: Vec<Note>,
 }
@@ -141,6 +143,12 @@ impl Item<'_, '_> {
 
     fn ty(&self, id: TyId) -> Result<String> {
         let d = self.decl;
+        if let Some(elem) = storage::vector(d, id) {
+            return Ok(format!("Vec<{}>", self.ty(elem)?));
+        }
+        if let Some(elem) = storage::boxed(d, id, self.records) {
+            return Ok(format!("Box<{}>", self.ty(elem)?));
+        }
         Ok(match d.ty(id) {
             Ty::Int(i) => integer(*i).into(),
             Ty::Bool => "bool".into(),
@@ -191,13 +199,14 @@ impl Item<'_, '_> {
             DeclKind::Fn(f) if foreign && visibility.is_empty() => return self.import(f, node),
             _ if foreign => return Err(format!("unsupported C import `{id}`")),
             DeclKind::Struct(s)
-                if ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
-                    && !s.linear
-                    && !s.tuple
-                    && !s.drops
-                    && !s.logical
-                    && s.type_params.is_empty()
-                    && s.indices.is_empty() =>
+                if storage::owned_record(d)
+                    || ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
+                        && !s.linear
+                        && !s.tuple
+                        && !s.drops
+                        && !s.logical
+                        && s.type_params.is_empty()
+                        && s.indices.is_empty() =>
             {
                 if s.copy {
                     out += "#[derive(Clone, Copy)]\n";
@@ -235,15 +244,18 @@ impl Item<'_, '_> {
                 if test && !matches!(d.ty(f.ret), Ty::Tuple(parts) if parts.is_empty()) {
                     return Err("only unit tests returning () are supported".into());
                 }
+                if !storage::drops(d, self.records) {
+                    return Err("the destructor requires more than an integer buffer, derived Drop and ambient Malloc".into());
+                }
                 if f.attrs.trusted
                     || !f.type_params.is_empty()
                     || !f.generic.is_empty()
-                    || !f.ret_mode.is_val()
+                    || !(f.ret_mode.is_val()
+                        || f.ret_mode == Mode::Shr && matches!(d.ty(f.ret), Ty::Slice(_)))
                     || !f.ret_places.is_empty()
                     || !f.logical_results.is_empty()
                     || !f.opaque.is_empty()
                     || !f.wheres.is_empty()
-                    || !d.drops.is_empty()
                     || !d.undropped.is_empty()
                 {
                     return Err("trusted, generic, linear or borrowed-result function".into());
@@ -307,6 +319,8 @@ impl Item<'_, '_> {
                     if !p.mode.is_val()
                         && !matches!(d.ty(p.ty), Ty::Slice(_))
                         && host::object(d, p.ty, self.records).is_none()
+                        && storage::owned(d, p.ty, self.records).is_none()
+                        && storage::vector(d, p.ty).is_none()
                     {
                         return Err("a non-slice reference".into());
                     }
@@ -338,7 +352,7 @@ impl Item<'_, '_> {
                 out += &format!("fn {id}({})", params.join(", "));
                 let ret = self.ty(f.ret)?;
                 if ret != "()" {
-                    out += &format!(" -> {ret}");
+                    out += &format!(" -> {}{ret}", sigil(f.ret_mode));
                 }
                 out.push(' ');
                 out += &printed;
@@ -378,7 +392,7 @@ fn module(
         for a in node.children().filter(|n| n.kind() == Kind::Attr) {
             let text = a.text(comments.text);
             match (node.kind(), text) {
-                (Kind::StructItem, "#[derive(Copy)]") => {}
+                (Kind::StructItem, "#[derive(Copy)]" | "#[derive(Drop)]") => {}
                 (Kind::FnItem, "#[test]") => test = true,
                 _ => return Err(format!("attribute `{text}`")),
             }
@@ -427,6 +441,12 @@ fn module(
                 let body = node.child(Kind::ItemList).ok_or("empty C import")?;
                 module(body, path, decls, names, records, comments, out)?;
                 comments.before(span.end, out);
+            }
+            Kind::UseItem
+                if vis.is_empty() && node.text(comments.text) == "use std::ops::abort;" =>
+            {
+                comments.note(span.start, "abort mapped to std::process::abort");
+                comments.erased(span.end, out);
             }
             Kind::UseItem if vis.is_empty() && host::permission_use(node, comments.text) => {
                 comments.note(span.start, "shared permission import erased");
@@ -501,6 +521,24 @@ pub fn emit(
     let mut names = BTreeSet::new();
     let mut records = BTreeMap::new();
     for d in trees {
+        if !output.needs_std
+            && d.paths.iter().any(|path| {
+                matches!(
+                    &**path,
+                    "foundation::result::Result::or_abort" | "foundation::ops::abort"
+                )
+            })
+        {
+            output.needs_std = true;
+            output.notes.push(Note {
+                file: root.to_owned(),
+                line: 1,
+                reason: format!(
+                    "std required for a non-unwinding abort in `{}`",
+                    d.path_of(d.path)
+                ),
+            });
+        }
         if matches!(d.kind, DeclKind::Struct(_)) {
             records.insert(d.path_of(d.path), d);
         }
@@ -542,7 +580,10 @@ pub fn emit(
         let original = parse_module(source);
         let mut out = String::new();
         if relative == root {
-            out.push_str("#![no_std]\n#![allow(dead_code)]\n");
+            if !output.needs_std {
+                out.push_str("#![no_std]\n");
+            }
+            out.push_str("#![allow(dead_code)]\n");
         }
         let mut comments = Trivia {
             text: source,
@@ -561,6 +602,9 @@ pub fn emit(
         )
         .map_err(|e| format!("{}: {e}", relative.display()))?;
         comments.before(u32::MAX, &mut out);
+        if relative == root && output.needs_std {
+            out.push_str("\nmod proverb_storage;\n");
+        }
         if relative == root && !tests.is_empty() {
             out.push_str(include_str!("testing.rs.in"));
         }
@@ -574,6 +618,17 @@ pub fn emit(
         {
             return Err(format!("duplicate file {path}"));
         }
+    }
+    if output.needs_std
+        && output
+            .files
+            .insert(
+                root.with_file_name("proverb_storage.rs"),
+                include_str!("storage.rs.in").to_owned(),
+            )
+            .is_some()
+    {
+        return Err("a module already uses the name `proverb_storage`".into());
     }
     Ok(output)
 }

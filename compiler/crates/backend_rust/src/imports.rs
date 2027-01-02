@@ -11,7 +11,12 @@ impl Imports {
     pub fn collect(list: Node<'_>, text: &str, module: &[String]) -> Result<Self> {
         let mut imports = Self::default();
         for item in list.children().filter(|n| n.kind() == Kind::UseItem) {
-            if crate::host::permission_use(item, text) {
+            if crate::host::permission_use(item, text)
+                || matches!(
+                    item.text(text),
+                    "use std::vec::Vec;" | "use std::boxed::Box;" | "use std::ops::abort;"
+                )
+            {
                 continue;
             }
             let tree = item.child(Kind::UseTree).ok_or("unsupported import")?;

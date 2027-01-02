@@ -16,7 +16,9 @@ machine integers, booleans, borrowed slices, plain Copy C records and
 
 A public C entry with a supported signature becomes a safe Rust function.
 An ordinary public function stays inside the crate, with proof obligations
-in its documentation. The C adapters below cover a subset of those signatures. Package dependencies, generics, allocation, arbitrary callbacks and trusted bodies are outside this step.
+in its documentation. The C adapters below cover a subset of those signatures.
+Package dependencies, generics, arbitrary callbacks and trusted bodies
+are outside this step.
 Unsupported selections or operations stop publication.
 
 ## Source and meaning
@@ -94,3 +96,19 @@ The host must preserve the controls it received, including around any
 nested call, and may never unwind into the generated code. The integration
 test links a writer to a host, exercises null and non-empty buffers, and
 checks that a safe client cannot re-export the function.
+
+## Owned buffers
+
+A builder with derived drop can have private scalar fields and vectors
+of integers using Malloc. For this subset the source never observes
+capacity or allocator identity. Rust owns the buffers and the box
+throughout. A C host can hold the opaque pointer, lend it, and return it
+for destruction. The adapter reconstructs a box only on that last call.
+A slice result borrows the builder and crosses as a pointer and length.
+
+The storage helpers reserve fallibly before inserting. A failed push
+returns its element. A failed box allocation returns the original value.
+The caller of `or_abort` asks to end the process on error, so this path
+requires `std`. The generated library never chooses a global allocator.
+A different allocator, a linear object or a handwritten destructor
+requires further checks and is refused in this subset.

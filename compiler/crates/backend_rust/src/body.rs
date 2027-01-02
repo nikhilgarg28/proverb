@@ -1,6 +1,6 @@
 //! Only the resolved operation decides what Rust to write. In particular a
 //! call to a user function called truncate is an ordinary call.
-use crate::{Item, Result, integer, name};
+use crate::{Item, Result, integer, name, storage};
 use proverb_syntax::Kind;
 use proverb_typed::{
     BindMode, Block, Entry, Expr, ExprKind as E, FnDecl, LenKey, Link, Lit, LocalId, Mode, PatKind,
@@ -252,6 +252,14 @@ impl Body<'_, '_, '_> {
         }))
     }
 
+    fn receiver(&mut self, e: &Expr) -> Result<String> {
+        if let E::Borrow { place, .. } = &e.kind {
+            self.expr(place, POSTFIX)
+        } else {
+            self.expr(e, POSTFIX)
+        }
+    }
+
     fn expr(&mut self, e: &Expr, min: u8) -> Result<String> {
         let item = self.item.decl;
         let (mut text, precedence) = match &e.kind {
@@ -261,6 +269,10 @@ impl Body<'_, '_, '_> {
             }
             E::Use { place, .. } => return self.expr(place, min),
             E::Borrow { mode, place } => {
+                if matches!(item.ty(place.ty), Ty::Slice(_)) && matches!(place.kind, E::Call { .. })
+                {
+                    return self.expr(place, min);
+                }
                 if let E::Local(id) = place.kind
                     && self.loans[id.0 as usize] != Mode::Val
                 {
@@ -437,6 +449,50 @@ impl Body<'_, '_, '_> {
                         .unwrap_or(path);
                     let (owner, method) = path.rsplit_once("::").unwrap_or(("", path));
                     match (owner, method, args.as_slice()) {
+                        ("ops", "abort", []) => ("std::process::abort()".into(), POSTFIX),
+                        ("result::Result", "or_abort", [result]) => (
+                            format!(
+                                "crate::proverb_storage::or_abort({})",
+                                self.expr(result, 0)?
+                            ),
+                            POSTFIX,
+                        ),
+                        ("result::Result", "is_err", [result]) => {
+                            (format!("{}.is_err()", self.receiver(result)?), POSTFIX)
+                        }
+                        ("vec::Vec", "new", []) if storage::vector(item, e.ty).is_some() => {
+                            ("Vec::new()".into(), POSTFIX)
+                        }
+                        ("vec::Vec", "len" | "clear" | "as_slice", [v])
+                            if storage::vector(item, v.ty).is_some() =>
+                        {
+                            (format!("{}.{method}()", self.receiver(v)?), POSTFIX)
+                        }
+                        ("vec::Vec", "at", [v, i]) if storage::vector(item, v.ty).is_some() => (
+                            format!("{}[{}]", self.receiver(v)?, self.expr(i, 0)?),
+                            POSTFIX,
+                        ),
+                        ("vec::Vec", "push" | "extend_from_slice", [v, x])
+                            if storage::vector(item, v.ty).is_some() =>
+                        {
+                            (
+                                format!(
+                                    "crate::proverb_storage::try_{method}({}, {})",
+                                    self.expr(v, 0)?,
+                                    self.expr(x, 0)?
+                                ),
+                                POSTFIX,
+                            )
+                        }
+                        ("boxed::Box", "new", [x])
+                            if matches!(item.ty(e.ty), Ty::Adt {args,..}
+                            if args.first().is_some_and(|t| storage::boxed(item,*t,self.item.records).is_some())) =>
+                        {
+                            (
+                                format!("crate::proverb_storage::try_box({})", self.expr(x, 0)?),
+                                POSTFIX,
+                            )
+                        }
                         ("ops::Truncate", "truncate", [a])
                             if matches!(
                                 (item.ty(a.ty), item.ty(e.ty)),
@@ -503,7 +559,7 @@ impl Body<'_, '_, '_> {
                 }
             }
             E::Assign { place, value } => {
-                if !matches!(place.kind, E::Local(_) | E::Index { .. })
+                if !matches!(place.kind, E::Local(_) | E::Index { .. } | E::Field { .. })
                     || !matches!(
                         value.kind,
                         E::Local(_)

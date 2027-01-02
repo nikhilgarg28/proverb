@@ -827,3 +827,136 @@ int main(void) {
     write(link.join("src/lib.rs"), "pub use writer::append;\n");
     assert!(cargo(&link, &["check"], false).contains("private"));
 }
+
+#[cfg(all(
+    target_pointer_width = "64",
+    any(
+        all(target_arch = "x86_64", target_os = "linux"),
+        all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+    )
+))]
+#[test]
+fn owned_builder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let program = r#"use std::boxed::Box;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Builder {
+    /// Entries since the last restart point.
+    counter: usize,
+    buffer: Vec<u8, Malloc>,
+}
+
+pub extern fn builder_new() -> Box<Builder, Malloc> needs(&Heap, &Abort) {
+    Box::new(Builder { counter: 0, buffer: Vec::new() }).or_abort()
+}
+
+pub extern fn builder_free(_b: Box<Builder, Malloc>) {}
+
+pub extern fn builder_add(b: &mut Builder, key: &[u8]) needs(&Heap, &Abort) {
+    b.buffer.push(42).or_abort();
+    if b.buffer.extend_from_slice(&key).is_err() {
+        abort();
+    }
+    b.counter = b.counter.wrapping_add(1);
+}
+
+pub extern fn builder_finish(b: &Builder) -> &[u8] {
+    b.buffer.as_slice()
+}
+"#;
+    fixture(root, "builder", &[("lib.prvb", program)]);
+    run(&mut command(root, "builder"), true);
+    let out = root.join("builder-out");
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(
+        report.contains("c-api available") && report.contains("std required"),
+        "{report}"
+    );
+    let generated = fs::read_to_string(out.join("builder/src/lib.rs")).unwrap();
+    for expected in [
+        "/// Entries since the last restart point.",
+        "pub fn builder_new() -> Box<Builder>",
+        "try_push(",
+        "try_extend_from_slice(",
+        "std::process::abort()",
+    ] {
+        assert!(
+            generated.contains(expected),
+            "missing {expected} in {generated}"
+        );
+    }
+    let link = root.join("link");
+    write(
+        link.join("Cargo.toml"),
+        r#"[package]
+name = "builder_client"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+
+[dependencies]
+builder = { path = "../builder-out/builder", features = ["c-api"] }
+"#,
+    );
+    write(
+        link.join("src/lib.rs"),
+        r#"#![forbid(unsafe_code)]
+extern crate builder;
+#[test]
+fn append() {
+    let mut b = builder::builder_new();
+    builder::builder_add(&mut b, b"cat");
+    assert_eq!(builder::builder_finish(&b), b"*cat");
+}
+"#,
+    );
+    cargo(&link, &["test"], true);
+    cargo(&link, &["build", "--release"], true);
+    write(
+        root.join("host.c"),
+        r#"#include "api.h"
+#include <assert.h>
+#include <string.h>
+int main(void) {
+    struct Builder *b = builder_new();
+    builder_add(b, (const uint8_t *)"cat", 3);
+    assert(builder_finish(b).len == 4);
+    assert(memcmp(builder_finish(b).ptr, "*cat", 4) == 0);
+    builder_free(b);
+}
+"#,
+    );
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11",
+            "-Werror",
+            "-Ibuilder-out/builder",
+            "host.c",
+            "target/release/libbuilder_client.a",
+            "-lm",
+            "-lpthread",
+            "-ldl",
+            "-o",
+            "host",
+        ]),
+        true,
+    );
+    run(&mut Command::new(root.join("host")), true);
+    let bad = program.replace("derive(Drop)", "derive(!Discard)").replace(
+        "pub extern fn builder_free(_b: Box<Builder, Malloc>) {}",
+        "",
+    );
+    write(root.join("builder/src/lib.prvb"), bad);
+    let error = run(&mut command(root, "builder"), false);
+    assert!(error.contains("!Discard"), "{error}");
+}

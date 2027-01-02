@@ -1,7 +1,7 @@
 //! Foreign callers can enter with non-default CPU controls. Even a Rust
 //! prologue would be too early. Emit one assembly-only entry per symbol,
 //! and call the ordinary Rust implementation after establishing defaults.
-use crate::{Result, integer, name};
+use crate::{Result, integer, name, storage};
 use proverb_source_print::leaf;
 use proverb_typed::{DeclKind, IntTy, Ty, TyId, TypedDecl};
 use std::collections::BTreeMap;
@@ -83,7 +83,8 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
             "unsupported C entry `{id}`. Expected scalar or slice parameters and a plain result"
         )
     };
-    if !f.ret_mode.is_val()
+    if !(f.ret_mode.is_val()
+        || f.ret_mode == proverb_typed::Mode::Shr && matches!(d.ty(f.ret), Ty::Slice(_)))
         || !f.attrs.c_abi
         || f.attrs.trusted
         || f.attrs.erased
@@ -98,7 +99,16 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
     let mut args = Vec::new();
     let mut setup = String::new();
     for (i, p) in f.params.iter().enumerate() {
-        if p.mode.is_val() {
+        if p.mode.is_val() && storage::boxed(d, p.ty, records).is_some() {
+            params.push(format!("a{i}: *mut core::ffi::c_void"));
+            setup.push_str(&format!(
+                r#"
+        // SAFETY: foreign.caller returns exactly one unconsumed pointer
+        // from this library's Box::into_raw, with sole ownership.
+        let a{i} = unsafe {{ Box::from_raw(a{i}.cast()) }};
+"#
+            ));
+        } else if p.mode.is_val() {
             let ty = scalar(d, p.ty).ok_or_else(unsupported)?;
             params.push(format!("a{i}: {ty}"));
         } else if let Ty::Slice(elem) = d.ty(p.ty) {
@@ -108,6 +118,19 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
             params.push(format!("a{i}: {ptr} {ty}"));
             params.push(format!("n{i}: usize"));
             setup.push_str(&slice(i, mutable));
+        } else if let Some(path) = storage::owned(d, p.ty, records) {
+            let target = path.split_once("::").ok_or_else(unsupported)?.1;
+            let mutable = p.mode == proverb_typed::Mode::Mut;
+            let ptr = if mutable { "*mut" } else { "*const" };
+            let borrow = crate::sigil(p.mode);
+            params.push(format!("a{i}: {ptr} core::ffi::c_void"));
+            setup.push_str(&format!(
+                r#"
+        // SAFETY: foreign.caller lends a live object created here and
+        // excludes conflicting accesses throughout this loan.
+        let a{i} = unsafe {{ {borrow}*a{i}.cast::<crate::{target}>() }};
+"#
+            ));
         } else if let Some(path) = crate::host::object(d, p.ty, records) {
             let target = path.split_once("::").ok_or_else(unsupported)?.1;
             let mutable = p.mode == proverb_typed::Mode::Mut;
@@ -122,12 +145,28 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
         args.push(format!("a{i}"));
     }
     let slots = params.len();
+    let (_, target) = path.split_once("::").ok_or_else(unsupported)?;
+    let mut call = format!("crate::{target}({})", args.join(", "));
     let (result, words) = if slots > 8 {
         return Err(format!(
             "too many integer argument slots for C entry `{id}`"
         ));
     } else if matches!(d.ty(f.ret), Ty::Tuple(ts) if ts.is_empty()) {
         (String::new(), slots.to_string())
+    } else if storage::boxed(d, f.ret, records).is_some() {
+        call = format!("Box::into_raw({call}).cast()");
+        (" -> *mut core::ffi::c_void".to_owned(), slots.to_string())
+    } else if let Ty::Slice(elem) = d.ty(f.ret)
+        && f.ret_mode == proverb_typed::Mode::Shr
+    {
+        let elem = scalar(d, *elem).ok_or_else(unsupported)?;
+        call = format!(
+            "let value = {call};\ncrate::proverb_c_api::View {{ ptr: value.as_ptr(), len: value.len() }}"
+        );
+        (
+            format!(" -> crate::proverb_c_api::View<{elem}>"),
+            slots.to_string(),
+        )
     } else if let Some(ret) = scalar(d, f.ret) {
         (format!(" -> {ret}"), slots.to_string())
     } else if let Some(ret) = record(d, f.ret, records)
@@ -142,8 +181,6 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
         return Err(unsupported());
     };
     let params = params.join(", ");
-    let args = args.join(", ");
-    let (_, target) = path.split_once("::").ok_or_else(unsupported)?;
     Ok(format!(
         r#"
 // SAFETY: the header reserves this name. The C caller supplies valid
@@ -158,7 +195,7 @@ unsafe extern "C" fn {id}({params}){result} {{
 mod {id} {{
     pub(super) unsafe extern "C" fn call({params}){result} {{
         {setup}
-        crate::{target}({args})
+        {call}
     }}
 }}
 "#
@@ -194,6 +231,9 @@ pub fn adapters<'a>(trees: &[TypedDecl], exports: impl Iterator<Item = &'a str>)
         r#"
 #[cfg(not({TARGETS}))]
 compile_error!("Proverb C entries require CPU control support for this target");
+
+#[repr(C)]
+struct View<T> {{ ptr: *const T, len: usize }}
 
 #[cfg({TARGETS})]
 mod entries {{
