@@ -1,0 +1,9 @@
+//~ question: May a partial struct hold the authority to allocate?
+//~ spec: partial.derive.reject
+// Regression for the accepted rule in RFC 0216.
+
+use std::partial::Partible;
+use std::perm::Heap;
+
+#[derive(Partible)] //~ error[P0225]: `heap` holds a permission
+struct Builder { x: u32, heap: Heap }

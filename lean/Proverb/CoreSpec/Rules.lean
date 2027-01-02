@@ -692,6 +692,11 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | repeated {S S1 o T t n} :
       OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
       RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
+  /-- `[S::V; n]`: a variant without fields is made new for each element,
+  which copies nothing (`core.check.array.variant`). -/
+  | repeatedVariant {S ty vs v n} :
+      (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some [] →
+      RValOk S (.repeatedVariant ty v n) (.array ty n) (K.repeated ty (K.variant ty v []) n) S
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
@@ -840,6 +845,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os none [])
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
+  | repeatedVariant {T v n} : ErasedRVal (.repeatedVariant T v n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
   | transport {o T ps} : o.noStatic = true → ErasedRVal (.transport o T ps)

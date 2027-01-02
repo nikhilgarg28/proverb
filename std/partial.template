@@ -1,0 +1,168 @@
+// Slots have a logical variant. Every read needs evidence for Init.
+pub use std::heap::Slot;
+use foundation::mem::reinterprets;
+
+#[attr(Erase)]
+pub trusted "a filled slot stores its value at offset 0, and nothing else"
+fn slot_image<T: ?Discard + ?Send>() -> (
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+    back: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+);
+
+// Uninit has no payload. The proof covers every index of this owned
+// array, so ending it loses no value (Machine.forget_empty).
+pub trusted "an array of slots that are all `Uninit` owns nothing"
+fn forget_empty<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit));
+
+impl<T: ?Discard + ?Send> Slot<T> {
+    pub fn write(&mut self, x: T)
+        needs(@(self === Slot::Uninit))
+        gives(
+            @(snap!(final!(self)) === Slot::Init(snap!(x))),
+            @(final!(self) === Slot::Init(x)),
+            @(matches!(final!(self), Slot::Init(_))),
+        )
+    {
+        self = Slot::Init(x);
+    }
+
+    pub fn take(&mut self) -> (x: T)
+        needs(@(matches!(self, Slot::Init(_))))
+        gives(@(self === Slot::Init(x)), @(final!(self) === Slot::Uninit))
+    {
+        match std::mem::replace(&mut self, Slot::Uninit) {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+}
+
+// Internal support for compiler-generated Partible implementations.
+// These names must be visible from the deriving module. The public Slot
+// and Partible APIs do not require callers to invoke them.
+pub logic fn internal_apply<A: ?Send + Logical, B: ?Send + Logical, x: A, y: A>(
+    f: A -> B,
+    g: A -> B,
+    h: @(f === g),
+    e: @(x === y),
+) -> @(f(x) === g(y)) {
+    let one: @(f(x) === g(x)) = std::logical::congr(h, |r: A -> B| r(x));
+    std::logical::trans(one, std::logical::congr(e, g))
+}
+
+pub fn internal_into_value<T: ?Discard + ?Send>(s: Slot<T>) -> (v: T)
+    needs(@(matches!(s, Slot::Init(_))))
+    gives(@(snap!(s) === Slot::Init(snap!(v))))
+{
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+pub open logic fn internal_slot_value<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<T> {
+    match s { Slot::Init(v) => v, Slot::Uninit => unreachable(_), }
+}
+pub logic fn internal_recover<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> @(s === Slot::Init(internal_slot_value<T>(s,h))) {
+    match s {
+        Slot::Init(v) => {
+            let full: Snap<Slot<T>> = Slot::Init(v);
+            let known: @(matches!(full, Slot::Init(_)) ==> full === Slot::Init(internal_slot_value<T>(full, _))) = |_k| _;
+            let same: @(full === s) = _;
+            let moved: @(matches!(s, Slot::Init(_)) ==> s === Slot::Init(internal_slot_value<T>(s, _))) = std::logical::subst(same, |q: Snap<Slot<T>>| matches!(q, Slot::Init(_)) ==> q === Slot::Init(internal_slot_value<T>(q, _)), known);
+            moved(h)
+        },
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+// A partial representation and its two inverse maps on full values.
+// Self already permits linear types in trait declarations.
+pub trait Partible {
+    type Partial: ?Discard;
+
+    fn uninit() -> (p: Self::Partial) gives(@(snap!(p) === Self::nothing()));
+
+    open logic fn nothing() -> Snap<Self::Partial>;
+
+    open logic fn full(p: Snap<Self::Partial>) -> Prop;
+
+    open logic fn opened(v: Snap<Self>) -> Snap<Self::Partial>;
+
+    open logic fn value(p: Snap<Self::Partial>, h: @(Self::full(p))) -> Snap<Self>;
+
+    logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v)));
+
+    logic fn closes(p: Snap<Self::Partial>, h: @(Self::full(p)))
+        -> @(Self::opened(Self::value(p, h)) === p);
+
+    logic fn returns(v: Snap<Self>)
+        -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
+}
+
+pub type Partial<T: Partible> = <T as Partible>::Partial;
+
+// A field can be known empty by an equation about its model. Use
+// that equation at the call and check the selection on the parameter.
+pub fn internal_end_empty<T: ?Discard + ?Send>(s: Slot<T>)
+    needs(@(s === Slot::Uninit))
+{
+}
+
+//#each
+impl Partible for {T} {
+    type Partial = Slot<{T}>;
+
+    fn uninit() -> (p: Slot<{T}>) gives(@(snap!(p) === Self::nothing())) {
+        Slot::Uninit
+    }
+
+    open logic fn nothing() -> Snap<Slot<{T}>> {
+        Slot::Uninit
+    }
+
+    open logic fn full(p: Snap<Slot<{T}>>) -> Prop {
+        matches!(p, Slot::Init(_))
+    }
+
+    open logic fn opened(v: Snap<{T}>) -> Snap<Slot<{T}>> {
+        Slot::Init(v)
+    }
+
+    open logic fn value(p: Snap<Slot<{T}>>, h: @(Self::full(p))) -> Snap<{T}> {
+        match p {
+            Slot::Init(x) => x,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    logic fn opens(v: Snap<{T}>) -> @(Self::full(Self::opened(v))) {
+        _
+    }
+
+    logic fn closes(p: Snap<Slot<{T}>>, h: @(Self::full(p)))
+        -> @(Self::opened(Self::value(p, h)) === p)
+    {
+        match p {
+            Slot::Init(x) => {
+                let q: Snap<Slot<{T}>> = Slot::Init(x);
+                let known: @(Self::full(q) ==> Self::opened(Self::value(q, _)) === q) = |_k| _;
+                let same: @(q === p) = _;
+                let moved: @(Self::full(p) ==> Self::opened(Self::value(p, _)) === p) = std::logical::subst(
+                    same,
+                    |s: Snap<Slot<{T}>>| Self::full(s) ==> Self::opened(Self::value(s, _)) === s,
+                    known,
+                );
+                moved(h)
+            },
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    logic fn returns(v: Snap<{T}>)
+        -> @(Self::value(Self::opened(v), Self::opens(v)) === v)
+    {
+        _
+    }
+}

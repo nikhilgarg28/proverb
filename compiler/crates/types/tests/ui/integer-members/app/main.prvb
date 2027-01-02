@@ -7,11 +7,11 @@ impl Double for u32 {
     fn double(self) -> u32 { 2 }
 }
 
-fn by_path() -> u32 { u32::nothing(3) }
+fn by_path() -> u32 { u32::missing(3) }
 
-fn by_path_of_another_width() -> i64 { i64::nothing() }
+fn by_path_of_another_width() -> i64 { i64::missing() }
 
-fn by_value(k: u32) -> u32 { k.nothing() }
+fn by_value(k: u32) -> u32 { k.missing() }
 
 // a member of a trait that only another integer type implements
 fn of_another_integer(k: u8) -> u8 { u8::double(k) }
@@ -20,4 +20,4 @@ fn of_another_integer(k: u8) -> u8 { u8::double(k) }
 fn of_a_trait(k: u32) -> u32 { u32::double(k) }
 
 // the argument is still checked, and the call's type is not a second error
-fn in_a_sum() -> u32 { u32::nothing(1u8.nothing()) + 1 }
+fn in_a_sum() -> u32 { u32::missing(1u8.missing()) + 1 }

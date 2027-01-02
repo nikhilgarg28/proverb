@@ -5,6 +5,7 @@
 use crate::{Def, FileId, World};
 use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quote};
 
+mod partial;
 mod template;
 use template::Declaration;
 
@@ -44,21 +45,24 @@ fn model_relation(w: &World, name: &str) -> Option<&'static str> {
 
 pub(super) fn expand(world: &mut World, done: usize) {
     for i in done..world.files.len() {
-        expand_file(world, FileId(i as u32));
+        let id = FileId(i as u32);
+        if let Some(start) = expand_file(world, id) {
+            world.declare_from(id, start);
+        }
     }
 }
 
 /// Add to a file as it is written what its derives ask for.
-pub(super) fn expand_file(world: &mut World, id: FileId) {
+pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
     let file = world.file(id);
     if !file.text.contains("derive") || !file.parsed.diags.is_empty() {
-        return;
+        return None;
     }
     let text = &file.input(id);
     let root = file.parsed.tree.root();
     let paths: Vec<_> = root
         .children()
-        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem | K::UnionItem))
         .filter_map(|decl| decl.child(K::Bounds))
         .flat_map(|bounds| bounds.children().filter(|n| n.kind() == K::Bound))
         .filter_map(|b| b.child(K::PathType))
@@ -73,6 +77,11 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             .collect()
     };
     let mut suffix = Tokens::default();
+    let partible = world.std_item("partial", "Partible");
+    let mut companions = false;
+    let partial_std = std::cell::OnceCell::new();
+    let organized = world.organized_modules.contains_key(&file.module);
+    let uninit = std::cell::OnceCell::new();
     let mut expanded = vec![];
     let mut output = Tokens::default();
     // (generated range in `output` or `suffix`, request, what)
@@ -83,7 +92,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         .tree
         .root()
         .children()
-        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem | K::UnionItem))
     {
         let Some(name) = decl.child(K::Ident).map(|n| n.text(text)) else {
             continue;
@@ -129,6 +138,58 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 let Some(&Def::Item(id)) = defs.get(&path.index()) else {
                     continue;
                 };
+                if Some(id) == partible && b.child(K::DeriveArgs).is_none() {
+                    let written = uninit.get_or_init(|| partial::own_uninit(world, file));
+                    // Fixture packages require a bound name for a package
+                    // used outside an import. Do not introduce a user-visible
+                    // binding named std or capture an existing spelling.
+                    let library = partial_std.get_or_init(|| {
+                        if organized {
+                            return Tokens::ident("std");
+                        }
+                        let mut alias = format!("{PREFIX}PartialStd{}X{name}", name.len());
+                        while world
+                            .module(file.module)
+                            .files
+                            .iter()
+                            .any(|&other| world.file(other).text.contains(&alias))
+                        {
+                            alias.push('X');
+                        }
+                        Tokens::ident(alias)
+                    });
+                    if let Some(items) = partial::expand(
+                        world,
+                        file,
+                        decl,
+                        text,
+                        path,
+                        written.contains(name),
+                        library,
+                    ) {
+                        let start = suffix.text_len();
+                        suffix.splice(&items);
+                        generated.push((
+                            start,
+                            suffix.text_len(),
+                            b.span(),
+                            format!("the partial form of `{name}`"),
+                        ));
+                        if !companions && !organized {
+                            let start = output.text_len();
+                            output.splice(&quote!("use std as" [library] ";"));
+                            imported.push((
+                                start,
+                                output.text_len(),
+                                b.span(),
+                                "the partial library".into(),
+                            ));
+                        }
+                        companions = true;
+                        expanded.push(b.index());
+                    }
+                    continue;
+                }
                 if let Some(key) = ["bytes.into", "bytes.try", "bytes.from", "bytes.zero"]
                     .into_iter()
                     .find(|key| world.is_lang(id, key))
@@ -420,7 +481,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
     }
     if suffix.is_empty() {
-        return;
+        return None;
     }
     let base = output.text_len();
     output.splice(&suffix);
@@ -439,7 +500,6 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             what,
         })
         .collect();
-    let organized = world.organized_modules.contains_key(&file.module);
     if file
         .text
         .extend(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))
@@ -451,10 +511,11 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             file.parsed.tree.root().span(),
             "write the implementation explicitly",
         ));
-        return;
+        return None;
     }
     file.expanded_derives = expanded.into_boxed_slice();
     file.expansion = Some(Expansion { written, origins });
+    companions.then_some(written)
 }
 
 fn import<'a>(

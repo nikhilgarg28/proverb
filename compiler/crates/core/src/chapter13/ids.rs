@@ -232,6 +232,7 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            partial_of: _,
             fixed_layout: _,
             coerce_field: _,
             c_abi: _,

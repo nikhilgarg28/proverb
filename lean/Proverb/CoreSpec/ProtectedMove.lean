@@ -110,8 +110,8 @@ structure Realizes (P : Program) (S : Setting) (D : Type) (t : Ty) (v : S.Vs.V) 
   wf : WellFormed P read 0 fields
   total : S.gst (S.Vs.ghost v) = big (allFields read 0 fields) Occurrence.stakes
 
-theorem checked_fields {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
-    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t = some plan) :
+theorem checked_fields {t : Ty} {m : Option String} {peer : Ty} {plan : List (Nat × Ty)}
+    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t peer = some plan) :
     (∀ f ∈ fs, checkedLeaf P f.2 = true) ∧ select 0 fs = some plan := by
   unfold record at ok
   cases t <;> try contradiction
@@ -122,13 +122,13 @@ theorem checked_fields {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
       simp [e, actual, List.all_eq_true] at ok
       exact ⟨fun f hf => ok.2.1 f.1 f.2 hf, ok.2.2⟩
 
-theorem selected_record {t : Ty} {m : Option String} {plan : List (Nat × Ty)}
-    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t = some plan) :
+theorem selected_record {t : Ty} {m : Option String} {peer : Ty} {plan : List (Nat × Ty)}
+    {fs : List Field} (actual : fieldsOf P t = some fs) (ok : record P m t peer = some plan) :
     select 0 fs = some plan :=
   (checked_fields actual ok).2
 
 theorem Realizes.keeps {t : Ty} {v : S.Vs.V} (r : Realizes P S D t v)
-    {m : Option String} {plan : List (Nat × Ty)} (ok : record P m t = some plan) :
+    {m : Option String} {peer : Ty} {plan : List (Nat × Ty)} (ok : record P m t peer = some plan) :
     S.gst (S.Vs.ghost v) = big (issued r.read plan) Occurrence.stakes ∧
     (allFields r.read 0 r.fields).flatMap Occurrence.duties =
       (issued r.read plan).flatMap Occurrence.duties := by
@@ -140,8 +140,8 @@ theorem Realizes.keeps {t : Ty} {v : S.Vs.V} (r : Realizes P S D t v)
 coincide at each issued position. This also keeps the ordering of
 non-stake duties and permits arbitrary unrelated holdings in the frame. -/
 theorem move {a b : Ty} {x y : S.Vs.V} (src : Realizes P S D a x) (dst : Realizes P S D b y)
-    {m : Option String} {left right : List (Nat × Ty)}
-    (ha : record P m a = some left) (hb : record P m b = some right)
+    {m : Option String} {firstPeer secondPeer : Ty} {left right : List (Nat × Ty)}
+    (ha : record P m a firstPeer = some left) (hb : record P m b secondPeer = some right)
     (same : issued src.read left = issued dst.read right) (mem : Mem S.Vs) (frame : Holding S.F)
     (inv : Inv S ⟨mem, join (S.gst (S.Vs.ghost x)) frame⟩) :
     Inv S ⟨mem, join (S.gst (S.Vs.ghost y)) frame⟩ ∧

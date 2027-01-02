@@ -465,7 +465,8 @@ pub(super) fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
-        && let Some(p) = super::table::prove(k, st, l, goal)
+        && let Some(p) = super::arrays::repeated_read(k, st, l, goal)
+            .or_else(|| super::table::prove(k, st, l, goal))
     {
         return Some(p);
     }
@@ -4581,6 +4582,18 @@ fn derive_reporting(
         };
         if has_type(k, st, l, proof, a) {
             return Some(proof);
+        }
+        // a type fits where one of its extent does
+        if negative.is_none() {
+            for (x, a) in l.iter().rev() {
+                let known = prop_of(a).map(|p| beta_head(st, p));
+                if let Some(known) = known.filter(|p| layout_range(st, *p)) {
+                    let h = mk::var(st, x);
+                    if let Some(proof) = super::layouts::fits(k, st, l, goal, known, h) {
+                        return Some(proof);
+                    }
+                }
+            }
         }
     }
     // An `==` goal by one law step (`logic.hole.laws`).

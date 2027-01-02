@@ -125,6 +125,10 @@ replaces the attribute `#[spare(..)]` of RFC 0212.
 - The generated example `size-a-struct-is-laid-out-with-padding` and the structs in `layout-sizes.prvb` get their new sizes.
 - Go through the list of trusted bodies from milestone 0. One that assumes the declared order gets `repr(C)`.
 - Debug information and error messages keep the declared order.
+- For a derived partial struct, choose the order from the original at the same arguments
+  (`partial.derive.layout`, `order_source` in Rust and `orderSource` in Lean). Keep the
+  partial fields' own spare values. Run `proverb-testkit`'s `partial_layout` test on C,
+  Cranelift and LLVM. It compares offsets even when a slot has lost a niche.
 
 **Done when** the examples of `layout.order` pass, the random layouts agree with rustc except for tuples, and the benchmarks are
 no slower than before.

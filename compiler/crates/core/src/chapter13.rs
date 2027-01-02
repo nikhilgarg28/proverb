@@ -1161,6 +1161,14 @@ pub enum RVal {
         o: Operand,
         n: Len,
     },
+    /// `[S::V; n]` for a variant without fields: `n` elements that are each
+    /// made new, so that `S` need not be `Copy`
+    /// (`core.check.array.variant`).
+    RepeatedVariant {
+        ty: Ty,
+        v: String,
+        n: Len,
+    },
     Len {
         p: Place,
     },
@@ -2228,6 +2236,9 @@ impl EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Checked against both declarations before a representation proof can use it.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub partial_of: Option<String>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub fixed_layout: bool,
@@ -2323,6 +2334,17 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    pub fn order_source(&self) -> &str {
+        self.partial_of.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Both use declaration order today. When layout.order chooses a
+    /// permutation, use the source's keys and keep this record's fields.
+    pub fn in_layout_order<T>(&self, fields: T) -> T {
+        let _source = self.order_source();
+        fields
+    }
+
     /// The types of what a value holds: its fields, and what a cell hides
     /// (`StructDecl.parts`). A question about size, cleanup, `Send` or
     /// ownership goes over these, and one about its snapshot over the

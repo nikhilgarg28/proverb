@@ -37,7 +37,8 @@ structure Endpoint (P : Program) (S : Setting) (D : Type) (lower : Ty → S.Vs.T
   layout : Storage.bytesOf P ty = .ok (S.Vs.size (lower ty), S.Vs.align (lower ty))
   repr : Realizes P S D ty val
   plan : List (Nat × Ty)
-  checked : record P caller ty = some plan
+  peer : Ty
+  checked : record P caller ty peer = some plan
 
 variable {lower : Ty → S.Vs.Ty} {caller : Option String}
     {x y z : Endpoint P S D lower caller}

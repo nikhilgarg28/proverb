@@ -87,6 +87,9 @@ impl mod loans;
 
 pub mod mem;
 
+pub mod partial;
+mod slot_arrays;
+
 #[path = "num/api.prvb"]
 pub spec mod num;
 

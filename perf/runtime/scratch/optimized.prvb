@@ -1,0 +1,116 @@
+use std::heap::Slot;
+use std::logical::{List, length, modified_at, modify, read_at, snapshots, subst, sym};
+use std::proof::Goal;
+
+// After a full slot is written at `k`, the slot at `j` is full if it is the
+// one written, or was full before.
+logic fn full_after(
+    xs: List<Snap<Slot<u32>>>,
+    k: Nat,
+    s: Snap<Slot<u32>>,
+    full: @(matches!(s, Slot::Init(_))),
+    j: Nat,
+    b: @(j < length(modify(xs, k, |_old: Snap<Slot<u32>>| s))),
+    c: @(j < length(xs)),
+    was: @(!(j === k) ==> matches!(read_at(xs, j, c), Slot::Init(_))),
+) -> @(matches!(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b), Slot::Init(_))) {
+    let _at = modified_at(xs, k, s, j, b, c);
+    if decide!(j === k) {
+        let e: @(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === s) = prove!(_)
+            by |g: Goal| g.search(names!());
+        subst(sym(e), |z: Snap<Slot<u32>>| matches!(z, Slot::Init(_)), full)
+    } else {
+        let e: @(
+            read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === read_at(xs, j, c)
+        ) = prove!(_) by |g: Goal| g.search(names!());
+        subst(sym(e), |z: Snap<Slot<u32>>| matches!(z, Slot::Init(_)), was(_))
+    }
+}
+
+// Writes successive words into the first `n` slots, and nothing else.
+fn fill(out: &mut [Slot<u32>], n: usize, first: u32)
+    needs(@(n <= out.len()))
+    gives(
+        @(final!(out).len() === out.len()),
+        @(
+            forall |j: Nat|
+                forall |b: @(j < length(snapshots<Slot<u32>>(snap!(final!(out)))))|
+                    j < n
+                        ==> matches!(
+                            read_at(snapshots<Slot<u32>>(snap!(final!(out))), j, b),
+                            Slot::Init(_)
+                        )
+        ),
+    )
+{
+    let size = out.len();
+    let mut x = first;
+    let mut i = 0usize;
+    let mut same: @(out.len() === size) = _;
+    let mut done: @(
+        forall |j: Nat|
+            forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
+                j < i ==> matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))
+    ) =
+        |_j, _b, _h| unreachable(_);
+    while i < n {
+        let k = model!(i);
+        let old = snapshots<Slot<u32>>(snap!(out));
+        let v: Slot<u32> = Slot::Init(x);
+        let s = snap!(v);
+        let _size: @(length(old) === out.len()) = _;
+        let full: @(matches!(s, Slot::Init(_))) = _;
+        let was: @(
+            forall |j: Nat|
+                forall |c: @(j < length(old))| j < k ==> matches!(read_at(old, j, c), Slot::Init(_))
+        ) =
+            |j, c, h| done(j, c, h);
+        out[i] = v;
+        x = x.wrapping_mul(33).wrapping_add(1);
+        same = _;
+        i += 1;
+        done = |j, b, h| full_after(old, k, s, full, j, b, _, |_other| was(j, _, _));
+    }
+    let _all: @(
+        forall |j: Nat|
+            forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
+                j < n ==> matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))
+    ) =
+        |j, b, h| done(j, b, _);
+}
+
+// Folds the first `n` words. The proof says that each of them was written.
+fn fold(xs: &[Slot<u32>], n: usize) -> u32
+    needs(
+        @(n <= xs.len()),
+        full: @(
+            forall |j: Nat|
+                forall |b: @(j < length(snapshots<Slot<u32>>(snap!(xs))))|
+                    j < n
+                        ==> matches!(read_at(snapshots<Slot<u32>>(snap!(xs)), j, b), Slot::Init(_))
+        ),
+    )
+{
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < n {
+        let _at: @(matches!(snap!(xs[i]), Slot::Init(_))) = full(model!(i), _, _);
+        let _full: @(matches!(xs[i], Slot::Init(_))) = _;
+        let v = match xs[i] {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        };
+        sum = sum.wrapping_mul(31).wrapping_add(v);
+        i += 1;
+    }
+    sum
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n > 4096 {
+        return 4294967295;
+    }
+    let mut a: [Slot<u32>; 1024] = [Slot::Uninit; 1024];
+    fill(&mut a[..], 1024, n);
+    fold(&a[..], 1024)
+}

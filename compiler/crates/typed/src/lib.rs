@@ -464,6 +464,8 @@ pub fn lent_assoc(name: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_of: Option<PathId>,
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed_layout: bool,
@@ -1104,6 +1106,10 @@ pub enum ExprKind {
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat {
+        /// partial.slot.repeat evaluates a Partible initializer once per
+        /// element. Other repeats evaluate the operand once, even at zero.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
         value: Box<Expr>,
         len: LenKey,
     },

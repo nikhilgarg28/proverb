@@ -10,7 +10,7 @@ private def header : StructDecl :=
     fields := [("kind", .int 8 false false), ("id", word)] }
 
 private def barriers (base : Program) : Bool := Id.run do
-  let inspect := fun d m => record {base with structs := [d]} m (named "Header")
+  let inspect := fun d m => record {base with structs := [d]} m (named "Header") (named "Header")
   unless inspect header none == some [] do return false
   let duties := {header with fields := [("tag",.bool), ("owner",named "Grant"),
                                        ("again",named "Grant")]}
@@ -234,6 +234,34 @@ private def bounds (base : Program) : Bool := Id.run do
     if fitsAt {P with enums := [alt]} 6 (named "Alternate") then return false
   return true
 
+private def slotLayouts (base : Program) : Bool := Id.run do
+  let slot : Ty → Ty := fun t => .named "std::heap::Slot" [t] [] []
+  let byte : Ty := .int 8 false false
+  let union : EnumDecl :=
+    {name := "std::heap::Slot", union := true, fixedLayout := true,
+     typeParams := [{name := "T"}], variants := [("Uninit",[]), ("Init",[.param "T"])]}
+  let niche : EnumDecl := {name := "Niche", variants := [("None",[]), ("Some",[.ptr word])]}
+  let tagged := {niche with name := "Tagged", variants := [("None",[]), ("Some",[word])]}
+  -- The runtime field of Box is the pointer. Its grant has no bytes.
+  let box : StructDecl := {name := "Box", fields := [("ptr", .ptr word)]}
+  let padded : StructDecl := {name := "Padded", fields := [("b", byte), ("w", word)]}
+  for width in [32,64] do
+    let P := {base with pointerWidth? := some width, enums := [union,niche,tagged], structs := [box,padded]}
+    let huge : Ty := .array byte (.lit (P.maxSize + 1))
+    let types := [byte, word, .tuple [] [], .static word, named "Box", named "Niche",
+      named "Tagged", named "Padded", .array word (.lit 3), slot word, huge]
+    for t in types do
+      let .ok dims := Storage.bytesOf P t | return false
+      unless (Storage.bytesOf P (slot t)).toOption == some dims do return false
+      unless fitsAt P 64 t == (t != huge) && fitsAt P 64 (slot t) == fitsAt P 64 t do return false
+    unless (Storage.bytesOf P (named "Niche")).toOption == some (width/8,width/8) &&
+      (Storage.bytesOf P (named "Tagged")).toOption == some (8,4) &&
+      (Storage.bytesOf P (named "Padded")).toOption == some (8,4) do return false
+    -- A stored tag must break the check.
+    let changed := {P with enums := [{union with union := false}]}
+    if (Storage.bytesOf changed (slot word)).toOption == some (4,4) then return false
+  return true
+
 private def samples : Bool := Id.run do
   unless select 0 [("ghost", .logical (.ty (c "Nat")) .plain)] == some [] do return false
   let mut seed := 187
@@ -313,6 +341,7 @@ def main : IO UInt32 := do
   unless directional P do IO.println "FAIL directional padding"; return 1
   unless recordsNeedEvidence P do IO.println "FAIL record key"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
+  unless slotLayouts P do IO.println "FAIL slot layout or fit"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1
   unless samples do IO.println "FAIL ordered occurrences"; return 1
   IO.println "ok: 32/64-bit recursive bounds, nominal barriers, nested proof witnesses, 1024 plans and 1024 refusals"

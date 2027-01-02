@@ -87,6 +87,8 @@ pub enum Rule {
     CheckJoin,
     #[serde(rename = "core.check.len")]
     CheckLen,
+    #[serde(rename = "core.check.array.variant")]
+    CheckArrayVariant,
     #[serde(rename = "core.check.replace")]
     CheckReplace,
     #[serde(rename = "core.check.literal")]
@@ -219,6 +221,7 @@ impl Rule {
             Rule::CheckHoldExit => "core.check.hold.exit",
             Rule::CheckJoin => "core.check.join",
             Rule::CheckLen => "core.check.len",
+            Rule::CheckArrayVariant => "core.check.array.variant",
             Rule::CheckReplace => "core.check.replace",
             Rule::CheckLiteral => "core.check.literal",
             Rule::CheckLoop => "core.check.loop",

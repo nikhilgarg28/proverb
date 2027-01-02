@@ -640,6 +640,9 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             )
         }
         RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
+        RVal::RepeatedVariant { ty: t, v, n } => {
+            format!("[{}::{v}; {}]", ty(st, t), const_arg(n))
+        }
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),

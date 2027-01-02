@@ -1,0 +1,9 @@
+use std::partial::{Slot, slot_image};
+use foundation::mem::reinterpret;
+
+fn wrong(s: Slot<u32>, v: Snap<u32>, other: Snap<i32>) -> i32
+    needs(@(snap!(s) === Slot::Init(v)))
+{
+    let _images = slot_image<u32>();
+    reinterpret(s, other)
+}
