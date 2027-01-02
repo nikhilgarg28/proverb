@@ -3547,13 +3547,29 @@ impl Fx<'_, '_> {
             let id = fx.emit(Stmt::Assign(Place::local(t), Value::Prim(op, mode, a, b)));
             (Operand::Read(Place::local(t)), id)
         };
-        // the lowest 8 bytes of the 16
+        // The layout writes a 16-byte variant number by sign-extending its
+        // low word. A payload can have those same low bits and a different
+        // high word. Narrower tags were copied into zeroed storage.
+        let high = Operand::Read(Place::local(n).element(Index::Literal((!big).into())));
         let n = Operand::Read(Place::local(n).element(Index::Literal(big.into())));
         let wraps = Overflow::Wrapping;
+        let less = Overflow::Checked;
+        let (sign, _) = prim(self, Op::Shr, wraps, n.clone(), Operand::U32(63), u64t);
+        let (sign, _) = prim(self, Op::Sub, wraps, u64_const(0), sign, u64t);
+        let (matches, _) = prim(self, Op::Eq, less, high, sign, RTy::bool());
+        let (short, _) = prim(
+            self,
+            Op::Lt,
+            less,
+            word(r::BYTES),
+            u64_const(16),
+            RTy::bool(),
+        );
+        let (valid, _) = prim(self, Op::BitOr, less, short, matches, RTy::bool());
         let (n, _) = prim(self, Op::Sub, wraps, n, word(r::FIRST), u64t);
         let (n, _) = prim(self, Op::BitAnd, Overflow::Checked, n, word(r::MASK), u64t);
-        let less = Overflow::Checked;
         let (is, _) = prim(self, Op::Lt, less, n.clone(), word(r::COUNT), RTy::bool());
+        let (is, _) = prim(self, Op::BitAnd, less, is, valid, RTy::bool());
         let v = self.temp(u64t);
         let (sum, id) = prim(self, Op::Add, wraps, n, word(r::FROM), u64t);
         let set = self.emit(Stmt::Assign(Place::local(v), Value::Use(sum)));

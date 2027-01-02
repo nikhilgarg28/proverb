@@ -340,12 +340,13 @@ impl Lower<'_> {
             }
             return;
         }
-        let (bytes, bits) = (tag.read(), 8 * tag.read());
-        let align = self.align_at(ty, tag.at, bytes);
-        let at = self.offset(ptr, tag.at);
-        let numbers: Vec<(u64, &String)> = arms
+        let (bytes, bits) = (tag.bytes, 8 * tag.bytes);
+        let start = tag.high().map_or(tag.at, |hi| hi.min(tag.at));
+        let align = self.align_at(ty, start, bytes);
+        let at = self.offset(ptr, start);
+        let numbers: Vec<(u128, &String)> = arms
             .iter()
-            .filter_map(|(v, block)| Some((tag.value(*v)?, block)))
+            .filter_map(|(v, block)| Some((tag.values[*v]?, block)))
             .collect();
         // null in the place of an address
         if let (Some(held), [(0, null)]) = (&held, &numbers[..])

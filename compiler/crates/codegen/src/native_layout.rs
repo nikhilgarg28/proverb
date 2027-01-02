@@ -36,8 +36,8 @@ pub struct Tag {
 }
 
 impl Tag {
-    /// How many of its lowest bytes are enough to tell the variants apart. Each
-    /// number of 16 bytes is near to 0 as a signed one.
+    /// Width of the low word. A 16-byte number also needs a high-word
+    /// comparison to distinguish it from the payload of the held variant.
     pub fn read(&self) -> u32 {
         self.bytes.min(8)
     }
