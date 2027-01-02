@@ -924,7 +924,7 @@ partial.trait	outside the fragment
 partial.trait.array	outside the fragment
 partial.trait.std	outside the fragment
 perm.asset	outside the fragment
-perm.borrows	outside the fragment
+perm.borrows	partly	Reference.Borrows.split, Reference.Borrows.Split.copy	Checks resolved groups against declared bounds, splits the two modes and determines Copy and Send. Source and trait checking are pending.
 perm.borrows.again	outside the fragment
 perm.borrows.entry	outside the fragment
 perm.borrows.merged	outside the fragment

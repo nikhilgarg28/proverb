@@ -139,6 +139,7 @@ inductive Need where
   | one (ty : Nat)
   | tuple (parts : List Need)
   | merged (left right : Need)
+  deriving BEq, Repr, Inhabited
 
 /-- A place that the body holds: its own entry, counted from the newest, and
 the way to a part of it. -/
