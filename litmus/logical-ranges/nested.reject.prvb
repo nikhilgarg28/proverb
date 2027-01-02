@@ -1,0 +1,10 @@
+//~ question: Does a bound on the original list authorize an overlong inner selection?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn again(xs: List<Nat>, hi: Nat, fits: @(hi + 1 <= xs.len())) -> List<Nat> {
+    let prefix = xs[..hi];
+    prefix[..hi + 1] //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: a valid original index could refer beyond the selected prefix

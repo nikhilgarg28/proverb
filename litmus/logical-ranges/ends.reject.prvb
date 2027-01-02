@@ -1,0 +1,10 @@
+//~ question: Is the bound checked when the result is unused?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn ends(xs: List<Nat>) -> List<Nat> {
+    let _past = xs[xs.len() + 1..]; //~ error[P0312]: no fact in scope proves what this needs
+    xs
+}
+//~ if-run: an unused selection would start beyond the end

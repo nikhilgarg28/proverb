@@ -1,0 +1,10 @@
+//~ question: Can a bounded interval of a generic list be selected?
+//~ spec: logic.index.sublist
+//~ rfc: 0189
+use std::logical::List;
+
+logic fn part<X: Logical>(xs: List<X>, lo: Nat, hi: Nat,
+    ordered: @(lo <= hi), fits: @(hi <= xs.len()),
+) -> List<X> {
+    xs[lo..hi]
+}
