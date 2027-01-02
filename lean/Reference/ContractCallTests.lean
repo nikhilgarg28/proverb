@@ -16,6 +16,26 @@ private def checkArms (a b : Term) (tag : String) (expected : Bool) : Bool :=
 #guard checkArms (.var "c") (.var "c") "true" false
 #guard checkArms .opaque .opaque "false" false
 
+private def positive (x : String) : SortOf := .lt (.numeral 0) (.var x)
+
+private def proves (facts : List (String × SortOf)) (goal : SortOf) : Bool :=
+  match search.fact facts goal with
+  | some proof => decide (infer facts proof = some goal)
+  | none => false
+
+private def xPos := positive "x"
+private def yPos := positive "y"
+private def zPos := positive "z"
+
+#guard proves [] (.imp (.conj xPos yPos) (.conj yPos xPos))
+#guard proves [] (.imp xPos (.imp yPos xPos))
+#guard !(proves [] (.imp xPos yPos))
+#guard proves [("h",.disj (.conj xPos yPos) zPos),("n",.neg xPos)] zPos
+#guard !(proves [("h",.disj xPos yPos),("p",.imp xPos zPos),("q",.imp yPos zPos)] zPos)
+#guard !(proves [("p",xPos),("n",.neg xPos)] (.neg zPos))
+#guard proves [("known",.equal (.var "x") (.value (.int 4 32 false false)))] xPos
+#guard !(proves [("h",.lt (.numeral 5) (.var "x"))] (.lt (.numeral 3) (.var "x")))
+
 -- Exercise the same contract through source selection, lowering and checkFn.
 private def keepHeader : Header :=
   { params := [("x",.val,.int 32 false)], result := .int 32 false

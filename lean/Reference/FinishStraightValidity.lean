@@ -5,6 +5,7 @@ import Reference.FinishValidity
 candidate tree, plan or Core body. They do not compare against a runner's
 choice of local names or return temporary. -/
 namespace Reference.Shared
+variable {L : Type} [Connectives L]
 open Proverb.CoreSpec
 
 namespace TypingStage
@@ -116,13 +117,16 @@ private theorem identityName (h : IdentityBindings names) (x : String) :
       have differs : (x == y) = false := beq_eq_false_iff_ne.mpr ne
       simpa [TypingCandidate.name,List.lookup_cons,differs] using ih
 
+private theorem renameNeed (q : Need) : q.rename id = q := by
+  induction q <;> simp_all [Need.rename]
+
 mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
   · simp [show TypingCandidate.name names = id from funext (identityName h)]
   · simp [show TypingCandidate.name names = id from funext (identityName h)]
-  · rename_i q name; cases q <;> simp [Atom.rename,identityName h,show TypingCandidate.name names = id from funext (identityName h)]
+  · simp [renameNeed,show TypingCandidate.name names = id from funext (identityName h)]
   · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
@@ -244,9 +248,9 @@ theorem source_valid (K : Logic T L) (rules : SourceRules T L) (p : Input)
 end SourceStage
 
 namespace CoreStage
-variable {T L : Type} [DecidableEq T] [DecidableEq L]
+variable {T : Type} [DecidableEq T] [DecidableEq L]
 
-omit [DecidableEq T] [DecidableEq L] in
+omit [DecidableEq T] [DecidableEq L] [Connectives L] in
 private theorem runtimeShape (t : Ty) :
     (t.core : CTy T L).unsized = false ∧ (t.core : CTy T L).isLogical = false := by
   cases t <;> exact ⟨rfl,rfl⟩
@@ -320,7 +324,7 @@ theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
       intro e _
       simp [path,RPlace.prefixOf,RPlace.push]
     exact unmergedWrite (by intros; rfl) noPayload ⟨x,_,.moved,rfl,found,.here,rfl⟩
-omit [DecidableEq T] [DecidableEq L] in
+omit [DecidableEq T] [DecidableEq L] [Connectives L] in
 private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
     (table : List (String × CTy T L)) (h : table.lookup f = some ty) :
     (table.map (fun (name,t) => (name,t,Content.whole (LT := L) (K.part old (.field name))))).lookup f =
@@ -468,6 +472,7 @@ private theorem acceptedBind (accepted : Build.Yields (bindSlot p live x) ()) :
   intro mem
   simp [bindSlot,mem,Build.Yields,Build.invalidCandidate,Work.result,Work.replay] at accepted
 
+omit [Connectives L] in
 private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T L))
     (accepted : Build.Yields (closeAt K p k live cs) out) :
     CleanupValid K p live cs k out := by
@@ -526,6 +531,7 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
           exact .drop picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
     | exitScope | release => cases accepted
 
+omit [Connectives L] in
 private theorem checkHole_valid (K : Logic T L) (flow : Flow T L) (p : String)
     (q : Goal T) (hint : T) (fromFact : Bool)
     (accepted : Build.Checked (checkHole K flow p q hint fromFact) proof) :
@@ -543,6 +549,7 @@ private theorem checkHole_valid (K : Logic T L) (flow : Flow T L) (p : String)
   cases result
   exact ⟨fromFact,accepted.1,ready.1⟩
 
+omit [Connectives L] in
 private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T L}
     (accepted : Build.Checked (fill K search h flow p q) proof) :
     HoleValid K flow p q proof := by
@@ -572,7 +579,7 @@ inductive Straight : Plan T L → Prop
   | result : Straight (.result c o ty cs)
   | elements : Straight next → Straight (.elements c x i j n next)
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : Straight (v.wrap plan) := by
   unfold Selected.wrap
   split
@@ -601,7 +608,7 @@ def terminalWithoutIndexed : Plan T L → Prop
     terminalWithoutIndexed rest
   | _ => False
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 private theorem terminalWrap (v : Selected T L) (h : terminalWithoutIndexed rest) :
     terminalWithoutIndexed (v.wrap rest) := by
   unfold Selected.wrap

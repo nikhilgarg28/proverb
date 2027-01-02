@@ -234,6 +234,20 @@ def Atom.bindOutputs (fresh : String → String) : Atom → Atom × Bindings
     (.annotated a' t,bs)
   | a => (a,[])
 
+def Need.rename (name : String → String) : Need → Need
+  | .conj a b => .conj (a.rename name) (b.rename name)
+  | .disj a b => .disj (a.rename name) (b.rename name)
+  | .imp a b => .imp (a.rename name) (b.rename name)
+  | .neg a => .neg (a.rename name)
+  | .above x n => .above (name x) n
+  | .equal x n => .equal (name x) n
+  | .equalU32 x n => .equalU32 (name x) n
+  | .same x y => .same (name x) (name y)
+  | .bound x n => .bound (name x) n
+  | .apart x y => .apart (name x) (name y)
+  | .lt x y => .lt (name x) (name y)
+  | .falseProp => .falseProp
+
 mutual
 def Atom.rename (name : String → String) : Atom → Atom
   | .localVar x => .localVar (name x)
@@ -241,12 +255,9 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
   | .passing f ms xs proofs => .passing f ms (renameArgs name xs) {proofs with needs := proofs.needs.rename name}
-  | .prove (.above x n) h => .prove (.above (name x) n) (h.map name)
+  | .prove q h => .prove (q.rename name) (h.map name)
   | .absurd h => .absurd (h.map name)
   | .proofInput h => .proofInput (h.map name)
-  | .prove (.equalU32 x n) h => .prove (.equalU32 (name x) n) (h.map name)
-  | .prove (.equal x n) h => .prove (.equal (name x) n) (h.map name)
-  | .prove (.same x y) h => .prove (.same (name x) (name y)) (h.map name)
   | .callValue f a => .callValue f (a.rename name)
   | .proveEq x f rhs => .proveEq (name x) f (match rhs with
     | .localVar y => .localVar (name y)
@@ -386,6 +397,7 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
+        | .conj .. | .disj .. | .imp .. | .neg .. => false
         | .falseProp => true
         | .above x n => (input.locals.lookup x).any fun
           | .int bits false _ => decide (n < 2^bits)
@@ -613,6 +625,10 @@ def typeCheck (p : String) (input : TypeInput) (parts : List String)
 def checkNeed (p : String) (q : Need) (w : World) (env : Names) (rules := typingRules) :
     Build Unit := do
   match q with
+  | .conj a b | .disj a b | .imp a b =>
+    checkNeed p a w env rules
+    return ← checkNeed p b w env rules
+  | .neg a => return ← checkNeed p a w env rules
   | .above x n =>
     if let some (.int bits false _) := env.lookup x then
       if n ≥ 2^bits then return ← .blocked (atType p "types.primitive") "threshold outside snapshot range"

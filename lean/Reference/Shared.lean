@@ -53,7 +53,17 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
+class Connectives (L : Type) where
+  conj : L → L → L
+  disj : L → L → L
+  imp : L → L → L
+  neg : L → L
+
 inductive Need where
+  | conj (a b : Need)
+  | disj (a b : Need)
+  | imp (a b : Need)
+  | neg (a : Need)
   | falseProp
   | above (x : String) (n : Nat)
   | same (x y : String)
@@ -293,7 +303,14 @@ structure LogicLaws (K : Logic T L) : Prop where
 
 def Ty.word := Ty.int 64 false true
 
+section
+variable [Connectives L]
+
 def Need.prop (K : Logic T L) (params : Params) : Need → L
+  | .conj a b => Connectives.conj (a.prop K params) (b.prop K params)
+  | .disj a b => Connectives.disj (a.prop K params) (b.prop K params)
+  | .imp a b => Connectives.imp (a.prop K params) (b.prop K params)
+  | .neg a => Connectives.neg (a.prop K params)
   | .falseProp => K.falseProp
   | .above x n =>
     let (bits,size) := match params.lookup x with
@@ -463,6 +480,8 @@ theorem sizedCore (K : Logic T L) (w : World) (t : Ty) :
 theorem sizedHeader (K : Logic T L) (w : World) (h : Header) :
     (declarations K w).sizedSignature (h.sig K) = true := by
   simp [Decls.sizedSignature, Header.sig, sizedCore]
+
+end
 
 theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
     {p : RPlace T} {c : Content T L}

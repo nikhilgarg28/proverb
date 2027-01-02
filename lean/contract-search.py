@@ -109,7 +109,36 @@ class Conditional:
         return result, result > 0
 
 
+@dataclass(frozen=True)
+class Connective:
+    assumption: str
+    result: str
+    shape = "connective"
+    goal = "r > 0"
+
+    def source(self):
+        return ("fn f(x: u32, y: u32) -> (r: u32) "
+                + f"needs({self.assumption}) gives(@(r > 0)) {{ {self.result} }}\n")
+
+    def run(self, x, y):
+        value = x if self.result == "x" else y
+        return value, value > 0
+
+
+# Enumerate only inputs satisfying the written precondition.
+CONNECTIVES = {
+    "@((x > 0) && (y > 0))": lambda x, y: x > 0 and y > 0,
+    "@((x > 0) || (y > 0)), @(!(x > 0))": lambda x, y: x == 0 and y > 0,
+    "@((x > 0) ==> (y > 0)), @(x > 0)": lambda x, y: x > 0 and y > 0,
+    "@(!(!(x > 0)))": lambda x, y: x > 0,
+    "@(x === 2)": lambda x, y: x == 2,
+}
+
+
 def inputs(case):
+    if isinstance(case, Connective):
+        return ((x, y) for x, y in product(range(4), repeat=2)
+                if CONNECTIVES[case.assumption](x, y))
     if isinstance(case, Conditional):
         return product(range(4), repeat=2)
     return product(range(1, 4), (False, True))
@@ -138,6 +167,10 @@ def cases():
 
     for guard, yes, no in product(("x", "y"), ("x", "y", "1"), ("x", "y", "1")):
         yield Conditional(guard, yes, no)
+
+
+    for assumption, result in product(CONNECTIVES, ("x", "y")):
+        yield Connective(assumption, result)
 
 
 def programs():

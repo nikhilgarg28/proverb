@@ -503,6 +503,8 @@ def valuesOpenBorrowed : Rule (SourceInput T L) (SourceAnswer T L) where
       | _,_ => true
     {checks := [("borrowed parameters restored",restored)]}
 
+variable [Connectives L]
+
 -- spec: elab.drop-order
 def elabDropOrder : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "elab.drop-order"
@@ -1465,12 +1467,16 @@ def loopBody (p : String) (body : Source T L) (base : Context T L) :
     if bindings == start.bindings then return (plan,incoming)
     loopBody p body base fuel {start with bindings}
 
+private def subjects : Need → List String
+  | .conj a b | .disj a b | .imp a b => subjects a ++ subjects b
+  | .neg a => subjects a
+  | .above x _ | .equal x _ | .equalU32 x _ | .bound x _ => [x]
+  | .same x y | .apart x y | .lt x y => [x,y]
+  | .falseProp => []
+
 private def proofGoal (K : Logic T L) (rules : SourceRules T L) (w : World)
     (s : Context T L) (p : String) (q : Need) : Build L := do
-    let vars ← match q with
-      | .above x _ | .equal x _ | .equalU32 x _ => pure [x]
-      | .same x y => pure [x,y]
-      | _ => Build.blocked (src p "logic.prove") "proof form"
+    let vars := (subjects q).eraseDups
     let mut inst : Inst T L := {}
     let mut params : Params := []
     for x in vars do

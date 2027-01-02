@@ -1,7 +1,7 @@
 import Reference.FinishSource
 namespace Reference.Shared
 open Proverb.CoreSpec
-variable {T L : Type} [DecidableEq T]
+variable {T L : Type} [DecidableEq T] [Connectives L]
 
 -- Each offered term must still typecheck under the supplied Logic.
 -- None from linear is an unavailable solver, never evidence against a goal.

@@ -133,9 +133,19 @@ private def importsItem (f : File) (path : List String) : Bool :=
   (f.nodes 0).any fun i =>
     f.kind i == "UseItem" && (f.useParts i).segs.toList.map (f.text ·) == path
 
-def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
-  let e := n
-  let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
+partial def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
+  let b ← unparen f n
+  if f.kind b == "PrefixExpr" && f.has b "Bang" then
+    return .neg (← comparison f cs parameters (← node f b 0))
+  if f.kind b == "BinExpr" then
+    let pair := fun (token : String) => ((f.children b).filter fun t => f.kind t == token).size == 2
+    if pair "Amp" || pair "Pipe" || f.has b "Implies" then
+      unless (f.nodes b).size == 2 do throw "named operands outside fragment"
+      let left ← comparison f cs parameters (← node f b 0)
+      let right ← comparison f cs parameters (← node f b 1)
+      if pair "Amp" then return .conj left right
+      if pair "Pipe" then return .disj left right
+      return .imp left right
   if ["PathExpr","PathType"].contains (f.kind b) && (simplePath f b).toOption == some "False" &&
       importsItem f ["std","logical","False"] then return .falseProp
   unless f.kind b == "BinExpr" do throw "noncomparison requirement"
@@ -501,7 +511,7 @@ where
           if let #[_,term] := f.nodes e then
             return .statement (.prove (← comparison f cs [] paren) (← proofName f term)) (← next ())
           unless (f.nodes e).size == 1 do throw "unsupported proof statement"
-          if f.has (← node f paren 0) "Gt" then
+          if !(f.has (← node f paren 0) "EqEqEq") then
             return .statement (.prove (← comparison f cs [] paren) none) (← next ())
           let b ← node f paren 0
           unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
