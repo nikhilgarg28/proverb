@@ -208,6 +208,15 @@ pub(super) fn expand(
     let original = Tokens::capture(name, input);
     let interface = Tokens::capture(path, input);
     let public = visibility(decl, input);
+    let mut repr = Tokens::default();
+    for attr in decl.children().filter(|n| n.kind() == K::Attr) {
+        if attr
+            .child(K::Ident)
+            .is_some_and(|n| n.text(input) == "repr")
+        {
+            repr.splice(&Tokens::capture(attr, input));
+        }
+    }
     let params = decl.child(K::Generics);
     let written = params
         .map(|p| Tokens::capture(p, input))
@@ -215,7 +224,10 @@ pub(super) fn expand(
     let mut args = Tokens::default();
     if let Some(params) = params {
         args.splice(&quote!("<"));
-        for p in params.children().filter(|n| n.kind() == K::GenericParam) {
+        for p in params
+            .children()
+            .filter(|n| matches!(n.kind(), K::GenericParam | K::ConstParam))
+        {
             args.splice(&quote!([Tokens::capture(p.child(K::Ident)?, input)] ","));
         }
         args.splice(&quote!(">"));
@@ -341,7 +353,7 @@ pub(super) fn expand(
         )
     };
     Some(quote!(
-        [public] "struct" [companion] [written] "{" [fields] "}"
+        [repr] [public] "struct" [companion] [written] "{" [fields] "}"
         [constructor]
         "impl" [written] [interface] "for" [original] [args] "{"
         "type Partial =" [companion] [args] ";"

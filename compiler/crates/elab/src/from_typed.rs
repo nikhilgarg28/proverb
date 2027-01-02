@@ -4201,6 +4201,7 @@ fn elaborate_with_reads(
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
+                partial_of: s.partial_of.map(|id| d.path_of(id).to_string()),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 c_abi: s.c_abi,

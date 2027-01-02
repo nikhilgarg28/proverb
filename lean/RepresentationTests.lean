@@ -10,7 +10,7 @@ private def header : StructDecl :=
     fields := [("kind", .int 8 false false), ("id", word)] }
 
 private def barriers (base : Program) : Bool := Id.run do
-  let inspect := fun d m => record {base with structs := [d]} m (named "Header")
+  let inspect := fun d m => record {base with structs := [d]} m (named "Header") (named "Header")
   unless inspect header none == some [] do return false
   let duties := {header with fields := [("tag",.bool), ("owner",named "Grant"),
                                        ("again",named "Grant")]}

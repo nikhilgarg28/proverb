@@ -1631,7 +1631,7 @@ impl Linker<'_, '_> {
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
-                    for (f, ft) in &decl_fields {
+                    for (f, ft) in decl.in_layout_order(&decl_fields) {
                         let rt = self.cx.rty(ft)?;
                         if let Some(ty) = self.id(&rt)? {
                             fields.push(Field {

@@ -63,11 +63,96 @@ fn select(fields: Vec<(String, Ty)>) -> Option<Vec<(usize, Ty)>> {
     Some(slots)
 }
 
+/// All links are checked at admission, including the links of nested fields.
+fn linked(p: &super::Program, a: &Ty, b: &Ty) -> bool {
+    matches!((a,b), (Ty::Named { name, args, indices, evidence }, Ty::Named { name: other, args: us, indices: js, evidence: ds })
+        if args == us && indices == js && evidence == ds &&
+        declared(&p.structs, other).is_some_and(|d| d.partial_of.as_deref() == Some(name.as_str())))
+}
+
+fn partial_field(p: &super::Program, mut a: &Ty, mut b: &Ty) -> bool {
+    for _ in 0..64 {
+        match (a, b) {
+            (Ty::Array { elem: t, len: i }, Ty::Array { elem: u, len: j }) if i == j => {
+                a = t;
+                b = u;
+            }
+            (
+                _,
+                Ty::Named {
+                    name,
+                    args,
+                    indices,
+                    evidence,
+                },
+            ) if name.as_str() == "std::heap::Slot" => {
+                let Some(e) = declared(&p.enums, name) else {
+                    return false;
+                };
+                return matches!(&args[..], [t] if t == a)
+                    && indices.is_empty()
+                    && evidence.0.is_empty()
+                    && e.union
+                    && !e.phantom
+                    && e.tag.is_none()
+                    && matches!((&e.type_params[..], &e.variants[..]), ([q], [(empty,xs),(full,ys)])
+                        if !q.r#const && empty == "Uninit" && xs.is_empty() && full == "Init"
+                        && matches!(&ys[..], [Ty::Param { name }] if *name == q.name));
+            }
+            _ => return linked(p, a, b),
+        }
+    }
+    false
+}
+
+pub(super) fn link_ok(st: &Store, p: &super::Program, d: &StructDecl) -> bool {
+    let Some(source) = &d.partial_of else {
+        return true;
+    };
+    let Some(a) = declared(&p.structs, source) else {
+        return false;
+    };
+    let mut cursor = a;
+    for _ in 1..p.structs.len() {
+        let Some(next) = &cursor.partial_of else {
+            break;
+        };
+        let Some(parent) = declared(&p.structs, next) else {
+            return false;
+        };
+        cursor = parent;
+    }
+    if cursor.partial_of.is_some()
+        || a.type_params != d.type_params
+        || a.indices != d.indices
+        || a.proof_indices != d.proof_indices
+        || a.align != d.align
+        || a.fixed_layout != d.fixed_layout
+        || a.coerce_field != d.coerce_field
+        || a.c_abi != d.c_abi
+        || a.fields.len() != d.fields.len()
+        || [a, d]
+            .iter()
+            .any(|r| r.cell.is_some() || r.foreign || r.phantom || !r.proofs.is_empty())
+    {
+        return false;
+    }
+    a.fields.iter().zip(&d.fields).all(|((f, t), (g, u))| {
+        let permission = matches!(t, Ty::Named { name, .. }
+            if declared(&p.structs, name).is_some_and(|r| r.phantom));
+        f == g
+            && !t.is_logical()
+            && !permission
+            && partial_field(p, t, u)
+            && !t.any_term_var(st, &|v| a.fields.iter().any(|(x, _)| v == x))
+    })
+}
+
 /// A cell is never taken apart: its content is no field, and may change
 /// behind a `&` (`cell.bytes`). As a part of another record it stays whole.
-fn opens(d: &StructDecl) -> bool {
+fn opens(d: &StructDecl, pair: bool) -> bool {
     d.cell.is_none()
-        && d.fixed_layout
+        && (d.fixed_layout || pair)
         && !d.c_abi
         && d.plain
         && !d.linear
@@ -77,17 +162,18 @@ fn opens(d: &StructDecl) -> bool {
 
 /// Only project the fields whose declaration the caller can open.
 /// No result confers the authority to change a place or free a block.
-pub fn record(
+fn record(
     k: &Kernel<'_>,
     st: &mut Store,
     module: Option<&str>,
     ty: &Ty,
+    pair: bool,
 ) -> Option<Vec<(usize, Ty)>> {
     let Ty::Named { name, .. } = ty else {
         return None;
     };
     let decl = declared(&k.program.structs, name)?;
-    if !opens(decl) || !k.destructible(ty, module) {
+    if !opens(decl, pair) || !k.destructible(ty, module) {
         return None;
     }
     let fields = k.fields_of_named(st, ty)?;
@@ -143,6 +229,7 @@ fn exposed(
     module: Option<&str>,
     t: &Ty,
     v: Tm,
+    pair: bool,
 ) -> Result<Vec<(Ty, Tm)>, &'static str> {
     if fixed_leaf(t) {
         return Ok(vec![(t.clone(), v)]);
@@ -155,12 +242,12 @@ fn exposed(
             return Err("the constructor is private in this module");
         }
     }
-    record(k, st, module, t).ok_or("a protected part or unknown layout must stay intact")?;
+    record(k, st, module, t, pair).ok_or("a protected part or unknown layout must stay intact")?;
     let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
     let v = getter_result(st, v);
     let mut out = vec![];
     for (name, ty) in fields {
-        if treatment(&ty) != Treatment::Pure {
+        if pair || treatment(&ty) != Treatment::Pure {
             let value = k.part(st, &v, &RProj::Field(name));
             out.push((ty, value));
         }
@@ -291,7 +378,10 @@ fn leaves(
     let unknown = "the whole layout and its parts must fit the target";
     // Identity requires neither opening the type nor evaluating a
     // generic layout. Both dictionaries have already been checked.
-    if a == b && (x == y || !matches!(a, Ty::Named { .. }) || exposed(k, st, module, a, x).is_err())
+    if a == b
+        && (x == y
+            || !matches!(a, Ty::Named { .. })
+            || exposed(k, st, module, a, x, false).is_err())
     {
         let image = k.image(st, a);
         return Ok(kernel::eq(st, image, x, y));
@@ -340,8 +430,9 @@ fn leaves(
             [layouts, vec![point]].concat(),
         ));
     }
-    let left = exposed(k, st, module, a, x)?;
-    let right = exposed(k, st, module, b, y)?;
+    let pair = linked(k.program, a, b) || linked(k.program, b, a);
+    let left = exposed(k, st, module, a, x, pair)?;
+    let right = exposed(k, st, module, b, y, pair)?;
     let align = |t: &Ty| match t {
         Ty::Named { name, .. } => declared(&k.program.structs, name).and_then(|d| d.align.as_ref()),
         _ => None,
@@ -358,9 +449,13 @@ fn leaves(
                 let image = k.image(st, &t);
                 goals.push(kernel::eq(st, image, v, w));
             } else {
-                let layouts = equal_layouts(k, st, &t, &u, MISSING_FIELD)?;
-                *open |= !layouts.is_empty();
-                goals.extend(layouts);
+                // A checked pair already places these fields at equal
+                // offsets with equal extents, also at open arguments.
+                if !pair {
+                    let layouts = equal_layouts(k, st, &t, &u, MISSING_FIELD)?;
+                    *open |= !layouts.is_empty();
+                    goals.extend(layouts);
+                }
                 let args = k.type_var_terms(st, &[("A".into(), t), ("B".into(), u)]);
                 let rel = mk::c(st, RELATION, &[]);
                 goals.push(mk::apps(
@@ -766,6 +861,7 @@ mod tests {
     fn record_duties_are_nominal_and_caller_scoped() {
         let mut p = Program::default();
         let decl = StructDecl {
+            partial_of: None,
             cell: None,
             fixed_layout: true,
             c_abi: false,
@@ -801,7 +897,10 @@ mod tests {
         ] {
             let mut bad = decl.clone();
             mutate(&mut bad);
-            assert!(!opens(&bad));
+            assert!(!opens(&bad, false));
+            if bad.fixed_layout {
+                assert!(!opens(&bad, true));
+            }
         }
         p.structs.push(StructDecl {
             name: "Envelope".into(),
@@ -817,13 +916,14 @@ mod tests {
         let mut st = Store::new();
         let k = Kernel::new(&mut st, &p);
         assert_eq!(
-            record(&k, &mut st, None, &named("Envelope")),
+            record(&k, &mut st, None, &named("Envelope"), false),
             Some(vec![(1, named("Grant")), (2, named("Grant"))])
         );
         let ty = named("Boxed");
-        assert_eq!(record(&k, &mut st, None, &ty), None);
+        assert_eq!(record(&k, &mut st, None, &ty, false), None);
+        assert_eq!(record(&k, &mut st, Some("other"), &ty, true), None);
         assert_eq!(
-            record(&k, &mut st, Some("vault"), &ty),
+            record(&k, &mut st, Some("vault"), &ty, false),
             Some(vec![(0, named("Grant"))])
         );
     }
@@ -838,6 +938,7 @@ mod tests {
         };
         p.structs.push(StructDecl {
             cell: None,
+            partial_of: None,
             name: "Number".into(),
             type_params: vec![],
             indices: vec![],
