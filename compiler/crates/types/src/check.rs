@@ -16154,18 +16154,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Nat
             });
         }
-        // a method of a derived trait, which every type has, where the
-        // type has none of its own by that name (`gen.impl.no-blanket`)
-        if let Some(fid) = self.cx.sigs.derived_method(&name)
-            && (name != "common"
-                || matches!(self.kind(rty), Kind::Adt(id,_) if {
-                    let d = &self.cx.sigs.adts[&id];
-                    d.kind == AdtKind::Union && d.fixed_repr.is_some()
-                }))
-            && !self.has_own_method(rty, &name)
-        {
-            return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), None);
-        }
         // The library can project the same list from an explicit snapshot
         // as from a place. Preserve the receiver itself for elaboration.
         let receiver_kind = match self.kind(rty) {

@@ -268,7 +268,6 @@ impl ImplSig {
             methods: Vec::new(),
             associated: Vec::new(),
             inherited: Vec::new(),
-            derived: false,
             consts: Vec::new(),
         }
     }
@@ -423,9 +422,6 @@ impl Sigs {
         // Everything that finds an implementation reads its old row.
         for id in old.impls.values() {
             let i = id.0 as usize;
-            if self.impls.unrecorded()[i].derived {
-                return None;
-            }
             revised.reaches(self.sets_of(i), generated(self, i));
             self.unindex_impl(i);
         }
@@ -463,7 +459,6 @@ impl Sigs {
         let part = self.collect_again(&reader, &changes.collect, threads);
         if part.declaring_templates
             || !part.diags.is_empty()
-            || part.impls.unrecorded().iter().any(|imp| imp.derived)
         {
             return None;
         }

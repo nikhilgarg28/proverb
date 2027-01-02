@@ -625,10 +625,7 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
-    /// `impl<T> Tr for T`: the one implementation of a derived
-    /// trait, for every type (`gen.impl.no-blanket`)
-    #[serde(default)]
-    pub derived: bool,
+
 }
 
 /// An associated constant (`items.impl.const`).
@@ -962,11 +959,6 @@ pub struct Sigs {
     pub(crate) blanket_by_name: FastMap<u32, Vec<ImplId>>,
     #[serde(skip)]
     pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
-    /// The methods of the derived traits, which every type has, by name:
-    /// the one implementation's function of each (`gen.impl.no-blanket`),
-    /// which a call names directly, as there is nothing to select.
-    #[serde(skip)]
-    pub(crate) derived_methods: FastMap<String, FnId>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -1114,17 +1106,6 @@ impl Sigs {
     /// The implementations of a trait, in order.
     pub fn implementations(&self, of: ItemId) -> &[ImplId] {
         self.impls_of_trait.get(&of).map_or(&[], |all| all)
-    }
-
-    /// The method `name` of a derived trait, which every type has.
-    pub(crate) fn derived_method(&self, name: &str) -> Option<FnId> {
-        crate::record::record(crate::record::Dep::Derived(5));
-        self.derived_methods.get(name).copied()
-    }
-    pub(crate) fn derived_methods(&self) -> impl Iterator<Item = (&str, FnId)> {
-        self.derived_methods
-            .iter()
-            .map(|(name, &id)| (name.as_str(), id))
     }
 
     /// The type that the constant or static `id` is declared with, which is
@@ -7362,7 +7343,6 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
     out.blanket_by_name.clear();
-    out.derived_methods = Default::default();
     index_impls_from(out, 0);
 }
 
@@ -7432,7 +7412,7 @@ impl Sigs {
                     | Kind::Slice(_)
                     | Kind::Std(..)
                     | Kind::Adt(..)
-            ) || (matches!(head, Kind::Param(_)) && imp.interface.is_some() && !imp.derived);
+            ) || (matches!(head, Kind::Param(_)) && imp.interface.is_some());
         if !known {
             return None;
         }
@@ -7463,10 +7443,6 @@ impl Sigs {
         }
         if let Kind::Adt(adt, _) = receiver {
             insert_impl(self.impls_of.entry(adt).or_default(), id);
-        }
-        for &f in imp.methods.iter().filter(|_| imp.derived) {
-            let name = self.fns.name(f.0 as usize).to_owned();
-            self.derived_methods.insert(name, f);
         }
         let Some(GivenMethods { of, head, methods }) = self.given_methods(i) else {
             return;
@@ -7866,7 +7842,6 @@ fn implementation_with(
         associated,
         inherited: Vec::new(),
         consts,
-        derived: false,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -7982,7 +7957,7 @@ impl Sigs {
                     .is_some_and(|all| all.contains_key(name))
             }
         };
-        own || self.derived_method(name).is_some()
+        own || self.blanket_methods(name).is_some()
     }
 }
 

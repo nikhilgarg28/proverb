@@ -129,7 +129,7 @@ pub struct Current<'a> {
     imports: Answers,
     impls_of: Answers,
     impls_of_trait: Answers,
-    derived: [OnceLock<Revision>; 6],
+    derived: [OnceLock<Revision>; 5],
     whole: OnceLock<Revision>,
 }
 
@@ -182,7 +182,7 @@ impl<'a> Current<'a> {
         impl_equalities: bool,
         locations: Arc<LocationIndex>,
     ) -> Self {
-        let derived: [OnceLock<Revision>; 6] = Default::default();
+        let derived: [OnceLock<Revision>; 5] = Default::default();
         let _ = derived[2].set(layouts);
         Self {
             resolved,
@@ -619,19 +619,7 @@ impl<'a> Current<'a> {
                 all.sort_unstable();
                 hash(&(3u8, all))
             }
-            4 => hash(&(4u8, self.impl_equalities)),
-            _ => {
-                let mut all: Vec<_> = self
-                    .sigs
-                    .derived_methods()
-                    .filter_map(|(name, id)| {
-                        let (file, node) = self.sigs.fns.original_location(id.0 as usize)?;
-                        Some((name, identities.of(file, node)))
-                    })
-                    .collect();
-                all.sort_unstable();
-                hash(&(5u8, all))
-            }
+            _ => hash(&(4u8, self.impl_equalities)),
         }
     }
 

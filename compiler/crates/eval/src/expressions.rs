@@ -1926,7 +1926,7 @@ mod tests {
             (&rev, vec![10, 8]),
             (&tail, vec![8]),
         ] {
-            assert_eq!(super::super::weight(xs), expected.len() as u64);
+            assert_eq!(super::super::nodes(xs), 1 + expected.len() as u64);
             assert_eq!(
                 ArrayOp::Len.call(std::slice::from_ref(xs)),
                 Ok(Val::Int(expected.len() as u128))
@@ -1986,7 +1986,7 @@ mod tests {
                 reversed: false,
             };
             let reverse = ArrayOp::Rev.call(std::slice::from_ref(&pack)).unwrap();
-            assert_eq!(super::super::weight(&reverse), u64::from(len));
+            assert_eq!(super::super::nodes(&reverse), u64::from(len));
             assert_eq!(ArrayOp::Rev.call(std::slice::from_ref(&reverse)), Ok(pack));
             let get = ArrayOp::Get { some: 1, none: 0 };
             for i in 0..len {
@@ -2040,7 +2040,7 @@ mod tests {
                         }]
                     ))
                 );
-                assert_eq!(super::super::weight(&cursor), (3 - n) as u64);
+                assert_eq!(super::super::nodes(&cursor), (3 - n) as u64);
                 cursor = ArrayOp::Tail.call(&[cursor]).unwrap();
             }
             assert_eq!(
@@ -2068,6 +2068,7 @@ mod tests {
         ]);
         for indices in [[0, 2], [1, 3]] {
             p.structs.push(Struct {
+            numbers: vec![],
                 foreign: false,
                 name: "Tuple".into(),
                 linkage: Default::default(),
@@ -2111,6 +2112,7 @@ mod tests {
         let mut p = Program::default();
         p.types.push(Type::Struct(0));
         p.structs.push(Struct {
+            numbers: vec![],
             foreign: false,
             name: "Name".into(),
             linkage: Default::default(),
@@ -2141,6 +2143,7 @@ mod tests {
         let mut p = Program::default();
         p.types.extend([Type::Bool, Type::U32, Type::Struct(0)]);
         p.structs.push(Struct {
+            numbers: vec![],
             foreign: false,
             name: "Inner".into(),
             linkage: Default::default(),
@@ -2219,12 +2222,14 @@ mod tests {
         use proverb_erase::{Enum, TypeId, Variant};
         let mut p = Program::default();
         p.enums.push(Enum {
+            tag_values: vec![],
             tag: None,
             name: "Case".into(),
             linkage: Default::default(),
             untagged: false,
             variants: ["Snake", "Camel"]
                 .map(|name| Variant {
+            never: false,
                     name: name.into(),
                     fields: vec![],
                 })
@@ -2255,6 +2260,7 @@ mod tests {
         let mut p = Program::default();
         p.types.extend([Type::U32, Type::Bool, Type::Enum(0)]);
         p.structs.push(Struct {
+            numbers: vec![],
             foreign: false,
             name: "Flags".into(),
             linkage: Default::default(),
@@ -2275,16 +2281,19 @@ mod tests {
             ],
         });
         p.enums.push(Enum {
+            tag_values: vec![],
             tag: None,
             name: "Option".into(),
             linkage: Default::default(),
             untagged: false,
             variants: vec![
                 Variant {
+            never: false,
                     name: "Some".into(),
                     fields: vec![TypeId(1)],
                 },
                 Variant {
+            never: false,
                     name: "None".into(),
                     fields: vec![],
                 },

@@ -888,7 +888,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 (Self::part_in(&self.cells, &self.identities, &r)?, t)
             }
         };
-        if matches!(v, Val::Array(_) | Val::Struct(_) | Val::Enum(..)) {
+        if matches!(v, Val::Array(_) | Val::Struct(_) | Val::Enum(..) | Val::Made { .. } | Val::Pack { .. } | Val::Diagnostic { .. }) {
             self.left.steps = self
                 .left
                 .steps
@@ -1071,7 +1071,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             return stuck("no such function");
         };
         if self.allowed.is_some_and(|seen| !seen.contains(&g)) {
-            return stuck("call outside the checked macro code");
+            return stuck("call outside the admitted code");
         }
         let count = match &given {
             Given::Args(args, _) => args.len(),

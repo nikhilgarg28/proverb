@@ -168,9 +168,8 @@ fn a_form_of_shared_code_is_refused() {
     );
 }
 
-/// A function with no body is the compiler's: here one that makes a value
-/// the run cannot look inside, which `main` copies twice (two steps each,
-/// one for the value and one for its part) after two calls.
+/// A function with no body is the compiler's: here one that makes a struct
+/// of two numbers, which `main` copies twice (three nodes each) after two calls.
 #[test]
 fn a_function_with_no_body_is_the_compilers() {
     use proverb_erase::{Arg, Mode, Param};
@@ -206,10 +205,7 @@ fn a_function_with_no_body_is_the_compilers() {
     impl Host for Make {
         fn call(&mut self, function: usize, args: Vec<Val>) -> Option<Result<Val, String>> {
             assert_eq!(args, [Val::Int(7)]);
-            (function == 1).then_some(Ok(Val::Made {
-                index: 3,
-                scalars: 2,
-            }))
+            (function == 1).then_some(Ok(Val::Struct(vec![Val::Int(3), Val::Int(7)])))
         }
     }
     assert_eq!(
@@ -1249,7 +1245,7 @@ fn share_the_computed_expression_but_charge_every_logical_copy() {
     // inner quote three times (three each), and the outer once (seven).
     let exact = Budget {
         steps: 4 + 3 + 9 + 7,
-        bytes: 0,
+        bytes: 4 * 64,
         depth: 2,
     };
     // The same entry and bounds run in Reference/MacroRunTests.lean.
@@ -1278,7 +1274,7 @@ fn share_the_computed_expression_but_charge_every_logical_copy() {
         used,
         Budget {
             steps: 7,
-            bytes: 0,
+            bytes: 2 * 64,
             depth: 1
         }
     );
@@ -1473,14 +1469,14 @@ fn scalar_splices_are_typed_literals_and_never_read_caller_handles() {
         );
         let exact = Budget {
             steps: 4,
-            bytes: 16,
+            bytes: 2 * 64,
             depth: 1,
         };
         let (actual, used) = entry.expand_with(&[(0, value)], exact);
         assert_eq!(used, exact);
         assert_eq!(
             entry
-                .expand_with(&[(0, value)], Budget { bytes: 15, ..exact })
+                .expand_with(&[(0, value)], Budget { bytes: exact.bytes - 1, ..exact })
                 .0,
             Err(proverb_eval::Stop::Over(proverb_eval::Bound::Bytes))
         );
@@ -1564,7 +1560,7 @@ fn fresh_binders_with_the_same_spelling_preserve_aliases() {
     let entry = code.entry(0).unwrap();
     let budget = Budget {
         steps: 12,
-        bytes: 0,
+        bytes: 4 * 64,
         depth: 1,
     };
     let (out, used) = entry.expand(budget);
@@ -1833,7 +1829,7 @@ fn variadic_inputs_have_a_distinct_range_and_charge_for_copies() {
             used,
             Budget {
                 steps: 7 + u64::from(count),
-                bytes: 8,
+                bytes: 4 * 64,
                 depth: 1
             }
         );
@@ -1900,12 +1896,14 @@ fn only_an_error_returned_by_the_entry_rejects_the_use() {
             ],
         );
         p.enums.push(Enum {
+            tag_values: vec![],
             name: "Outcome".into(),
             linkage: Default::default(),
             untagged: false,
             tag: None,
             variants: ["Fail", "Done"]
                 .map(|name| Variant {
+            never: false,
                     name: name.into(),
                     fields: vec![TypeId(1)],
                 })
@@ -1971,16 +1969,19 @@ fn a_loop_builds_quotes_from_the_fields_of_a_declaration() {
     let mut p = program(vec![Type::Enum(0), Type::U32], vec![0, 0, 1, 0, 2], vec![]);
     p.types[0] = Type::Unit;
     p.enums.push(Enum {
+            tag_values: vec![],
         name: "Option".into(),
         linkage: Default::default(),
         untagged: false,
         tag: None,
         variants: vec![
             Variant {
+            never: false,
                 name: "Some".into(),
                 fields: vec![TypeId(0)],
             },
             Variant {
+            never: false,
                 name: "None".into(),
                 fields: vec![],
             },
@@ -2059,8 +2060,8 @@ fn a_loop_builds_quotes_from_the_fields_of_a_declaration() {
         });
         let k = u64::from(n);
         let exact = Budget {
-            steps: 5 + 10 * k + 2 * k * k,
-            bytes: 16,
+            steps: 6 + 11 * k + 2 * k * k,
+            bytes: 6 * 64,
             depth: 1,
         };
         let (out, used) = entry.expand_args(&[], fields, None, exact);

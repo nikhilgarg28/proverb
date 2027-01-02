@@ -101,7 +101,6 @@ impl Rest {
             primitive_methods: _,
             hidden,
             hidden_reads: _,
-            derived_methods: _,
             blanket_by_name: _,
         } = sigs;
         let mut registrations: Vec<_> = registered_derives

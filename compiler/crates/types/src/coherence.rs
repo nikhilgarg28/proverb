@@ -503,7 +503,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             out.push((imp.file, error));
             continue;
         }
-        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) {
             let decl = reader.item(*trait_id);
             if reader.module(imp.file) != reader.module(decl.file) {
                 let message = if reader.package(imp.file) != reader.package(decl.file) {
