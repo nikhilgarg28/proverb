@@ -16,7 +16,7 @@ Each build replaces `website/dist/`. All resources use relative paths, including
 
 ## Publishing
 
-[Website](../.github/workflows/website.yml) builds on pull requests to `main`, on every push to `main` and on manual dispatch. The workflow tests the generated pages and retains a `proverb-website` artifact for 14 days. The build needs only read access.
+[Website](../.github/workflows/website.yml) builds when a pull request to `main` is ready for review, on subsequent pushes to it, on pushes to `main`, and on manual dispatch. Use manual dispatch to preview a draft. The workflow tests the generated pages and retains a `proverb-website` artifact for 14 days. The build needs only read access.
 
 The [public site](https://nikhilgarg.net/proverb/) initially uses the root of the [gh-pages branch](https://github.com/nikhilgarg28/proverb/tree/gh-pages). To browse the published snapshot locally, [download the HTML](https://github.com/nikhilgarg28/proverb/archive/refs/heads/gh-pages.zip), extract the archive and open `index.html`.
 

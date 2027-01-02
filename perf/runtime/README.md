@@ -206,7 +206,9 @@ Compiler revisions vary within a series; changing LLVM as part of a compiler
 upgrade is intentionally visible. A single observation produces one point,
 not an invented trend. Report files can be generated from any saved log.
 
-`.github/workflows/runtime.yml` validates all configurations on pull requests.
+`.github/workflows/runtime.yml` validates all configurations when a pull
+request is ready for review and on its subsequent pushes. Drafts can run
+the workflow by manual dispatch.
 After a successful main-branch run (or manual dispatch on main), it measures
 nine rounds and publishes the compact log, full raw records and HTML reports
 on the **`runtime-results` branch**. That branch is the durable automated log;
