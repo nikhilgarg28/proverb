@@ -262,18 +262,58 @@ struct Known {
 fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -> Vec<Known> {
     let ended = ended(e);
     let mut out = vec![];
-    for &i in &e.fresh {
-        let (x, c::LogicalTy::Ty { r#type }) = &e.logic[i] else {
+    // A proof already in scope can acquire a new reading through a
+    // listed place. Its original statement needs no new join parameter.
+    for (i, entry) in e.logic.iter().enumerate() {
+        let fresh = e.fresh.binary_search(&i).is_ok();
+        if !fresh && e.contents.is_empty() {
+            continue;
+        }
+        let (x, c::LogicalTy::Ty { r#type }) = entry else {
             continue;
         };
         if x.starts_with(super::search::END_FACT) || has_ended(&ended, x) {
             continue;
         }
-        out.push(Known {
-            name: x.clone(),
-            read: reading.read(st, *r#type),
-            stated: *r#type,
-        });
+        let read = if fresh {
+            let read = reading.read(st, *r#type);
+            out.push(Known {
+                name: x.clone(),
+                read,
+                stated: *r#type,
+            });
+            read
+        } else {
+            *r#type
+        };
+        // A comparison may name two copied subjects. Consider each
+        // separately and both at once. Always substitute into the
+        // original reading so a later write cannot chain two copies.
+        let mut copies = Vec::new();
+        for (value, place) in e.contents {
+            let View::Var { x: source } = st.tm_view(*value) else {
+                continue;
+            };
+            let source = st.name(source);
+            if source != place && read.any_var(st, &|v| v == source) {
+                copies.push((source.to_owned(), mk::var(st, place)));
+            }
+        }
+        let mut offer = |bindings: &[(String, c::Tm)]| {
+            out.push(Known {
+                name: x.clone(),
+                read: read.subst(st, bindings),
+                stated: *r#type,
+            });
+        };
+        for (i, copy) in copies.iter().enumerate() {
+            offer(std::slice::from_ref(copy));
+            for other in &copies[..i] {
+                if copy.0 != other.0 {
+                    offer(&[copy.clone(), other.clone()]);
+                }
+            }
+        }
     }
     out
 }

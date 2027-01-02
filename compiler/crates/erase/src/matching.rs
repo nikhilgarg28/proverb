@@ -163,8 +163,9 @@ impl Pairs<'_> {
                 }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
                 | (Operand::OffsetOf(t, _), Operand::OffsetOf(u, _))
-                | (Operand::AlignOf(t), Operand::AlignOf(u))
-                | (Operand::IsPointer(t), Operand::IsPointer(u)) => self.ty(t, *u),
+                | (Operand::AlignOf(t), Operand::AlignOf(u)) => self.ty(t, *u),
+                (Operand::SpareOf(t, a), Operand::SpareOf(u, b)) => a == b && self.ty(t, *u),
+                (Operand::EnumOf(t, a), Operand::EnumOf(u, b)) => a == b && self.ty(t, *u),
                 _ => true,
             };
         }

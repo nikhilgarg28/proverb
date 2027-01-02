@@ -1,4 +1,4 @@
-import Reference.FinishImport
+import Reference.LogicImport
 
 namespace Reference.Shared.Sample
 open Lean Proverb.CoreSpec
