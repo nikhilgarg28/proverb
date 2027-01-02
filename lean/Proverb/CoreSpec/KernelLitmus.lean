@@ -5192,6 +5192,77 @@ def signatureScopeCases : List TraitCase :=
     declared "a trait's member names an undeclared variable" { ret := .owned .bool } yes
       (traits := [{ name := "Loose", interface := .lam (.sort 1) boolTy, members := [("m", lemma_ (isTrue (v "Z")) [("x", .shr, .param "Self")])] }]) ]
 
+/-- The declarations of types, traits and implementations name only what they
+declare (`core.syntax.decls`). Any other name would mean one thing where a
+value is built, and another where it is read. -/
+def declarationScopeCases : List TraitCase :=
+  let T : KTm := c "Bool.true"
+  let F : KTm := c "Bool.false"
+  let nat : KTy := .ty (c "Nat")
+  let claim (x : KTm) : KTy := .ty (eq boolTy x T)
+  let tag (k : KTm) : Ty := .named "Tag" [] [k] []
+  let scope := "core.syntax.decls"
+  let yes : S := .ret (.const (.bool true)) []
+  let get := ("pair_get", pairGetSig)
+  let getBody := ("pair_get", pairGetBody)
+  let pf (k : KTm) : Ty := .named "Pf" [] [k] []
+  let pfDecl : StructDecl :=
+    { name := "Pf", indices := [("i", .ty boolTy)], fields := [("b", .bool), ("pf", .logical (claim (v "i")) .plain)], proofs := ["pf"] }
+  let hold : Ty := .named "Hold" [] [] []
+  let finish (x : String) : S := .unpack (loc x) (.bind "q" (.field (loc x) "pf") (.ret (.const (.bool false)) [.term (v "q")]))
+  let close (wrap : RVal KTm KTy) : S :=
+    .letE "Z" (.ty boolTy) T (.var "x" (pf T)
+      (.assign (loc "x") (.struct (pf T) [("b", .const (.bool true))] [("pf", refl boolTy T)])
+        (.var "h" hold (.assign (loc "h") wrap (.ret (.move (loc "h")) [])))))
+  let opened (rest : S) : S :=
+    .letE "Z" (.ty boolTy) F (.var "h" hold (.assign (loc "h") (.call { callee := .fn "close" } [] [] [] []) rest))
+  let falseSig : Sig := { ret := .owned .bool, gives := [("pf", claim F)] }
+  let out : Ty := .assoc "Flag" "Out" [pair] [] [flagEv pair]
+  -- a declaration that nothing uses
+  let plain (name : String) (expect := scope) : TraitCase := { name, sig := { ret := .owned .bool }, body := yes, expect }
+  let holder (f : Ty) : StructDecl := { name := "Hold", fields := [("t", f)] }
+  let indexed : TraitDecl := { name := "Tagged", interface := .lam (.sort 1) (.lam (c "Nat") boolTy), indices := [("k", nat)] }
+  let loose (t : TraitDecl) : TraitDecl := { t with name := "Loose", interface := .lam (.sort 1) boolTy }
+  [ { name := "a field names a variable of one function, and another function has another", expect := scope
+      structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
+      bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
+      body := opened (.unpack (loc "h") (.var "y" (pf F) (.assign (loc "y") (.use (.move (.field (loc "h") "t"))) (finish "y")))) },
+    { name := "a payload names a variable of one function, and another function has another", expect := scope
+      structs := [pfDecl], enums := [{ name := "Hold", variants := [("A", [pf (v "Z")])] }], sig := falseSig
+      fns := [get, ("close", { ret := .owned hold })]
+      bodies := [getBody, ("close", close (.variant hold "A" [.move (loc "x")] []))]
+      body := opened (.case (.move (loc "h")) "e" [("A", some ["y"], finish "y")]) },
+    { name := "an associated type names a variable of one function, and another function has another", expect := scope
+      impls := [flagImpl (tag (v "N"))], sig := { params := [("x", .val, tag (.nat 1))], ret := .owned (tag (.nat 2)) }
+      fns := [get, ("close", { params := [("x", .val, tag (.nat 1))], ret := .owned out }),
+        ("opened", { params := [("x", .val, out)], ret := .owned (tag (.nat 2)) })]
+      bodies := [getBody, ("close", .letE "N" nat (.nat 1) (.ret (.move (loc "x")) [])),
+        ("opened", .letE "N" nat (.nat 2) (.ret (.move (loc "x")) []))]
+      body := .var "a" out (.assign (loc "a") (.call { callee := .fn "close" } [.val (.move (loc "x"))] [] [] [])
+        (.var "b" (tag (.nat 2)) (.assign (loc "b") (.call { callee := .fn "opened" } [.val (.move (loc "a"))] [] [] [])
+          (.ret (.move (loc "b")) [])))) },
+    { plain "a field names an undeclared type" with structs := [holder (.ptr (.param "U"))] },
+    { plain "a field names a later field" with
+      structs := [{ name := "Hold", fields := [("t", tag (v "n")), ("n", .logical nat .plain)] }] },
+    { plain "a field names an earlier field" "ok" with
+      structs := [{ name := "Hold", fields := [("n", .logical nat .plain), ("t", tag (v "n"))] }] },
+    { plain "a payload names an undeclared type" with enums := [{ name := "Hold", variants := [("A", [.ptr (.param "U")])] }] },
+    { plain "a union's field names an undeclared variable" with
+      enums := [{ name := "Hold", union := true, variants := [("a", [tag (v "N")])] }] },
+    { plain "a static's type names an undeclared variable" with
+      statics := [{ name := "LOOSE", ty := tag (v "N"), init := .const (.bool true) }] },
+    { plain "an implementation's trait index names an undeclared variable" with
+      traits := [indexed], impls := [flagImpl, { name := "tagged_bool", ty := .bool, trait := "Tagged", witness := c "Bool.true", traitIndices := [v "Z"] }] },
+    { plain "an implementation's receiver names an undeclared type" with
+      traits := [loose { name := "", interface := star }],
+      impls := [flagImpl, { name := "loose_ptr", ty := .ptr (.param "U"), trait := "Loose", witness := c "Bool.true" }] },
+    { plain "a supertrait's argument names an undeclared type" with
+      traits := [loose { name := "", interface := star, supers := [{ trait := "Flag", bindings := [("Out", .param "U")] }] }] },
+    { plain "the evidence in a field's type names an undeclared type" with
+      structs := [holder (.ptr (.assoc "Flag" "Out" [pair] [] [.impl "flag_wrap" [.param "U"] [] []]))] },
+    { plain "a trait value type's logical binder names itself" with
+      structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] } ]
+
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,
 and what was known of its value is lost at the entry and at the exit. -/
@@ -7390,6 +7461,7 @@ def programs (base : Program) : List (String × Program) :=
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   signatureScopeCases.map (fun t => (s!"signature scope, {t.name}", traitProgram P t)) ++
+  declarationScopeCases.map (fun t => (s!"declaration scope, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   keyedScopeCases.map (fun t => (s!"keyed scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
