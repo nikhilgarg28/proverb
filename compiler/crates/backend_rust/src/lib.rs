@@ -87,10 +87,47 @@ fn sigil(mode: Mode) -> &'static str {
     }
 }
 
+// Keep helper modules out of the root's type namespace, including
+// inline modules and local names introduced by imports.
+pub fn helper_name(resolved: &Resolved, base: &str) -> String {
+    let world = &resolved.world;
+    let root = world.module(world.packages[world.root_package().0 as usize].root);
+    let mut taken = BTreeSet::new();
+    for &id in &root.files {
+        let f = world.file(id);
+        for item in f
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|n| n.kind() == Kind::UseItem)
+        {
+            taken.extend(
+                item.text(&f.text)
+                    .split(|c: char| !c.is_alphanumeric() && c != '_'),
+            );
+        }
+    }
+    let mut candidate = base.to_owned();
+    while root.names.contains_key(&candidate)
+        || root.children.contains_key(&candidate)
+        || taken.contains(candidate.as_str())
+    {
+        candidate.push('_');
+    }
+    candidate
+}
+
+struct Names<'a> {
+    items: BTreeSet<&'a str>,
+    erased: BTreeSet<&'a str>,
+    testing: String,
+}
+
 struct Item<'s, 't> {
     decl: &'s TypedDecl,
     file: &'s File,
-    names: &'s BTreeSet<&'s str>,
+    names: &'s Names<'s>,
     records: &'s host::Records<'s>,
     imports: &'s Imports,
     constants: &'s Constants,
@@ -110,7 +147,7 @@ impl Item<'_, '_> {
     }
 
     fn reference(&self, path: &str) -> Result<String> {
-        if !self.names.contains(path) {
+        if !self.names.items.contains(path) {
             return Err(format!("reference to `{path}`"));
         }
         let (module, id) = path
@@ -122,6 +159,7 @@ impl Item<'_, '_> {
             .rsplit_once("::")
             .map(|(m, _)| m)
             == Some(module)
+            && !matches!(&self.decl.kind, DeclKind::Fn(f) if f.locals.iter().any(|l| l.name == id))
         {
             return Ok(name(id)?.to_string());
         }
@@ -311,9 +349,15 @@ impl Item<'_, '_> {
                         return Err("a non-slice reference".into());
                     }
                     loans[p.local.0 as usize] = p.mode;
+                    let local = &f.locals[p.local.0 as usize];
+                    let binding = if local.mutable && p.mode.is_val() {
+                        "mut "
+                    } else {
+                        ""
+                    };
                     params.push(format!(
-                        "{}: {}{}",
-                        name(&f.locals[p.local.0 as usize].name)?,
+                        "{binding}{}: {}{}",
+                        name(&local.name)?,
                         sigil(p.mode),
                         self.ty(p.ty)?
                     ));
@@ -359,12 +403,12 @@ fn module(
     list: Node<'_>,
     path: &mut Vec<String>,
     decls: &mut Declarations<'_>,
-    names: &BTreeSet<&str>,
+    names: &Names<'_>,
     records: &host::Records<'_>,
     comments: &mut Trivia<'_>,
     out: &mut String,
 ) -> Result<()> {
-    let imports = Imports::collect(list, comments.text, path)?;
+    let imports = Imports::collect(list, comments.text, path, &names.erased)?;
     let constants = Constants::collect(list, comments.text)?;
     for node in list.children().filter(|n| !n.is_token()) {
         let span = node.span();
@@ -432,6 +476,17 @@ fn module(
                 comments.note(span.start, "shared permission import erased");
                 comments.erased(span.end, out);
             }
+            Kind::UseItem if vis.is_empty() && imports.filtered.contains_key(&span.start) => {
+                comments.note(span.start, "logical import erased");
+                let kept = &imports.filtered[&span.start];
+                if kept.is_empty() {
+                    comments.erased(span.end, out);
+                } else {
+                    let start = out.len();
+                    out.push_str(kept);
+                    comments.finish(span.end, out, start);
+                }
+            }
             Kind::UseItem | Kind::ConstItem if vis.is_empty() => {
                 out.push_str(node.text(comments.text));
                 // The original tree already includes comments inside the item.
@@ -446,7 +501,7 @@ fn module(
                         node.text(comments.text).lines().next().unwrap_or("")
                     )
                 })?;
-                if test == names.contains(decl.path_of(decl.path)) {
+                if test == names.items.contains(decl.path_of(decl.path)) {
                     return Err(format!(
                         "test selection differs for `{}`",
                         decl.path_of(decl.path)
@@ -498,7 +553,11 @@ pub fn emit(
             .entry(&file.path)
             .or_insert((file, Declarations::new()));
     }
-    let mut names = BTreeSet::new();
+    let mut names = Names {
+        items: BTreeSet::new(),
+        erased: BTreeSet::new(),
+        testing: helper_name(resolved, "testing"),
+    };
     let mut records = BTreeMap::new();
     for d in trees {
         if matches!(d.kind, DeclKind::Struct(_)) {
@@ -518,8 +577,16 @@ pub fn emit(
         }
         // Calling a test as a helper could let a marked assertion
         // unwind through another function. Only the harness may call it.
-        if !tests.contains(d.path_of(d.path)) {
-            names.insert(d.path_of(d.path));
+        let path = d.path_of(d.path);
+        if matches!(&d.kind, DeclKind::LogicFn(_) | DeclKind::Prop(_))
+            || matches!(&d.kind, DeclKind::Fn(f) if f.attrs.erased || f.attrs.erase)
+        {
+            if let Some((_, local)) = path.split_once("::") {
+                names.erased.insert(local);
+            }
+        }
+        if !tests.contains(path) {
+            names.items.insert(path);
         }
     }
     for (path, (file, mut decls)) in files {
@@ -562,7 +629,11 @@ pub fn emit(
         .map_err(|e| format!("{}: {e}", relative.display()))?;
         comments.before(u32::MAX, &mut out);
         if relative == root && !tests.is_empty() {
-            out.push_str(include_str!("testing.rs.in"));
+            out.push_str(&include_str!("testing.rs.in").replacen(
+                "mod testing",
+                &format!("mod {}", names.testing),
+                1,
+            ));
         }
         if !decls.is_empty() {
             return Err(format!("unmatched generated declarations in {path}"));

@@ -79,6 +79,18 @@ The driver's `controls_on_entry_and_callback` test instruments the printed
 body to read the registers. A C host changes the controls twice, including
 at a nested callback. Removing the restore instruction must fail the test.
 
+The default Rust library still needs only `core`. Enabling `c-api`
+links `std` for the final archive's panic handler and allocator.
+The report records this separately as `c_archive_library`. For a
+generated library named `controls`, run the following at the output root.
+
+```sh
+cargo rustc -p controls --locked --offline --release --features c-api --lib --crate-type staticlib
+```
+
+A helper name already used at the crate root gets a trailing underscore
+until it is free. This applies to the test helper and the C adapter.
+
 ## C functions supplied by the host
 
 For an import of scalars, slices or borrowed opaque objects, the driver

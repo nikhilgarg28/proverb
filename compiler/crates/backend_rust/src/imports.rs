@@ -2,30 +2,59 @@
 //! through an alias and a qualified call to the same function can coexist.
 use crate::{Result, name};
 use proverb_syntax::{Kind, Node};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-pub(super) struct Imports(BTreeMap<String, String>);
+pub(super) struct Imports {
+    aliases: BTreeMap<String, String>,
+    pub filtered: BTreeMap<u32, String>,
+}
 
 impl Imports {
-    pub fn collect(list: Node<'_>, text: &str, module: &[String]) -> Result<Self> {
+    pub fn collect(
+        list: Node<'_>,
+        text: &str,
+        module: &[String],
+        erased: &BTreeSet<&str>,
+    ) -> Result<Self> {
         let mut imports = Self::default();
         for item in list.children().filter(|n| n.kind() == Kind::UseItem) {
             if crate::host::permission_use(item, text) {
                 continue;
             }
             let tree = item.child(Kind::UseTree).ok_or("unsupported import")?;
-            imports.tree(tree, text, module, None)?;
+            let mut leaves = Vec::new();
+            Self::tree(tree, text, module, None, &mut leaves)?;
+            let mut kept = Vec::new();
+            let mut changed = false;
+            for (local, path) in leaves {
+                if erased.contains(path.as_str()) {
+                    changed = true;
+                    continue;
+                }
+                let alias = if path.rsplit("::").next() == Some(local.as_str()) {
+                    String::new()
+                } else {
+                    format!(" as {local}")
+                };
+                kept.push(format!("use crate::{path}{alias};"));
+                if imports.aliases.insert(local.clone(), path).is_some() {
+                    return Err(format!("multiple imports named `{local}`"));
+                }
+            }
+            if changed {
+                imports.filtered.insert(item.span().start, kept.join("\n"));
+            }
         }
         Ok(imports)
     }
 
     fn tree(
-        &mut self,
         tree: Node<'_>,
         text: &str,
         module: &[String],
         prefix: Option<&[String]>,
+        leaves: &mut Vec<(String, String)>,
     ) -> Result<()> {
         let mut parts = prefix.unwrap_or_default().to_vec();
         let mut anchored = prefix.is_some();
@@ -71,9 +100,7 @@ impl Imports {
             }
         }
         let local = alias.unwrap_or(parts.last().ok_or("empty import")?);
-        if self.0.insert(local.to_owned(), parts.join("::")).is_some() {
-            return Err(format!("multiple imports named `{local}`"));
-        }
+        leaves.push((local.to_owned(), parts.join("::")));
         Ok(())
     }
 
@@ -81,6 +108,6 @@ impl Imports {
         let (ident, _) = call.split_once('(')?;
         let ident = ident.trim();
         let (_, path) = resolved.split_once("::")?;
-        (self.0.get(ident)?.as_str() == path).then(|| ident.to_owned())
+        (self.aliases.get(ident)?.as_str() == path).then(|| ident.to_owned())
     }
 }
