@@ -1,0 +1,110 @@
+// An implementation's method has the bounds that its trait declares
+// (gen.trait.contract): a caller may know only the trait, so a method that
+// asked more could copy a value that is not `Copy`.
+
+trait Reads<X> {
+    type Out;
+
+    fn read(&self) -> X;
+}
+
+trait Shown {
+    fn show(&self) -> u32;
+}
+
+trait Takes<Y> {
+    type Item;
+
+    fn plain<D>(&self, d: D) -> u32;
+
+    fn linear<D: ?Discard>(&self, d: &D) -> u32;
+
+    fn local<D: ?Send>(&self, d: &D) -> u32;
+
+    fn copied<D: Copy>(&self, d: D) -> u32;
+
+    fn reads<D: Reads<Y> + Shown>(&self, d: &D) -> u32;
+
+    fn output<D: Reads<Y>>(&self, d: &D) -> u32;
+
+    fn calls(&self, f: |u32| -> u32) -> u32;
+
+    fn alone(&self) -> u32;
+}
+
+struct Same {}
+
+// The names of the parameters and the order of the bounds are free.
+impl Takes<u32> for Same {
+    type Item = u32;
+
+    fn plain<E>(&self, d: E) -> u32 { 0 }
+
+    fn linear<E: ?Discard>(&self, d: &E) -> u32 { 0 }
+
+    fn local<E: ?Send>(&self, d: &E) -> u32 { 0 }
+
+    fn copied<E>(&self, d: E) -> u32
+    where E: Copy
+    { 0 }
+
+    fn reads<E: Shown + Reads<u32>>(&self, d: &E) -> u32 { d.show() }
+
+    fn output<E: Reads<u32>>(&self, d: &E) -> u32 { d.read() }
+
+    fn calls(&self, g: |u32| -> u32) -> u32 { 0 }
+
+    fn alone(&self) -> u32 { 0 }
+}
+
+struct More<T> { t: T }
+
+impl<T> Takes<u32> for More<T> {
+    type Item = T;
+
+    fn plain<D: Copy>(&self, d: D) -> u32 { 0 }
+
+    fn linear<D>(&self, d: &D) -> u32 { 0 }
+
+    fn local<D>(&self, d: &D) -> u32 { 0 }
+
+    fn copied<D: Copy + Closed>(&self, d: D) -> u32 { 0 }
+
+    fn reads<D: Reads<u32> + Reads<u64> + Shown>(&self, d: &D) -> u32 { 0 }
+
+    fn output<D: Reads<u32, Out = u32>>(&self, d: &D) -> u32 { 0 }
+
+    fn calls(&self, f: |u32| -> u32) -> u32 { 0 }
+
+    fn alone(&self) -> u32
+    where T: Shown
+    { self.t.show() }
+}
+
+struct Fewer<T> { t: T }
+
+impl<T> Takes<T> for Fewer<T> {
+    type Item = T;
+
+    fn plain<D: ?Discard>(&self, d: &D) -> u32 { 0 }
+
+    fn linear<D: ?Discard + ?Send>(&self, d: &D) -> u32 { 0 }
+
+    fn local<D: ?Send>(&self, d: &D) -> u32 { 0 }
+
+    fn copied<D>(&self, d: D) -> u32 { 0 }
+
+    fn reads<D: Reads<T>>(&self, d: &D) -> u32 { 0 }
+
+    fn output<D: Reads<T>>(&self, d: &D) -> u32
+    where D::Out: Copy
+    { 0 }
+
+    fn calls(&self, f: |u32| -> u32) -> u32 { 0 }
+
+    fn alone(&self) -> u32
+    where T: Copy
+    { 0 }
+}
+
+fn main() {}

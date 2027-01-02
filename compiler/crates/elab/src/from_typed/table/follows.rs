@@ -156,10 +156,11 @@ impl Table {
             let truth = konst(st, "True");
             let arm = |_: &mut Store, w| if w == v { truth } else { never };
             if let Some(body) = cases_of(cx, st, s, value, arm) {
-                let snap = mk::shape_ty(st, s);
                 let holds = konst(st, "True.intro");
-                let proof = Along::new(snap, x, y, is).forward(st, body, holds);
-                self.contradict(proof);
+                if let Some(at) = self.type_of(cx, st, x) {
+                    let proof = at.along(x, y, is).forward(st, body, holds);
+                    self.contradict(proof);
+                }
             }
         }
         if let (View::Nat { .. }, View::Nat { .. }) = (st.tm_view(x), st.tm_view(y)) {
