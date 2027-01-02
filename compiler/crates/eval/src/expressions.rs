@@ -83,6 +83,9 @@ pub enum NameOp {
     ErrorAt,
     Source,
     Subject,
+    FunctionParameters,
+    ParameterMode,
+    ModeEqual(bool),
     AsStruct,
     AsEnum,
     Parameters,
@@ -100,6 +103,22 @@ impl NameOp {
         let Some(result) = program.types.get(f.result.0) else {
             return false;
         };
+        if matches!(self, Self::ParameterMode | Self::ModeEqual(_)) {
+            let arg = |i: usize| {
+                program
+                    .types
+                    .get(f.locals.get(f.params.get(i)?.local.0)?.ty.0)
+            };
+            let mode = |ty: &Type| matches!(ty,Type::Enum(id) if program.enums.get(*id).is_some_and(|e| !e.untagged && e.variants.len()==3 && e.variants.iter().all(|v| v.fields.is_empty() && matches!(v.name.as_str(),"Value"|"Ref"|"RefMut"))));
+            return if matches!(self, Self::ParameterMode) {
+                f.params.len() == 1 && arg(0).is_some_and(opaque) && mode(result)
+            } else {
+                f.params.len() == 2
+                    && arg(0).is_some_and(mode)
+                    && arg(1).is_some_and(mode)
+                    && matches!(result, Type::Bool)
+            };
+        }
         if matches!(self, Self::ByteLen) {
             return natural(result)
                 && matches!(f.params.as_slice(), [x] if f.locals.get(x.local.0)
@@ -129,7 +148,8 @@ impl NameOp {
         }
         if matches!(
             self,
-            Self::Source
+            Self::FunctionParameters
+                | Self::Source
                 | Self::Subject
                 | Self::RecordFields(..)
                 | Self::RecordName(_)
@@ -164,6 +184,9 @@ impl NameOp {
                 Self::Literal(_)
                 | Self::ByteLen
                 | Self::ErrorAt
+                | Self::ParameterMode
+                | Self::FunctionParameters
+                | Self::ModeEqual(_)
                 | Self::Source
                 | Self::AsStruct
                 | Self::AsEnum
@@ -183,6 +206,9 @@ impl NameOp {
 
     fn apply(&self, values: &[Val]) -> Result<Val, String> {
         match (self, values) {
+            (Self::ModeEqual(eq), [Val::Enum(a, _), Val::Enum(b, _)]) => {
+                Ok(Val::Bool((a == b) == *eq))
+            }
             (Self::Literal(name), []) => Ok(Val::Name(name.clone())),
             (Self::ByteLen, [Val::Name(text)]) => Ok(Val::Int(text.as_str().len() as u128)),
             (Self::ErrorAt, [Val::Made { index, .. }, Val::Name(message)]) => Ok(Val::Diagnostic {
@@ -769,6 +795,7 @@ pub enum Collected<'a> {
         choices: Option<u32>,
         len: u32,
         name: Option<&'a Arc<Name>>,
+        modes: Option<&'a [&'static str]>,
         arities: Option<&'a [u32]>,
         parameters: &'a [Arc<Name>],
         field_names: Option<&'a [Arc<Name>]>,
@@ -1048,6 +1075,7 @@ impl Entry<'_> {
             choices,
             len,
             name,
+            modes,
             arities,
             parameters,
             field_names,
@@ -1099,7 +1127,11 @@ impl Entry<'_> {
             if arities.is_some_and(|xs| xs.len() != len as usize) {
                 return invalid("variant arities must match the declaration");
             }
+            if modes.is_some_and(|xs| xs.len() != len as usize) {
+                return invalid("parameter modes must match the declaration");
+            }
             subject = Some(SubjectView {
+                modes,
                 parameters: DescriptorNames {
                     first: generic_start,
                     names: parameters,
@@ -1236,6 +1268,7 @@ impl DescriptorNames<'_> {
 
 struct SubjectView<'q> {
     parameters: DescriptorNames<'q>,
+    modes: Option<&'q [&'static str]>,
     arities: Option<&'q [u32]>,
     attributes: Option<&'q [Vec<Attribute>]>,
     parameter: u32,
@@ -1623,6 +1656,35 @@ impl Host for Builder<'_> {
                     },
                 ));
             }
+            Supplied::Name(NameOp::FunctionParameters) => {
+                return Some(match (&self.subject, args.as_slice()) {
+                    (Some(view), [v]) if view.modes.is_some() && view.represents(v) => {
+                        Ok(v.clone())
+                    }
+                    _ => Err("expected the input function".into()),
+                });
+            }
+            Supplied::Name(NameOp::ParameterMode) => {
+                let mode = (|| {
+                    let [Val::Made { index, .. }] = args.as_slice() else {
+                        return None;
+                    };
+                    let view = self.subject.as_ref()?;
+                    let name = *view.modes?.get(index.checked_sub(view.first)? as usize)?;
+                    let result = self.program.functions[function].result;
+                    let Type::Enum(id) = self.program.types[result.0] else {
+                        return None;
+                    };
+                    let tag = self.program.enums[id]
+                        .variants
+                        .iter()
+                        .position(|v| v.name == name)?;
+                    Some(Val::Enum(tag as u32, vec![]))
+                })();
+                return Some(
+                    mode.ok_or_else(|| "expected a parameter of the input function".into()),
+                );
+            }
             Supplied::Name(NameOp::Subject) => {
                 return Some(match (&self.subject, args.as_slice()) {
                     (Some(subject), [value]) if subject.represents(value) => subject
@@ -1737,6 +1799,7 @@ mod tests {
                     first: 2,
                     names: &names,
                 },
+                modes: None,
                 arities: None,
                 attributes: None,
                 parameter: 0,
@@ -1788,6 +1851,7 @@ mod tests {
                     first: 0,
                     names: &[],
                 },
+                modes: None,
                 arities: Some(&[0, 2]),
                 attributes: None,
                 parameter: 0,
@@ -1862,6 +1926,7 @@ mod tests {
                     first: 0,
                     names: &[],
                 },
+                modes: None,
                 arities: None,
                 attributes: Some(&rows),
                 parameter: 0,

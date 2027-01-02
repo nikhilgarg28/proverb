@@ -2326,6 +2326,7 @@ impl<'a> Emit<'a> {
                 if guest
                     && (self.resolved.world.lang_item("macros.fragments") == Some(item)
                         || self.resolved.world.lang_item("macros.field") == Some(item)
+                        || self.resolved.world.lang_item("macros.param") == Some(item)
                         || self.resolved.world.lang_item("macros.generic") == Some(item)
                         || self.resolved.world.lang_item("macros.variant") == Some(item)
                         || self.resolved.world.lang_item("macros.trait") == Some(item)
@@ -9193,6 +9194,12 @@ impl<'a> Emit<'a> {
             && let Some(join) = self.fragment_operator(n, a, b, false)?
         {
             return Ok(join);
+        }
+        if matches!(op, "==" | "!=")
+            && matches!(self.form, Some(macro_code::Form::Run(_)))
+            && matches!(self.body.exprs.get(&a.index()).map(|&ty|self.view.kind(ty)),Some(Kind::Adt(id,_)) if self.resolved.world.is_lang(id,"macros.mode"))
+        {
+            return self.name_op(n, macro_code::NameOp::ModeEqual(op == "=="), &[a, b]);
         }
         if matches!(op, "==" | "!=") && self.name_value(a) {
             let op = if op == "==" {

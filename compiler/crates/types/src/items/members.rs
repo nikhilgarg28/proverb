@@ -17,6 +17,7 @@ pub(crate) enum Declaration {
     },
     Function(Arc<FnSig>),
     Forwarded {
+        operand: Option<u32>,
         file: FileId,
         node: u32,
     },
@@ -460,16 +461,40 @@ fn collect_one<'r>(
     {
         return Err(member);
     }
-    if member
-        .child(K::Params)
-        .is_some_and(|ps| ps.child(K::Splice).is_some())
-        && reader.std().record_input(file, owner.index())
+    if reader.std().record_input(file, owner.index())
+        && owner.child(K::Params).is_some_and(|ps| {
+            ps.children().any(|p| {
+                p.child(K::PathType)
+                    .is_some_and(|ty| declaring::marker(reader, file, ty, "macros.fn"))
+            })
+        })
     {
+        let operand = if member
+            .child(K::Params)
+            .is_some_and(|ps| ps.child(K::Splice).is_some())
+        {
+            None
+        } else {
+            let mut holes = member
+                .child(K::Block)
+                .unwrap()
+                .subtree()
+                .filter(|n| n.kind() == K::Splice);
+            let value = holes
+                .next()
+                .map(|hole| crate::check::first_expr(hole).ok_or(hole))
+                .transpose()?;
+            if let Some(extra) = holes.next() {
+                return Err(extra);
+            }
+            value.map(|n| n.index())
+        };
         // The declaring pass checks this body with an abstract result.
         return Ok((
             Member {
                 constructor,
                 declaration: Declaration::Forwarded {
+                    operand,
                     file,
                     node: member.index(),
                 },
@@ -1070,8 +1095,17 @@ impl Sigs {
                         methods,
                     });
                 }
-                if let Declaration::Forwarded { file, node } = site.declaration {
+                if let Declaration::Forwarded {
+                    file,
+                    node,
+                    operand,
+                } = site.declaration
+                {
+                    if operand.is_some() != item.constant.is_some() {
+                        return None;
+                    }
                     return Some(NamedDeclaration::Forwarded {
+                        constant: item.constant,
                         file,
                         node,
                         name: item.name.clone(),

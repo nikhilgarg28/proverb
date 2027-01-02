@@ -80,7 +80,7 @@ pub fn guest_declaration(text: &proverb_syntax::SourceText, at: Node<'_>) -> boo
 impl Resolved {
     /// Nominal code types shared by source splitting and signature
     /// classification. A helper can mention only one of these markers.
-    pub fn code_stages(&self) -> [Option<ItemId>; 20] {
+    pub fn code_stages(&self) -> [Option<ItemId>; 21] {
         [
             self.world.lang_item("macros.expr"),
             self.world.lang_item("macros.const_array"),
@@ -90,6 +90,7 @@ impl Resolved {
             self.world.lang_item("macros.var"),
             self.world.lang_item("macros.struct"),
             self.world.lang_item("macros.field"),
+            self.world.lang_item("macros.param"),
             self.world.lang_item("macros.attrs"),
             self.world.lang_item("macros.type"),
             self.world.lang_item("macros.some"),

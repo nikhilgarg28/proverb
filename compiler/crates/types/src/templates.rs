@@ -429,6 +429,11 @@ impl Code {
                 let crate::ty::Kind::Adt(id, _) = sigs.interner.global_kind(record.ty) else {
                     return None;
                 };
+                // Module generators receive a checked declaration and
+                // positional arguments, never a derive options record.
+                if resolved.world.record_input(f.file, f.node) {
+                    return None;
+                }
                 // A nested derive list is a staged input, never a
                 // literal options record. Identify it by resolved type.
                 (!resolved.world.is_lang(id, "macros.const_array")).then_some(id)
@@ -862,6 +867,7 @@ fn subject_view(
         declaration.fields.len()
     };
     Ok(StructInput {
+        modes: None,
         parameters: declaration
             .generics
             .iter()
@@ -2292,9 +2298,25 @@ impl Sigs {
             .ok_or("unknown declaration producer")?;
         let mut input = Inputs::default();
         if let Some(function) = request.function {
+            let signature = &self.fns[self
+                .fn_of_item
+                .get(&function.target)
+                .ok_or("unknown function input")?
+                .0 as usize];
+            let modes: Arc<[_]> = signature
+                .params
+                .iter()
+                .map(|p| match p.mode {
+                    crate::items::Mode::Val => "Value",
+                    crate::items::Mode::Shr => "Ref",
+                    crate::items::Mode::Mut => "RefMut",
+                })
+                .collect();
             input.fields = Some((
                 function.parameter as u32,
                 StructInput {
+                    fields: modes.len() as u32,
+                    modes: Some(modes),
                     name: Some(resolved.world.item(function.target).name.as_str().into()),
                     ..Default::default()
                 },

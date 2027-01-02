@@ -63,6 +63,7 @@ pub enum NamedDeclaration {
     Value(NamedRecord),
     Function(NamedMethod),
     Forwarded {
+        constant: Option<u64>,
         file: FileId,
         node: u32,
         name: Arc<str>,
@@ -565,7 +566,12 @@ pub(super) fn selected<'a>(
                 NamedDeclaration::Require(_) | NamedDeclaration::Trait { .. } => {
                     return Err(invalid(site.span(), "expected a declaration header").into());
                 }
-                NamedDeclaration::Forwarded { file, node, name } => {
+                NamedDeclaration::Forwarded {
+                    file,
+                    node,
+                    name,
+                    constant,
+                } => {
                     return fragments::forwarded(
                         world,
                         definition,
@@ -573,6 +579,7 @@ pub(super) fn selected<'a>(
                         file,
                         node,
                         &name,
+                        constant,
                     )
                     .map(std::rc::Rc::new)
                     .ok_or_else(|| {
@@ -672,13 +679,7 @@ fn mark_inputs(world: &mut World, done: usize) {
                 ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
             ) && match parameter(world, &plan.names, decl) {
                 Some(Input::Subject { .. }) => true,
-                Some(Input::Function(_)) => {
-                    entry.fallible
-                        || decl.child(K::Block).is_some_and(|b| {
-                            b.subtree()
-                                .any(|n| n.kind() == K::Params && n.child(K::Splice).is_some())
-                        })
-                }
+                Some(Input::Function(_)) => true,
                 Some(Input::Name(_) | Input::None) => matches!(entry.result, ResultKind::One(_)),
                 _ => false,
             } {
@@ -690,6 +691,16 @@ fn mark_inputs(world: &mut World, done: usize) {
                         && stmt.child(K::Semi).is_none()
                         && stmt.child(K::TemplateExpr).is_some()
                 });
+                // A copied signature is bound to the function input.
+                // Report an invalid direct template at its definition.
+                if direct
+                    && matches!(
+                        parameter(world, &plan.names, decl),
+                        Some(Input::Function(_))
+                    )
+                {
+                    continue;
+                }
                 if !direct
                     || definition(
                         world,
@@ -762,6 +773,12 @@ impl<'a> Stage<'a> {
             original,
             written,
         })
+    }
+
+    /// A callback may need lowering before the evaluator can publish
+    /// any declarations. Only use this snapshot to infer its signature.
+    pub fn into_written(self) -> crate::Resolved {
+        self.written
     }
 
     pub fn written(&self) -> &crate::Resolved {

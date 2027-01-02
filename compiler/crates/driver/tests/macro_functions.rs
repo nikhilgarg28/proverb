@@ -320,3 +320,42 @@ fn main() -> u32 { if selected_wrapper() == 43u32 { answer_wrapper() } else { 0u
     );
     run(&project, 43, None);
 }
+
+#[test]
+fn parameter_query_runs_through_a_helper_and_filters_the_ordered_view() {
+    let project = three_packages();
+    project.write("values/src/lib.prvb", "");
+    project.write("tools/src/lib.prvb", "");
+    let src = include_str!("../../testkit/tests/source-runs/macro-function-count.prvb")
+        .replace("macro fn count_borrowed", "use std::macros::{Param,ConstArray};\nfn count(ps: ConstArray<Param>) -> usize { ps.filter(|p| p.mode == Mode::Ref).len() }\nmacro fn count_borrowed")
+        .replace("f.params.filter(|p| p.mode == Mode::Ref).len()", "count(f.params)");
+    project.write("app/src/main.prvb", src);
+    run(&project, 43, None);
+}
+
+#[test]
+fn parameter_count_can_be_computed_with_an_ordinary_for_loop() {
+    let project = three_packages();
+    project.write("values/src/lib.prvb", "");
+    project.write("tools/src/lib.prvb", "");
+    let src = include_str!("../../testkit/tests/source-runs/macro-function-count.prvb").replace(
+        "let n = f.params.filter(|p| p.mode == Mode::Ref).len();",
+        "let mut n = 0usize; for p in f.params { if p.mode == Mode::Ref { n = n.wrapping_add(1usize); } }",
+    );
+    project.write("app/src/main.prvb", src);
+    run(&project, 43, None);
+}
+
+#[test]
+fn direct_filter_and_fallible_forwarding_examples_run_as_written() {
+    let project = three_packages();
+    project.write("tools/src/lib.prvb", "");
+    project.write("values/src/lib.prvb", "");
+    for src in [
+        include_str!("../../testkit/tests/source-runs/macro-function-count.prvb"),
+        include_str!("../../testkit/tests/source-runs/macro-function-result.prvb"),
+    ] {
+        project.write("app/src/main.prvb", src);
+        run(&project, 43, None);
+    }
+}

@@ -140,7 +140,7 @@ fn derived_model(reader: &Reader<'_>, file: FileId, at: u32) -> bool {
         .is_some_and(|(name, ..)| name == "DerivedModel")
 }
 
-fn marker(reader: &Reader<'_>, file: FileId, node: Node<'_>, key: &str) -> bool {
+pub(super) fn marker(reader: &Reader<'_>, file: FileId, node: Node<'_>, key: &str) -> bool {
     node.kind() == K::PathType
         && node.child(K::ValueArgs).is_none()
         && matches!(last_segment(node).and_then(|name| reader.def(file, name.index())),

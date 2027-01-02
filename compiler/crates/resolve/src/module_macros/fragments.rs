@@ -143,6 +143,7 @@ pub(super) fn forwarded<'a>(
     file: FileId,
     node: u32,
     name: &str,
+    constant: Option<u64>,
 ) -> Option<Header<'a>> {
     let owner = world.item(entry);
     let source = world.file(file);
@@ -164,6 +165,19 @@ pub(super) fn forwarded<'a>(
         iteration: None,
     };
     let mut changes = Vec::new();
+    if let Some(value) = constant {
+        let mut holes = decl
+            .child(K::Block)?
+            .subtree()
+            .filter(|n| n.kind() == K::Splice);
+        changes.push(Change {
+            root: holes.next()?,
+            how: Replacement::Usize(value),
+        });
+        if holes.next().is_some() {
+            return None;
+        }
+    }
     scope.function(decl, None, &mut changes)?;
     Some(Header {
         text: &source.text,
@@ -341,7 +355,7 @@ impl<'a> Scope<'a, '_> {
                 if t.index() < after {
                     continue;
                 }
-                if matches!(t.kind(), K::MacroType | K::PathType)
+                if matches!(t.kind(), K::MacroType | K::PathType | K::Splice)
                     && changes
                         .binary_search_by_key(&t.index(), |hole| hole.root.index())
                         .is_ok()

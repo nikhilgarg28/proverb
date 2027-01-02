@@ -502,7 +502,12 @@ pub(super) fn stages(
         .world
         .lang_item("macros.record")
         .filter(|_| is_helper);
+    let param = resolved
+        .world
+        .lang_item("macros.param")
+        .filter(|_| is_helper);
     let handles = [
+        param,
         resolved.world.lang_item("macros.fn").filter(|_| is_helper),
         Some(expr),
         name,
@@ -558,7 +563,7 @@ pub(super) fn stages(
                 ty,
                 &handles,
                 array,
-                &[Some(expr), field, variant, choice],
+                &[Some(expr), field, variant, choice, param],
             )
     };
     let result_value = match sigs.interner.global_kind(f.ret) {
@@ -613,7 +618,8 @@ pub(super) fn stages(
             .and_then(|p| p.parent())
             .is_some_and(|p| p.kind() == K::LetStmt && p.child(K::Colon).is_some())
     };
-    let arrays = fallible
+    let arrays = module_entry
+        || fallible
         || options.is_some()
         || [array, subject, enumeration, declaration, record]
             .into_iter()
@@ -817,6 +823,10 @@ pub(super) fn stages(
             }
             // Option patterns on a collected argument are resolved
             // against the standard enum, never a variant's spelling.
+            if matches!(u.def,Def::Variant(id,_)|Def::Item(id) if resolved.world.is_lang(id,"macros.mode"))
+            {
+                continue;
+            }
             if arrays
                 && matches!(u.def, Def::Variant(id, _) if resolved.world.lang_item("option") == Some(id))
             {
@@ -1134,7 +1144,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }),
                 );
             }
-            if let crate::items::members::Declaration::Constant { operand, .. } = member.declaration
+            if let crate::items::members::Declaration::Constant { operand, .. }
+            | crate::items::members::Declaration::Forwarded {
+                operand: Some(operand),
+                ..
+            } = member.declaration
             {
                 let ty = self.mk(Kind::Int(crate::IntTy::Usize));
                 self.check(

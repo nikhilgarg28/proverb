@@ -936,6 +936,7 @@ fn evaluated_member_lists_keep_splices_in_source_order() {
                 fields: Some((
                     0,
                     StructInput {
+                        modes: None,
                         arities: None,
                         fields: labels.len() as u32,
                         parameters: parameters.iter().map(|p| p.to_string()).collect(),

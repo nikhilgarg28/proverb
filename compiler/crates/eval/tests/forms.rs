@@ -2060,6 +2060,7 @@ fn a_loop_builds_quotes_from_the_fields_of_a_declaration() {
             parameter: 1,
             len: n,
             name: None,
+            modes: None,
             arities: None,
             field_names: None,
             attributes: None,

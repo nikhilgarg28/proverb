@@ -169,8 +169,27 @@ impl Expansion {
     /// Expand in rounds what is left to expand.
     fn finish(&mut self, mut rounds: Rounds<'_>, mut resolved: Arc<Resolved>) -> Outcome {
         let mut reports = Vec::new();
-        while resolved.errors() == 0 && requires_expansion(&self.to.files) {
-            match self.round(&mut rounds, &resolved) {
+        while requires_expansion(&self.to.files) {
+            let changed = if resolved.errors() == 0 {
+                self.round(&mut rounds, &resolved)
+            } else if let Some(stage) = proverb_resolve::records::Stage::organized(
+                &rounds.prefix.resolved,
+                &self.to,
+                rounds.live.threads,
+            ) {
+                super::standalone_round(
+                    stage.written(),
+                    Some(rounds.prefix),
+                    &mut self.to,
+                    Arc::make_mut(&mut self.to_wrappers).as_mut_slice(),
+                    &mut self.trace,
+                    rounds.live.threads,
+                    rounds.live.target,
+                )
+            } else {
+                break;
+            };
+            match changed {
                 Ok(true) => {}
                 // What is wrong is told of the program alone.
                 _ if self.clear() => {}

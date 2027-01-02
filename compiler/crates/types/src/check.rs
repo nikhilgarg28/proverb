@@ -16657,6 +16657,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.computing_code
             && let Kind::Adt(owner, _) = self.kind(self.shallow(bty))
             && let Some(tag) = (match name.as_str() {
+                "params" if self.cx.reader.is_lang(owner, "macros.fn") => Some("macros.param"),
                 "generics"
                     if self.cx.reader.is_lang(owner, "macros.struct")
                         || self.cx.reader.is_lang(owner, "macros.enum")
@@ -16695,6 +16696,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let field = self.mk(Kind::Adt(field, empty));
             let args = self.tys.mk_list(&[field]);
             return self.mk(Kind::Adt(array, args));
+        }
+        if self.computing_code
+            && name == "mode"
+            && matches!(self.kind(self.shallow(bty)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.param"))
+            && let Some(mode) = self.cx.reader.std().lang_item("macros.mode")
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata("the mode of a parameter"),
+            ));
+            let empty = self.tys.mk_list(&[]);
+            return self.mk(Kind::Adt(mode, empty));
         }
         if self.computing_code
             && name == "pat"
@@ -17960,7 +17973,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ),
                 };
                 self.check(r, Some(&exp));
-                if !matches!(op.as_str(), "==" | "!=") || !self.computing_name(lt) {
+                let mode = self.computing_code
+                    && matches!(self.kind(self.shallow(lt)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.mode"));
+                if !matches!(op.as_str(), "==" | "!=") || !(self.computing_name(lt) || mode) {
                     self.comparisons.push((n.index(), n.index(), span, lt));
                 }
                 self.bool()

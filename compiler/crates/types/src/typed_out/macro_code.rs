@@ -140,6 +140,9 @@ pub enum NameOp {
     RecordFields(bool),
     RecordName,
     FunctionName,
+    FunctionParameters,
+    ParameterMode,
+    ModeEqual(bool),
     AsStruct,
     AsEnum,
     ByteLen,
@@ -312,6 +315,7 @@ pub type AttributeRows = std::sync::Arc<[Vec<Attribute>]>;
 /// them in both the input and its key only for functions that read them.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Hash)]
 pub struct StructInput {
+    pub modes: Option<std::sync::Arc<[&'static str]>>,
     pub parameters: std::sync::Arc<[String]>,
     pub arities: Option<std::sync::Arc<[u32]>>,
     pub fields: u32,
@@ -375,7 +379,7 @@ pub(crate) struct Shared {
 /// Opaque captured descriptors use the same erased input handle as
 /// ordinary guest parameters. Names already have a private representation.
 pub(super) fn captured_handle(resolved: &Resolved, ty: Kind) -> bool {
-    matches!(ty, Kind::Adt(id,_) if ["macros.generic","macros.field","macros.variant","macros.trait","macros.attrs","macros.type","macros.expr"]
+    matches!(ty, Kind::Adt(id,_) if ["macros.param","macros.generic","macros.field","macros.variant","macros.trait","macros.attrs","macros.type","macros.expr"]
         .iter().any(|tag|resolved.world.is_lang(id,tag)))
 }
 
@@ -827,6 +831,10 @@ impl DeclarationOp {
             constant: matches!(
                 site.declaration,
                 crate::items::members::Declaration::Constant { .. }
+                    | crate::items::members::Declaration::Forwarded {
+                        operand: Some(_),
+                        ..
+                    }
             ),
         }
     }
@@ -1064,6 +1072,10 @@ impl<'a> Emit<'a> {
             Some(NameOp::Subject)
         } else if self.view_projection(n, "macros.fn", "macros.name") {
             Some(NameOp::FunctionName)
+        } else if self.view_projection(n, "macros.fn", "macros.const_array") {
+            Some(NameOp::FunctionParameters)
+        } else if self.view_projection(n, "macros.param", "macros.mode") {
+            Some(NameOp::ParameterMode)
         } else if self.view_projection(n, "macros.field", "macros.name")
             || self.view_projection(n, "macros.variant", "macros.name")
         {
@@ -1548,7 +1560,11 @@ impl<'a> Emit<'a> {
                 .chain(member.choice_operands())
                 .chain(&member.fields)
                 .chain(match &member.declaration {
-                    crate::items::members::Declaration::Constant { operand, .. } => Some(operand),
+                    crate::items::members::Declaration::Constant { operand, .. }
+                    | crate::items::members::Declaration::Forwarded {
+                        operand: Some(operand),
+                        ..
+                    } => Some(operand),
                     _ => None,
                 })
                 .map(|&at| emit.value(emit.node(at)))
@@ -1752,6 +1768,9 @@ impl<'a> Emit<'a> {
             NameOp::Source => "$source".into(),
             NameOp::Parameters => "$parameters".into(),
             NameOp::ParameterName => "$parameter_name".into(),
+            NameOp::FunctionParameters => "$function_parameters".into(),
+            NameOp::ParameterMode => "$parameter_mode".into(),
+            NameOp::ModeEqual(eq) => format!("$mode_eq_{eq}"),
             NameOp::FunctionName => "$function_name".into(),
             NameOp::Subject => "$subject_name".into(),
             NameOp::AsStruct => "$subject_struct".into(),
@@ -3044,6 +3063,14 @@ impl Program {
                 .ok_or_else(missing)?;
             self.runs.push(emit_adt(resolved, sigs, None, expr)?);
         }
+        // A module entry can finish in the header pass. Its callback
+        // method can still be exported later, independently of that call.
+        // Include the checked environment wherever the method is checked.
+        if let Some(Kind::Adt(record, _)) = f.self_ty.map(|ty| sigs.interner.global_kind(ty))
+            && crate::templates::guest_record(resolved, record)
+        {
+            self.literal_record(resolved, sigs, record)?;
+        }
         for witness in callbacks(resolved, sigs, body, &source) {
             if !self.callback_impls.insert(witness) {
                 continue;
@@ -3085,10 +3112,21 @@ impl Program {
             self.runs
                 .push(emit_impl(resolved, sigs, None, &[], witness)?);
         }
+        if let Some(mode) = resolved.world.lang_item("macros.mode")
+            && let Some(func) = resolved.world.lang_item("macros.fn")
+            && (sigs.mentions_code_type(&own, func)
+                || resolved
+                    .world
+                    .lang_item("macros.param")
+                    .is_some_and(|p| sigs.mentions_code_type(&own, p)))
+        {
+            self.literal_record(resolved, sigs, mode)?;
+        }
         if !self.has_array
             && let Some(array) = resolved.world.lang_item("macros.const_array")
             && (sigs.mentions_code_type(&own, array)
                 || [
+                    "macros.fn",
                     "macros.struct",
                     "macros.enum",
                     "macros.decl",
@@ -3442,6 +3480,8 @@ impl Program {
                 }
                 NameOp::Source
                 | NameOp::RecordFields(_)
+                | NameOp::ParameterMode
+                | NameOp::FunctionParameters
                 | NameOp::FunctionName
                 | NameOp::RecordName
                 | NameOp::ParameterName
@@ -3452,6 +3492,14 @@ impl Program {
                 | NameOp::GetAttribute(_) => {
                     let handle = request.handle(call)?;
                     vec![request.arg(call, handle)]
+                }
+                NameOp::ModeEqual(_) => {
+                    let operand = call
+                        .children()
+                        .find(|n| !n.is_token())
+                        .ok_or_else(missing)?;
+                    let mode = request.expr_ty(operand)?;
+                    vec![request.arg(call, mode), request.arg(call, mode)]
                 }
                 NameOp::ErrorAtSubject => {
                     let shape = request.struct_view_type(call)?;
@@ -3465,7 +3513,10 @@ impl Program {
                 _ => vec![request.arg(call, ty), request.arg(call, ty)],
             };
             let result = match op {
-                NameOp::Equal | NameOp::NotEqual | NameOp::HasAttribute(_) => request.bool(),
+                NameOp::ModeEqual(_)
+                | NameOp::Equal
+                | NameOp::NotEqual
+                | NameOp::HasAttribute(_) => request.bool(),
                 NameOp::ByteLen
                 | NameOp::ErrorAt
                 | NameOp::ErrorAtSubject
@@ -3475,7 +3526,12 @@ impl Program {
                     let shape = request.struct_view_type(call)?;
                     request.intern(shape)
                 }
-                NameOp::Parameters | NameOp::Payloads | NameOp::AsStruct | NameOp::AsEnum => {
+                NameOp::FunctionParameters
+                | NameOp::ParameterMode
+                | NameOp::Parameters
+                | NameOp::Payloads
+                | NameOp::AsStruct
+                | NameOp::AsEnum => {
                     request.form = Some(Form::Run(&scope));
                     request.expr_ty(call)?
                 }
