@@ -45,7 +45,7 @@ to verify that the client detects a wrong translation.
 ## The foreign entry
 
 A library with only register-sized integer and boolean arguments (at
-most six) and scalar or unit results can enable `c-api`. The driver uses
+most eight) and scalar or unit results can enable `c-api`. The driver uses
 the verified export list and emits the C backend's header as `api.h`.
 An unsupported signature blocks the feature for the whole library.
 The reason is in `report.json`. The default Rust interface is unchanged.
@@ -60,8 +60,9 @@ when C calls it by address. The return crosses a non-unwinding ABI.
 On Linux x86-64, save MXCSR and the x87 control word separately. Clear
 pending x87 flags before loading a control word. On ARM64 macOS and
 Linux, save FPCR. Each invocation uses its own stack frame. Both paths
-keep all argument and result registers intact. A signature with stack
-arguments or a hidden return pointer needs a different adapter.
+keep all argument and result registers intact. SysV passes a seventh
+and eighth integer on the stack. Forward just the slots the caller supplied.
+A hidden result pointer needs its own ABI classification.
 
 The driver's `controls_on_entry_and_callback` test instruments the printed
 body to read the registers. A C host changes the controls twice, including

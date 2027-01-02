@@ -57,7 +57,7 @@ int main(void) {
     uint64_t before = controls();
     uint64_t failure = observe(1);
     uint64_t after = controls();
-    uint64_t sum = six(1, 2, 4, 8, 16, 32);
+    uint64_t sum = eight(1, 2, 4, 8, 16, 32, 64, 128);
     uint64_t last = controls();
     set(original);
     printf("outer=%llx after=%llx last=%llx visits=%u result=%llu\n",
@@ -68,5 +68,5 @@ int main(void) {
 #else
     if ((before & ~UINT64_C(0x200)) != (OUTER & ~UINT64_C(0x200))) return 2;
 #endif
-    return failure || visits != 2 || after != before || last != before || sum != 63;
+    return failure || visits != 2 || after != before || last != before || sum != 383;
 }

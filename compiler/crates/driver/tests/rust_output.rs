@@ -426,8 +426,8 @@ fn controls_on_entry_and_callback() {
             "lib.prvb",
             r#"
 pub extern fn observe(depth: u64) -> u64 { depth }
-pub extern fn six(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
-    a | b | c | d | e | f
+pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 {
+    a | b | c | d | e | f | g | h.wrapping_mul(2)
 }
 "#,
         )],
@@ -503,12 +503,12 @@ pub extern fn six(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
             true,
         );
         let log = run(&mut Command::new(root.join("host")), ok);
-        assert!(log.contains("visits=2 result=63"), "{log}");
+        assert!(log.contains("visits=2 result=383"), "{log}");
     };
     check(&original, true);
     // Damage only restoration. Rust still runs with normal controls.
     let restore = if cfg!(target_arch = "x86_64") {
-        "ldmxcsr [rsp]"
+        "ldmxcsr [rsp + 16]"
     } else {
         "msr fpcr, x9"
     };

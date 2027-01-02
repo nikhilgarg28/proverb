@@ -20,7 +20,7 @@ fn scalar(d: &TypedDecl, t: TyId) -> Option<&'static str> {
     }
 }
 
-/// The intersection of the three calling conventions. No stack slots,
+/// Only one integer slot per argument. No
 /// hidden result pointer, argument splitting or ABI conversions. Unsupported
 /// exports disable the whole feature rather than publishing a partial ABI.
 fn entry(d: &TypedDecl) -> Result<String> {
@@ -31,10 +31,11 @@ fn entry(d: &TypedDecl) -> Result<String> {
     let id = name(leaf(path))?;
     let unsupported = || {
         format!(
-            "C entry `{id}` needs an adapter beyond six scalar arguments and a scalar or unit result"
+            "C entry `{id}` needs an adapter beyond eight scalar arguments and a scalar or unit result"
         )
     };
-    if f.params.len() > 6
+    let words = f.params.len();
+    if words > 8
         || !f.ret_mode.is_val()
         || !f.attrs.c_abi
         || f.attrs.trusted
@@ -70,11 +71,11 @@ fn entry(d: &TypedDecl) -> Result<String> {
         r#"
 // SAFETY: the header reserves this name. The C caller supplies valid
 // arguments. The trampoline preserves the C registers and stack and calls
-// a non-unwinding body with the identical register-only signature.
+// a non-unwinding body with the identical scalar signature.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 unsafe extern "C" fn {id}({params}){result} {{
-    enter!({id}::call);
+    enter!({id}::call, {words});
 }}
 
 mod {id} {{
