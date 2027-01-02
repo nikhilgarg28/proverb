@@ -1,0 +1,16 @@
+//~ question: Does a plain receiver capture the snapshot the method declares?
+//~ spec: logic.capture.written, logic.method.lookup
+
+// RFC 0246 reverses the outcome of RFC 0218’s receiver-not-switched.
+
+struct Flag { on: bool }
+
+impl Flag {
+    logic fn is_on(self: Snap<Self>) -> Prop { self.on == true }
+}
+
+fn check(f: &Flag)
+    needs(@(f.is_on()))
+{}
+
+fn main() {}

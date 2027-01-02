@@ -183,10 +183,11 @@ A function address whose type or generic arguments mention a type introduced
 by a destructure is rejected.
 
 r[gen.any.no-impl]
-A trait value type implements no trait except `Model`, with the model of
-`gen.any.model`, and a derived trait through its one blanket implementation
-([gen.impl.no-blanket](07-generics.md)). No implementation may name a trait
-value type. Its bound's methods are reached only by destructuring.
+A trait value type implements `Model` as in `gen.any.model` and may
+satisfy a blanket implementation whose premises hold for the packed
+type. Hidden witnesses supply no premises for that test. No implementation
+may name a trait value type. Its hidden bounds become available only by
+destructuring.
 
 ## Compilation
 

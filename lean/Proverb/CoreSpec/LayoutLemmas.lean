@@ -306,7 +306,82 @@ theorem uniformOffset (used k m i count align max offset : Nat)
     (NatLemmas.le_trans _ _ _ bound fits)
   (atByte le).trans (cursorEq.trans atIndex)
 
+/-! ## Two layouts of one extent
+
+A slot and its payload, and two records of such parts, have layouts that
+agree in the exponent, the count and the range flag. They need not be one
+term: only the payload may be marked as a pointer. The three numbers are
+one value, so that one equation says it. Every program loads these proofs:
+keep them short. -/
+
+theorem cancelLe (i q a : Nat) (ha : Nat.le 1 a) (h : Nat.mul i a = Nat.mul q a) : Nat.le i q :=
+  le_of_not_lt _ _ fun out =>
+    let over := NatLemmas.le_trans _ _ _ (le_of_eq' _ _ (succ_mul' q a).symm)
+      (NatLemmas.le_trans _ _ _ (scale _ _ a out) (le_of_eq' _ _ h))
+    not_succ_le_self' _ (NatLemmas.le_trans _ _ _ (add_le_add_left' (Nat.mul q a) 1 a ha) over)
+
+/-- `m` units of `2^k` bytes are counted as `m`. -/
+theorem counted (k m : Nat) :
+    natDiv (Nat.sub (Nat.add (Nat.mul m (pow2' k)) (pow2' k)) 1) (pow2' k) = m :=
+  let h := aligned (Nat.mul m (pow2' k)) k m rfl
+  le_antisymm' _ _ (cancelLe _ _ _ (pow2_pos k) h) (cancelLe _ _ _ (pow2_pos k) h.symm)
+
+/-- `m` units of `2^k` bytes within both limits pass both tests of
+Layout.make: what holds of the layout it then gives holds of the result. -/
+theorem settled (α : Type) (p : α → Prop) (max k m : Nat) (fail : α)
+    (pass : ∀ n, Nat.ble (Nat.mul n (pow2' k)) max = true →
+      Nat.ble (pow2' k) (Nat.succ max) = true → α)
+    (good : ∀ x y, p (pass m x y))
+    (h : And (Nat.le (Nat.mul m (pow2' k)) max) (Nat.le (pow2' k) (Nat.succ max))) :
+    let n := natDiv (Nat.sub (Nat.add (Nat.mul m (pow2' k)) (pow2' k)) 1) (pow2' k)
+    p (select α (Nat.ble (Nat.mul n (pow2' k)) max) fail fun x =>
+      select α (Nat.ble (pow2' k) (Nat.succ max)) fail (pass n x)) :=
+  let q := fun n => p (select α (Nat.ble (Nat.mul n (pow2' k)) max) fail fun x =>
+    select α (Nat.ble (pow2' k) (Nat.succ max)) fail (pass n x))
+  Eq.rec (motive := fun n _ => q n)
+    (selectedYes α p _ fail _ (bleOfLe _ _ h.left)
+      fun x => selectedYes α p _ fail (pass m x) (bleOfLe _ _ h.right) fun y => good x y)
+    (counted k m).symm
+
+theorem largerZero (n : Nat) : Bool.rec (motive := fun _ => Nat) 0 n (Nat.ble 0 n) = n :=
+  selectOf (bleOfLe 0 n (zero_le' n))
+where
+  selectOf {b : Bool} (h : b = true) : Bool.rec (motive := fun _ => Nat) 0 n b = n :=
+    Eq.rec (motive := fun c _ => Bool.rec (motive := fun _ => Nat) 0 n c = n) rfl h.symm
+
+theorem congr (α β : Type) (f : α → β) (a b : α) (h : a = b) : f a = f b :=
+  Eq.rec (motive := fun x _ => f a = f x) rfl h
+
+theorem congrTwo (α : Type) (f : α → α → α) (a b c d : α) (h : a = b) (g : c = d) :
+    f a c = f b d :=
+  (congr α α (fun x => f x c) a b h).trans (congr α α (f b) c d g)
+
+/-- The first field of a record starts at 0. -/
+theorem firstField (α : Type) (f : Nat → Nat → α) (k size : Nat) :
+    f (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add 0 (pow2' k)) 1) (pow2' k)) (pow2' k)) size)
+      (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k)) = f size k :=
+  (congr Nat α (fun n => f (Nat.add n size) _) _ 0 (aligned 0 k 0 (zero_mul' (pow2' k)).symm)).trans
+    ((congr Nat α (fun n => f n _) _ size (zero_add' size)).trans
+      (congr Nat α (f size) _ k (largerZero k)))
+
+theorem firstVariant (α : Type) (f : Nat → Nat → α) (k size : Nat) :
+    f (Bool.rec (motive := fun _ => Nat) 0 size (Nat.ble 0 size))
+      (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k)) = f size k :=
+  (congr Nat α (fun n => f n _) _ size (largerZero size)).trans
+    (congr Nat α (f size) _ k (largerZero k))
+
+/-- What `layout_size`, `layout_align` and `layout_fits` read of an extent. -/
+theorem sameRead (α : Type) (size align : α → Nat) (fit : α → Bool) (a b : α) (h : a = b) :
+    And (size a = size b) (And (align a = align b)
+      (And (fit a = true → fit b = true) (fit b = true → fit a = true))) :=
+  Eq.rec (motive := fun x _ => And (size a = size x) (And (align a = align x)
+      (And (fit a = true → fit x = true) (fit x = true → fit a = true))))
+    (And.intro rfl (And.intro rfl (And.intro (fun x => x) (fun x => x)))) h
+
 #export_definitions exported [
+  "Layout.settled", settled; "Layout.congr", congr; "Layout.congr_two", congrTwo;
+  "Layout.first_field", firstField; "Layout.first_variant", firstVariant;
+  "Layout.read_same", sameRead;
   "Layout.made_offset", madeOffset; "Layout.uniform_offset_eq", uniformOffset;
   "Layout.made_clipped", madeClipped; "Layout.clipped_array", clippedArray;
   "Layout.same_size", sameSize;

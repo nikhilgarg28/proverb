@@ -58,6 +58,7 @@ mod fuel;
 mod holes;
 mod index_bound;
 mod laws;
+mod layouts;
 
 mod linear;
 mod live;
@@ -331,6 +332,9 @@ pub struct Env {
     pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
+    /// std's function that the use of a shared static's name calls
+    /// (`static.shared`, [`SHARED`])
+    pub static_lenders: LayeredSet<String>,
     /// Each static, by path.
     #[serde(default)]
     pub statics: LayeredMap<String, Static>,
@@ -749,6 +753,7 @@ impl Env {
         self.element_projections.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
+        self.static_lenders.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
         self.contract_calls.freeze();
@@ -1659,6 +1664,7 @@ impl Env {
             element_projections: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
+            static_lenders: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
             ptr_addr: None,
@@ -1862,9 +1868,12 @@ impl Env {
                 _ => {}
             }
             match &d.kind {
-                t::DeclKind::Static { ty, mutable, init } => {
-                    statics.push((path, d, *ty, *mutable, init))
-                }
+                t::DeclKind::Static {
+                    ty,
+                    mutable,
+                    shared,
+                    init,
+                } => statics.push((path, d, *ty, *mutable, *shared, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -1884,6 +1893,9 @@ impl Env {
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
+                    }
+                    if f.attrs.lang.as_deref() == Some(SHARED) {
+                        env.static_lenders.insert(path.to_string());
                     }
                     env.declare(d, f);
                     if described(d, f) {
@@ -2710,15 +2722,18 @@ impl Env {
         in_order(
             &mut statics,
             |&(path, ..)| path,
-            |&(_, d, _, _, init)| {
+            |&(_, d, _, _, _, init)| {
                 let mut found = Vec::new();
                 handles(d, init, &mut found);
                 found
             },
         );
-        for (path, d, ty, mutable, init) in statics {
+        for (path, d, ty, mutable, shared, init) in statics {
             let tys = Types::new(&env, d);
-            let value = if mutable {
+            let value = if shared {
+                // nothing is known of it (`static.shared`)
+                None
+            } else if mutable {
                 tys.static_mut_value(d.node, ty, path)
             } else {
                 tys.static_value(init).ok()
@@ -3859,6 +3874,7 @@ fn elaborate_with_reads(
         t::DeclKind::Fn(_) if env.bound.contains_key(&name) => {
             unsupported(d.node, "a function bound to a prelude rule")
         }
+        t::DeclKind::Fn(f) if f.attrs.lang.as_deref() == Some(SHARED) => Ok(Elaborated::Nothing),
         t::DeclKind::Fn(f) => {
             let Bindings {
                 names,
@@ -4023,13 +4039,18 @@ fn elaborate_with_reads(
             out.push(definition);
             Ok(Elaborated::Definitions(out, pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => {
+        t::DeclKind::Static {
+            ty,
+            mutable,
+            shared,
+            init,
+        } => {
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
-                shared: false,
+                shared: *shared,
                 init: tys.datum(st, init, &mut placed)?,
             };
             Ok(Elaborated::Static(decl, placed))
@@ -10854,6 +10875,9 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
+/// std's function that lends a shared static (`static.shared`). Core has a
+/// function for each static instead ([`static_lender`]).
+const SHARED: &str = "mem.static_shared";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -13556,8 +13580,13 @@ impl<'a> Body<'a> {
         if self.tys.d.ty(e.ty) == &t::Ty::Never {
             return unsupported(e.node, "an accessor that does not return");
         }
-        let indices = self.call_indices(e.node, callee, args, needs)?;
-        let f = self.target_at(e.node, callee, indices)?;
+        let lender = self.tys.path(callee.item);
+        let (f, args) = if self.tys.env.static_lenders.contains(lender.as_str()) {
+            (self.static_lender(e, args, needs)?, &[][..])
+        } else {
+            let indices = self.call_indices(e.node, callee, args, needs)?;
+            (self.target_at(e.node, callee, indices)?, args)
+        };
         let written = args;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
@@ -13668,6 +13697,61 @@ impl<'a> Body<'a> {
             proof.apply(self, &place)?;
         }
         Ok(place)
+    }
+
+    /// The function of Core that lends the shared static which `args` names
+    /// (`static.shared`): each static has one of its own.
+    fn static_lender(&mut self, e: &t::Expr, args: &[t::Expr], needs: &[t::Entry]) -> R<c::Target> {
+        let [t::Expr { kind, .. }] = args else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let t::ExprKind::Borrow { place, .. } = kind else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let (t::ExprKind::Static(x), Some(ty)) = (&place.kind, self.declared_ty(place)) else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let x = self.tys.path(*x);
+        let mut params = vec![];
+        for (i, entry) in needs.iter().enumerate() {
+            let ty = match entry {
+                t::Entry::Perm { ty, .. } => *ty,
+                t::Entry::Passed(arg) => arg.ty,
+                _ => return bug(e.node, "a shared static lent for a proof"),
+            };
+            let ty = self.tys.ty(self.st, e.node, ty)?;
+            params.push((format!("x{i}"), (c::Mode::Shr, ty)));
+        }
+        let g = format!("$static.{x}");
+        let sig = c::FnSig {
+            type_params: vec![],
+            generic: vec![],
+            params,
+            needs: vec![],
+            ret: c::FnResult::Places {
+                components: vec![(false, ty)],
+            },
+            result: "result".into(),
+            gives: vec![],
+            results: 0,
+            c_abi: false,
+            drop_def: false,
+            erased: false,
+            intrinsic: Some(c::Intrinsic::Mem {
+                op: c::MemOp::SharedStatic {
+                    x: x.as_str().into(),
+                },
+            }),
+            closed: vec![],
+            module: None,
+        };
+        self.prims.insert(g.clone(), sig.into());
+        Ok(c::Target {
+            callee: c::Callee::Fn { g: g.into() },
+            types: List::new(),
+            indices: List::new(),
+            evidence: List::new(),
+        })
     }
 
     /// What the place wraps that a call of an accessor with the entry `w`

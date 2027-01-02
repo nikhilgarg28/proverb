@@ -3180,25 +3180,37 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         listed: &[Listed],
         params: &[(String, LogicalTy)],
     ) -> Vec<String> {
-        let mut scope: crate::intern::FxSet<&str> = base
-            .open_names()
-            .chain(base.logic.iter().map(|e| e.0.as_str()))
-            .collect();
+        // Most types name nothing, so the scope is gathered at the first name.
+        let scope = std::cell::OnceCell::new();
+        let in_scope = |x: &str| {
+            scope
+                .get_or_init(|| -> crate::intern::FxSet<&str> {
+                    base.open_names()
+                        .chain(base.logic.iter().map(|e| e.0.as_str()))
+                        .collect()
+                })
+                .contains(x)
+        };
         let found = std::cell::RefCell::new(vec![]);
         // never satisfied, so that every name is read
-        let collect = |scope: &crate::intern::FxSet<&str>, x: &str| {
-            if !scope.contains(x) {
-                found.borrow_mut().push(x.to_owned());
-            }
-            false
-        };
         for (_, l) in &base.locals {
-            l.ty.any_name(self.st, &|x| collect(&scope, x));
+            l.ty.any_name(self.st, &|x| {
+                if !in_scope(x) {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
         }
-        scope.extend(listed.iter().map(|l| l.var.as_str()));
-        for (y, a) in params {
-            a.any_var(self.st, &|x| collect(&scope, x));
-            scope.insert(y);
+        for (i, (_, a)) in params.iter().enumerate() {
+            a.any_var(self.st, &|x| {
+                let bound = listed.iter().any(|l| l.var == x)
+                    || params[..i].iter().any(|(y, _)| y == x)
+                    || in_scope(x);
+                if !bound {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
         }
         erase_dups(found.into_inner())
     }
@@ -11234,9 +11246,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static

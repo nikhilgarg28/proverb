@@ -44,6 +44,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+mod statics;
 pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
@@ -3881,8 +3882,10 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let mut receiver = Vec::new();
         const_arguments(&sigs.interner, sigs, imp.self_ty, &mut receiver);
         let mut arguments = Vec::new();
-        for &ty in imp.interface_args.iter().flatten() {
-            const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+        if imp.const_trait_arguments.is_empty() {
+            for &ty in imp.interface_args.iter().flatten() {
+                const_arguments(&sigs.interner, sigs, ty, &mut arguments);
+            }
         }
         for &(kind, ty) in &imp.const_trait_arguments {
             match kind {

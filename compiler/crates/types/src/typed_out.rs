@@ -394,9 +394,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         counts: false,
     }];
     scope.extend(tr.generics.iter().cloned());
-    if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
-        return unsupported(decl, "a trait with a const parameter");
-    }
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, sigs, id));
@@ -557,10 +554,9 @@ pub fn emit_impl(
         e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
-    // a derived trait's one implementation: its functions are called
-    // directly, as an inherent implementation's are (`gen.impl.no-blanket`)
+    // A direct method call can bypass a dictionary. Bounds and supertraits
+    // still need the implementation itself, including for a derived trait.
     let r#trait = match &imp.interface {
-        _ if imp.derived => None,
         None => None,
         Some((Def::Item(interface), _)) => {
             let Some(arguments) = imp.interface_args.clone() else {
@@ -2158,9 +2154,19 @@ impl<'a> Emit<'a> {
         };
         let parts = self.view.list(l).to_vec();
         if projected
-            && parts
-                .first()
-                .is_none_or(|&r| matches!(self.view.kind(r), Kind::Param(_)))
+            && parts.first().is_none_or(|&r| {
+                matches!(self.view.kind(r), Kind::Param(_))
+                    && !self.sigs.impls_of_trait.get(&item).is_some_and(|all| {
+                        all.matching(self.view.kind(r)).any(|i| {
+                            matches!(
+                                self.sigs
+                                    .interner
+                                    .global_kind(self.sigs.impls[i.0 as usize].self_ty),
+                                Kind::Param(_)
+                            )
+                        })
+                    })
+            })
         {
             return;
         }
@@ -5118,6 +5124,27 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The use of the static `name` as the expression `n`: its place, or the
+    /// call that lends it where it is a shared static (`static.shared`).
+    fn static_use(&mut self, n: Node<'a>, name: t::PathId) -> R<t::ExprKind> {
+        let place = t::ExprKind::Static(name);
+        if !self.body.calls.contains_key(&n.index()) {
+            return Ok(place);
+        }
+        let (sig, callee) = self.callee(n)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let ty = self.expr_ty(n)?;
+        let lent = t::ExprKind::Borrow {
+            mode: t::Mode::Shr,
+            place: Box::new(self.node_expr(n, ty, place)),
+        };
+        Ok(t::ExprKind::Call {
+            callee,
+            args: vec![self.node_expr(n, ty, lent)],
+            needs,
+        })
+    }
+
     /// The use of a constant as the expression `n` (`const.use`): its
     /// value, or, where that has parts this module does not see, a call of
     /// the constant's function. A logical constant is always called
@@ -6096,7 +6123,8 @@ impl<'a> Emit<'a> {
                     Some(Def::Item(id))
                         if self.resolved.world.item(id).kind == ItemKind::Static =>
                     {
-                        t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
+                        let name = self.path(item_path(self.resolved, self.sigs, id));
+                        self.static_use(n, name)?
                     }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
                         let reader = crate::items::Reader::new(self.resolved);
@@ -9901,7 +9929,9 @@ fn emit_static(
         return unsupported(decl, "this static initializer");
     };
     let empty = Body::default();
+    let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
+    e.extra = Some(&extra);
     let path = e.path(item_path(resolved, sigs, id));
     let named = sigs.values[&id];
     let declared = sigs.declared(&reader, id).unwrap_or(named);
@@ -9930,6 +9960,7 @@ fn emit_static(
     let mut init = e.constant_expr(at, &value, declared, None)?;
     // the type as it is written, which may hold logical arguments
     init.ty = value_ty;
+    e.type_impls(decl)?;
     Ok(e.finish(
         path,
         item.file,
@@ -9937,6 +9968,12 @@ fn emit_static(
         t::DeclKind::Static {
             ty,
             mutable: decl.child(K::Mut).is_some(),
+            shared: crate::statics::is_shared(
+                &reader,
+                sigs,
+                &crate::check::item_scope(item, declared),
+                id,
+            ),
             init,
         },
     ))

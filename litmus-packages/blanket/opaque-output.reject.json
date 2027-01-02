@@ -1,0 +1,16 @@
+{
+  "question": "Can a bare bound reveal an implementation's output?",
+  "spec": [
+    "core.ty.assoc"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A {}\ntrait B { type Out; }\nimpl<T: A> B for T { type Out = u32; }\nfn f<T: A + B>(x: <T as B>::Out) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "u32"
+  }
+}
