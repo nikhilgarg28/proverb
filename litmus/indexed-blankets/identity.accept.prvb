@@ -1,0 +1,29 @@
+//~ question: Can identity coexist with an ordinary view of a component?
+//~ spec: gen.impl.no-blanket, gen.impl.indexed, core.check.impl.indexed
+//~ rfc: 0185
+
+trait View<Q> {
+    fn view(&self) -> &Q;
+}
+
+struct Wrap<T> {
+    item: T,
+}
+
+impl<T> View<T> for T {
+    fn view(&self) -> &T {
+        self
+    }
+}
+
+impl<T> View<T> for Wrap<T> {
+    fn view(&self) -> &T {
+        self.item
+    }
+}
+
+fn need<T: View<T>>(_x: &T) {}
+
+fn generic<T>(x: &T) {
+    need(&x)
+}

@@ -1,0 +1,11 @@
+//~ question: Do nested arguments provide another index key?
+//~ spec: gen.impl.no-blanket, gen.impl.indexed, core.check.impl.indexed
+//~ rfc: 0185
+
+struct Format<T> {
+    value: T,
+}
+trait Encode<F> {}
+
+impl<T> Encode<Format<u8>> for T {}
+impl<T> Encode<Format<u16>> for T {} //~ error[P0238]: both blankets use the Format constructor

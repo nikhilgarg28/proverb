@@ -1,0 +1,14 @@
+//~ question: Can one same-receiver step discharge an adapter?
+//~ spec: core.check.impl.founded, core.check.impl.indexed
+//~ rfc: 0185
+
+trait Display {}
+trait Printable {}
+
+impl<T: Display> Printable for T {}
+
+fn need<T: Printable>(_x: &T) {}
+
+fn print<T: Display>(x: &T) {
+    need(&x)
+}

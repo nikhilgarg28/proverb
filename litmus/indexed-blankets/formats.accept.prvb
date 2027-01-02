@@ -1,0 +1,16 @@
+//~ question: May one trait have many blankets with distinct fixed arguments?
+//~ spec: gen.impl.no-blanket, gen.impl.indexed, core.check.impl.indexed
+//~ rfc: 0185
+
+struct Text {}
+struct Binary {}
+trait Encode<Format> {}
+
+impl<T> Encode<Text> for T {}
+impl<T> Encode<Binary> for T {}
+
+fn text<T: Encode<Text>>(_x: &T) {}
+
+fn caller<U>(x: &U) {
+    text(&x)
+}

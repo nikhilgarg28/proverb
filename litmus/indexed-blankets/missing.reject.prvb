@@ -1,0 +1,12 @@
+//~ question: Does a blanket still require its declared evidence?
+//~ spec: core.check.impl.founded, core.check.impl.indexed
+//~ rfc: 0185
+
+trait Display {}
+trait Printable {}
+impl<T: Display> Printable for T {}
+fn need<T: Printable>(_x: &T) {}
+
+fn missing<T>(x: &T) {
+    need(&x) //~ error[P0225]: T must implement Display
+}
