@@ -9,7 +9,7 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "use std::collections::HashMap;\npub fn names() -> HashMap<String, u32> { HashMap::new() }\n",
-    "app/src/main.prvb": "use rust::helpers::names;\nuse rust::rust_std::collections::HashMap;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let _m: HashMap<String, u32> = names();\n    0\n}\n"
+    "app/src/main.prvb": "use rust::helpers::names;\nuse rust::std::collections::HashMap;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let _m: HashMap<String, u32> = names();\n    0\n}\n"
   },
   "error": {
     "path": "app/src/main.prvb",

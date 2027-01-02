@@ -30,7 +30,7 @@ const OF: &str = "mem.alloc_id.of";
 /// The right to wait, which whatever waits takes by `&mut`.
 const SUSPEND: &str = "suspend";
 /// `trust.import.roots.give` says who may give and change these.
-const ROOTS: [&str; 5] = [
+pub(crate) const ROOTS: [&str; 5] = [
     "root.abort",
     "root.heap",
     "root.globals",
