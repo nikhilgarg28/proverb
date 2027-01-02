@@ -198,13 +198,15 @@ pub(super) fn const_ty(c: &Const) -> Chk<Ty> {
     }
 }
 
-/// The parameters of a function pointer type, named by position.
+/// The parameters of a function pointer type, named by position. The types
+/// are the caller's, so the names are ones that no program binds: an argument
+/// is never put in for a name of the caller.
 fn pointer_params(modes: &[Mode], types: &[Ty]) -> Vec<(String, (Mode, Ty))> {
     modes
         .iter()
         .zip(types)
         .enumerate()
-        .map(|(i, (m, t))| (i.to_string(), (*m, t.clone())))
+        .map(|(i, (m, t))| (field_name(&i.to_string()), (*m, t.clone())))
         .collect()
 }
 
@@ -2188,6 +2190,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
+                // A pointer type binds neither the initial nor the final
+                // value of a parameter. Check before substituting caller names.
+                let names = |x: &str| {
+                    r.mentions(self.st, x) || sig.params.iter().any(|q| q.1.1.mentions(self.st, x))
+                };
+                need!(
+                    !sig.params
+                        .iter()
+                        .any(|q| names(&q.0) || names(&final_name(&q.0))),
+                    Rule::CheckFnAddress,
+                    "a type in the function's signature names a parameter"
+                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),

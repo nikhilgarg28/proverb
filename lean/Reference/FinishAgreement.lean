@@ -532,14 +532,14 @@ theorem Related.bindCallStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K
     freshBefore yf noHolds noKnown noPayloads call
 
 omit [Connectives L] in
-theorem Related.removeLocal {source : Context T L} {core : State T L}
+theorem Related.removeLocal [DecidableEq T] {source : Context T L} {core : State T L}
     (related : Related names source core) (x : String) :
     Related (names.filter fun pair => pair.2 != x)
       {source with flow := source.flow.removeLocal x} (core.removeLocal x) := by
   obtain ⟨hidden,same,visible⟩ := related.state
   have remains : ∀ n ∈ (source.flow.removeLocal x).names, n ∈ source.flow.names := by
     intro n mem
-    simp only [State.names,State.removeLocal,List.mem_append,or_assoc] at mem ⊢
+    simp only [State.names,State.removeLocal,State.forget,List.mem_append,or_assoc] at mem ⊢
     rcases mem with localName | holdName | fact
     · obtain ⟨e,filtered,name⟩ := List.mem_map.mp localName
       exact .inl (List.mem_map.mpr ⟨e,(List.mem_filter.mp filtered).1,name⟩)
@@ -958,7 +958,8 @@ theorem typedCallStep (accepted :
   exact ⟨h,argName,argType,decl,params,lookup,noNeeds,noGives,resultUnit,rest⟩
 
 omit [Connectives L] in
-private theorem removeAdded {s : State T L} {x : String} (fresh : s.fresh x) (entry : Local T L) :
+private theorem removeAdded [DecidableEq T] {s : State T L} {x : String} (fresh : s.fresh x)
+    (noKnown : s.known = []) (noPayloads : s.payloads = []) (entry : Local T L) :
     (s.addLocal x entry).removeLocal x = s := by
   have keep : s.locals.filter (fun e => e.1 ≠ x) = s.locals := by
     apply List.filter_eq_self.mpr
@@ -966,8 +967,9 @@ private theorem removeAdded {s : State T L} {x : String} (fresh : s.fresh x) (en
     apply decide_eq_true
     intro equal
     exact fresh (by simp [State.names,List.mem_map.mpr ⟨e,mem,equal⟩])
-  simp only [State.addLocal,State.removeLocal,List.filter_append,keep]
-  simp
+  simp only [State.addLocal,State.removeLocal,State.forget,List.filter_append,keep]
+  rcases s
+  simp_all
 
 /-- The assignment and end of a temporary unit result are shared by
 ordinary calls, calls with indexed arguments, and cleanup calls. -/
@@ -990,7 +992,7 @@ theorem Related.unitCallStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K
     rfl (.plain rfl) ?_ ?_
   · intro e mem
     simp [State.held,State.addLocal,noHoldsAfter] at mem
-  · rw [removeAdded freshAfter]
+  · rw [removeAdded freshAfter noKnown noPayloads]
     exact checked
 
 /-- A discarded unit call contributes only a hidden result fact at the

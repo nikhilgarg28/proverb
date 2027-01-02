@@ -854,9 +854,11 @@ component of a tuple an earlier one, outside the struct
 struct is never taken for a field. -/
 def fieldName (f : String) : String := "field " ++ f
 
-/-- A name kept for what `finalName` and `fieldName` name. -/
+/-- A name kept for what `finalName` and `fieldName` name, or for a side of a
+`Merged`: two arguments whose parameters had the names of the sides would count
+as the two sides of one (`waysMerged`). -/
 def reservedName (x : String) : Bool :=
-  x.startsWith (finalName "") || x.startsWith (fieldName "")
+  x.startsWith (finalName "") || x.startsWith (fieldName "") || (otherSide x).isSome
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

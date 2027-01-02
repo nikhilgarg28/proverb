@@ -676,9 +676,11 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name.
+/// A name kept for what [`final_name`] and [`field_name`] name, or for a side
+/// of a `Merged`: two arguments whose parameters had the names of the sides
+/// would count as the two sides of one.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ")
+    is_final(x) || x.starts_with("field ") || super::other_side(x).is_some()
 }
 
 pub use super::terms::mk::{app, apps, c};

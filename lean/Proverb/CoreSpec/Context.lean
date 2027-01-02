@@ -1089,9 +1089,6 @@ def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) 
     (T : CTy Tm LT) (w : String) : State Tm LT :=
   (S.addLogic [(w, snap T)]).setContent x (.whole (var w))
 
-def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x) }
-
 /-- Every place a hold in force keeps held, with its mode; an exclusive
 scope's own place is held by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
@@ -1138,6 +1135,11 @@ def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
     known := S.known.filter fun e => !p.mayLead e.1
     payloads := S.payloads.filter fun e => !p.mayLead e.1 }
+
+/-- `S` without the local `x`. What was known of its variant goes with it, as
+a later binding may take the name. -/
+def removeLocal [DecidableEq Tm] (S : State Tm LT) (x : String) : State Tm LT :=
+  { S.forget ⟨.loc x, []⟩ with locals := S.locals.filter (·.1 ≠ x) }
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/
@@ -1517,6 +1519,9 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
 
 /-- `core.check.move`, `core.check.copy`, `core.check.literal`,
 `core.check.fn-address`: `o` has type `T` and value `t`, and leaves `S'`. A
+function whose signature's types name the initial or final value of a parameter has no address:
+a pointer type has no names for its parameters, so the name would be taken for
+one of the function that takes the address. A
 C-ABI function that takes a right has no address, since foreign code passes
 none. A
 place whose type is a permission type is never moved, and a place inside a
@@ -1546,6 +1551,8 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R → (sig.cAbi = true → ∀ q ∈ sig.params, ¬ D.lendable q.2.2) →
+      (∀ x ∈ sig.params, ∀ y ∈ [x.1, finalName x.1],
+        ¬ tyMentions K R y ∧ ∀ q ∈ sig.params, ¬ tyMentions K q.2.2 y) →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
       ClosedArgs K D S sig ⟨.fn g, types, indices, es⟩ →
       OperandOk S (.fnAddr g types indices es)

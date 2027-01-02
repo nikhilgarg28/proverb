@@ -2675,6 +2675,28 @@ def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
     (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
     (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
 
+/-- What is known of a name's variant ends with the name: `h`, bound again to
+another place, is not known to be `Some`.
+`fn peek(o: &Opt, q: &Opt) -> bool`. -/
+def reboundCases : List TraitCase :=
+  let again (rest : S) : S := .release "h" [] (.hold "h" false (loc "q") [] rest)
+  let read : S := .assign (.loc "r") (.use (.copy (.field (.payload (loc "h") "Some") "0")))
+    (.release "h" [] (.ret (.copy (loc "r")) []))
+  let case (name : String) (some_ : S) (expect : String) : TraitCase :=
+    { name, sig := { params := [("o", .shr, optTy), ("q", .shr, optTy)], ret := .owned .bool }
+      body := .var "r" .bool (.hold "h" false (loc "o") []
+        (.casePlace false (loc "h") "e" [("None", .release "h" [] (retBool false)), ("Some", some_)])), expect }
+  [ case "the variant of a hold's content, read in its arm" read "ok",
+    case "the variant of a hold's content, read after its name holds another place" (again read)
+      "core.check.select",
+    { name := "the variant of a local, read after it ends and a hold takes its name"
+      enums := [plainOpt]
+      sig := { params := [("o", .val, optTy), ("q", .shr, optTy)], ret := .owned .bool }
+      body := .var "r" .bool (.var "h" optTy (.assign (loc "h") (.use (.move (loc "o")))
+        (.casePlace false (loc "h") "e" [("None", retBool false),
+          ("Some", .endE "h" (.hold "h" false (loc "q") [] read))])))
+      expect := "core.check.select" } ]
+
 /-- A join point or loop that lists fields of a local, `p.0 -> v`
 (`core.check.join`, `core.check.loop`): the other fields keep what they hold
 at the statement, so every arrival must leave them that.
@@ -2835,7 +2857,7 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++ pathNameCases
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++ pathNameCases ++ reboundCases
 
 /-- Breaks may leave a common partial shape. The checker must infer it
 from the actual breaks and keep the missing field unavailable. -/
@@ -4944,6 +4966,87 @@ def fieldNameCases : List TraitCase :=
     pair "an argument spelled as a component, the component given its value" "0" (v "0") "ok",
     build "a parameter named as a field is outside its struct" (fieldName "a") (v (fieldName "a"))
       "core.syntax.functions" ]
+
+/-- The type of a function's address names no parameter of the function
+(`core.check.fn-address`), and a call through it puts no argument in for a name
+of the caller (`core.check.call-pointer`). A parameter doesn't have the name of
+a side of a `Merged` (`core.syntax.functions`). `struct SameAs<; a: bool> { v: bool, is: @(v = a) }`,
+`fn same(b: bool) -> SameAs<; b>` and `fn take(b: bool, s: SameAs<; b>) -> bool`.
+In `fn main(b: bool)`, `SameAs<; b>` is about `main`'s own `b`. -/
+def pointerNameCases : List TraitCase :=
+  let decl : StructDecl :=
+    { name := "SameAs", indices := [("a", .ty boolTy)], plain := true, proofs := ["is"]
+      fields := [("v", .bool), ("is", .logical (.ty (eq boolTy (v "v") (v "a"))) .plain)] }
+  let at_ (x : String) : Ty := .named "SameAs" [] [v x] []
+  let same (x : String) : Sig := { params := [(x, .val, .bool)], ret := .owned (at_ x) }
+  let build (x : String) : S := .var "s" (at_ x) (.assign (loc "s")
+    (.struct (at_ x) [("v", .copy (loc x))] [("is", refl boolTy (v x))]) (.ret (.move (loc "s")) []))
+  let take : Sig := { params := [("b", .val, .bool), ("s", .val, at_ "b")], ret := .owned .bool }
+  let result (x : String) : S := .var "p" (.fnPtr [.val] [.bool] (at_ x))
+    (.assign (loc "p") (.use (.fnAddr "same" [] []))
+      (.var "s" (at_ x) (.assign (loc "s") (.callPtr (.copy (loc "p")) [.val (.const (.bool false))])
+        (.destruct (loc "s") (.bind "h" (.field (loc "s") "is")
+          (.ret (.copy (.field (loc "s") "v")) [.term (v "h")]))))))
+  let sig : Sig := { params := [("b", .val, .bool)], ret := .owned .bool
+                     gives := [("pf", .ty (eq boolTy (v "result") (v "b")))] }
+  let falseTm : KTm := c "Bool.false"
+  -- `fn both(a: &mut (bool, bool), b: &mut (bool, bool)) -> bool`, called with
+  -- `&mut (x, y)` twice
+  let lentTwice (name a b : String) (expect : String) : TraitCase :=
+    let two : Ty := .tuple [.bool, .bool]
+    let xy : Arg KTm KTy := .muts [loc "x", loc "y"]
+    { name, expect, impls := [], fns := [("both", { params := [(a, .mut, two), (b, .mut, two)], ret := .owned .bool })]
+      bodies := [("both", retTrue [])]
+      sig := { params := [("x", .val, .bool), ("y", .val, .bool)], ret := .owned .bool }
+      body := .var "r" .bool (.assign (loc "r") (.call { callee := .fn "both" } [xy, xy] [] [] [])
+        (.ret (.copy (loc "r")) [])) }
+  -- `fn keep<; k: bool>(b: bool, s: SameAs<; k>) -> SameAs<; k> { s }`, and
+  -- `fn main(x: bool)` calls it at `x` through a pointer, with `false` and a `SameAs<; is>`
+  let keep : Sig := { generic := [("k", .ty boolTy)], params := [("b", .val, .bool), ("s", .val, at_ "k")], ret := .owned (at_ "k") }
+  let through (name x : String) (is : KTm) (expect : String) : TraitCase :=
+    let given : Ty := .named "SameAs" [] [is] []
+    { name, structs := [decl], expect, impls := [], fns := [("keep", keep)], bodies := [("keep", .ret (.move (loc "s")) [])]
+      sig := { params := [(x, .val, .bool)], ret := .owned .bool, gives := [("pf", .ty (eq boolTy (v "result") (v x)))] }
+      body := .var "p" (.fnPtr [.val, .val] [.bool, at_ x] (at_ x)) (.assign (loc "p") (.use (.fnAddr "keep" [] [v x]))
+        (.var "f" given (.assign (loc "f")
+            (.struct given [("v", if expect == "ok" then .copy (loc x) else .const (.bool false))] [("is", refl boolTy is)])
+          (.var "s" (at_ x) (.assign (loc "s")
+              (.callPtr (.copy (loc "p")) [.val (.const (.bool false)), .val (.move (loc "f"))])
+            (.destruct (loc "s") (.bind "h" (.field (loc "s") "is")
+              (.ret (.copy (.field (loc "s") "v")) [.term (v "h")])))))))) }
+  -- The two signatures bind the same names. The pointer can specialize
+  -- the logical k at the address site, but cannot bind the callee's final b.
+  let address (name index expect : String) : TraitCase :=
+    let callee : Sig := { generic := [("k", .ty boolTy)], params := [("b", .mut, .bool)]
+                          ret := .owned (at_ index) }
+    { name, expect, structs := [decl], impls := [], bodies := []
+      fns := [("same", callee)]
+      sig := { callee with ret := .owned (.fnPtr [.mut] [.bool] (at_ index)) }
+      body := .ret (.fnAddr "same" [] [v "k"]) [] }
+  [ { name := "a function whose result type names its parameter, called", structs := [decl], sig := sig
+      impls := [], fns := [("same", same "b")], bodies := [("same", build "b")], expect := "ok"
+      body := .var "s" (at_ "b") (.assign (loc "s") (.call { callee := .fn "same" } [.val (.copy (loc "b"))] [] [] [])
+        (.destruct (loc "s") (.bind "h" (.field (loc "s") "is")
+          (.ret (.copy (.field (loc "s") "v")) [.term (v "h")])))) },
+    { name := "the address of a function whose result type names its parameter, spelled as one of the caller's"
+      structs := [decl], sig := sig, impls := [], fns := [("same", same "b")], bodies := [("same", build "b")]
+      body := result "b", expect := "core.check.fn-address" },
+    address "the address of a function whose result names its logical parameter" "k" "ok",
+    address "the address of a function whose result names the final value of a mutable parameter"
+      (finalName "b") "core.check.fn-address",
+    { name := "the address of a function whose parameter's type names another parameter"
+      structs := [decl], sig := { params := [("b", .val, .bool)], ret := .owned .bool }
+      impls := [], fns := [("take", take)], bodies := [("take", .ret (.copy (loc "b")) [])]
+      body := .var "p" (.fnPtr [.val, .val] [.bool, at_ "b"] .bool)
+        (.assign (loc "p") (.use (.fnAddr "take" [] [])) (.ret (.copy (loc "b")) []))
+      expect := "core.check.fn-address" },
+    lentTwice "two parameters lent the same places by `&mut`" "a" "b" "core.check.apart",
+    lentTwice "two parameters lent the same places by `&mut`, named as the sides of a Merged" leftSide rightSide
+      "core.syntax.functions",
+    through "a call through a pointer, the caller's parameter spelled as a position" "0" (v "0") "ok",
+    through "a call through a pointer with an argument of another type" "k" falseTm "core.check.call",
+    through "a call through a pointer with an argument of another type, the caller's parameter spelled as a position"
+      "0" falseTm "core.check.call" ]
 
 /-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
 takes a value. -/
@@ -7958,6 +8061,7 @@ def programs (base : Program) : List (String × Program) :=
   keyedScopeCases.map (fun t => (s!"keyed scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   fieldNameCases.map (fun t => (s!"field names, {t.name}", traitProgram P t)) ++
+  pointerNameCases.map (fun t => (s!"pointer names, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++

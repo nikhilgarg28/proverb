@@ -962,6 +962,9 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
+    let names (y : String) := mentionsName K R y || sig.params.any fun q => mentionsName K q.2.2 y
+    need (sig.params.all fun x => !names x.1 && !names (finalName x.1))
+      (err "core.check.fn-address" "a type in the function's signature names a parameter")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
     closedArgs K O S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
