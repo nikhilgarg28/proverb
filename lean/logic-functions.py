@@ -10,7 +10,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 KNOWN = {"both_layers", "chain_in", "in_argument", "mixed", "turned"}
-REFUSED = {"arm_fact", "lexgrow", "leak_fact", "cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
+REFUSED = {"arm_fact", "leak_fact", "cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
 
 
 def generate(seed):
@@ -63,9 +63,55 @@ def branch_cases():
             yield f"{kind}_{bit}", source + "\n", expected
 
 
+def structural_cases():
+    """Use the same calls under all six permutations of the matches."""
+    enum = "#[derive(Logical)]\nenum Chain { End, Link(bool, Chain) }\n"
+
+    def split(x, end, link):
+        return f"match {x} {{ Chain::End => {end}, Chain::Link(a{x}, t{x}) => {link}, }}"
+
+    for file, verdict in [("lexgrow2.accept", "accept"), ("loop1.reject", "reject")]:
+        path = HERE.parent / "litmus/logic-recursion" / (file + ".prvb")
+        yield file.split(".")[0], path.read_text(), verdict
+    # repeated-match-field uses a second enum as a payload, outside the
+    # model's fragment. The driver checks its two concrete results.
+    for suffix in ("flip", "fixed", "second", "renamed"):
+        name = "repeated-match-" + suffix
+        path = HERE.parent / "litmus/types-logical" / (name + ".accept.prvb")
+        yield name, path.read_text(), "accept"
+    # The first arm still shrinks. A call under addition in the other
+    # arm that keeps the list must rule out the order for the whole body.
+    source = (HERE.parent / "litmus/types-logical/repeated-match-flip.accept.prvb").read_text()
+    yield "repeated_non_decreasing", source.replace("g(Flag::On, t)", "1 + g(Flag::On, xs)"), "reject"
+    pair = enum + "logic fn f(x: Chain, y: Chain) -> bool { "
+    for name, body, expected in [
+        ("loop2", split("x", split("y", "true", "f(Chain::Link(true, x), ty)"),
+                        "f(tx, Chain::Link(true, y))"), "reject"),
+        ("loop3", split("x", split("y", "true", "f(y, ty)"),
+                        "f(tx, Chain::Link(ax, Chain::Link(ax, y)))"), "reject"),
+        ("both_fixed", split("x", "true", "f(tx, Chain::Link(ax, y))"), "accept"),
+        ("zip", split("x", "true", split("y", "true", "f(tx, ty)")), "accept"),
+    ]:
+        yield name, pair + body + " }\n", expected
+    ack = split("x", "y", split("y", "g(tx, x)", "g(tx, g(x, ty))"))
+    yield "ack_inner", enum + "logic fn g(x: Chain, y: Chain) -> Chain { " + ack + " }\n", "accept"
+    triple = enum + "logic fn f(x: Chain, y: Chain, z: Chain) -> bool { "
+    calls = {"x": "f(tx, Chain::Link(ax, y), z)",
+             "y": "f(x, ty, Chain::Link(ay, z))",
+             "z": "f(x, y, tz)"}
+    for order in permutations("xyz"):
+        for cycle in (False, True):
+            body = "true"
+            for x in reversed(order):
+                call = "f(Chain::Link(az, x), y, tz)" if cycle and x == "z" else calls[x]
+                body = split(x, body, call)
+            name = ("cycle_" if cycle else "decrease_") + "".join(order)
+            yield name, triple + body + " }\n", "reject" if cycle else "accept"
+
+
 def compare(args, work, evaluate):
     work.mkdir()
-    generated = list(generate(args.seed)) + list(branch_cases())
+    generated = list(generate(args.seed)) + list(branch_cases()) + list(structural_cases())
     fixtures = sorted((HERE / "Reference/finish/logic-functions").glob("*.prvb"))
     cases = generated + [(p.stem, p.read_text(), "reject" if p.stem in REFUSED else "accept")
                          for p in fixtures]
@@ -80,9 +126,6 @@ def compare(args, work, evaluate):
         if (name == "leak_fact" and row["result"] == "different" and row["model"] == "reject"
                 and row["detail"] == ["logic.unfold.scope"] and row["compiler"]["verdict"] == "accept"):
             row.update(result="known-difference", reason="issues/written-unfolding-comparison.md")
-        if (name == "lexgrow" and row["result"] == "different" and row["model"] == "reject"
-                and row["detail"] == ["logic.fn.total"] and row["compiler"]["verdict"] == "accept"):
-            row.update(result="known-difference", reason="issues/recursive-logic-comparison.md")
         family, _, bit = name.rpartition("_")
         if bit in {"true", "false"} and row["result"] == "different":
             driver = row["compiler"]["driver"]
@@ -145,8 +188,7 @@ def mutations(work, generated):
     source = "import Reference.FinishImport\n" + model + "\n" + reader[reader.index("namespace "):] + PROBE
     edits = {
         "swap-arms": ("(arms[tags.idxOf k]?)", "(arms.reverse[tags.idxOf k]?)"),
-        "nondecreasing-call": ("| some (.var x) => parts.contains x",
-                               "| some (.var x) => x == root || parts.contains x"),
+        "nondecreasing-call": ("if x == root then Change.same", "if x == root then Change.smaller"),
         "split-unknown": ("| none => stuck", """| none => match arms with
     | first :: rest => if rest.all (· == first) then first else stuck
     | [] => stuck"""),

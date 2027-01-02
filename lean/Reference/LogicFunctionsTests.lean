@@ -97,6 +97,16 @@ private def accepts (ds : List Decl) : Bool :=
 
 private def endValue := Expr.ctor "Chain" "End" []
 private def link (xs : Expr) := Expr.ctor "Chain" "Link" [.numeral 7, xs]
+-- Match y first. The second call must keep x because the first grows y.
+private def reverseOrder (x : Expr) : Decl :=
+  ⟨"pair", [("x", .named "Chain"), ("y", .named "Chain")], .compute .nat
+    (.cases false (.var "y") [("End", []), ("Link", ["a", "ys"])]
+      [split "x" "b" "xs" (.call "pair" [.var "xs", link (.var "y")] false),
+       .call "pair" [x, .var "ys"] false])⟩
+
+#guard accepts [chain, reverseOrder (.var "x")]
+#guard !accepts [chain, reverseOrder (link (.var "x"))]
+
 private def opened := Expr.call "last" [link (link endValue)] true
 private def goal (rhs : Expr) : Decl := ⟨"test", [], .equalityHole opened rhs⟩
 #guard accepts [goal (.call "last" [endValue] false), chain, recursive "zs"]

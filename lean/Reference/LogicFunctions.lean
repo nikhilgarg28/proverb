@@ -134,6 +134,7 @@ inductive Expr where
   | var (name : String)
   | boolean (b : Bool)
   | numeral (n : Nat)
+  | add (lhs rhs : Expr)
   | call (name : String) (args : List Expr) (opening : Bool)
   | unfoldVariable (name : String)
   | ctor (typeName variant : String) (args : List Expr)
@@ -141,21 +142,45 @@ inductive Expr where
   deriving Repr
 
 -- spec: logic.fn.total
--- One fixed parameter must decrease at every self-call. Track only names
--- bound directly by a pattern on that parameter or on one of its parts.
-def decreases (owner root : String) (index : Nat) (parts : List String) : Expr → Bool
+private inductive Change where
+  | same | smaller | unknown
+  deriving BEq
+
+-- Keep the root of each pattern binding local to its arm. The ordinary
+-- type check also requires the argument to have the parameter's type.
+private def callRows (owner : String) (roots : List String)
+    (parts : List (String × String)) : Expr → List (List Change)
+  | .add lhs rhs => callRows owner roots parts lhs ++ callRows owner roots parts rhs
   | .call name xs opening =>
-    (name != owner || opening || (match xs[index]? with
-      | some (.var x) => parts.contains x
-      | _ => false)) && xs.all (decreases owner root index parts)
-  | .ctor _ _ xs => xs.all (decreases owner root index parts)
+    let nested := xs.flatMap (callRows owner roots parts)
+    if name != owner || opening then nested else
+    let row := (roots.zip xs).map fun (root, arg) =>
+      match arg with
+      | .var x => if x == root then Change.same else
+          if parts.lookup x == some root then .smaller else .unknown
+      | _ => .unknown
+    row :: nested
+  | .ctor _ _ xs => xs.flatMap (callRows owner roots parts)
   | .cases _ src pats arms =>
-    let smaller := match src with
-      | .var x => x == root || parts.contains x
-      | _ => false
-    decreases owner root index parts src && (arms.attach.zip pats).all fun (⟨arm, _⟩, _, names) =>
-      decreases owner root index (if smaller then parts ++ names else parts) arm
-  | _ => true
+    let root := match src with
+      | .var x => if roots.contains x then some x else parts.lookup x
+      | _ => none
+    callRows owner roots parts src ++ (arms.attach.zip pats).flatMap fun (⟨arm, _⟩, _, names) =>
+      let extra := root.toList.flatMap fun r => names.map fun x => (x, r)
+      callRows owner roots (extra ++ parts) arm
+  | _ => []
+
+-- A safe column settles every row it shrinks. On all remaining rows
+-- it is unchanged, so choosing it cannot rule out any later choice.
+private def decreases (owner : String) (roots : List String) (body : Expr) : Bool := Id.run do
+  let mut rows := callRows owner roots [] body
+  for _ in roots do
+    if rows.isEmpty then return true
+    let some i := (List.range roots.length).find? (fun i =>
+      rows.all (fun r => r[i]?.getD .unknown != .unknown) &&
+      rows.any (fun r => r[i]? == some .smaller)) | return false
+    rows := rows.filter fun r => r[i]? == some .same
+  return rows.isEmpty
 
 def variants (ctx : Context) : Scalar → Option Variants
   | .bool => some [("true", []), ("false", [])]
@@ -171,6 +196,14 @@ def infer (ctx : Context) : Expr → Build Term
     return ⟨ty, .slot i, [.slot i], []⟩
   | .boolean b => pure ⟨.bool, .boolean b, [.boolean b], []⟩
   | .numeral n => pure ⟨.nat, .numeral n, [.numeral n], []⟩
+  | .add lhs rhs => do
+    -- Keep addition opaque. The recursion check needs the calls in both
+    -- operands, and opening the definition must retain the surrounding sum.
+    let args := [← infer ctx lhs, ← infer ctx rhs]
+    Build.test (atType ctx.owner "logic.fn") (args.all (·.sort == .nat))
+    let add := Value.call "Nat.add"
+    return ⟨.nat, add (args.map Term.value), (← choices ctx args).map add,
+            args.flatMap Term.dependencies⟩
   | .unfoldVariable name => do
     unless ctx.params.any (·.1 == name) do
       return ← .reject (atType ctx.owner "mod.names.lookup")
@@ -248,10 +281,7 @@ def checkDecl (enums : Enums) (prev : Checked) (d : Decl) : Build Checked := do
   match d.body with
   | .compute result body =>
     -- spec: logic.fn.total.nested
-    let smaller := d.params.zipIdx.any fun ((x, ty), i) =>
-      match ty with
-      | .named _ => decreases d.name x i [] body
-      | _ => false
+    let smaller := decreases d.name (d.params.map Prod.fst) body
     let t ← infer {ctx with recursiveResult := if smaller then some result else none} body
     Build.test site (t.sort == result)
     let defn := Definition.mk d.name (d.params.map Prod.snd) result t.value
@@ -293,6 +323,7 @@ def signatures (decls : List Decl) : World :=
     (d.name, {params := d.params.map fun (x,_) => (x,.val,.unit)})}
 
 def Expr.calls : Expr → List String
+  | .add lhs rhs => lhs.calls ++ rhs.calls
   | .call name xs _ => name :: xs.flatMap Expr.calls
   | .ctor _ _ xs => xs.flatMap Expr.calls
   | .cases _ src _ arms => src.calls ++ arms.flatMap Expr.calls

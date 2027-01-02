@@ -11,7 +11,7 @@ logic fn g(flag: Flag, xs: L) -> Nat {
     match flag {
         Flag::On => match xs {
             L::Nil => 0,
-            L::Cons(_, t) => 1 + g(Flag::Off, t), //~ error[P0312]: this recursive call is not structural
+            L::Cons(_, t) => 1 + g(Flag::Off, t),
         },
         Flag::Off => 0,
     }

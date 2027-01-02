@@ -17,6 +17,8 @@
 //! `Prop` are both `Eq`; `!p` is `p -> False`; `p ==> q` is `p -> q`;
 //! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
 
+mod structural;
+
 use super::fuel::{Fuel, Shape};
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
@@ -182,7 +184,7 @@ fn whole_matches(
     d: &t::TypedDecl,
     body: &t::Block,
     params: &[t::LocalId],
-) -> Vec<(t::NodeId, Vec<usize>)> {
+) -> Vec<(t::NodeId, usize, Vec<usize>)> {
     fn block(d: &t::TypedDecl, b: &t::Block, params: &[t::LocalId], on: &[usize], out: &mut Whole) {
         let only_proofs = b.stmts.iter().all(|st| match st {
             t::Stmt::Let {
@@ -205,7 +207,7 @@ fn whole_matches(
                 else {
                     return;
                 };
-                out.push((e.node, on.to_vec()));
+                out.push((e.node, p, on.to_vec()));
                 let on: Vec<usize> = on.iter().copied().chain([p]).collect();
                 for a in arms {
                     expr(d, &a.body, params, &on, out);
@@ -214,7 +216,7 @@ fn whole_matches(
             _ => {}
         }
     }
-    type Whole = Vec<(t::NodeId, Vec<usize>)>;
+    type Whole = Vec<(t::NodeId, usize, Vec<usize>)>;
     let mut out = vec![];
     block(d, body, params, &[], &mut out);
     out
@@ -246,7 +248,9 @@ struct This {
     cycle: Vec<String>,
     /// Its [`whole_matches`]. None for a lemma: a hypothesis there is a
     /// proof, which Core checks against what it is used for.
-    whole: Option<Vec<(t::NodeId, Vec<usize>)>>,
+    whole: Option<Vec<(t::NodeId, usize, Vec<usize>)>>,
+    /// Parameters split before the written body, in descent order.
+    selectors: Vec<structural::Selector>,
 }
 
 /// The pattern, if any, of each field of the constructor with this name and
@@ -261,8 +265,8 @@ impl This {
             None => Some(vec![]),
             Some(whole) => whole
                 .iter()
-                .find(|(n, _)| *n == node)
-                .map(|(_, on)| on.clone()),
+                .find(|(n, _, _)| *n == node)
+                .map(|(_, _, on)| on.clone()),
         }
     }
 
@@ -1648,7 +1652,15 @@ impl Types<'_> {
                 _ => None,
             },
         };
+        let kept = s.this.as_ref().and_then(|this| this.kept(e.node));
+        let selector = s.this.as_ref().and_then(|this| {
+            this.selectors
+                .iter()
+                .find(|sel| kept.is_some() && Some(this.params[sel.param]) == scrutinee_local)
+                .cloned()
+        });
         let matched = match (scrutinee_local, &s.this) {
+            (_, Some(this)) if !this.selectors.is_empty() => selector.as_ref().map(|sel| sel.param),
             (Some(x), Some(this))
                 if this.ret_here(s).as_ref() == Some(&result) && !s.is_refined(x) =>
             {
@@ -1656,9 +1668,8 @@ impl Types<'_> {
             }
             _ => None,
         };
-        // only a `match` that is the fn's value recurses on the fn
-        let kept = s.this.as_ref().and_then(|this| this.kept(e.node));
-        let on_param = matched.filter(|_| kept.is_some());
+        // A selector already takes the other parameters in descent order.
+        let on_param = matched.filter(|_| kept.is_some() && selector.is_none());
         // Its motive takes the other parameters and the `needs` proofs
         // when there are any, so a recursive call may pass other arguments.
         // Only a recursive type, or a binder or result whose type mentions
@@ -1685,7 +1696,9 @@ impl Types<'_> {
         };
         // arms matched field by field are not refined, below
         let carried = match refined {
-            Some(_) if general.is_none() && !arms.iter().any(shapes_tested) => {
+            Some(_)
+                if selector.is_none() && general.is_none() && !arms.iter().any(shapes_tested) =>
+            {
                 self.carried(scrutinee, s)?
             }
             _ => Carried::default(),
@@ -1758,6 +1771,7 @@ impl Types<'_> {
                 // (a hole); arms matched field by field are not, as they
                 // were before such a scrutinee was refined at all
                 if proves
+                    || selector.is_some()
                     || general.is_some()
                     || refined.is_some() && named_local(scrutinee).is_some()
                 {
@@ -1901,7 +1915,8 @@ impl Types<'_> {
                     }
                 }
             } else {
-                ih_tys = vec![result.clone(); recursive];
+                ih_tys =
+                    vec![selector.as_ref().map_or(&result, |sel| &sel.result).clone(); recursive];
             }
             all.extend(taken.iter().map(|(x, _)| *x));
             let base = s.binders.len();
@@ -1918,8 +1933,15 @@ impl Types<'_> {
                             field,
                             at: base + nf + r,
                             param,
-                            general: general.as_ref().map(|(_, g)| g.clone()),
-                            kept: kept.clone(),
+                            general: selector
+                                .as_ref()
+                                .map(|sel| sel.general.clone())
+                                .or_else(|| general.as_ref().map(|(_, g)| g.clone())),
+                            kept: if selector.is_some() {
+                                Some(vec![])
+                            } else {
+                                kept.clone()
+                            },
                         });
                     }
                     r += 1;
@@ -2026,6 +2048,10 @@ impl Types<'_> {
                 };
             }
             minors.push(minor);
+        }
+        if let Some(sel) = selector {
+            let i = (s.binders.len() - 1 - sel.at) as u32;
+            return Ok(t_::apps(t_::bound(i), minors));
         }
         let x = self.term(scrutinee, s)?;
         // A generalized motive is applied to the parameters and proofs
@@ -11951,7 +11977,19 @@ impl Types<'_> {
                 let mut scope = new_scope();
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 let lemma = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
+                let order = if !lemma && measure.is_none() && cycle.is_none() {
+                    structural::order(self.d, b, &params, &f.locals)?
+                } else {
+                    vec![]
+                };
                 let whole = (!lemma).then(|| whole_matches(self.d, b, &params));
+                // Keep the written recursors when they already nest in order.
+                let reorder = whole.iter().flatten().any(|(_, p, on)| {
+                    order
+                        .iter()
+                        .position(|q| q == p)
+                        .is_some_and(|i| on.iter().any(|q| !order[..i].contains(q)))
+                });
                 scope.this = Some(This {
                     path: self.d.path_of(self.d.path).to_string(),
                     params,
@@ -11963,6 +12001,7 @@ impl Types<'_> {
                     generics: binders.iter().map(|(x, _)| x.clone()).collect(),
                     cycle: cycle.cloned().unwrap_or_default(),
                     whole,
+                    selectors: vec![],
                 });
                 scope.holes = Some(vec![]);
                 // A lemma's proof is due at its proposition.
@@ -11988,10 +12027,23 @@ impl Types<'_> {
                         None => self.logic_block(b, s),
                     }
                 };
-                let lowered = self.under_all(&locals, &mut scope, |s| match recursions {
+                let mut lowered = self.under_all(&locals, &mut scope, |s| match recursions {
                     0 => lower_body(expect.as_ref(), s),
                     n => s.under_each(&vec![None; n], |s| lower_body(expect.as_ref(), s)),
                 });
+                // Preserve reduction on the written scrutinee whenever its
+                // recursors suffice. Only retry a failed structural call,
+                // with fresh holes and refinements for the new binder order.
+                if reorder && lowered.is_err() && scope.not_smaller.is_some() {
+                    let mut retry = new_scope();
+                    retry.this = scope.this.take();
+                    retry.holes = Some(vec![]);
+                    retry.goal_is_type = never;
+                    lowered = self.under_all(&locals, &mut retry, |s| {
+                        self.structural_body(f, &order, s, &|s| lower_body(expect.as_ref(), s))
+                    });
+                    scope = retry;
+                }
                 // A lemma whose recursive call is on nothing smaller among
                 // its values may recurse on a proof it takes
                 // (`logic.fn.total.prop`).

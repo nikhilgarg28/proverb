@@ -28,6 +28,14 @@ as a direct field of `xs`. The second exposes `tail` as a direct field
 of `rest`. Both fields have the type of the same parameter. Calling
 the function on `xs` itself is refused by both checkers.
 
+The same descent can be written in one pattern,
+`Chain::Link(_, Chain::Link(_, tail)) => skip(tail)`. The compiler can
+find the order in either spelling. Its recursor gives the arm a result
+for `rest` only. Lowering still needs a way to obtain the result for
+`tail` from the existing kernel primitives. The driver's
+`nested_direct_fields_count_as_descent` checks that P0312 is reserved
+for a call that fails the order test.
+
 ## Which equation does one opening give?
 
 Use the same `Chain` declaration and check each goal separately.
@@ -71,28 +79,33 @@ logic fn f(x: Chain, y: Chain) -> bool {
 }
 ```
 
-Rust accepts `lexgrow`. Lean still applies the earlier version of
-`logic.fn.total.nested`, which required one parameter to decrease at every
-recursive call. The first call keeps `x` and shortens `y`. The second
+Both checkers accept `lexgrow` under RFC 0257. The first call keeps `x` and shortens `y`. The second
 shortens `x` but grows `y`. The pair decreases lexicographically, so
 the function terminates.
 
 [Nikhil decided](https://github.com/nikhilgarg28/proverb/pull/1354#issuecomment-8299047199)
 to allow this pair of calls on 2 January 2027 at 04:33 UTC.
-At 05:16 UTC he [accepted](https://github.com/nikhilgarg28/proverb/pull/1367#issuecomment-8299632739)
+At 05:16 UTC they [accepted](https://github.com/nikhilgarg28/proverb/pull/1367#issuecomment-8299632739)
 [RFC 0257](../design/rfcs/0257-structural-order.md) for any number of
 parameters. One order must work across all calls, regardless of match
-order. The remaining work is to implement this in both checkers.
+order.
 
-### Compiler gap in match order
+### Match order resolved by RFC 0257
 
-The two calls in `lexgrow2` have the same changes to their arguments
-as in `lexgrow`. Matching `y` first leaves the order `x, y` valid.
-Rust nevertheless refuses `lexgrow2` with P0300. In `loop1` neither
-order works. Rust refuses that case too, currently with P0300.
-RFC 0257 requires P0312 for that missing justification. Lean currently
-refuses all three at `logic.fn.total`. The comparison retains its
-existing expectation until the build.
+Matching `y` first in `lexgrow2` leaves the order `x, y` valid.
+Both checkers accept it. In `loop1` neither order works. Rust reports
+P0312 and Lean refuses it at `logic.fn.total`. The shared comparison
+also checks all six match orders on three parameters, with and without
+a cycle in the required order.
+
+An opening can select a known outer constructor even if an inner
+parameter is unknown. For example, in
+[`repeated-match-open`](../litmus/types-logical/repeated-match-open.accept.prvb)
+the `Off` arm returns 5 without inspecting the list. The compiler keeps
+the written recursors whenever they suffice. When descent requires a
+different nesting, opening can still get stuck on an unknown earlier
+parameter in that order. The checker can then miss a proof available
+by the written equations.
 
 ## Log
 

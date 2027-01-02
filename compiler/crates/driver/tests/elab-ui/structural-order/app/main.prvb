@@ -1,0 +1,15 @@
+#[derive(Logical)]
+enum Chain {
+    End,
+    Link(bool, Chain),
+}
+
+logic fn f(x: Chain, y: Chain) -> bool {
+    match x {
+        Chain::End => true,
+        Chain::Link(_, b1) => match y {
+            Chain::End => f(b1, Chain::Link(true, y)),
+            Chain::Link(_, b2) => f(Chain::Link(true, x), b2),
+        },
+    }
+}

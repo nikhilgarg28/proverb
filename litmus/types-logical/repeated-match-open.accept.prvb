@@ -1,0 +1,14 @@
+//~ question: Can a known flag select the constant arm while the recursive list is unknown?
+//~ spec: logic.fn.total.nested, logic.unfold.scope
+
+#[derive(Logical)] enum Flag { On, Off }
+#[derive(Logical)] enum L { Nil, Cons(Nat, L) }
+
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs { L::Nil => 0, L::Cons(_, t) => 1 + g(flag, t), },
+        Flag::Off => 5,
+    }
+}
+
+logic fn off(xs: L) -> @(unfold!(g(Flag::Off, xs)) === 5) { _ }

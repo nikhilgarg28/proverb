@@ -3295,6 +3295,14 @@ pub struct SourceError {
     pub help: String,
 }
 
+/// Why the recursive calls cannot share a parameter order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderConflict {
+    pub name: String,
+    pub primary: String,
+    pub others: Vec<(t::NodeId, String)>,
+}
+
 /// Attach source text at reporting time. The proof procedure only sees a
 /// typed proposition and its node, including during incremental builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3302,6 +3310,7 @@ pub enum SourceMessage {
     Unsupported(Box<str>),
     Plain(&'static str),
     Text(Box<str>),
+    StructuralOrder(Box<OrderConflict>),
     /// What a strategy was left with, or why it stopped.
     Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
@@ -3372,6 +3381,10 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
+            Self::StructuralOrder(conflict) => format!(
+                "cannot prove that every recursive call to `{}` shrinks in one parameter order",
+                conflict.name
+            ),
             Self::Unfound(e) => e.message.clone(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
