@@ -1,13 +1,14 @@
 //! The names a program binds, none of them one the checker keeps for its
-//! own use (`core.syntax.functions`): `final x` in a `gives` block, and what
-//! a field's type calls an earlier field.
+//! own use (`core.syntax.functions`): `final x` in a `gives` block, what
+//! a field's type calls an earlier field, what belongs to a type parameter, and
+//! the binders of a trait value type.
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::functions::Functions;
 use super::kernel::is_reserved;
 use super::{
-    EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, Stmt, StructDecl, TraitDecl, TyParam,
+    EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, RVal, Stmt, StructDecl, TraitDecl, TyParam,
 };
 
 /// `Program.names`: refuses the first declaration that binds a kept name.
@@ -41,7 +42,7 @@ pub(super) fn function(name: &str, sig: &FnSig) -> Chk<()> {
 }
 
 pub(super) fn body(name: &str, body: &Stmt) -> Chk<()> {
-    check(name, |f| statement(body, f))
+    check(name, |f| statement(body, true, f))
 }
 
 pub(super) fn structure(d: &StructDecl) -> Chk<()> {
@@ -60,6 +61,7 @@ pub(super) fn interface(t: &TraitDecl) -> Chk<()> {
         t.params.iter().for_each(|x| f(x));
         typed(&t.indices, f);
         t.members.iter().for_each(|m| signature(&m.1, f));
+        (t.assoc_params.iter().flat_map(|e| &e.1)).for_each(|q| f(&q.0));
     })
 }
 
@@ -67,6 +69,7 @@ pub(super) fn implementation(i: &Impl) -> Chk<()> {
     check(&i.r#trait, |f| {
         type_params(&i.type_params, f);
         typed(&i.indices, f);
+        (i.assoc_binders.iter().flat_map(|e| &e.1)).for_each(|x| f(x));
     })
 }
 
@@ -108,8 +111,21 @@ fn signature(sig: &FnSig, f: &mut dyn FnMut(&str)) {
     typed(&sig.gives, f);
 }
 
-/// `stmtNames`.
-fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
+/// A name that the body binds to a value and that a type in scope has, if there
+/// is one. The logic has a variable for each such type, by the type's name.
+pub(super) fn of_a_type(body: &Stmt, is_type: impl Fn(&str) -> bool) -> Option<String> {
+    let mut found = None;
+    statement(body, false, &mut |x| {
+        if found.is_none() && is_type(x) {
+            found = Some(x.to_owned());
+        }
+    });
+    found
+}
+
+/// `stmtNames`: without `opened`, those of the types that an `open` brings are
+/// left out.
+fn statement(mut s: &Stmt, opened: bool, f: &mut dyn FnMut(&str)) {
     loop {
         s = match s {
             Stmt::Var { x, rest, .. }
@@ -119,8 +135,13 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 f(x);
                 rest
             }
-            Stmt::Assign { rest, .. }
-            | Stmt::Unpack { rest, .. }
+            Stmt::Assign { r, rest, .. } => {
+                if let RVal::Call { binds, .. } = r {
+                    binds.iter().for_each(|x| f(x));
+                }
+                rest
+            }
+            Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::EndE { rest, .. }
@@ -152,13 +173,13 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 f(h);
                 for (_, (binds, arm)) in arms {
                     binds.iter().flatten().for_each(|x| f(x));
-                    statement(arm, f);
+                    statement(arm, opened, f);
                 }
                 return;
             }
             Stmt::CasePlace { h, arms, .. } => {
                 f(h);
-                arms.iter().for_each(|(_, arm)| statement(arm, f));
+                arms.iter().for_each(|(_, arm)| statement(arm, opened, f));
                 return;
             }
             Stmt::Join {
@@ -170,7 +191,7 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             } => {
                 listed(places, f);
                 typed(params, f);
-                statement(body, f);
+                statement(body, opened, f);
                 rest
             }
             Stmt::Loop {
@@ -186,7 +207,7 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 listed(exit_listed, f);
                 typed(params, f);
                 typed(exit_params, f);
-                statement(body, f);
+                statement(body, opened, f);
                 rest
             }
             Stmt::OpenAny {
@@ -195,7 +216,8 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 body,
                 ..
             } => {
-                types.iter().chain(logicals).for_each(|x| f(x));
+                let types = types.iter().filter(|_| opened);
+                types.chain(logicals).for_each(|x| f(x));
                 body
             }
             Stmt::Jump { .. }

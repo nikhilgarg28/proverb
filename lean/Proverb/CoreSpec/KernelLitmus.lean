@@ -5189,6 +5189,33 @@ def signatureScopeCases : List TraitCase :=
       { params := [("x", .shr, .any [] [nat] (tag (v (anyLogical 0 0))))], ret := .owned .bool } yes "ok",
     declared "a trait value type's body names a logical binder that it doesn't have"
       { params := [("x", .shr, .any [] [nat] (tag (v (anyLogical 0 1))))], ret := .owned .bool } yes,
+    { name := "a body binds a name that belongs to its type parameter, and its type names that", expect := scope
+      structs := [{ name := "Pf", indices := [("i", .ty boolTy)], fields := [("b", .bool), ("pf", .logical (isTrue (v "i")) .plain)], proofs := ["pf"] }]
+      impls := [{ flagImpl with witness := F }], sig := lemma_ (isTrue F)
+      fns := [("pair_get", pairGetSig), ("close", {
+        typeParams := [{ name := "T", bounds := ["Flag"] }], params := [("x", .val, .named "Pf" [] [T] [])]
+        ret := .owned (.named "Pf" [] [v "T::Flag"] []) })]
+      bodies := [("pair_get", pairGetBody), ("close", .letE "T::Flag" (.ty boolTy) T (.ret (.move (loc "x")) []))]
+      body := .var "x" (.named "Pf" [] [T] []) (.assign (loc "x")
+        (.struct (.named "Pf" [] [T] []) [("b", .const (.bool true))] [("pf", refl boolTy T)])
+        (.var "h" (.named "Pf" [] [F] []) (.assign (loc "h")
+          (.call { callee := .fn "close", types := [pair], evidence := [flagEv pair] } [.val (.move (loc "x"))] [] [] [])
+          (.unpack (loc "h") (.bind "q" (.field (loc "h") "pf") (.ret (.const (.bool false)) [.term (v "q")])))))) },
+    declared "a logical parameter has a name that belongs to a type parameter"
+      { typeParams := [{ name := "T", bounds := ["Flag"] }], generic := [("T::Flag", .ty boolTy)], ret := .owned .bool } yes,
+    declared "a body binds the name of its type parameter" { typeParams := [{ name := "T" }], ret := .owned .bool }
+      (.letE "T" (.ty boolTy) T yes),
+    declared "a body binds the name of its const parameter" { typeParams := [{ name := "N", const := true }], ret := .owned .bool }
+      (.letE "N" nat (.nat 1) yes),
+    { name := "a call's logical result has a name that belongs to a type parameter", expect := scope
+      sig := { ret := .owned .bool }
+      fns := [("pair_get", pairGetSig), ("one", lemma_ (isTrue T)), ("f", { typeParams := [{ name := "T" }], ret := .owned .bool })]
+      bodies := [("pair_get", pairGetBody), ("one", .ret (.const (.bool true)) [.term (refl boolTy T)]),
+        ("f", .var "s" .bool (.assign (loc "s") (.call { callee := .fn "one" } [] [] ["T::model"] []) yes))]
+      body := yes },
+    declared "a body binds the name of a type that it opens"
+      { params := [("x", .shr, .any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0)))], ret := .owned .bool }
+      (.openAny (loc "x") (.any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0))) ["S"] [] (.letE "S" (.ty boolTy) T yes)),
     declared "a trait's member names an undeclared variable" { ret := .owned .bool } yes
       (traits := [{ name := "Loose", interface := .lam (.sort 1) boolTy, members := [("m", lemma_ (isTrue (v "Z")) [("x", .shr, .param "Self")])] }]) ]
 
@@ -5223,6 +5250,18 @@ def declarationScopeCases : List TraitCase :=
   let holder (f : Ty) : StructDecl := { name := "Hold", fields := [("t", f)] }
   let indexed : TraitDecl := { name := "Tagged", interface := .lam (.sort 1) (.lam (c "Nat") boolTy), indices := [("k", nat)] }
   let loose (t : TraitDecl) : TraitDecl := { t with name := "Loose", interface := .lam (.sort 1) boolTy }
+  -- `trait Family { type A<n: Nat>: Tagged<n>; }`, and the index that the evidence gives
+  let bounded (name : String) (at_ : KTm) (expect : String) : TraitCase :=
+    { plain name expect with
+      traits := [{ indexed with interface := .lam (.sort 1) boolTy }, {
+        name := "Family", interface := .lam (.sort 1) (.lam (.pi (c "Nat") (.sort 1)) boolTy), assocs := ["A"]
+        assocParams := [("A", [("n", .logical nat .plain)])], assocBounds := [("A", { trait := "Tagged", indices := [v "n"] })] }]
+      structs := [{ name := "Own", indices := [("k", nat)], fields := [("b", .bool)] }]
+      impls := [flagImpl,
+        { name := "tagged_tag", ty := tag (v "k"), trait := "Tagged", indices := [("k", nat)], witness := T, traitIndices := [v "k"] }, {
+        name := "family_own", ty := .named "Own" [] [v "k"] [], trait := "Family", indices := [("k", nat)], witness := T
+        assocTys := [("A", tag (v "n"))], assocBinders := [("A", ["n"])]
+        assocEvidence := [("A", [.impl "tagged_tag" [] [at_] []])] }] }
   [ { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
@@ -5258,6 +5297,8 @@ def declarationScopeCases : List TraitCase :=
       impls := [flagImpl, {
         name := "loose_bool", ty := .bool, trait := "Loose", witness := c "Bool.true"
         assocTys := [("A", tag (v "k")), ("B", tag (v "k"))], assocBinders := [("A", ["k"])] }] },
+    bounded "a bound on an associated type names the type's own logical parameter" (v "n") "ok",
+    bounded "the evidence for a bound on an associated type is at another index" (.nat 1) "core.check.evidence",
     { plain "the type of an associated type's logical parameter names one of another" with
       traits := [loose {
         name := "", interface := star, assocs := ["A", "B"]

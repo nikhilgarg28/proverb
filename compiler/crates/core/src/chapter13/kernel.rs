@@ -661,9 +661,11 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name.
+/// A name kept for what [`final_name`] and [`field_name`] name, for what
+/// belongs to a type parameter, as `T::model` does, or for a binder of a trait
+/// value type.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ")
+    is_final(x) || x.starts_with("field ") || x.starts_with("%any") || x.contains("::")
 }
 
 pub use super::terms::mk::{app, apps, c};

@@ -10471,9 +10471,18 @@ fn signature_scoped(
 
 /// `Kernel.traitParts`, after the trait's head.
 fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::TraitDecl) -> Chk<()> {
-    let bounds = (t.supers.iter().chain(&t.super_dicts)).chain(t.assoc_bounds.iter().map(|b| &b.1));
+    // a bound on an associated type may name the type's own parameters
+    let own = |n: &str| {
+        let params = t.assoc_params.iter().find(|e| *e.0 == *n).map(|e| &e.1);
+        Part::Within(params.into_iter().flatten().map(|q| q.0.as_str()).collect())
+    };
+    let bounds = t.supers.iter().chain(&t.super_dicts);
     let parts = (head_parts(lead, &t.indices))
         .chain(bound_parts(bounds))
+        .chain(
+            (t.assoc_bounds.iter())
+                .flat_map(|(n, b)| std::iter::once(own(n)).chain(bound_parts(std::iter::once(b)))),
+        )
         .chain(t.assoc_params.iter().flat_map(|(_, ps)| {
             (ps.iter().enumerate()).flat_map(|(i, (_, t))| {
                 let before = ps[..i].iter().map(|(x, _)| x.as_str()).collect();
@@ -11973,6 +11982,10 @@ fn check_job(
     if !k.scope.iter().all(|p| named.insert(p.name)) {
         let shared = "two types that a body opens have one name";
         return Err(CoreError::new(Rule::AnyOpen, shared).here());
+    }
+    if let Some(x) = super::names::of_a_type(body, |x| k.scope.iter().any(|p| *p.name == *x)) {
+        let taken = format!("the name {x} is a type's");
+        return Err(CoreError::new(Rule::SyntaxFunctions, taken).here());
     }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);

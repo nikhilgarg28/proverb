@@ -7552,6 +7552,28 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
+/-- Every name the statements bind. Without `types`, those of the types that an
+`open` brings are left out. -/
+partial def stmtNames (s : Stmt KTm KTy) (types : Bool := true) : List String :=
+  let go (s : Stmt KTm KTy) := stmtNames s types
+  match s with
+  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: go s
+  | .assign _ (.call _ _ _ xs _) s => xs ++ go s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .endE _ s | .clear _ s => go s
+  | .select _ _ _ h s => h :: go s
+  | .selectVal _ _ _ h xs s => h :: xs ++ go s
+  | .release _ xs s => xs ++ go s
+  | .holdCall x _ _ _ xs _ s => x :: xs ++ go s
+  | .enter v _ _ _ xs s => v :: xs ++ go s
+  | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ go a.2.2
+  | .casePlace _ _ h arms => h :: arms.flatMap fun a => go a.2
+  | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ go b ++ go s
+  | .loop _ xs ps _ ys qs b s =>
+    (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ go b ++ go s
+  | .openAny _ _ xs ys b => (if types then xs else []) ++ ys ++ go b
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
 /-- `FnChecks` for a function of the program, decided. The types that the
 body opens are in scope in all of it, so each has a name of its own
 (`core.any.open`): two of one name would share their bounds. -/
@@ -7559,6 +7581,9 @@ def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit
   let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   unless (P.scope.map (·.name)).Nodup do
     throw (err "core.any.open" "two types that a body opens have one name").here
+  -- the logic has a variable for each type in scope, by the type's name
+  if let some x := (stmtNames body (types := false)).find? fun x => P.scope.any (·.name == x) then
+    throw (err "core.syntax.functions" s!"the name {x} is a type's").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -8338,24 +8363,6 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
 /-- The types a body writes. -/
 def stmtTys : Stmt KTm KTy → List Ty := stmtTysWith fun _ Ts => Ts
 
-/-- Every name a statement binds. -/
-partial def stmtNames : Stmt KTm KTy → List String
-  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
-  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .endE _ s | .clear _ s => stmtNames s
-  | .select _ _ _ h s => h :: stmtNames s
-  | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
-  | .release _ xs s => xs ++ stmtNames s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
-  | .enter v _ _ _ xs s => v :: xs ++ stmtNames s
-  | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
-  | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
-  | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
-  | .loop _ xs ps _ ys qs b s =>
-    (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ stmtNames b ++ stmtNames s
-  | .openAny _ _ xs ys b => xs ++ ys ++ stmtNames b
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
-
 /-- Every name a signature binds. -/
 def sigNames (sig : FnSig KTm KTy) : List String :=
   sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
@@ -8367,8 +8374,9 @@ def Program.names (P : Program) : List (String × List String) :=
     ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map stmtNames).getD []))
     ++ P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
-    ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)))
-    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1)))
+    ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)
+      ++ t.assocParams.flatMap (·.2.map (·.1))))
+    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1) ++ i.assocBinders.flatMap (·.2)))
 
 /-- The types a signature's parameters and result have. -/
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
@@ -8651,9 +8659,11 @@ def signatureParts (sig : FnSig KTm KTy) : List Part :=
     | .places cs => cs.map (.type ·.2) ++ [.name (finalName sig.result)]) ++
   [.name sig.result] ++ logicalParts (sig.gives.drop sig.results)
 
-/-- The parts of a trait after its head, other than its members. -/
+/-- The parts of a trait after its head, other than its members. A bound on an
+associated type may name the type's own logical parameters. -/
 def traitParts (t : TraitDecl) : List Part :=
-  boundParts (t.supers ++ t.superDicts ++ t.assocBounds.map (·.2)) ++
+  boundParts (t.supers ++ t.superDicts) ++
+  t.assocBounds.flatMap (fun (N, b) => .within (((t.assocParams.lookup N).getD []).map (·.1)) :: boundParts [b]) ++
   t.assocParams.flatMap fun (_, ps) => ps.zipIdx.flatMap fun ((_, T), i) => [.within ((ps.take i).map (·.1)), .type T]
 
 /-- The parts of an implementation after its head. The definition of an
