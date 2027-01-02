@@ -10,6 +10,7 @@ use crate::{
 };
 use proverb_resolve::{Resolved, organization::Rows};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -26,6 +27,7 @@ pub struct Library {
 pub struct Source {
     library: Library,
     source: Rows,
+    tests: BTreeSet<String>,
     resolved: Arc<Resolved>,
     trees: std::result::Result<Vec<proverb_typed::TypedDecl>, String>,
 }
@@ -91,14 +93,14 @@ impl Library {
         resolved: &Arc<Resolved>,
         checked: &proverb_types::Checked,
         source: Rows,
-        wrappers: &crate::testing::ReportWrappers,
+        tests: &crate::testing::TestList,
     ) -> Source {
-        // Exclude just the synthetic callers added for Proverb's harness.
-        // The harness reserves each generated name across the whole crate.
-        let bridges: std::collections::BTreeSet<_> = wrappers
-            .files
+        // Use the same identities as test discovery. A rewritten attribute
+        // need not have the same spelling as in the physical file.
+        let bridges: BTreeSet<_> = tests.iter().map(|test| test.path.as_str()).collect();
+        let tests = tests
             .iter()
-            .flat_map(|file| file.iter().map(|bridge| bridge.name()))
+            .map(|test| format!("{}::{}", self.name, test.name))
             .collect();
         let trees = proverb_types::typed_out::emit_all(resolved, checked)
             .into_iter()
@@ -106,10 +108,11 @@ impl Library {
             .filter(|tree| {
                 !tree
                     .as_ref()
-                    .is_ok_and(|d| bridges.contains(d.path_of(d.path).rsplit("::").next().unwrap()))
+                    .is_ok_and(|d| bridges.contains(d.path_of(d.path)))
             })
             .collect();
         Source {
+            tests,
             library: self,
             source,
             resolved: resolved.clone(),
@@ -155,7 +158,14 @@ impl Source {
         let trees = self.trees.as_ref().map_err(unsupported)?;
         let printed = timings
             .measure("emit-rust", || {
-                proverb_backend_rust::emit(&self.resolved, &self.source, trees, folder, root)
+                proverb_backend_rust::emit(
+                    &self.resolved,
+                    &self.source,
+                    trees,
+                    &self.tests,
+                    folder,
+                    root,
+                )
             })
             .map_err(unsupported)?;
         let lib = root.with_extension("rs");

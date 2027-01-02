@@ -137,9 +137,7 @@ fn checked_libraries() {
                 &["test", "--workspace", "--locked", "--profile", profile],
                 true,
             );
-            if name == "leveldb" {
-                assert!(log.contains("1 passed"), "{log}");
-            }
+            assert!(log.contains("1 passed"), "{log}");
         }
     }
     let bytes = root.join("bytes-out/bytes/src/lib.rs");
@@ -257,7 +255,8 @@ fn publish_only_checked_changes() {
     );
     emit(true);
     let next = snapshot(&out);
-    assert_ne!(before[&module], next[&module]);
+    assert_ne!(before[&module].0, next[&module].0);
+    assert!(fs::read_to_string(&module).unwrap().contains("13"));
     for path in before
         .keys()
         .filter(|p| !p.ends_with("files.json") && !p.ends_with("more.rs"))
@@ -288,6 +287,15 @@ fn publish_only_checked_changes() {
     write(out.join("bytes/build.rs"), "fn main() {}");
     assert!(emit(false).contains("unmanaged"));
     fs::remove_file(out.join("bytes/build.rs")).unwrap();
+    #[cfg(unix)]
+    {
+        let saved = root.join("saved.rs");
+        fs::rename(&rust, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &rust).unwrap();
+        assert!(emit(false).contains("symlink"));
+        fs::remove_file(&rust).unwrap();
+        fs::rename(saved, &rust).unwrap();
+    }
     write(&rust, "local edit");
     let before = snapshot(&out);
     assert!(emit(false).contains("was edited"));

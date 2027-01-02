@@ -175,6 +175,14 @@ impl Body<'_, '_, '_> {
                 )
             }
             E::Lit(Lit::Bool(b)) => (b.to_string(), POSTFIX),
+            E::Array(elements) if matches!(item.ty(e.ty), Ty::Array { elem, .. } if matches!(item.ty(*elem), Ty::Int(_))) =>
+            {
+                let values = elements
+                    .iter()
+                    .map(|v| self.expr(v, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                (format!("[{}]", values.join(", ")), POSTFIX)
+            }
             E::Lit(Lit::Unit) => ("()".into(), POSTFIX),
             E::Lit(Lit::Int(value)) => {
                 let Ty::Int(int) = item.ty(e.ty) else {
