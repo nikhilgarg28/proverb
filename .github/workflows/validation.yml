@@ -469,7 +469,7 @@ jobs:
 
   merge-ready:
     needs: [scope, incremental, repository, reproducible-linux-c, arm-linux, model, model-proofs, model-types, compile-time, runtime, website]
-    if: always() && inputs.mode == 'pr'
+    if: always() && !cancelled() && inputs.mode == 'pr'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
