@@ -557,9 +557,9 @@ logic.fn.recursive	outside the fragment		No recursion in logical functions.
 logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
-logic.fn.total	partly	Reference.Shared.LogicFunctions.decreases	One fixed parameter decreases through logical enum arms. Measures remain a gap.
+logic.fn.total	partly	Reference.Shared.LogicFunctions.decreases	One lexicographic parameter order settles all self-calls through logical enum arms. Measures remain a gap.
 logic.fn.total.group	outside the fragment
-logic.fn.total.nested	partly	Reference.Shared.LogicFunctions.decreases	Successive matches on direct fields of the same logical enum. Nested patterns remain outside the fragment.
+logic.fn.total.nested	partly	Reference.Shared.LogicFunctions.decreases	Match order is independent of the decreasing order. Successive matches follow direct recursive fields. Nested patterns remain outside the fragment.
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.

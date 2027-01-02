@@ -141,21 +141,44 @@ inductive Expr where
   deriving Repr
 
 -- spec: logic.fn.total
--- One fixed parameter must decrease at every self-call. Track only names
--- bound directly by a pattern on that parameter or on one of its parts.
-def decreases (owner root : String) (index : Nat) (parts : List String) : Expr → Bool
+private inductive Change where
+  | same | smaller | unknown
+  deriving BEq
+
+-- Keep the root of each pattern binding local to its arm. The ordinary
+-- type check also requires the argument to have the parameter's type.
+private def callRows (owner : String) (roots : List String)
+    (parts : List (String × String)) : Expr → List (List Change)
   | .call name xs opening =>
-    (name != owner || opening || (match xs[index]? with
-      | some (.var x) => parts.contains x
-      | _ => false)) && xs.all (decreases owner root index parts)
-  | .ctor _ _ xs => xs.all (decreases owner root index parts)
+    let nested := xs.flatMap (callRows owner roots parts)
+    if name != owner || opening then nested else
+    let row := (roots.zip xs).map fun (root, arg) =>
+      match arg with
+      | .var x => if x == root then Change.same else
+          if parts.lookup x == some root then .smaller else .unknown
+      | _ => .unknown
+    row :: nested
+  | .ctor _ _ xs => xs.flatMap (callRows owner roots parts)
   | .cases _ src pats arms =>
-    let smaller := match src with
-      | .var x => x == root || parts.contains x
-      | _ => false
-    decreases owner root index parts src && (arms.attach.zip pats).all fun (⟨arm, _⟩, _, names) =>
-      decreases owner root index (if smaller then parts ++ names else parts) arm
-  | _ => true
+    let root := match src with
+      | .var x => if roots.contains x then some x else parts.lookup x
+      | _ => none
+    callRows owner roots parts src ++ (arms.attach.zip pats).flatMap fun (⟨arm, _⟩, _, names) =>
+      let extra := root.toList.flatMap fun r => names.map fun x => (x, r)
+      callRows owner roots (extra ++ parts) arm
+  | _ => []
+
+-- A safe column settles every row it shrinks. On all remaining rows
+-- it is unchanged, so choosing it cannot rule out any later choice.
+private def decreases (owner : String) (roots : List String) (body : Expr) : Bool := Id.run do
+  let mut rows := callRows owner roots [] body
+  for _ in roots do
+    if rows.isEmpty then return true
+    let some i := (List.range roots.length).find? (fun i =>
+      rows.all (fun r => r[i]?.getD .unknown != .unknown) &&
+      rows.any (fun r => r[i]? == some .smaller)) | return false
+    rows := rows.filter fun r => r[i]? == some .same
+  return rows.isEmpty
 
 def variants (ctx : Context) : Scalar → Option Variants
   | .bool => some [("true", []), ("false", [])]
@@ -248,10 +271,7 @@ def checkDecl (enums : Enums) (prev : Checked) (d : Decl) : Build Checked := do
   match d.body with
   | .compute result body =>
     -- spec: logic.fn.total.nested
-    let smaller := d.params.zipIdx.any fun ((x, ty), i) =>
-      match ty with
-      | .named _ => decreases d.name x i [] body
-      | _ => false
+    let smaller := decreases d.name (d.params.map Prod.fst) body
     let t ← infer {ctx with recursiveResult := if smaller then some result else none} body
     Build.test site (t.sort == result)
     let defn := Definition.mk d.name (d.params.map Prod.snd) result t.value

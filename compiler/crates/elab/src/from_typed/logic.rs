@@ -17,6 +17,8 @@
 //! `Prop` are both `Eq`; `!p` is `p -> False`; `p ==> q` is `p -> q`;
 //! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
 
+mod structural;
+
 use super::fuel::{Fuel, Shape};
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
@@ -11937,6 +11939,31 @@ impl Types<'_> {
                 let mut scope = new_scope();
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 let lemma = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
+                let reordered;
+                let b = if !lemma && measure.is_none() && cycle.is_none() {
+                    let order = structural::order(self.d, b, &params).map_err(|node| {
+                        let name = self.d.path_of(self.d.path);
+                        super::Unsupported {
+                            node, file: None, internal: false,
+                            construct: "a recursive call that is not structural".into(),
+                            diagnostic: Some(super::SourceError {
+                                file: self.d.file,
+                                code: crate::codes::PROOF_NOT_FOUND.0,
+                                message: super::SourceMessage::Text(
+                                    format!("cannot prove that the recursion ends: no single parameter order makes this recursive call to `{name}` and all earlier calls shrink").into()),
+                                help: "Pass a smaller part at the first changed parameter in one fixed order, or give a measure.".into(),
+                            }),
+                        }
+                    })?;
+                    if !order.is_empty() && params.len() > 1 {
+                        reordered = structural::reordered(b, &order);
+                        &reordered
+                    } else {
+                        b
+                    }
+                } else {
+                    b
+                };
                 let whole = (!lemma).then(|| whole_matches(self.d, b, &params));
                 scope.this = Some(This {
                     path: self.d.path_of(self.d.path).to_string(),

@@ -130,6 +130,10 @@ pub(super) trait Visit<'a> {
     }
 
     fn expr(&mut self, e: &'a t::Expr) {
+        self.walk_expr(e);
+    }
+
+    fn walk_expr(&mut self, e: &'a t::Expr) {
         self.at(e.node);
         self.ty(e.ty);
         match &e.kind {
