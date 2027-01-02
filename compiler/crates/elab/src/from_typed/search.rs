@@ -2553,7 +2553,8 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
             let View::Lam { body, .. } = st.tm_view(f) else {
                 return false;
             };
-            t == c::kernel::list_map(st, elem, to, f, xs) && is_model(k, st, xs, v, ty) && {
+            let (from, to) = (k.elems(st, elem), k.elems(st, to));
+            t == c::kernel::list_map(st, from, to, f, xs) && is_model(k, st, xs, v, ty) && {
                 let element = mk::bound(st, 0);
                 is_model(k, st, body, element, elem)
             }

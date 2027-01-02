@@ -613,7 +613,12 @@ pub struct OwnModel {
 impl c::lower::ResultSorts for Env {
     fn result_sort(&self, name: &str, arity: usize) -> Option<proverb_core::proof_kernel::Level> {
         use proverb_core::proof_kernel::Level;
-        if name != "List" && name != "Asset" && !self.logical_adts.contains_key(name) {
+        let generated = |owner| self.models.contains_key(owner);
+        if name != "List"
+            && name != "Asset"
+            && !self.logical_adts.contains_key(name)
+            && !name.strip_suffix(".model").is_some_and(generated)
+        {
             return None;
         }
         let levels = (0..arity as u32).map(Level::param).collect::<Vec<_>>();
@@ -8645,7 +8650,7 @@ fn assoc_locals(i: &t::ImplDecl, a: &t::AssocValue) -> Vec<t::LocalDecl> {
 #[derive(Clone)]
 struct Element {
     /// the snapshot type of the sequence's elements
-    snapshot: c::TmTree,
+    snapshot: c::tree::Elems,
     /// an array's length; `None` for a slice
     len: Option<c::TmTree>,
     /// the model of the frozen index, its current value numbered 0
@@ -8669,18 +8674,11 @@ impl Element {
         let (xs, h) = match len {
             Some(n) => {
                 let xs = tr::array_list(snapshot.clone(), n.clone(), base.clone());
-                let pf = tr::apps(
-                    tr::c("PSigma.snd", &[1, 0]),
-                    [
-                        tr::list_ty(snapshot.clone()),
-                        tr::array_range(snapshot.clone(), n.clone()),
-                        base,
-                    ],
-                );
+                let pf = tr::array_length(snapshot.clone(), n.clone(), base);
                 let h = hole(tr::nat_lt(i.clone(), n.clone()))?;
                 let h = tr::apps(
-                    tr::c("List.index_lt", &[1]),
-                    [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
+                    snapshot.of("List.index_lt"),
+                    [snapshot.ty.clone(), xs.clone(), i.clone(), n, h, pf],
                 );
                 (xs, h)
             }
@@ -8690,7 +8688,7 @@ impl Element {
                 (xs.clone(), hole(tr::nat_lt(i.clone(), len))?)
             }
         };
-        Ok(tr::apps(tr::c("List.get", &[1]), [snapshot, xs, i, h]))
+        Ok(tr::apps(snapshot.of("List.get"), [snapshot.ty, xs, i, h]))
     }
 }
 
@@ -8700,7 +8698,7 @@ struct Covering {
     array: c::Place,
     hi: c::Operand,
     /// the snapshot type of the array's elements
-    snapshot: c::TmTree,
+    snapshot: c::tree::Elems,
     len: c::TmTree,
 }
 
@@ -14852,7 +14850,7 @@ impl<'a> Body<'a> {
             t::Ty::Slice(elem) => (*elem, None),
             _ => return Ok(()),
         };
-        let snapshot = self.tys.snapshot_type(e.node, elem)?;
+        let snapshot = self.tys.elements(e.node, elem)?;
         let i = match &**at {
             c::Operand::Copy {
                 p: c::Place::Loc { x },
@@ -14964,7 +14962,7 @@ impl<'a> Body<'a> {
         let covering = Covering {
             array: p.clone(),
             hi: hi.clone(),
-            snapshot: self.tys.snapshot_type(base.node, elem)?,
+            snapshot: self.tys.elements(base.node, elem)?,
             len,
         };
         if !self
@@ -21300,7 +21298,7 @@ impl<'a> Body<'a> {
             t::Ty::Slice(elem) => (*elem, None),
             _ => return proof,
         };
-        let Ok(elem) = self.tys.snapshot_type(base.node, elem) else {
+        let Ok(elem) = self.tys.elements(base.node, elem) else {
             return proof;
         };
         let (Some(at), Some(lo), Some(hi)) = (
@@ -21334,14 +21332,22 @@ impl<'a> Body<'a> {
         self.ranges.push(self.at);
         self.known(bounds.clone(), &goal, &given);
         let taken = tr::apps(
-            tr::c("List.take", &[1]),
-            [elem.clone(), hi.clone(), list.clone()],
+            elem.of("List.take"),
+            [elem.ty.clone(), hi.clone(), list.clone()],
         );
-        let range = tr::apps(tr::c("List.drop", &[1]), [elem.clone(), lo.clone(), taken]);
+        let range = tr::apps(elem.of("List.drop"), [elem.ty.clone(), lo.clone(), taken]);
         let length = tr::nat_op("Nat.add", tr::list_len(elem.clone(), range), lo.clone());
         let by = tr::apps(
-            tr::c("List.length_range", &[1]),
-            [elem, list, lo, hi.clone(), len, tr::var(&bounds), fits],
+            elem.of("List.length_range"),
+            [
+                elem.ty.clone(),
+                list,
+                lo,
+                hi.clone(),
+                len,
+                tr::var(&bounds),
+                fits,
+            ],
         );
         let x = self.fresh("range");
         self.known(x, &tr::eq(nat(), length, hi), &by);
