@@ -1083,6 +1083,8 @@ struct Fcx<'c, 'r> {
     /// The last `model!(x)` of a declared model, and the type of `x`.
     model_operand: Option<(u32, Ty)>,
     mutable_place: Option<u32>,
+    /// Context for inferring a generic call's borrowed parameters.
+    call_expected: Option<(u32, Ty)>,
     /// Each step to the value that another leads to, by the expression that
     /// writes it or leaves it out (`ops.deref`).
     steps: deref::Steps,
@@ -1530,6 +1532,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             for_iterator: None,
             model_operand: None,
             mutable_place: None,
+            call_expected: None,
             steps: FastMap::default(),
             reference_fields: Vec::new(),
             exit_tails: Vec::new(),
@@ -7773,6 +7776,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // initializer is checked with each binder a variable, and the
         // local has each binder's opaque type
         let mut hidden_as = None;
+        // A typed alias uses the same mode and place as a borrowed parameter.
+        let alias = annot.filter(|t| {
+            !self.logic
+                && t.kind() == K::RefType
+                && init.is_some()
+                && pat.is_some_and(|p| p.kind() == K::IdentPat)
+        });
+        let annot = alias
+            .and_then(|a| a.children().find(|c| is_type_node(c.kind())))
+            .or(annot);
         let annotated = annot.map(|t| {
             let ty = if self.logic {
                 self.lower(t)
@@ -7804,7 +7817,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.stated.insert(name.index(), proof.index());
         }
         // `let x = &p;` names a place
-        let (ty, mode, diverges) = if let Some(init) = init
+        let (ty, mode, diverges) = if let (Some(form), Some(value), Some((ty, span))) =
+            (alias, init, annotated)
+        {
+            let mode = if form.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            let exp = Exp {
+                ty,
+                why: self.why(span, Reason::Annotated),
+            };
+            let found = self.lent_place(value, "let", ("", mode, span, self.file), Some(&exp));
+            (ty, mode, matches!(self.kind(found), Kind::Never))
+        } else if let Some(init) = init
             && init.kind() == K::RefExpr
         {
             let mutable = init.child(K::Mut).is_some();
@@ -9088,6 +9115,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.const_expression(n);
         }
         let result = self.result;
+        if result
+            && self.f.ret_mode != Mode::Val
+            && matches!(n.kind(), K::PathExpr | K::CallExpr | K::MethodCall)
+        {
+            self.result = false;
+            let t = self.check_borrow(n, n, self.f.ret_mode, exp);
+            if !matches!(self.kind(t), Kind::Error | Kind::Never) {
+                self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
+            }
+            return t;
+        }
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
         let giving = result && n.kind() == K::WithPerms && self.return_tails.contains(&n.index());
@@ -9096,10 +9134,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.mutable_place = Some(n.index());
         }
+        let saved = self.call_expected;
+        if matches!(n.kind(), K::CallExpr | K::MethodCall) {
+            self.call_expected = exp.map(|e| (n.index(), e.ty));
+        }
         let t = match exp.and_then(|exp| self.handle(n, exp)) {
             Some(handle) => handle,
             None => self.check_inner(n, exp),
         };
+        self.call_expected = saved;
         self.mutable_place = outer_place;
         let t = self.resolved_type(t);
         let mut t = self.value_in_logic(t);
@@ -9654,7 +9697,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return t;
         }
-        let t = self.check_place(part, exp, mode == Mode::Mut);
+        let t = self.check_borrow(part, part, mode, exp);
         if !matches!(self.kind(t), Kind::Error | Kind::Never) {
             self.check_yielded_place(part, mode == Mode::Mut);
         }
@@ -9672,7 +9715,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(place) = first_expr(n) else {
             return self.unknown();
         };
-        let t = self.check_place(place, exp, written == Mode::Mut);
+        let t = self.check_borrow(n, place, mode, exp);
         self.check_yielded_place(place, written == Mode::Mut && written == mode);
         if written != mode {
             let start = n.span().start;
@@ -12834,6 +12877,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, declared_in, declared, "declared here".to_string());
             self.report(d);
         }
+        // Written arguments and the receiver are known. A result can now
+        // fix the target of a borrowed argument before the first argument.
+        if !self.logic
+            && !targs.is_empty()
+            && let Some((site, want)) = self.call_expected
+            && site == n.index()
+            && params.iter().any(|p| p.1 != Mode::Val)
+        {
+            let result = self.tys.subst(f.ret, &targs);
+            self.try_unify(result, want);
+        }
         // The interface of a closure fixes the types of the places it
         // borrows, and any other argument can be a part of that interface.
         let mut arguments = args.iter().zip(&params).enumerate().collect::<Vec<_>>();
@@ -13788,7 +13842,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // that is a borrow is one already (`refs.reborrow`)
         let reborrowed = written == Mode::Val && mode != Mode::Val;
         let early = match inner {
-            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            Some(e) if reborrowed => Some(self.check_borrow(a, e, mode, exp)),
             _ => None,
         };
         let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
@@ -13805,6 +13859,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let t = match early {
             Some(t) => t,
+            None if written == mode => self.check_borrow(a, e, mode, exp),
             None => self.check_place(e, exp, written == Mode::Mut),
         };
         if is_ref && !self.is_place(e) {

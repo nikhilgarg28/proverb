@@ -4238,6 +4238,15 @@ impl<'a> Emit<'a> {
 
     /// The place an argument lends, written with or without its borrow.
     fn lent_place(&mut self, a: Node<'a>) -> R<t::Expr> {
+        if let Some(place) = self.coerced_place(a)? {
+            return Ok(place);
+        }
+        self.written_place(a)
+    }
+
+    /// The argument before a possible coercion, also the first receiver
+    /// when the argument itself is a call returning a borrow.
+    fn written_place(&mut self, a: Node<'a>) -> R<t::Expr> {
         let inner = if a.kind() == K::RefExpr {
             a.children()
                 .find(|c| !c.is_token())
@@ -4525,6 +4534,9 @@ impl<'a> Emit<'a> {
         init: Option<Node<'a>>,
     ) -> R<(t::Pat, Option<t::Expr>)> {
         let init = match init {
+            Some(e) if self.names_borrow(pattern) && s.child(K::RefType).is_some() => {
+                Some(self.lent_place(e)?)
+            }
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
             Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
@@ -5616,6 +5628,11 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Return(Some(Box::new(value))),
             });
         }
+        if self.yields.contains(&n.index())
+            && let Some(place) = self.coerced_place(n)?
+        {
+            return Ok(place);
+        }
         // parentheses change nothing of what stands in them
         if self.plain(n) == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
@@ -5714,7 +5731,19 @@ impl<'a> Emit<'a> {
         Some(self.led(n, self.node(base.index())))
     }
 
-    /// `x.*`, or the step that the dot or the bracket `n` leaves out: a
+    /// The place that a reference is coerced to (`ops.deref.coerce`).
+    fn coerced_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let Some(site) = crate::check::deref::coercion_site(n)
+            .filter(|s| self.body.calls.contains_key(&s.index()))
+        else {
+            return Ok(None);
+        };
+        let ty = self.expr_ty(site)?;
+        let kind = self.steps_from(site, n)?;
+        Ok(Some(self.node_expr(site, ty, kind)))
+    }
+
+    /// `*x`, or the step that the dot or the bracket `n` leaves out: a
     /// call that yields the place `x` leads to (`ops.deref`).
     fn step(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let from = if n.is_token() { n.parent() } else { Some(n) };
@@ -5722,12 +5751,15 @@ impl<'a> Emit<'a> {
         let Some(base) = base else {
             return unsupported(n, "a step from nothing");
         };
-        let chain = self.body.chains.get(&n.index());
-        let Some(chain) = chain else {
-            let call = self.operator_member_call(n, &[base])?;
-            let ty = self.expr_ty(n)?;
-            return Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))));
-        };
+        self.steps_from(n, base)
+    }
+
+    fn steps_from(&mut self, n: Node<'a>, base: Node<'a>) -> R<t::ExprKind> {
+        let chain = self
+            .body
+            .chains
+            .get(&n.index())
+            .map_or(&[][..], Vec::as_slice);
         let mut from = None;
         for (i, &(_, to)) in chain.iter().enumerate() {
             self.earlier_step = Some((n.index(), i));
@@ -5772,8 +5804,9 @@ impl<'a> Emit<'a> {
         let &[m] = Self::modes(sig).as_slice() else {
             return unsupported(n, "a step with other arguments");
         };
-        let Some(place) = from else {
-            return self.argument(base, m);
+        let place = match from {
+            Some(place) => place,
+            None => self.written_place(base)?,
         };
         let (ty, mode) = (place.ty, mode(m));
         let place = Box::new(place);

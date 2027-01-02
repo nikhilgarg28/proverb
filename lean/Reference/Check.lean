@@ -2587,6 +2587,16 @@ def stepSite (f : SFile) (n : Nat) : Nat :=
     | _ => none
   token.getD n
 
+/-- Keep an implicit step separate from the expression's own call and type. -/
+def coercionSite (f : SFile) (n : Nat) : Option Nat :=
+  match f.kind n with
+  | "RefExpr" => f.child n "Amp"
+  | "PathExpr" => f.child n "PathSeg"
+  | "CallExpr" | "MethodCall" => f.child n "Args"
+  | "ParenExpr" => f.child n "LParen"
+  | "WithPerms" => f.child n "Hash"
+  | _ => none
+
 /-- A method that a call selects: a function, and the implementation or the
 bound that it is reached by where that is not its own `impl` block. -/
 structure MethodChoice where
@@ -2779,7 +2789,9 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
   modify fun s => { s with result := false }
   if (← get).logic then modify fun s => { s with inLogic := s.inLogic.insert n }
-  let t ← handleOr n exp res
+  let mode := (← read).sig.retMode
+  let bare := res && mode != .val && ["PathExpr", "CallExpr", "MethodCall"].contains ((← file).kind n)
+  let t ← if bare then borrowExpr n n mode exp else handleOr n exp res
   let t ← inLogic (← resolvedType t)
   -- in logical code, `unreachable(p)` is a value of the type expected
   -- where it stands (`logic.unreachable.logic`)
@@ -3170,8 +3182,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if res && (← read).sig.retMode != .val then
       let place := parts[0]!
       if f.has n "Mut" then changesPlace place
-      let t ← exprR place exp false
       let mode := if f.has n "Mut" then Mode.mut else .shr
+      let t ← borrowExpr n place (← read).sig.retMode exp
       checkYieldedPlace place (mode == .mut && mode == (← read).sig.retMode)
       if mode != (← read).sig.retMode then report "P0202" n
       return t
@@ -4132,6 +4144,9 @@ partial def letStmt (n : Nat) : B Bool := do
   -- initializer is checked with each binder a variable, and the local has
   -- each binder's opaque type
   let logicLet := (← get).logic
+  let borrow := ann.filter fun a => !logicLet && f.kind a == "RefType" &&
+    init.isSome && pat.any (fun p => f.kind p == "IdentPat")
+  let ann := (borrow.bind fun a => (f.nodes a)[0]?) <|> ann
   let annTy := ann.map (readTy cx.w { (← scope) with someAt := if logicLet then .no else .value } ·)
   let mut hiddenAs : Option Ty := none
   let mut annTy := annTy
@@ -4148,7 +4163,10 @@ partial def letStmt (n : Nat) : B Bool := do
   let mut diverges := false
   match init with
   | some e =>
-    if f.kind e == "RefExpr" then
+    if let some a := borrow then
+      mode := if f.has a "Mut" then .mut else .shr
+      t ← lentPlace e mode annTy
+    else if f.kind e == "RefExpr" then
       -- `let r = &p;` names a place (`values.alias`)
       if f.has e "Mut" then changesPlace (f.nodes e)[0]!
       t ← expr (f.nodes e)[0]! annTy
@@ -5077,6 +5095,37 @@ partial def noEnd (n base : Nat) (way : Way) : B Bool := do
     return true
   | _ => return false
 
+/-- Try one candidate without letting a partial match constrain later ones. -/
+partial def tryUnify (a b : Ty) : B Bool := do
+  let saved ← get
+  if ← unify a b then return true
+  set saved
+  return false
+
+/-- A reference in a context that asks for one (`ops.deref.coerce`).
+The type of the original place is retained, even when a step is needed. -/
+partial def borrowExpr (n inner : Nat) (mode : Mode) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let some want := exp | return ← exprR inner exp false
+  if mode == .val || (← get).logic || ((← shallow want) matches .var _ | .unknown | .error) then
+    return ← exprR inner exp false
+  let some site := coercionSite f n | return ← exprR inner exp false
+  let found ← exprR inner none false
+  if (n != inner || (← borrowedMode inner).isSome) && found != .never then
+    let start ← zonk found
+    let (way, ok) ← wayTo {types := #[start]} (fun t => tryUnify t want)
+    if ok then
+      if way.steps.isEmpty then return found
+      let t ← goTo site way way.steps.size
+      record site t
+      if mode == .mut then discard (stepChanges site)
+      return t
+    if way.stop == some .endless then
+      discard (noEnd n inner way)
+      return .error
+  expect inner found exp
+  return found
+
 /-- Whether brackets index a type itself, by some type of index. -/
 partial def isIndexed (t : Ty) (range : Bool) : B Bool := do
   let w := (← read).w
@@ -5482,14 +5531,14 @@ partial def yieldedComponent (p : Nat) (exp : Option Ty) (mode : Mode) : B Ty :=
   if f.kind p == "RefExpr" then
     let place := (f.nodes p)[0]!
     if f.has p "Mut" then changesPlace place
-    let t ← exprR place exp false
+    let t ← borrowExpr p place mode exp
     let written := if f.has p "Mut" then Mode.mut else .shr
     checkYieldedPlace place (written == .mut && mode == .mut)
     if written != mode then report "P0202" p
     record p t
     return t
   if mode == .mut then changesPlace p
-  let t ← exprR p exp false
+  let t ← borrowExpr p p mode exp
   if t != .never && t != .error then checkYieldedPlace p (mode == .mut)
   return t
 
@@ -5630,7 +5679,7 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   -- is (`refs.reborrow`)
   let bare := written == .val && m != .val
   if written == .mut || (bare && m == .mut) then changesPlace inner
-  let t ← expr inner exp
+  let t ← borrowExpr g inner m exp
   let held ← if bare then borrowedMode inner else pure none
   let written := if held.any (fun h => h == m || m == .shr) then m else written
   if written != m then report "P0202" g
@@ -5817,6 +5866,9 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
+  if let some want := exp then
+    if !s.generics.isEmpty && !(← get).logic && ps.any (·.1 != .val) then
+      discard (tryUnify (s.ret.subst vs) want)
   args n ps
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
@@ -6577,6 +6629,9 @@ partial def selectedCall (n recv : Nat) (rt of : Ty) (choice : MethodChoice)
     | _ => let _ ← unify (selfTy.subst vs) owner
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changedReceiver n recv
+  if let some want := exp then
+    if !sig.generics.isEmpty && !(← get).logic && sig.params.any (·.mode != .val) then
+      discard (tryUnify (sig.ret.subst vs) want)
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}

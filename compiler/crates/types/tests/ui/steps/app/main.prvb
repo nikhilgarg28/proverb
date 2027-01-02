@@ -30,7 +30,7 @@ fn plain(p: &Point, n: u32) {
     let _n = *n;
 }
 fn generic<T>(t: &T) { let _t = &*t; }
-fn unfollowed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
+fn followed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
 fn one_step(b: &Box<Shared, Malloc>) -> u32 {
     let _x = b.x;
     let _n = b.len();
@@ -101,4 +101,6 @@ fn endless(l: &Loop, g: &Grow<u32>, b: &Box<Loop, Malloc>) {
     let _c = l[0];
     let _d = b.missing;
     let _e = g.missing;
+    let _f = takes(l);
+    let _g = takes(g);
 }

@@ -119,7 +119,104 @@ pub(crate) fn step_site(n: Node<'_>) -> Node<'_> {
     .unwrap_or(n)
 }
 
+/// An implicit dereference needs a call site distinct from the expression
+/// that produced the reference (which can itself be a call or a step).
+pub(crate) fn coercion_site(n: Node<'_>) -> Option<Node<'_>> {
+    n.child(match n.kind() {
+        K::RefExpr => K::Amp,
+        K::PathExpr => K::PathSeg,
+        K::CallExpr | K::MethodCall => K::Args,
+        K::ParenExpr => K::LParen,
+        K::WithPerms => K::Hash,
+        _ => return None,
+    })
+}
+
 impl<'c, 'r> Fcx<'c, 'r> {
+    /// A failed probe must leave the next candidate the original variables.
+    /// Save only the open parts of the two types.
+    pub(super) fn try_unify(&mut self, a: Ty, b: Ty) -> bool {
+        if a == b {
+            return true;
+        }
+        let mut saved = Vec::new();
+        if !self.tys.settled(a) || !self.tys.settled(b) {
+            let mut todo = vec![a, b];
+            while let Some(t) = todo.pop() {
+                let t = self.shallow(t);
+                if self.tys.settled(t) {
+                    continue;
+                }
+                if let Kind::Var(v) = self.kind(t) {
+                    saved.push((v, self.vars[v as usize]));
+                } else {
+                    todo.extend(self.kind(t).parts(|l| self.tys.list(l)));
+                }
+            }
+        }
+        if self.unify(a, b) {
+            return true;
+        }
+        for (v, var) in saved {
+            self.vars[v as usize] = var;
+        }
+        false
+    }
+
+    /// Check a reference where the context asks for a borrow. Keep the
+    /// original place's type and record only steps that led to a match.
+    pub(super) fn check_borrow(
+        &mut self,
+        n: Node<'r>,
+        inner: Node<'r>,
+        mode: Mode,
+        exp: Option<&super::Exp<'r>>,
+    ) -> Ty {
+        let mutable = mode == Mode::Mut;
+        let Some(expected) = exp.filter(|_| !self.logic && mode != Mode::Val) else {
+            return self.check_place(inner, exp, mutable);
+        };
+        let want = self.resolved_type(expected.ty);
+        let Some(site) = coercion_site(n).filter(|_| {
+            !matches!(
+                self.kind(self.shallow(want)),
+                Kind::Var(_) | Kind::Error | Kind::Unknown
+            )
+        }) else {
+            return self.check_place(inner, exp, mutable);
+        };
+        let found = self.check_place(inner, None, mutable);
+        let start = self.shallow(found);
+        if start == want {
+            return found;
+        }
+        if matches!(
+            self.kind(start),
+            Kind::Adt(..) | Kind::Std(Std::Static, _) | Kind::Param(_) | Kind::Associated(..)
+        ) && (n.index() != inner.index() || self.borrowed(inner).is_some())
+        {
+            let (way, fits) = self.way(start, |s, ty| s.try_unify(ty, want));
+            if fits {
+                if way.steps.is_empty() {
+                    return found;
+                }
+                let to = self.go(site, inner, found, &way, way.steps.len());
+                if self.keeps(site) {
+                    self.exprs.push((site.index(), to));
+                }
+                if mutable {
+                    self.change_steps(&[site], inner, "borrowed by `&mut`");
+                }
+                return to;
+            }
+            if matches!(way.end, Some(End::Itself | End::Limit)) && self.no_end(n, inner, &way) {
+                return self.error_ty();
+            }
+        }
+        self.expect(inner, found, exp);
+        found
+    }
+
     /// What a type leads to: a type parameter by its bounds, any other by an
     /// implementation.
     fn lead(&mut self, ty: Ty, (interface, member): (&str, &str)) -> Lead {
@@ -299,9 +396,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => return false,
         };
         let at = n.child(K::Ident).unwrap_or(n);
+        let note = if matches!(n.kind(), K::FieldExpr | K::MethodCall | K::IndexExpr) {
+            "a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on"
+        } else {
+            "a borrow follows `Deref` until it reaches the expected type"
+        };
         self.report(
-            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, at.span(), label)
-                .note("a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on"),
+            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, at.span(), label).note(note),
         );
         true
     }
@@ -1065,7 +1166,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// The help for `n` of the type `found` where `want` is expected, if
-    /// `*n` or `**n` has that type (`ops.deref.explicit`).
+    /// `*n` or `**n` has that type in a value context.
     pub(super) fn suggest_steps(&mut self, n: Node<'r>, found: Ty, want: Ty) -> Option<String> {
         if self.logic || !is_expr(n.kind()) {
             return None;

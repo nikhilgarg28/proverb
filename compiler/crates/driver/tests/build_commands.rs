@@ -14641,16 +14641,6 @@ fn main() -> u32 { let x = 43u32; let y = 1u32; bits(&x, &y) }
 #[test]
 fn packages_that_follow_as_rust_does_reach_their_verdicts() {
     let pending = [
-        // `ops.deref.coerce`
-        "argument-follows.accept.json",
-        "assignment-follows.accept.json",
-        "by-value.reject.json",
-        "computed-in-a-let.accept.json",
-        "exclusive-as-shared-follows.accept.json",
-        "exclusive-follows.accept.json",
-        "expected-result-decides.accept.json",
-        "leads-to-itself-at-an-argument.reject.json",
-        "let-follows.accept.json",
         // `ops.deref.operand`
         "arithmetic-through-two.reject.json",
         "operand.reject.json",
@@ -14667,7 +14657,7 @@ fn packages_that_follow_as_rust_does_reach_their_verdicts() {
     ];
     assert_eq!(
         packages_reach_their_verdicts("deref-as-in-rust", &pending),
-        10
+        18
     );
 }
 
@@ -18450,6 +18440,39 @@ fn main() -> u32 {
         );
         assert!(out.contains(at), "{name}: {out}");
     }
+}
+
+/// Coercions are ordinary accessor calls. Check both the proof from a
+/// write and the runtime value, through two boxes and a returned borrow.
+#[test]
+fn reference_coercions_follow_the_expected_target() {
+    let w = Workspace::new();
+    let source = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+fn set(n: &mut u32) gives(@(final!(n) === 42)) { *n = 42; }
+fn read(n: &u32) -> u32 { *n }
+fn target(b: &Box<Box<u32, Malloc>, Malloc>) -> &u32 { b }
+fn pick<T: Copy>(x: &T) -> T { *x }
+fn same<T: Copy>(x: T, y: &T) -> T { *y }
+fn main() -> u32 needs(Heap, Abort) {
+    let inner: Box<u32, Malloc> = Box::new(1u32).or_abort();
+    let mut b: Box<Box<u32, Malloc>, Malloc> = Box::new(inner).or_abort();
+    set(&mut b);
+    prove!(Box::value(Box::value(snap!(b))) === snap!(42u32));
+    {
+        let n: &u32 = &b;
+        if *n != 42 { return 1; }
+    }
+    let k: u32 = pick(&b);
+    let m = same(0u32, &b);
+    if k != 42 || m != 42 || read(target(&b)) != 42 { return 2; }
+    b.into_inner().into_inner()
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
 }
 
 /// `Box`, `Ref` and `RefMut` implement `Deref`, and `DerefMut` where their
