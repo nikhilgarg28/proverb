@@ -230,6 +230,25 @@ calls a function `$layout.enum` of the program, which both erasers write out ste
   type still had its old form in a trait's table.
 - `PartsContract.lean` names the layout of a slice's handle. After a change to a layout's term, run `PartsContractMain.lean --write`.
   Otherwise `coerce` finds no proof and says P0312 with no other hint.
-- The layout of a generic enum is computed on each use in shared code. `perf/runtime/option-match/run.py` gives 176 to 204 ns per
-  call in a development build, against 18 to 19 ns before, and 11,526 bytes of code against 3,362. A release build takes 3.1 to 3.2 ns,
-  against 3.4 to 3.6, and 1,346 bytes against 1,542. Milestone 2 passes the layout in, and should follow at once.
+
+### 2027-01-01, milestone 2
+
+Built together with milestone 1, in the same pull request. Milestone 1 alone made shared code compute the layout of a generic enum on
+each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 ns before.
+
+- A shared function takes one more pointer for each enum in the types of its parameters and its result whose layout depends on a
+  type parameter: the type itself, and those in a tuple, in an array and in such an enum. `Option<Option<T>>` gives two. It points
+  to the words that `$layout.enum` writes for that type, at the same places.
+- A caller that knows the type passes the address of a static (`Table::Enum`), whose words are `EnumOf(type, i)`. The
+  backends fill them in from `native_layout`. Another shared function passes on what it was given, or the table that it computed.
+- **Still computed when the function starts:** an enum that only a function's body or a struct's field names, one in the entry of a
+  member table that serves several types, and one of an opened trait value. The first two could be passed too. That needs a
+  list of what each body uses, and so a caller that depends on more than the signature. No program was found where it matters.
+- `perf/runtime/option-match/run.py` gives 14 to 18 ns per call in a development build, against 18 to 19 ns before milestone 1, and
+  3,324 bytes of code against 3,362. Counting a `Range<u32>` by a generic loop over `next()` takes about 14 ns per step against 9, since
+  reading the number of any enum is more work than reading the old tag of 4 bytes. A generic loop that matches an `Option<T>` from a call
+  got about a third faster.
+- The code of 141 small programs from `litmus/`, as development builds, went from 554,078 to 576,618 bytes, by 4 percent. Six programs
+  contain `$layout.enum`, which adds up to 9 KB once per program, and the other 135 together got 22 KB smaller. So the limit of 2 percent
+  holds for a program of some size, but not for a very small one that computes a layout.
+- Editing a type in a live session rebuilds the layouts that hold it: `chapter13_live_edits_of_types_reach_the_layouts_passed_to_generic_code`.

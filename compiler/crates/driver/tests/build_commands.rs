@@ -8882,7 +8882,9 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
         let (out, rows) = failing_reports(&w, &["--jit"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
-        assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
+        // `USED`, and the layout of an enum that shared code is told of, but
+        // not `OTHER`
+        assert!(log.contains("2 of 3 plain initializers ready"), "{log}");
     }
 }
 
