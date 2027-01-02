@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove that every recursive call to `f` shrinks in one parameter order
+  --> app/main.prvb:12:35
+   |
+11 |             Chain::End => f(b1, Chain::Link(true, y)),
+   |                           --------------------------- shrinks `x` and grows `y`, so `x` must come before `y`
+12 |             Chain::Link(_, b2) => f(Chain::Link(true, x), b2),
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ shrinks `y` and grows `x`, so `y` must come before `x`
+help: Pass a smaller part at the first changed parameter in one fixed order, or give a measure.
+
