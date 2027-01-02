@@ -99,7 +99,9 @@ def tyParam (name : String) : TyParam := { name }
 `Wrap<T>`. -/
 def wrapWalk (body : S) : String × Sg × S := fn "wrap_walk" [walker, tyParam "K"] body
 /-- The same member where `T` is `Closed`. -/
-def closedWalk (body : S) : String × Sg × S := closedFn "wrap_walk" [walker, tyParam "K"] body
+def closedWalk (body : S) : String × Sg × S :=
+  let (f, sig, s) := wrapWalk body
+  (f, { sig with closed := ["T"] }, s)
 /-- `impl<T> Drop for Keep<T> { fn drop(&mut self) { let n = <f>; } }` -/
 def keepDrop (g : String) (types : List Ty) : String × Sg × S :=
   ("keep_drop",
@@ -489,9 +491,16 @@ def program (P : Program) (t : Case) : Program :=
   let more := [wrapWalk zero, keepDrop "need_any" [T], fn "need_any" [tyParam "T"] zero].filter (!known ·.1)
   let own := own ++ more
   { P with
-    structs := P.structs ++ [wrapDecl, keepDecl] ++ t.structs
+    structs := P.structs ++ [wrapDecl,
+      -- a destructor bounds nothing `Closed` that its type does not
+      { keepDecl with closed := if t.fns.any (fun (f, sig, _) => f == "keep_drop" && !sig.closed.isEmpty)
+          then ["T"] else [] }] ++ t.structs
     traits := P.traits ++ [walkTrait, nextTrait] ++ t.traits
-    impls := P.impls ++ walkImpls ++ nextImpls ++ t.impls
+    impls := P.impls ++ (walkImpls.map fun i =>
+      -- an implementation bounds `Closed` what its member does
+      if i.members.any (fun (_, f) => f == "wrap_walk")
+          && own.any (fun (f, sig, _) => f == "wrap_walk" && !sig.closed.isEmpty)
+      then { i with closed := ["T"] } else i) ++ nextImpls ++ t.impls
     fns := P.fns ++ t.prims ++ own.map (fun f => (f.1, f.2.1))
     bodies := P.bodies ++ own.map (fun f => (f.1, f.2.2)) }
 

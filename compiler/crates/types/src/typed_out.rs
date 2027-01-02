@@ -2770,8 +2770,21 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
+        // the declaration that the trait has of an implementation's method
+        let member = f.owner.and_then(|owner| {
+            let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface else {
+                return None;
+            };
+            let methods = &self.sigs.traits.get(id)?.methods;
+            let mut methods = methods.iter().map(|id| &self.sigs.fns[id.0 as usize]);
+            Some((owner, methods.find(|m| m.name == f.name)?))
+        });
+        let bounds = match member {
+            Some((owner, m)) => crate::members::bounds_in_order(self.sigs, owner, f, m),
+            None => std::borrow::Cow::Borrowed(&f.bounds[..]),
+        };
         let (mut type_params, mut wheres) =
-            self.type_params(decl, &f.generics, &f.bounds, f.self_ty, true)?;
+            self.type_params(decl, &f.generics, &bounds, f.self_ty, true)?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2800,15 +2813,7 @@ impl<'a> Emit<'a> {
         let own = projections.len() - of_impl;
         // Overrides take the same trailing projection arguments as the
         // member. Their source signatures may already use concrete types.
-        if let Some(owner) = f.owner
-            && let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface
-            && let Some(tr) = self.sigs.traits.get(id)
-            && let Some(member) = tr
-                .methods
-                .iter()
-                .map(|id| &self.sigs.fns[id.0 as usize])
-                .find(|m| m.name == f.name)
-        {
+        if let Some((_, member)) = member {
             for i in own..crate::items::projected(self.sigs, member).len() {
                 type_params.push(t::TyParam {
                     name: format!("$where{i}"),
