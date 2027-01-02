@@ -70,6 +70,7 @@ impl Readers {
             Key::ImplsOf(id) | Key::ImplsOfTrait(id) => id[0],
             Key::File(id) | Key::Imports(id) => id[0],
             Key::Whole | Key::Std | Key::Derived(_) => 0,
+            Key::Blanket(k) => *k as u8,
         };
         usize::from(of) % Self::PARTS
     }
@@ -122,7 +123,7 @@ impl Readers {
     /// fixed, but for the implementations of its traits.
     fn edited(identities: &Identities, key: &Key) -> bool {
         match key {
-            Key::Whole | Key::ImplsOf(_) | Key::ImplsOfTrait(_) => true,
+            Key::Whole | Key::ImplsOf(_) | Key::ImplsOfTrait(_) | Key::Blanket(_) => true,
             Key::Fn(id) | Key::Item(id) | Key::Impl(id) | Key::Body(id) => {
                 !identities.in_library(id)
             }
@@ -655,6 +656,7 @@ impl ResidentBodies {
             for set in sets {
                 // One of a type or a trait that is gone has no reader left.
                 match *set {
+                    Dep::Blanket(k) => keys.push(Key::Blanket(k)),
                     Dep::ImplsOf(id) if world.items.get(id.0 as usize).is_some() => {
                         keys.push(Key::ImplsOf(key(id)?));
                     }

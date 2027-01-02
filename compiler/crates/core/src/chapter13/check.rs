@@ -11246,9 +11246,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static

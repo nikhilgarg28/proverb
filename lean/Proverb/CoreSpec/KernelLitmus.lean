@@ -2204,7 +2204,107 @@ def projectedHeadCases : List TraitCase :=
     one "two implementations for two types of the logic" (logical boolTy) (logical boolTy)
       [impl "second" (logical (c "Nat")) 2] "first" 1 "ok" ]
 
-def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+/-- RFC 0244. These programs go through Program.check, including the
+dictionary witness and the caller's own abstract type parameters. -/
+def blanketCases : List TraitCase :=
+  let t : Ty := .param "T"
+  let u : Ty := .param "U"
+  let decl (name : String) : TraitDecl := { name, interface := .lam (.sort 1) boolTy }
+  let impl (name tr : String) (bs : List Bound) : Impl :=
+    { name, trait := tr, ty := t, typeParams := [{name := "T", bounds := bs}], witness := star }
+  let a := decl "A"
+  let b := decl "B"
+  let via := impl "via" "B" ["A"]
+  let test (name : String) (traits : List TraitDecl) (impls : List Impl) (expect := "ok") : TraitCase :=
+    { name := "blanket 0244 " ++ name, traits, impls, fns := [], bodies := [],
+      sig := callerSig, body := retBool true, expect }
+  let call (name : String) (ty : Ty) (ps : List TyParam) (ev : Ev) (expect := "ok") : TraitCase :=
+    { test name [a, b] [via] expect with
+      fns := [("need", {callerSig with typeParams := [{name := "X", bounds := ["B"]}]})]
+      bodies := [("need", retBool true)]
+      sig := {callerSig with typeParams := ps}
+      body := .var "x" .bool (.assign (loc "x")
+        (.call {callee := .fn "need", types := [ty], evidence := [ev]} [] [] [] []) (retBool true)) }
+  let ps : List TyParam := [{name := "U", bounds := ["A"]}]
+  let proof := fun (ty : Ty) => Ev.impl "via" [ty] [] [.bound ty 0 []]
+  let source := {decl "Source" with interface := flagTrait.interface, assocs := ["Item"]}
+  let item : Ty := .assoc "Source" "Item" [u] [] [.bound u 0 []]
+  let fromSource : List TyParam := [{name := "U", bounds := ["Source"]}]
+  let stream := {source with name := "Stream"}
+  let forward := {impl "forward" "Stream" ["Source"] with
+    assocTys := [("Item", .assoc "Source" "Item" [t] [] [.bound t 0 []])]}
+  let back := {impl "back" "Source" [] with
+    assocTys := [("Item", .assoc "Stream" "Item" [t] [] [.impl "forward" [t] [] [.impl "back" [t] [] []]])]}
+  let over := {a with params := ["X"], interface := flagTrait.interface}
+  let grow := impl "grow" "B" [{trait := "A", args := [.ptr t]}]
+  let fromT := {impl "diagonal" "A" [] with args := [t]}
+  let fromBool : Impl := {name := "other", ty := .char, trait := "A", args := [.bool], witness := star}
+  let law := {b with interface := .lam (.sort 1) (eq boolTy star star)}
+  let sub := {a with supers := ["B"]}
+  let ground : Impl :=
+    {name := "ground", trait := "A", ty := .bool, witness := star,
+     supers := [.impl "via" [.bool] [] [.impl "ground" [] [] []]]}
+  let bad := "core.check.impl.founded"
+  let missing := "core.check.evidence"
+  let concrete := {impl "all" "Source" [] with assocTys := [("Item", .bool)]}
+  let projected : Ty := .assoc "Source" "Item" [u] [] [.impl "all" [u] [] []]
+  let pack : Ty := .any [([("A", [], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let projection (name : String) (scope : List TyParam) (rs : List Ev) (want := "core.check.return") : TraitCase :=
+    {test name [a, source] [{concrete with typeParams := [{name := "T", bounds := ["A"]}]}] want with
+     sig := {callerSig with typeParams := scope, ret := .owned (.assoc "Source" "Item" [u] [] [.impl "all" [u] [] rs])}}
+  let n : TyParam := {name := "N", const := true}
+  let tag := {over with params := ["N"], paramDecls := [n]}
+  let tagged := {fromT with args := [.const (.param "N")], typeParams := [{name := "T"}, n]}
+  [test "const argument" [tag] [tagged],
+   test "type in const position" [tag] [{tagged with args := [t]}] "core.check.const",
+   projection "projection with premise" ps [.bound u 0 []] "ok",
+   projection "projection missing" ps [],
+   projection "projection invented" [{name := "U"}] [.bound u 0 []],
+   projection "projection misplaced" (ps ++ [{name := "V", bounds := ["A"]}]) [.bound (.param "V") 0 []],
+   {call "wrong binding" u ps (proof u) missing with
+     traits := [a, {source with name := "B"}], impls := [{via with assocTys := [("Item", .bool)]}],
+     fns := [("need", {callerSig with typeParams := [{name := "X", bounds := [
+       {trait := "B", bindings := [("Item", .char)]}]}]})]},
+   call "bound on U" u ps (proof u),
+   {call "packed value" pack [] (.impl "via" [pack] [] []) with impls := [impl "via" "B" []]},
+   call "hidden bound" pack [] (proof pack) missing,
+   call "missing premise" u ps (.impl "via" [u] [] []) missing,
+   call "invented premise" u [{name := "U"}] (proof u) missing,
+   call "wrong receiver" u ps (proof .bool) missing,
+   call "linear receiver" u [{name := "U", bounds := ["A"], maybeLinear := true}] (proof u) missing,
+   {call "abstract item" item fromSource (proof item) with
+     traits := [a, b, {source with assocBounds := [("Item", "A")]}]},
+   {call "abstract item without bound" item fromSource (proof item) missing with traits := [a, b, source]},
+   test "shrinking argument closes growth" [over, {over with name := "B"}]
+     [{via with args := [u], typeParams := [{name := "T", bounds := [{trait := "A", args := [.ptr u]}]}, {name := "U"}]},
+      {name := "shrink", trait := "A", ty := t, witness := star, args := [.ptr u],
+       typeParams := [{name := "T", bounds := [{trait := "B", args := [u]}]}, {name := "U"}]}] bad,
+   {test "strict receiver return" [a,b]
+     [via, {impl "smaller" "A" ["B"] with ty := wrapOf t}] with structs := [wrapDecl]},
+   test "two-hop supertrait cycle" [sub, {b with supers := ["C"]}, decl "C"]
+     [impl "last" "C" ["A"]] bad,
+   test "argument growth" [over, b] [grow],
+   test "forward" [source, stream] [forward],
+   {test "named projection" [source] [concrete] with
+     sig := {callerSig with typeParams := [{name := "U"}], ret := .owned projected}},
+   test "nested" [source, stream] [{forward with
+     assocTys := [("Item", .assoc "Source" "Item" [.assoc "Source" "Item" [t] [] []] [] [])]}]
+     "core.check.impl.founded.assoc",
+   test "definition and bound cycle" [source, stream]
+     [{forward with assocTys := [("Item", t)]}, back] bad,
+   test "diagonal" [over] [fromT, fromBool],
+   test "diagonal overlap" [over] [fromT, {fromBool with ty := .bool}] "core.check.trait",
+   test "independent law" [sub, law]
+     [{impl "via" "B" [] with witness := refl boolTy star},
+      {ground with supers := [.impl "via" [.bool] [] []]}],
+   test "law from itself" [sub, {law with interface := .lam (.sort 1) (eq boolTy star no)}]
+     [{via with witness := v "T::B"}, ground] bad,
+   test "mutual" [a, b] [via, impl "other" "A" ["B"]] bad,
+   test "swap" [over, {over with name := "B"}]
+     [{via with args := [u], typeParams := [{name := "T"},
+        {name := "U", bounds := [{trait := "A", args := [t]}]}]}] bad]
+
+def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

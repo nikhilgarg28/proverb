@@ -6927,7 +6927,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         callee.name
                     ),
                     format!("missing `{ty}: {bound}`"),
-                    format!("the signature requires `{ty}: {bound}`"),
+                    match crate::founded::missing_premise(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        &self.f,
+                        b,
+                    ) {
+                        Some(p) => format!("the implementation of `{bound}` requires `{p}`"),
+                        None => format!("the signature requires `{ty}: {bound}`"),
+                    },
                     help.into(),
                     declaration,
                 )
@@ -11411,6 +11420,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     let candidates = self.bound_methods(receiver, &name);
+                    if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                        match self.find_primitive_method(receiver, &shown, &name, last, true) {
+                            Method::Fn(fid, selected) => {
+                                self.spec_closed_member(last, fid, selected);
+                                return self.call_selected_on(
+                                    n,
+                                    fid,
+                                    selected,
+                                    last,
+                                    &args,
+                                    None,
+                                    Some(receiver),
+                                );
+                            }
+                            Method::Missing => {
+                                self.unchecked_args(&args);
+                                return self.error_ty();
+                            }
+                            _ => {}
+                        }
+                    }
                     if let [(fid, bound)] = candidates.as_slice() {
                         let f = &self.cx.sigs.fns[fid.0 as usize];
                         if !self.visible(f.vis, f.visibility_file) {
@@ -13897,7 +13927,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
             })
         };
-        let candidates: Vec<_> = sigs
+        let mut candidates: Vec<_> = sigs
             .adt_methods
             .get(&adt)
             .and_then(|methods| methods.get(name))
@@ -13906,6 +13936,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
             .map(|&(_, method)| method)
             .collect();
+        let blankets = sigs.blanket_methods(name);
+        candidates.extend(blankets.into_iter().flatten().copied());
         // a trait to import is found again below, past the other sources
         let mut found = self
             .methods_in_scope(&candidates, at, receiver)
@@ -13920,6 +13952,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             found.retain(|(f, _)| self.reaches(*f));
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some()
+            && found.len() > 1
+            && let Some(r) = receiver
+        {
+            found.retain(|&m| self.method_holds(r, m));
+        }
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // the size of the type's values and its equations
@@ -13938,8 +13976,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let Some((Def::Item(trait_id), _)) = &implementation.interface else {
                             return None;
                         };
-                        (receiver_matches(implementation)
-                            && self.trait_hidden(*trait_id, at, receiver)
+                        (receiver.is_none_or(|r| {
+                            crate::coherence::receiver_may_match(
+                                sigs,
+                                &self.tys,
+                                implementation.self_ty,
+                                r,
+                            )
+                        }) && self.trait_hidden(*trait_id, at, receiver)
                             && sigs.traits.get(trait_id).is_some_and(|tr| {
                                 tr.methods
                                     .iter()
@@ -14113,6 +14157,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name))
             .cloned()
             .unwrap_or_default();
+        let blankets = sigs.blanket_methods(name);
+        if !matches!(self.kind(receiver), Kind::Param(_)) {
+            candidates.extend(blankets.into_iter().flatten().copied());
+        }
         // The key of a sequence, a tuple or a library type leaves out the
         // types in it, so a name can have methods of `[u8]` and of `[u16]`
         // here (`mod.method.clash`).
@@ -14162,6 +14210,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Method::Missing;
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some() && found.len() > 1 {
+            found.retain(|&m| self.method_holds(receiver, m));
+        }
         let methods = &found;
         if methods.len() > 1
             && let Some(member) = self.one_trait_member(methods, name)
@@ -15058,6 +15109,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             },
             Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let candidates = self.bound_methods(rty, &name);
+                if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                    let shown = self.show(rty);
+                    match self.find_primitive_method(rty, &shown, &name, name_tok, false) {
+                        Method::Fn(fid, owner) => {
+                            return self.call_selected(
+                                n,
+                                fid,
+                                owner,
+                                name_tok,
+                                &args,
+                                Some((rty, recv)),
+                            );
+                        }
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        }
+                        _ => {}
+                    }
+                }
                 if let [(fid, bound)] = candidates.as_slice() {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
                     if f.receiver.is_none() {
