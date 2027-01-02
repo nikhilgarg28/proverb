@@ -54,3 +54,14 @@ remained open.
 Nikhil decided to build one `Needs<'a>` after references are types
 (choice 3, option a) and accepted [RFC 0245](../design/rfcs/0245-one-needs.md).
 The migration of std and the existing examples follows RFC 0227.
+
+### 2027-01-02, review of the revised rules on PR #1318
+
+By hand, I found no way to obtain two live exclusive references to one
+place or keep a group loan past the call. The trait declaration still
+governs a parameter when the implementation knows its parts. It cannot
+store the group or return a borrow from it. A `Merged` is one place even
+when both sides name the same permission, and even a read-only adapter
+fails the `Copy` bound. An ordinary tuple can lend into a result, but a
+second call cannot reborrow its exclusive part while that result is in use.
+This review did not prove soundness or test the translation to the core.
