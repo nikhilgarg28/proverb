@@ -1,0 +1,82 @@
+use mutual::stack::{Shape, Stack, larger};
+use mutual::tokens::{Token, each_token, token_at};
+use std::logical::ModelOf;
+
+#[derive(Copy)]
+pub struct Place { pub at: usize }
+
+// The place is always inside the text, unless the text is empty.
+#[derive(Copy)]
+pub struct Found { pub level: usize, pub place: Place }
+
+// The deepest level of the parentheses, and where it is first reached. `None`
+// if they don't match.
+pub fn deepest(text: &[u8]) -> (r: Option<Found>)
+    gives(@(forall |f: ModelOf<Found>| r === Some(f) ==> f.place.at <= text.len()))
+{
+    let mut at = 0usize;
+    let mut level = 0usize;
+    let mut best = Found { level: 0, place: Place { at: 0 } };
+    let mut inside: @(level <= at && at <= text.len() && best.place.at <= text.len()) = _;
+    while at < text.len() {
+        let mut step: @(level <= at + 1 && at < text.len() && best.place.at <= text.len()) = _;
+        match token_at(&text, Place { at }) {
+            Token::Open => {
+                level = level + 1;
+                step = _;
+                if level > best.level { best = Found { level, place: Place { at } }; step = _; }
+            }
+            Token::Close => {
+                if level == 0 { return None; }
+                level = level - 1;
+                step = _;
+            }
+            _ => {}
+        }
+        at = at + 1;
+        inside = _;
+    }
+    if level == 0 { Some(best) } else { None }
+}
+
+// Reads at most `limit` bytes.
+pub struct Reader { limit: usize }
+
+impl Reader {
+    pub fn new(limit: usize) -> Reader { Reader { limit } }
+
+    pub fn shape(&self, text: &[u8]) -> Shape {
+        let mut open: Stack<Place> = Stack::new();
+        let mut count = 0usize;
+        let end = larger(text.len(), self.limit, text.len() < self.limit);
+        for at in 0..end {
+            match token_at(&text, Place { at }) {
+                Token::Open => { open.push(Place { at }); count = count.wrapping_add(1); }
+                Token::Close => {
+                    match open.pop() {
+                        Some(_) => { count = count.wrapping_sub(1); }
+                        None => return Shape::Extra(at),
+                    }
+                }
+                _ => {}
+            }
+        }
+        match open.pop() {
+            Some(last) => Shape::Open(last.at, count),
+            None => Shape::Closed,
+        }
+    }
+}
+
+// How many `(` stand before `limit`, and the place of the last.
+pub fn last_open(text: &[u8], limit: usize) -> (usize, usize) {
+    let mut count = 0usize;
+    let mut last = 0usize;
+    each_token(&text, [limit, &mut count, &mut last] |token, at| {
+        if at < limit && matches!(token, Token::Open) {
+            count = count.wrapping_add(1);
+            last = at;
+        }
+    });
+    (count, last)
+}

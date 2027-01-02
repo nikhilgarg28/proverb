@@ -1,0 +1,8 @@
+[package]
+name = "mutual"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "A Rust module and a Proverb module that need each other"
+
+[workspace]

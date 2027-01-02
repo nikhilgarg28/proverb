@@ -1,0 +1,27 @@
+[package]
+name = "to-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prints an accepted Proverb program as Rust source"
+
+[workspace]
+
+[dependencies]
+blake3 = "1"
+proverb-resolve = { path = "../../../compiler/crates/resolve" }
+proverb-syntax = { path = "../../../compiler/crates/syntax" }
+proverb-sysroot = { path = "../../../compiler/crates/sysroot" }
+proverb-target = { path = "../../../compiler/crates/target_config" }
+proverb-core = { path = "../../../compiler/crates/core" }
+proverb-elab = { path = "../../../compiler/crates/elab" }
+proverb-erase = { path = "../../../compiler/crates/erase" }
+proverb-store = { path = "../../../compiler/crates/store" }
+proverb-typed = { path = "../../../compiler/crates/typed" }
+proverb-types = { path = "../../../compiler/crates/types" }
+serde_json = "1"
+
+# as the compiler builds: without optimization the checker outgrows its stack
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"

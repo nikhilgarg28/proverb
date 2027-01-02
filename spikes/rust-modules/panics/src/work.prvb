@@ -1,0 +1,25 @@
+use panics::desk::check;
+
+// Whoever has a key has to give it back.
+#[derive(!Discard)]
+pub struct Key { number: u32 }
+
+pub struct Desk { pub out: u32 }
+
+impl Desk {
+    pub fn new() -> Desk { Desk { out: 0 } }
+
+    fn take(&mut self) -> Key { self.out = self.out.saturating_add(1); Key { number: 0 } }
+
+    fn back(&mut self, key: Key) {
+        let Key { number: _ } = key;
+        self.out = self.out.saturating_sub(1);
+    }
+
+    // `check` is Rust, and panics at 13.
+    pub fn visit(&mut self, x: u32) {
+        let key = self.take();
+        check(x);
+        self.back(key);
+    }
+}
