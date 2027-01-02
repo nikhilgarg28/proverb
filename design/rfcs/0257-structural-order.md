@@ -1,17 +1,17 @@
 # RFC 0257: One parameter order for structural recursion
 
-- **Status:** draft
-- **Issue:** issues/recursive-logic-comparison.md
+- **Status:** accepted
+- **Accepted:** 2027-01-02 05:16 UTC by Nikhil
+- **Issue:** issues/structural-parameter-order.md
 - **Supersedes:** none
 
 ## Summary
 
 A logic function can call itself on a smaller first argument and any
 second argument, or on the same first argument and a smaller second
-one. Neither call needs a written measure. [Nikhil decided this for two
-parameters](../decisions/two-parameter-recursion.md). **I propose
-generalizing it to any number of parameters.** That extension awaits
-Nikhil’s decision.
+one. Neither call needs a written measure. The [decision](../decisions/two-parameter-recursion.md)
+covers any number of parameters. One order must work for every call,
+regardless of the order in which the body matches its arguments.
 
 ## Motivation
 
@@ -66,14 +66,12 @@ per call admits `loop1`, which can move a link back and forth forever.
 ## Prior art
 
 [RFC 0031](0031-recursive-logical-types.md) supplies the recursive
-field test. This proposal changes how the function uses that test
+field test. This RFC changes how the function uses that test
 across parameters.
 
 ## Unresolved questions
 
-Should the [two-parameter decision](../../issues/recursive-logic-comparison.md)
-extend to arbitrary finite arity? I recommend yes, with one order for
-the entire body. After acceptance, update the compiler and Lean separately.
-Check both match orders, a three-parameter example and a cycle of
-incompatible orders. The issue records the current results for the three
-examples. This draft changes no checker.
+None. The compiler and Lean model will be updated together. Check
+both match orders, a three-parameter example and a cycle of incompatible
+orders. The [issue](../../issues/recursive-logic-comparison.md) records
+the results before implementation.

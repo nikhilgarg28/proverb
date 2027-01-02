@@ -488,6 +488,16 @@ An equation `x === y` between two values of one struct also gives
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
 
+A known `p || q`, `p ==> q`, `p <==> q` or `!(p && q)` can decide one
+part from the other even if unrelated facts contradict each other.
+A step that uses a denial of one part needs a proof of the formula
+that did not use that part. A step that uses a part likewise needs a
+proof that did not use its denial. For example, a proof of `p || q` built
+from `p` cannot be used with `!p` to give `q`. An equation transporting
+that proof preserves this restriction. A separate proof of the formula
+suffices even if the hole first built it from a part.
+[RFC 0255](../design/rfcs/0255-independent-facts.md)
+
 Facts that contradict each other prove the goal `False` and no other
 goal. A fact of type proposition `False` in scope has the same effect.
 This is decided by the facts in scope where the hole stands, before the
