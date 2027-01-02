@@ -1,0 +1,24 @@
+use std::partial::Slot;
+use foundation::logical::subst;
+logic fn at(x: Snap<[Slot<u32>; 3]>, i: Nat, j: Nat, h: @(i < 3), b: @(j < 3), eq: @(j === i),
+    known: @(matches!(x[j], Slot::Init(_)))) -> @(matches!(x[i], Slot::Init(_))) {
+    let source: @(j < 3 ==> matches!(x[j], Slot::Init(_))) = |_q| known;
+    let target: @(i < 3 ==> matches!(x[i], Slot::Init(_))) =
+        subst(eq, |k: Nat| k < 3 ==> matches!(x[k], Slot::Init(_)), source);
+    target(h)
+}
+fn build() -> [u32; 3] {
+    let mut a: [Slot<u32>; 3] = [Slot::Uninit; 3];
+    a[2].write(7);
+    a[0].write(5);
+    a[1].write(6);
+    let x = snap!(a);
+    let two: @(matches!(x[2], Slot::Init(_))) = _;
+    let zero: @(matches!(x[0], Slot::Init(_))) = _;
+    let one: @(matches!(x[1], Slot::Init(_))) = _;
+    let all: @(forall |i: Nat| i < 3 ==> matches!(x[i], Slot::Init(_))) =
+        |i, h| if decide!(i === 0) { at(x, i, 0, h, _, _, zero) }
+        else if decide!(i === 1) { at(x, i, 1, h, _, _, one) }
+        else { at(x, i, 2, h, _, _, two) };
+    a.finish()
+}

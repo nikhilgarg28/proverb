@@ -2737,6 +2737,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         s.logic.push((super::protection::INTRO.into(), intro));
                     }
                     let t = self.term_here(&s, t, &want).map_err(|mut err| {
+                        if caller.is_some() {
+                            use super::TmTree as Tree;
+                            fn show(t:&Tree) -> String {
+                                match t {
+                                    Tree::Const{name,..} => name.clone(),
+                                    Tree::Var{x} => x.clone(),
+                                    Tree::Bound{i} => format!("b{i}"),
+                                    Tree::Pi{domain,body}=>format!("({} -> {})",show(domain),show(body)),
+                                    Tree::Lam{domain,body}=>format!("({} => {})",show(domain),show(body)),
+                                    Tree::App{f,a}=>format!("{}({})",show(f),show(a)),
+                                    _ => "?".into(),
+                                }
+                            }
+                            for (x,t) in &s.logic {
+                                if let LogicalTy::Ty{r#type:p}=t {
+                                    let tree=super::tree::tree(self.st,*p);
+                                    let info=show(&tree);
+                                    if info.contains("reinterprets") {
+                                        eprintln!("TRACE {x} {info}");
+                                    }
+                                }
+                            }
+                        }
                         if (err.why.is_none() || caller.is_some())
                             && let Some(note) = mismatch
                         {

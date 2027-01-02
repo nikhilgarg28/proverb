@@ -1,0 +1,11 @@
+use std::partial::Slot;
+fn borrow<T: ?Discard + ?Send, const N: usize>(s: &[Slot<T>; N]) -> &[T; N]
+    needs(@(forall |i: Nat| i < N ==> matches!(snap!(s)[i], Slot::Init(_))))
+{
+    s.finish_ref()
+}
+fn main() -> u32 {
+    let a = [42u32].open();
+    let r = &borrow<u32, 1>(&a);
+    r[0]
+}

@@ -1,0 +1,101 @@
+pub open logic fn internal_opened<T: ?Discard + ?Send, const N: usize>(
+    v: Snap<[T; N]>,
+) -> Snap<[Slot<T>; N]> {
+    map_array<T, Slot<T>, N>(v, |x: Snap<T>| Slot::Init(x))
+}
+
+logic fn wrapped<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>, v: Snap<[T; N]>,
+    eq: @(x === internal_opened<T, N>(v)),
+) -> @(forall |i: Nat| i < N ==> x[i] === Slot::Init(v[i])) {
+    |i, h| subst(
+        sym(eq), |s: Snap<[Slot<T>; N]>| s[i] === Slot::Init(v[i]),
+        map_array_at<T, Slot<T>, N>(v, |t: Snap<T>| Slot::Init(t), i, h),
+    )
+}
+
+logic fn wrapped_full<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>, v: Snap<[T; N]>,
+    eq: @(x === internal_opened<T, N>(v)),
+) -> @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))) {
+    let image = wrapped<T, N>(x, v, eq);
+    let point: @(forall |i: Nat| i < N ==> x[i] === Slot::Init(v[i])) = image;
+    |i, h| {
+        let _eq = point(i, h);
+        _
+    }
+}
+
+logic fn wrapped_same<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>, v: Snap<[T; N]>,
+    point: @(forall |i: Nat| i < N ==> x[i] === Slot::Init(v[i])),
+) -> @(internal_opened<T, N>(v) === x) {
+    let y = internal_opened<T, N>(v);
+    let at: @(forall |i: Nat| i < N ==> y[i] === Slot::Init(v[i])) = wrapped<T, N>(y, v, _);
+    let same: @(forall |i: Nat| i < N ==> y[i] === x[i]) =
+        |i, h| trans(at(i, h), sym(point(i, h)));
+    same_array<Slot<T>, N>(y, x, same)
+}
+
+logic fn injective<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[T; N]>, y: Snap<[T; N]>,
+    eq: @(internal_opened<T, N>(x) === internal_opened<T, N>(y)),
+) -> @(x === y) {
+    let a = internal_opened<T, N>(x);
+    let left: @(forall |i: Nat| i < N ==> a[i] === Slot::Init(x[i])) = wrapped<T, N>(a, x, _);
+    let right: @(forall |i: Nat| i < N ==> a[i] === Slot::Init(y[i])) = wrapped<T, N>(a, y, eq);
+    let same: @(forall |i: Nat| i < N ==> x[i] === y[i]) = |i, h| {
+        let one = left(i, h);
+        let two = right(i, h);
+        _
+    };
+    same_array<T, N>(x, y, same)
+}
+
+logic fn written_slots<T: ?Discard + ?Send, const N: usize>(
+    s: Snap<[Slot<T>; N]>, v: Snap<[T; N]>,
+    eq: @(s === internal_opened<T, N>(v)),
+) -> @((forall |i: Nat| i < N ==> s[i] === Slot::Init(v[i])) &&
+                (forall |i: Nat| i < N ==> matches!(s[i], Slot::Init(_)))) {
+    let values = wrapped<T, N>(s, v, eq);
+    let filled = wrapped_full<T, N>(s, v, eq);
+    _
+}
+
+impl<T: ?Discard + ?Send, const N: usize> [Slot<T>; N] {
+    pub fn finish_mut(&mut self) -> (r: &mut [T; N])
+        needs(full: @(forall |i: Nat| i < N ==> matches!(snap!(self)[i], Slot::Init(_))))
+        gives(
+            @(forall |i: Nat| i < N ==> snap!(self)[i] === Slot::Init(snap!(r)[i])),
+            @(forall |i: Nat| i < N ==> snap!(final!(self))[i] === Slot::Init(snap!(final!(r))[i])),
+            @(forall |i: Nat| i < N ==> matches!(snap!(final!(self))[i], Slot::Init(_))),
+        )
+    {
+        let x = snap!(self);
+        let start = slot_values<T, N>(x, full);
+        let write: Snap<[T; N]> -> Snap<[Slot<T>; N]> = |v: Snap<[T; N]>| internal_opened<T, N>(v);
+        let first = wrapped_same<T, N>(x, start, |i, h| values_at<T, N>(x, full, i, h));
+        let one: @(forall |v: Snap<[T; N]>| forall |w: Snap<[T; N]>| write(v) === write(w) ==> v === w) =
+            |v: Snap<[T; N]>, w: Snap<[T; N]>, eq| injective<T, N>(v, w, eq);
+        let _images = slot_image<T>();
+        let filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)) = _;
+        let back: @(forall |v: Snap<T>| reinterprets<T, Slot<T>>(v, Slot::Init(v))) = _;
+        let at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> write(v)[i] === Slot::Init(v[i])) =
+            |v: Snap<[T; N]>| wrapped<T, N>(write(v), v, _);
+        let front_at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> i < N ==>
+            reinterprets<Slot<T>, T>(write(v)[i], v[i])) =
+            |v: Snap<[T; N]>, i: Nat, a, _b| filled_image<T>(write(v)[i], v[i], at(v, i, a), filled);
+        let back_at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> i < N ==>
+            reinterprets<T, Slot<T>>(v[i], write(v)[i])) =
+            |v: Snap<[T; N]>, i: Nat, a, _b| subst(
+                sym(at(v, i, a)), |s: Snap<Slot<T>>| reinterprets<T, Slot<T>>(v[i], s), back(v[i]),
+            );
+        let post: Snap<[Slot<T>; N]> -> Snap<[T; N]> -> Prop =
+            |s: Snap<[Slot<T>; N]>| |v: Snap<[T; N]>|
+                (forall |i: Nat| i < N ==> s[i] === Slot::Init(v[i])) &&
+                (forall |i: Nat| i < N ==> matches!(s[i], Slot::Init(_)));
+        let law: @(forall |s: Snap<[Slot<T>; N]>| forall |v: Snap<[T; N]>| s === write(v) ==> post(s)(v)) =
+            |s: Snap<[Slot<T>; N]>, v: Snap<[T; N]>, eq| written_slots<T, N>(s, v, eq);
+        foundation::mem::view_mut_proved<[Slot<T>; N], [T; N]>(&mut self, start, write, post) # (_, first, one, _, _, law)
+    }
+}

@@ -6228,7 +6228,30 @@ impl<'a> Emit<'a> {
                             &self.sigs.fns[call.function.0 as usize],
                         )
                     });
-                t::ExprKind::Repeat { value, len, fresh }
+                // At an abstract count evaluate uninit inside a checked
+                // loop, including for Copy results. Carry the very same
+                // Partible witness selected at the source call.
+                if fresh
+                    && matches!(len, t::LenKey::Param(_))
+                    && let t::ExprKind::Call { callee, .. } = &value.kind
+                    && let Some(call) = self.body.calls.get(&operand.index())
+                    && self.sigs.fns[call.function.0 as usize]
+                        .trait_owner
+                        .is_some()
+                    && let Some(id) = self.resolved.world.std_item("partial", "internal_repeat")
+                    && let Some(&helper) = self.sigs.fn_of_item.get(&id)
+                {
+                    let mut repeat = callee.clone();
+                    repeat.item = self.path(fn_path(self.resolved, self.sigs, helper));
+                    repeat.types.push(self.intern(t::Ty::Const(len)));
+                    t::ExprKind::Call {
+                        callee: repeat,
+                        args: Vec::new(),
+                        needs: Vec::new(),
+                    }
+                } else {
+                    t::ExprKind::Repeat { value, len, fresh }
+                }
             }
             K::Block => t::ExprKind::Block(self.passing_block(n)?),
             K::IfExpr => {

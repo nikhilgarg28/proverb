@@ -1,4 +1,4 @@
-use foundation::logical::{List, length, read_at, modify, written, kept, trans, sym, subst};
+use foundation::logical::{List, length, read_at, modify, written, kept, trans, subst};
 
 logic fn extended<X: Logical + Copy + ?Send>(
     xs: List<X>, i: Nat, v: X, want: X, hit: @(v === want), hi: @(i < length(xs)),
@@ -35,14 +35,14 @@ fn array<const N: usize>() -> [u32; N] {
         a[i] = s;
         size = _;
         let earlier: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| read_at(xs, j, b) === v) =
-            |j, h, b| prefix(j, h, _);
+            |j, h, _b| prefix(j, h, _);
         let _length_after = foundation::logical::modified_length(xs, model!(i), |_q: Snap<Slot<u32>>| v);
         let longer: @(forall |j: Nat| j < i + 1 ==>
             forall |b: @(j < length(modify(xs, model!(i), |_q: Snap<Slot<u32>>| v)))|
                 read_at(modify(xs, model!(i), |_q: Snap<Slot<u32>>| v), j, b) === v) =
             extended(xs, model!(i), v, v, _, hi, earlier);
         let next: @(forall |j: Nat| j < i + 1 ==> j < N ==> snap!(a)[j] === v) =
-            |j, h, k| longer(j, h, _);
+            |j, h, _k| longer(j, h, _);
         i += 1;
         within = _;
         prefix = next;
@@ -61,5 +61,6 @@ fn main() -> u32 {
     a.finish_mut()[0] = 42;
     let read = a.finish_ref()[0];
     let out = a.finish();
-    if read == 42 && empty.len() == 0 && array<4>()[3] == 42 { out[0] } else { 0 }
+    let four = array<4>();
+    if read == 42 && empty.len() == 0 && four[3] == 42 { out[0] } else { 0 }
 }
