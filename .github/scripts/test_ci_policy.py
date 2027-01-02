@@ -2,6 +2,7 @@ import unittest
 
 from ci_verdict import IMPLEMENTATION, REQUIRED, problems
 from main_schedule import finished
+from pr_status import GATE, matching_pr, verdict
 
 
 class MergeVerdict(unittest.TestCase):
@@ -38,6 +39,23 @@ class MergeVerdict(unittest.TestCase):
                    path='.github/workflows/ci.yml')
         self.assertTrue(finished(run, 6, 'ci.yml'))
         self.assertFalse(finished(run, 6, 'website.yml'))
+
+
+class CommitStatus(unittest.TestCase):
+    def test_only_a_real_pr_gate_can_publish_success(self):
+        run = {'conclusion': 'success'}
+        self.assertEqual(verdict(run, [{'name': GATE, 'conclusion': 'success'}]), 'success')
+        self.assertEqual(verdict(run, [{'name': GATE, 'conclusion': 'skipped'}]), 'failure')
+        self.assertEqual(verdict(run, [{'name': 'manual / scope', 'conclusion': 'success'}]), 'failure')
+        self.assertEqual(verdict({'conclusion': 'failure'},
+                                 [{'name': GATE, 'conclusion': 'success'}]), 'failure')
+
+    def test_only_current_ready_pr_head_can_receive_a_status(self):
+        run = {'head_sha': 'a', 'head_branch': 'topic', 'head_repository': {'id': 1}}
+        pull = {'state': 'open', 'draft': False, 'head': {'sha': 'a', 'ref': 'topic', 'repo': {'id': 1}}}
+        self.assertTrue(matching_pr(pull, run))
+        self.assertFalse(matching_pr(dict(pull, draft=True), run))
+        self.assertFalse(matching_pr(pull, dict(run, head_sha='b')))
 
 
 if __name__ == '__main__':

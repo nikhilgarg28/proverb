@@ -30,10 +30,12 @@ in the `repository` job.
 [`ci`](../workflows/ci.yml) calls the compiler, runtime benchmark correctness
 and website checks for ready PRs. Draft, close and convert-to-draft events
 can cancel an older run for the same PR. They use no validation runner. The
-`validate / merge-ready` check requires applicable jobs to pass and accepts
-skips only for the approved design scope or compile-time label. Use this
-single check in main's ruleset after verifying its name on a ready PR.
-Require it for existing ready PRs only after they have run the new check.
+`validate / merge-ready` job requires applicable jobs to pass and accepts
+skips only for the approved design scope or compile-time label. A workflow on
+the default branch reports that verdict as the `Proverb CI` commit status.
+Both regular PR CI and restack dispatch can report it. Use that single status
+in main's ruleset after verifying both paths. Backfill existing ready PRs
+before enforcing it.
 
 Main validation, runtime recording, the website, and Lean each check for a new
 main revision every 30 minutes. They are staggered and serialized separately.
