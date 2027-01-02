@@ -1,0 +1,3 @@
+use app::bridge::Regex;
+// A handle's field is private to the bridge module: it cannot be forged.
+fn main() -> u32 { let r = Regex { h: 12345 }; if r.is_match("x") { 1 } else { 0 } }

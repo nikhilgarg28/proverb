@@ -1,0 +1,17 @@
+[package]
+name = "shim_b"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+regex = { version = "1", default-features = false, features = ["std"] }
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+
+[workspace]

@@ -1,0 +1,8 @@
+use app::bridge::{Regex, Res_Regex_RegexError};
+// A Regex is linear: dropping it without `free` must not compile.
+fn main() -> u32 {
+    match Regex::new("a") {
+        Res_Regex_RegexError::Ok(re) => { if re.is_match("a") { 1 } else { 0 } }
+        Res_Regex_RegexError::Err(e) => { e.free(); 2 }
+    }
+}

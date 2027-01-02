@@ -1,0 +1,16 @@
+[package]
+name = "layout_probe"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+regex = "1"
+uuid = "1"
+chrono = "0.4"
+indexmap = "2"
+
+[workspace]

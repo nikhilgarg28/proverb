@@ -1,0 +1,6 @@
+pub mod bridge;
+
+/// Called by Rust (adapters::fold_matches) for every match: adds the match length.
+pub extern fn on_match(state: u32, start: u32, end: u32) -> u32 {
+    if end >= start { state + (end - start) } else { state }
+}

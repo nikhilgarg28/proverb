@@ -1,0 +1,119 @@
+use app::bridge::{Regex, RegexError, RString, Date, MapU32, FnU32,
+                  Res_Regex_RegexError, Opt_Date, Opt_u32,
+                  print_u32, print_str, print_bytes, affine};
+
+fn expect(label: &str, ok: bool) -> u32 {
+    if ok { print_str("ok  ", &label); 0 } else { print_str("FAIL", &label); 1 }
+}
+
+fn regexes() -> u32 {
+    let mut fails = 0;
+    match Regex::new("^\\d{4}-\\d{2}$") {
+        Res_Regex_RegexError::Ok(re) => {
+            fails = fails + expect("is_match accepts 2026-12", re.is_match("2026-12"));
+            fails = fails + expect("is_match rejects hello", !re.is_match("hello"));
+            re.free();
+        }
+        Res_Regex_RegexError::Err(e) => { e.free(); fails = fails + expect("pattern compiles", false); }
+    }
+    match Regex::new("(unclosed") {
+        Res_Regex_RegexError::Ok(re) => { re.free(); fails = fails + expect("bad pattern is an error", false); }
+        Res_Regex_RegexError::Err(e) => {
+            let msg = e.message();
+            let mut buf = [0u8; 256];
+            let n = msg.read(&mut buf[..]);
+            print_bytes("     error message:", &buf[..], n);
+            fails = fails + expect("error message is nonempty", n > 0);
+            msg.free();
+            e.free();
+        }
+    }
+    match Regex::new("ö+") {
+        Res_Regex_RegexError::Ok(re) => {
+            fails = fails + expect("unicode haystack matches", re.is_match("héllo wörld"));
+            let s = re.replace_all("wörld wöörld", "o");
+            let mut buf = [0u8; 64];
+            let n = s.read(&mut buf[..]);
+            print_bytes("     replaced:", &buf[..], n);
+            fails = fails + expect("replace_all through a String handle", n == 11);
+            s.free();
+            let mut small = [0u8; 4];
+            let need = re.replace_all_into("wörld wöörld", "o", &mut small[..]);
+            fails = fails + expect("copy-out reports the needed length when the buffer is small", need == 11);
+            let mut big = [0u8; 32];
+            let got = re.replace_all_into("wörld wöörld", "o", &mut big[..]);
+            print_bytes("     copied out:", &big[..], got);
+            fails = fails + expect("copy-out writes when it fits", got == 11);
+            let total = re.fold_matches("ö xx öö öööö", 0);
+            fails = fails + expect("Rust calls back into Proverb per match (bytes matched = 14)", total == 14);
+            re.free();
+        }
+        Res_Regex_RegexError::Err(e) => { e.free(); fails = fails + expect("unicode pattern", false); }
+    }
+    fails
+}
+
+fn dates() -> u32 {
+    let mut fails = 0;
+    match Date::from_ymd(2026i32, 2, 29) {
+        Opt_Date::None => { fails = fails + expect("2026-02-29 does not exist", true); }
+        Opt_Date::Some(d) => { fails = fails + expect("2026-02-29 does not exist", false); }
+    }
+    match Date::from_ymd(2024i32, 2, 29) {
+        Opt_Date::Some(d) => {
+            let a = d.ordinal();
+            let b = d.ordinal();           // Date is Copy: still usable
+            fails = fails + expect("2024-02-29 is day 60", a == 60 && b == 60);
+        }
+        Opt_Date::None => { fails = fails + expect("2024-02-29 exists", false); }
+    }
+    match Date::from_ymd(2026i32, 12, 31) {
+        Opt_Date::Some(d) => {
+            fails = fails + expect("2026-12-31 is day 365", d.ordinal() == 365);
+            match d.succ() {
+                Opt_Date::Some(n) => { fails = fails + expect("succ crosses the year: day 1", n.ordinal() == 1); }
+                Opt_Date::None => { fails = fails + expect("succ exists", false); }
+            }
+        }
+        Opt_Date::None => { fails = fails + expect("2026-12-31 exists", false); }
+    }
+    fails
+}
+
+fn maps() -> u32 {
+    let mut fails = 0;
+    let mut m = MapU32::new();
+    let mut i = 0;
+    while i < 1000 {
+        match m.insert(i, i + i) { Opt_u32::None => {}, Opt_u32::Some(old) => { fails = fails + 1; } }
+        i = i + 1;
+    }
+    fails = fails + expect("map holds 1000 entries", m.len() == 1000);
+    let seven = 7;
+    match m.get(&seven) {
+        Opt_u32::Some(v) => { fails = fails + expect("map[7] == 14", v == 14); }
+        Opt_u32::None => { fails = fails + expect("map[7] present", false); }
+    }
+    let absent = 5000;
+    match m.get(&absent) {
+        Opt_u32::None => { fails = fails + expect("map[5000] absent", true); }
+        Opt_u32::Some(v) => { fails = fails + expect("map[5000] absent", false); }
+    }
+    let keys = [1u32, 2u32, 999u32, 1000u32, 77777u32];
+    fails = fails + expect("batch adapter: 3 of 5 keys present", m.count_present(&keys[..]) == 3);
+    m.free();
+    fails
+}
+
+fn closures() -> u32 {
+    let f = affine(3, 1);
+    let r = f.call(5);
+    f.free();
+    expect("Rust closure called from Proverb: 3*5+1 = 16", r == 16)
+}
+
+fn main() -> u32 {
+    let fails = regexes() + dates() + maps() + closures();
+    print_u32("failures:", fails);
+    fails
+}

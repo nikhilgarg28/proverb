@@ -1,0 +1,18 @@
+[package]
+name = "shim_a"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+regex = "1"
+zstd = "0.13"        # zstd-sys: a build script compiling C, and a `links` key
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+
+[workspace]

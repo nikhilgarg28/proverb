@@ -1,0 +1,155 @@
+# What `proverb add` would write: crates, the Rust types Proverb holds, and the
+# Rust items it calls. Signatures name bridge types by their Proverb names.
+
+[output]
+shim = "shim"                   # generated Rust crate (build artifact)
+proverb = "app/src/bridge.prvb" # generated Proverb module (checked in)
+
+[crates]
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[types]
+Regex      = { rust = "regex::Regex" }                                  # boxed (default)
+RegexError = { rust = "regex::Error" }
+Date       = { rust = "chrono::NaiveDate", repr = "inline", copy = true } # small value type
+DateBox    = { rust = "chrono::NaiveDate" }                              # same type, boxed: for comparison
+MapU32     = { rust = "std::collections::HashMap<u32, u32>", repr = "inline" } # inline, but has drop glue
+
+[[fn]]
+name = "Regex::new"
+rust = "regex::Regex::new"
+sig  = "fn(&str) -> Result<Regex, RegexError>"
+
+[[fn]]
+name = "Regex::is_match"
+rust = "regex::Regex::is_match"
+sig  = "fn(&Regex, &str) -> bool"
+
+[[fn]]
+name = "Regex::replace_all"
+rust = "regex::Regex::replace_all"
+sig  = "fn(&Regex, &str, &str) -> Cow<str>"
+
+[[fn]]
+name = "Regex::replace_all_into"
+rust = "regex::Regex::replace_all"
+sig  = "fn(&Regex, &str, &str) -> Cow<str>"
+string = "copy"                 # escape hatch: write into a caller buffer, no handle
+
+[[fn]]
+name = "RegexError::message"
+rust = "ToString::to_string"
+sig  = "fn(&RegexError) -> String"
+
+[[fn]]
+name = "Date::from_ymd"
+rust = "chrono::NaiveDate::from_ymd_opt"
+sig  = "fn(i32, u32, u32) -> Option<Date>"
+
+[[fn]]
+name = "Date::ordinal"
+rust = "chrono::Datelike::ordinal"
+sig  = "fn(&Date) -> u32"
+
+[[fn]]
+name = "Date::succ"
+rust = "chrono::NaiveDate::succ_opt"
+sig  = "fn(&Date) -> Option<Date>"
+
+[[fn]]
+name = "Date::panicking_from_ymd"
+rust = "chrono::NaiveDate::from_ymd"
+sig  = "fn(i32, u32, u32) -> Date"
+
+[[fn]]
+name = "DateBox::from_ymd"
+rust = "chrono::NaiveDate::from_ymd_opt"
+sig  = "fn(i32, u32, u32) -> Option<DateBox>"
+
+[[fn]]
+name = "DateBox::ordinal"
+rust = "chrono::Datelike::ordinal"
+sig  = "fn(&DateBox) -> u32"
+
+[[fn]]
+name = "MapU32::new"
+rust = "std::collections::HashMap::new"
+sig  = "fn() -> MapU32"
+
+[[fn]]
+name = "MapU32::insert"
+rust = "std::collections::HashMap::insert"
+sig  = "fn(&mut MapU32, u32, u32) -> Option<u32>"
+
+[[fn]]
+name = "MapU32::get"
+rust = "std::collections::HashMap::get"
+sig  = "fn(&MapU32, &u32) -> Option<&u32>"
+
+[[fn]]
+name = "MapU32::len"
+rust = "std::collections::HashMap::len"
+sig  = "fn(&MapU32) -> usize"
+
+# ---- escape hatch: hand-written Rust in adapters.rs, bridged the same way ----
+
+[[fn]]
+name = "MapU32::count_present"
+rust = "crate::adapters::count_present"
+sig  = "fn(&MapU32, &[u32]) -> usize"
+
+[[fn]]
+name = "Regex::count_matching_lines"
+rust = "crate::adapters::count_matching_lines"
+sig  = "fn(&Regex, &str) -> usize"
+
+[[fn]]
+name = "Regex::fold_matches"
+rust = "crate::adapters::fold_matches"
+sig  = "fn(&Regex, &str, u32) -> u32"
+
+[[fn]]
+name = "affine"
+rust = "crate::adapters::affine"
+sig  = "fn(u32, u32) -> FnU32"
+
+[[fn]]
+name = "identity"
+rust = "crate::adapters::identity"
+sig  = "fn(u32) -> u32"
+
+[[fn]]
+name = "big_len"
+rust = "crate::adapters::big_len"
+sig  = "fn() -> usize"
+
+[[fn]]
+name = "bench_start"
+rust = "crate::adapters::bench_start"
+sig  = "fn() -> u64"
+
+[[fn]]
+name = "bench_end"
+rust = "crate::adapters::bench_end"
+sig  = "fn(u64, &str, u32, u32)"
+
+[[fn]]
+name = "print_u32"
+rust = "crate::adapters::print_u32"
+sig  = "fn(&str, u32)"
+
+[[fn]]
+name = "print_str"
+rust = "crate::adapters::print_str"
+sig  = "fn(&str, &str)"
+
+# Proverb functions that Rust calls (each a `pub extern fn` in the program).
+[[callback]]
+name = "on_match"
+sig  = "fn(u32, u32, u32) -> u32"
+
+[[fn]]
+name = "print_bytes"
+rust = "crate::adapters::print_bytes"
+sig  = "fn(&str, &[u8], u32)"

@@ -1,0 +1,53 @@
+diff --git a/compiler/crates/driver/src/build.rs b/compiler/crates/driver/src/build.rs
+index 5d97178..7b1d504 100644
+--- a/compiler/crates/driver/src/build.rs
++++ b/compiler/crates/driver/src/build.rs
+@@ -266,6 +266,17 @@ fn build(
+         } else {
+             let mut bindings = proverb_codegen::Options::model_memory();
+             bindings.threads = options.threads;
++            // SPIKE(rust-interop): bind every remaining bodyless function (a
++            // trusted C import) to the C symbol of the same name.
++            for f in &ir.functions {
++                if f.body.is_none() && !bindings.bindings.contains_key(&f.name) {
++                    let symbol = f.name.rsplit("::").next().unwrap_or(&f.name).to_string();
++                    bindings.bindings.insert(
++                        f.name.clone(),
++                        proverb_codegen::Binding::External(symbol),
++                    );
++                }
++            }
+             let prepared = timings
+                 .measure("backend-prepare", || {
+                     proverb_codegen::Prepared::new(ir, &bindings)
+@@ -387,6 +398,12 @@ fn build(
+                     }
+                 }
+             };
++            // SPIKE(rust-interop): extra link inputs, e.g. the Rust shim.
++            if let Some(extra) = std::env::var_os("PROVERB_SPIKE_LINK") {
++                extra_objects.extend(
++                    extra.to_string_lossy().split_whitespace().map(std::path::PathBuf::from),
++                );
++            }
+             if options.emit == Emit::Exe && !pinned_exe {
+                 let exe = scratch.path.join("program");
+                 timings.measure("link", || {
+diff --git a/compiler/crates/elab/src/lower.rs b/compiler/crates/elab/src/lower.rs
+index 24ea2c2..2d5835b 100644
+--- a/compiler/crates/elab/src/lower.rs
++++ b/compiler/crates/elab/src/lower.rs
+@@ -872,7 +872,12 @@ pub(crate) fn function(
+         .flatten()
+         .and_then(|note| note.child(K::Str))
+         .and_then(|reason| proverb_syntax::lex::string_value(reason.text(&file.text)));
+-    if trusted.is_some() != intrinsic.is_some() {
++    // SPIKE(rust-interop): a trusted C import with no intrinsic lowers to a
++    // bodyless trusted Core function; the driver binds it to the C symbol.
++    let foreign_import = trusted.is_some()
++        && intrinsic.is_none()
++        && resolved.files[f.file.0 as usize].trusted_c_imports.contains(&f.node);
++    if trusted.is_some() != intrinsic.is_some() && !foreign_import {
+         let unsupported = if trusted.is_none() {
+             "a runtime binding without its required trust declaration"
+         } else if resolved.files[f.file.0 as usize]
