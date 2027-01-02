@@ -1,6 +1,7 @@
 import unittest
 
-from lean_full import is_due, last_passed
+from lean_full import last_passed
+from main_schedule import finished
 
 
 def run(sha, conclusion):
@@ -8,12 +9,15 @@ def run(sha, conclusion):
 
 
 class Due(unittest.TestCase):
-    def test_a_commit_is_checked_once(self):
-        self.assertTrue(is_due('schedule', []))
-        self.assertTrue(is_due('schedule', [run('a', 'cancelled')]))
-        self.assertFalse(is_due('schedule', [run('a', 'failure')]))
-        self.assertFalse(is_due('schedule', [run('a', 'success')]))
-        self.assertTrue(is_due('workflow_dispatch', [run('a', 'success')]))
+    def test_only_an_earlier_finished_schedule_counts(self):
+        run = dict(run_number=5, event='schedule', status='completed', conclusion='failure',
+                   path='.github/workflows/lean-full.yml')
+        workflow = 'lean-full.yml'
+        self.assertTrue(finished(run, 6, workflow))
+        self.assertFalse(finished(run, 5, workflow))
+        self.assertFalse(finished(dict(run, event='workflow_dispatch'), 6, workflow))
+        self.assertFalse(finished(dict(run, status='in_progress'), 6, workflow))
+        self.assertFalse(finished(dict(run, conclusion='cancelled'), 6, workflow))
 
 
 class LastPassed(unittest.TestCase):
