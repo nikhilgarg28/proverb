@@ -74,7 +74,7 @@ const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usiz
 const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
-const.fn	outside the fragment
+const.fn	partly	Reference.Parse.Grammar.item, Reference.Parse.Grammar.function	Parses the mark after visibility and a trust note. Checking calls and drops in the shared type model remains.
 const.fn.bounds	outside the fragment
 const.fn.call	outside the fragment
 const.fn.dependents	outside the fragment

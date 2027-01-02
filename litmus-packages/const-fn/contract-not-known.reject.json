@@ -10,9 +10,6 @@
     "app/main.prvb": "mod lucky;\nuse lucky::{chosen, good};\n\nconst C: u32 = chosen();\nfn c() -> (r: u32) gives(@(good(r))) { C }\n",
     "app/lucky.prvb": "pub logic fn good(n: Nat) -> Prop { n == 7 }\npub const fn chosen() -> (r: u32) gives(@(good(r))) {\n    let e = prove!(good(7) === unfold!(good(7)));\n    7\n}\n"
   },
-  "unparsed": {
-    "app/lucky.prvb": "`const fn` and `const { .. }` await a parser build"
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "good"

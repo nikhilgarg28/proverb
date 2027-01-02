@@ -74,6 +74,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -4167,6 +4168,18 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let reading = |given| number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
+            }
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
@@ -4185,6 +4198,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
@@ -15048,6 +15062,32 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        // Only here is it known whether this path still owns the value.
+        // A plain value has already been discharged by drop_value.
+        if let t::DeclKind::Fn(f) = &self.tys.d.kind
+            && f.attrs.const_fn
+        {
+            let node = match &p {
+                c::Place::Loc { x } => self
+                    .names
+                    .iter()
+                    .zip(&f.locals)
+                    .find_map(|(name, local)| (name == x).then_some(local.node)),
+                _ => None,
+            };
+            return Err(Unsupported {
+                node: node.unwrap_or(self.at),
+                construct: "a drop in a constant function".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::CONST_DROP.0,
+                    message: SourceMessage::Plain("dropping this value may run code in a `const fn`"),
+                    help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
+                }),
+                internal: false,
+                file: None,
+            });
+        }
         if let Some(drop) = self.drop_of(ty)? {
             return self.drop_with(p, &drop, ty);
         }

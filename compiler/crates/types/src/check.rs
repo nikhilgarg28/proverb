@@ -15,6 +15,7 @@ use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
+mod const_fn;
 mod decided;
 pub(crate) mod deref;
 mod handles;
@@ -1711,6 +1712,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_places: Vec::new(),
         ret_span: None,
         logic: true,
+        const_fn: false,
         erase: false,
         open: false,
         owner: Some(id),
@@ -1837,6 +1839,7 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_places: Vec::new(),
         ret_span: None,
         logic: false,
+        const_fn: false,
         erase: false,
         open: false,
         owner: None,
@@ -5474,6 +5477,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            if self.f.const_fn {
+                let actual = self.final_type(ty);
+                match self.kind(actual) {
+                    Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => {
+                        self.non_const(span, "a comparison of addresses")
+                    }
+                    Kind::Adt(..)
+                    | Kind::Tuple(_)
+                    | Kind::Param(_)
+                    | Kind::Associated(..)
+                    | Kind::Array(..)
+                    | Kind::Slice(_)
+                    | Kind::Str => self.non_const(span, "a comparison through a trait"),
+                    _ => {}
+                }
+            }
             // the member an operator calls on a type with its own
             // implementation (`ops.trait.compare`)
             let (interface, name) = comparison_member(op);
@@ -5927,6 +5946,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         calls.extend(comparison_calls);
         for d in self.decided() {
+            if self.f.const_fn {
+                self.non_const(
+                    self.cx.reader.node(self.file, d.node).span(),
+                    "a comparison through a trait",
+                );
+            }
             let mut selected = Vec::new();
             d.by.collect_impls(&mut selected);
             retain_implementations(&mut implementations, selected);
@@ -5935,6 +5960,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         for (node, proof, arguments) in self.decided_calls(&calls) {
+            if self.f.const_fn {
+                let callee = &self.cx.sigs.fns[proof.0 as usize];
+                if !callee.const_fn && !callee.logic && !callee.erase {
+                    self.const_call(self.cx.reader.node(self.file, node), proof, callee);
+                }
+            }
             if let Some(impls) = self.member_impls(proof, &arguments) {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
@@ -9005,6 +9036,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.f.const_fn && !self.logic {
+            self.const_expression(n);
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -12367,6 +12401,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
+        if self.f.const_fn && !self.logic {
+            self.non_const(at.span(), "a call through a function pointer or closure");
+        }
         if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
             return self.call_pointer(n, at, args, (params, ret));
         }
@@ -12589,6 +12626,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // Brackets on arrays and slices are supplied, even when the
+            // ordinary check uses the Index or IndexMut signature.
+            && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
+                matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_))))
+        {
+            self.const_call(at, fid, f);
+        }
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic

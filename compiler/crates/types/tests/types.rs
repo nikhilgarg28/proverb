@@ -3584,6 +3584,129 @@ fn closed<T: Format + Closed>(x: Marker<T>) -> Message { Any(tag(x)) }
 }
 
 #[test]
+fn const_fn_checks_the_callers_own_body_using_signatures() {
+    for (source, count) in [
+        (
+            "fn g() -> u32 { 1 } const fn f() -> u32 { if false { g() } else { 1 } } const fn h() -> u32 { f() }",
+            1,
+        ),
+        (
+            "const fn f() -> u32 { g() } const fn g() -> u32 { f() } fn h() -> u32 { f() }",
+            0,
+        ),
+        ("trait Start { const fn start() -> u32; }", 1),
+        (
+            "trait Start { fn start() -> u32; } struct S {} impl Start for S { const fn start() -> u32 { 0 } }",
+            1,
+        ),
+        ("const fn f(p: fn() -> u32) -> u32 { p() }", 1),
+        ("fn g() -> u32 { 0 } const fn f() -> fn() -> u32 { g }", 0),
+        ("const fn read(xs: &[u32]) -> usize { xs.len() }", 0),
+        (
+            "const fn add(x: u32) -> u32 { if x < 5 { x + 1 } else { x } }",
+            0,
+        ),
+        ("const fn one() -> u32;", 1),
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{source}\n{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let text = checked.render(&resolved);
+        assert_eq!(checked.errors(), count, "{source}\n{text}");
+        assert_eq!(
+            text.matches("error[P0299]").count(),
+            count,
+            "{source}\n{text}"
+        );
+    }
+}
+
+#[test]
+fn const_fn_in_a_spec_is_repeated_in_the_implementation() {
+    for (spec, body) in [("const ", "const "), ("", "const "), ("const ", "")] {
+        let source = format!(
+            "spec mod m {{ pub {spec}fn one() -> u32; }} impl mod m {{ {body}fn one() -> u32 {{ 1 }} }}"
+        );
+        let (std, types) = prefix();
+        let client = proverb_resolve::organization::read_embedded_script(
+            "client",
+            &source,
+            &Default::default(),
+        )
+        .unwrap();
+        let resolved = proverb_resolve::resolve_organized_beside(
+            std,
+            vec![client.source],
+            client.parsed,
+            client.modules.into_iter().map(Some).collect(),
+            vec![Default::default()],
+            1,
+        );
+        if spec == body {
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            let checked = proverb_types::check_beside_prefix(
+                types,
+                &resolved,
+                1,
+                true,
+                proverb_target::Target::host(),
+            );
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        } else {
+            assert_eq!(resolved.errors(), 1, "{}", resolved.render());
+            assert!(
+                resolved.render().contains("marks it `const`"),
+                "{}",
+                resolved.render()
+            );
+        }
+    }
+}
+
+#[test]
+fn const_fn_supplied_operations_and_implicit_calls() {
+    for (source, accepted) in [
+        ("const fn root() -> u32 needs(&Globals) { 1 }", true),
+        (
+            "use std::ops::abort; const fn half(n: u32) -> u32 needs(&Abort) { if n % 2 == 1 { abort() } n / 2 }",
+            true,
+        ),
+        (
+            "const fn fill() -> [u32; 4] { let mut t = [0u32; 4]; let mut i = 0usize; while i < 4 { t[i] = 1; i += 1; } t }",
+            true,
+        ),
+        (
+            "use std::mem::size_of; const fn bytes() -> usize { size_of<u32>() }",
+            true,
+        ),
+        ("const fn bad(b: bool) needs(&Abort) { assert!(b); }", false),
+        (
+            "trait Sized2 { fn size(&self) -> u32; } struct Box2 { n: u32 } impl Sized2 for Box2 { fn size(&self) -> u32 { self.n } } const fn size_of_box(b: &Box2) -> u32 { b.size() }",
+            false,
+        ),
+        ("const fn count() { for _i in 0..10u32 {} }", false),
+        (
+            "fn size_of() -> usize { 0 } const fn bytes() -> usize { size_of() }",
+            false,
+        ),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{source}\n{}", resolved.render());
+        let errors = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(!accepted),
+            "{source}\n{errors}"
+        );
+        assert_eq!(
+            errors.contains("error[P0299]"),
+            !accepted,
+            "{source}\n{errors}"
+        );
+    }
+}
+
+#[test]
 fn a_pointer_model_receiver_is_already_a_logical_value() {
     use proverb_typed::{DeclKind, ExprKind};
     let (std, types) = prefix();
