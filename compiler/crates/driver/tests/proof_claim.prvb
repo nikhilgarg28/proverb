@@ -1,0 +1,21 @@
+pub spec mod evidence {
+    pub prop Mark(x: Nat) {
+        Yes => {
+            x === x
+        }
+    }
+}
+
+impl mod evidence {
+    logic fn make(x: Nat) -> @Mark(x) {
+        Mark::Yes @ _
+    }
+
+    fn use_claim(x: u32) {
+        prove!(Mark(model!(x)))
+            by {
+                make(model!(x))
+            };
+        prove!(Mark(model!(x)));
+    }
+}
