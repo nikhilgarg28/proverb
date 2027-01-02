@@ -1,0 +1,6 @@
+use std::partial::slot_image;
+
+fn runtime() -> u32 {
+    let (filled, back) = slot_image<u32>();
+    filled
+}

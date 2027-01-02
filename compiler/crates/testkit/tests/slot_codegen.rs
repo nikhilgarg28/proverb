@@ -179,3 +179,39 @@ fn replace_preserves_a_live_old_payload() {
         );
     }
 }
+
+#[test]
+fn a_filled_slot_moves_as_its_payload() {
+    let source = r#"
+use foundation::mem::{reinterpret, reinterprets};
+use foundation::logical::{subst, sym};
+use std::partial::{Slot, slot_image};
+
+fn main(x: u32) -> u32 {
+    let v = snap!(x);
+    let s = Slot::Init(x);
+    let _images = slot_image<u32>();
+    let filled: @(forall |y: Snap<u32>| reinterprets<Slot<u32>, u32>(Slot::Init(y), y)) = _;
+    let eq: @(snap!(s) === Slot::Init(v)) = _;
+    let _image = subst(sym(eq), |q: Snap<Slot<u32>>| reinterprets<Slot<u32>, u32>(q, v), filled(v));
+    reinterpret(s, v)
+}
+"#;
+    for optimize in [false, true] {
+        let ir = kernel(source, optimize);
+        assert!(!ir.functions.iter().any(|f| f.name.contains("slot_image")));
+        if optimize {
+            // The optimized LLVM entry returns its argument directly.
+            let (llvm, _) = native(&ir, true);
+            let (_, rest) = llvm.split_once("@probe(").expect("exported conversion");
+            let (body, _) = rest.split_once('}').unwrap();
+            let instructions: Vec<_> = body
+                .lines()
+                .skip(1)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.ends_with(':'))
+                .collect();
+            assert_eq!(instructions, ["ret i32 %a0"], "{llvm}");
+        }
+    }
+}

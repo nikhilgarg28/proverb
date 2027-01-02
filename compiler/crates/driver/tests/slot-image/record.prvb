@@ -1,0 +1,12 @@
+use std::partial::{Slot, slot_image};
+use foundation::mem::reinterpret;
+
+// Without repr(C), the field positions need not agree.
+struct Pair<T> { flag: u8, value: T }
+
+fn wrong(s: Pair<Slot<u32>>, v: Snap<Pair<u32>>) -> Pair<u32>
+    needs(@(snap!(s).flag === v.flag), @(snap!(s).value === Slot::Init(v.value)))
+{
+    let _images = slot_image<u32>();
+    reinterpret(s, v)
+}

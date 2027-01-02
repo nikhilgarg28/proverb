@@ -1,5 +1,13 @@
 // Slots have a logical variant. Every read needs evidence for Init.
 pub use std::heap::Slot;
+use foundation::mem::reinterprets;
+
+#[attr(Erase)]
+pub trusted "a filled slot stores its value at offset 0, and nothing else"
+fn slot_image<T: ?Discard + ?Send>() -> (
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+    back: @(forall |x: Snap<T>| reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+);
 
 // Uninit has no payload. The proof covers every index of this owned
 // array, so ending it loses no value (Machine.forget_empty).

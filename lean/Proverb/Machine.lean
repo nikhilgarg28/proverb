@@ -43,3 +43,4 @@ import Proverb.Machine.Apart
 import Proverb.Machine.Threads
 import Proverb.Machine.Protocols
 import Proverb.Machine.ForgetEmpty
+import Proverb.Machine.SlotImage
