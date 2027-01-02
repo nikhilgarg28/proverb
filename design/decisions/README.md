@@ -26,6 +26,7 @@ when it is out of date.
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [`alias!(a, b)` may be written wherever a proposition may, and is an error if it can't be proved; where it isn't written, the compiler still tries to find it](alias-may-be-written-anywhere.md) | 2027-01-01 00:10Z | `refs.final` | — |
+| [An `Option` around an aligned pointer takes 64 bytes](align-inside-option-64.md) | 2027-01-02 | `layout.enum`, `layout.enum.spare`, `layout.repr.align` | — |
 | [`repr(align(N))` takes a `const` parameter as well as a number](align-takes-a-const-parameter.md) | 2026-12-24 03:43Z | `layout.repr.align` | — |
 | [`repr(align(N))` is in the language and `repr(packed)` is not](align-yes-packed-no.md) | 2026-12-23 16:42Z | `layout.repr.align` | — |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
