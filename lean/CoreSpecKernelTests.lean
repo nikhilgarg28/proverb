@@ -668,7 +668,8 @@ def main (args : List String) : IO UInt32 := do
   let scoped := signatureScopeCases.map (fun t => (s!"signature scope, {t.name}", t)) ++
                 declarationScopeCases.map (fun t => (s!"declaration scope, {t.name}", t))
   if let some text := args.head? then
-    let selected := scoped.filter fun (name, _) => (name.splitOn text).length > 1
+    let cases := scoped ++ repeatedShapeCases.map (fun t => (s!"joins, {t.name}", t))
+    let selected := cases.filter fun (name, _) => (name.splitOn text).length > 1
     let mut passed := 0
     for (name, P) in KernelLitmus.programs base do
       if (name.splitOn text).length > 1 then

@@ -245,6 +245,7 @@ fn parallel_checking_preserves_the_models_verdicts_messages_and_fills() {
 fn name_scope_agrees_with_the_model() {
     let prefixes = [
         "declaration-scope-",
+        "joins-repeated-shape-",
         "signature-scope-",
         "trait-members-an-opened-type",
         "trait-members-two-types-that-a-body-opens",

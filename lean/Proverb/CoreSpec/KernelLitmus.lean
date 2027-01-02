@@ -2907,7 +2907,9 @@ def repeatedShapeCases : List TraitCase :=
    test "in a nested join" (first (.join "outer" [] [] ret (second (.jump "outer" [])))),
    test "in a loop body" (.loop "l" [] [] [] [] [] (first (second ret)) (first (second ret))),
    test "uses the new snapshot" (first (second (claim "o.2'"))),
-   test "uses the previous snapshot" (first (second (claim "o.2"))) "core.check.join"]
+   test "uses the previous snapshot" (first (second (claim "o.2"))) "core.check.join",
+   { test "skips the name of a const parameter" (first (second (claim "o.2''"))) with
+     sig := { spendSig (.tuple [opt, opt, .bool]) with typeParams := [{ name := "o.2", const := true }] } }]
 
 /-- A listed field can change while its sibling stays moved. Exercise
 both ways of arriving at the same state (`core.check.join`). -/
@@ -5772,15 +5774,16 @@ def declarationScopeCases : List TraitCase :=
       body := call { callee := .fn "put", indices := [.nat 5] } (.mut (loc "x")) }
   let payload (name n expect : String) : TraitCase :=
     { name, expect, enums := [may]
-      traits := [never], sig := { typeParams := [{ name := n }], params := [("o", .val, mayTy)], ret := .owned .bool }
+      traits := [never], sig := { typeParams := [{ name := n, const := true }]
+                                  params := [("o", .val, mayTy)], ret := .owned .bool }
       body := .case (.move (loc "o")) "h" [("No", some [], yes), ("Yes", some ["d"], .endE "d" yes)] }
   [ arms "an opened dictionary stays in its arm" false,
     arms "an opened dictionary is used in a sibling arm" true,
     afterCall "a fresh final value has a const parameter's name" "%0" "core.ctx",
     afterCall "a fresh final value has a closed const parameter's name" "%0" "core.ctx" ["%0"],
     afterCall "a fresh final value proves nothing about a different const parameter" "N" "core.check.join",
-    payload "a payload name belongs to a type parameter" "h.0" "core.check.case",
-    payload "a payload name differs from a type parameter" "h.1" "ok",
+    payload "a payload name belongs to a const parameter" "h.0" "core.check.case",
+    payload "a payload name differs from a const parameter" "h.1" "ok",
     { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
