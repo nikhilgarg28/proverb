@@ -34,14 +34,14 @@ def boundCall (label : String) (bound : Bool) (result : String) (expected : List
     node "Params" [node "Param" [tok "Ident" "x",node "RefType" [tok "Amp" "&",ty "T"]]],
     node "Ret" [ty result],block [stmt (if short then
       node "CallExpr" [node "PathExpr" [node "PathSeg" ([tok "Ident" "T"] ++ if badReceiver then [node "GenericArgs" [ty "bool"]] else []),tok "ColonColon" "::",node "PathSeg" [tok "Ident" "get"]],
-        node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
+        node "Args" [node "RefExpr" [tok "Amp" "&",node "DerefExpr" [tok "Star" "*",path "x"]]]]
       else if traitPath then
       node "CallExpr" [node "PathExpr" [node "PathSeg" [tok "Ident" "Value"],
         tok "ColonColon" "::",node "PathSeg" [tok "Ident" "get"]],
-        node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
+        node "Args" [node "RefExpr" [tok "Amp" "&",node "DerefExpr" [tok "Star" "*",path "x"]]]]
       else if qualified then
       node "CallExpr" [node "QualifiedExpr" [tok "Lt" "<",ty "T",tok "As" "as",ty "Value",tok "Gt" ">",tok "ColonColon" "::",tok "Ident" "get"],
-        node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
+        node "Args" [node "RefExpr" [tok "Amp" "&",node "DerefExpr" [tok "Star" "*",path "x"]]]]
       else node "MethodCall" [path "x",tok "Dot" ".",tok "Ident" "get",node "Args" []])]]
   let mut f := sourceFile [tr,caller]
   let d := (f.src.nodes 0)[1]!

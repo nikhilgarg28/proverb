@@ -208,13 +208,40 @@ impl Tokens {
         result.push(Kind::Ident, name, false);
         let at = Span::new(result.text_len() - name.len() as u32, result.text_len());
         let from = node.span();
-        result.names.push((input.file, Invented { at, from }));
+        let captured_self = node.kind() == Kind::SelfLower;
+        result.names.push((
+            input.file,
+            Invented {
+                at,
+                from,
+                captured_self,
+            },
+        ));
         result
     }
 
     /// A new binding or field with the name that the token `node` spells.
     pub fn named(node: Node<'_>, input: &Input<'_>) -> Self {
         Self::ident(node.text(input)).made_for(node, input)
+    }
+
+    /// Such a name for a place, which a generated function takes by a borrow
+    /// while the program's code in it means the value
+    /// ([`SourceMap::names_place`]).
+    pub fn place(node: Node<'_>, input: &Input<'_>) -> Self {
+        let mut result = Self::named(node, input);
+        let end = result.text_len();
+        let at = Span::new(end - node.text(input).len() as u32, end);
+        let from = node.span();
+        result.names.push((
+            input.file,
+            Invented {
+                at,
+                from,
+                captured_self: false,
+            },
+        ));
+        result
     }
 
     pub fn index(index: usize) -> Self {
@@ -909,6 +936,26 @@ mod tests {
                 |_, _| {}
             ));
         }
+    }
+
+    #[test]
+    fn a_captured_receiver_is_a_borrow_under_any_generated_name() {
+        let written = "fn f(&self) { self }";
+        let text = SourceText::from(written);
+        let input = Input {
+            text: &text,
+            file: 0,
+        };
+        let parsed = crate::parse(written);
+        let receiver = parsed
+            .tree
+            .all()
+            .find(|n| n.kind() == Kind::SelfLower)
+            .unwrap();
+        let tokens = Tokens::invented("ProverbReceiver", receiver, &input);
+        let (_, name) = tokens.names[0];
+        let map = SourceMap::new(Vec::new(), vec![name]);
+        assert!(!map.names_place(name.at));
     }
 
     #[test]

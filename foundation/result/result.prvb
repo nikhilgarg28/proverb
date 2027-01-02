@@ -25,7 +25,7 @@ impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
             ),
         )
     {
-        match &self {
+        match &*self {
             Ok(_) => true,
             Err(_) => false,
         }
@@ -42,7 +42,7 @@ impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
             ),
         )
     {
-        match &self {
+        match &*self {
             Ok(_) => false,
             Err(_) => true,
         }
@@ -160,14 +160,14 @@ impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq
 
 impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        match &self {
-            Ok(a) => match &other {
-                Ok(b) => a == b,
+        match &*self {
+            Ok(a) => match &*other {
+                Ok(b) => *a == *b,
                 Err(_) => false,
             },
-            Err(a) => match &other {
+            Err(a) => match &*other {
                 Ok(_) => false,
-                Err(b) => a == b,
+                Err(b) => *a == *b,
             },
         }
     }

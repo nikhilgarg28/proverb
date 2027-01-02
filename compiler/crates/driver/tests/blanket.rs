@@ -105,7 +105,7 @@ impl A for u8 { fn a(&self) -> u32 { 4u32 } }
 trait Count { fn count(&self)->u32; }
 impl<T> Count for T {fn count(&self)->u32 {2u32}}
 fn read<T:Count>(x:&T)->u32 {x.count()}
-fn open<T>(x:&T)->u32 {read<T>(&x)}
+fn open<T>(x:&T)->u32 {read<T>(x)}
 fn h<T: B>(x: &T) -> u32 { x.b() }
 fn g<T: A>(x: &T) -> u32 { h(x) }
 fn outer<T:A>(x:&T)->u32 {g(x)}

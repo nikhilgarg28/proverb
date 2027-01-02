@@ -15,7 +15,7 @@ fn view(b: &Batch<Ticket>, expected: u32) -> u32 {
 
 trait ReadSeat { fn read(&self) -> u32; }
 impl ReadSeat for Ticket { fn read(&self) -> u32 { self.seat } }
-impl ReadSeat for u32 { fn read(&self) -> u32 { self } }
+impl ReadSeat for u32 { fn read(&self) -> u32 { *self } }
 
 struct Wide { padding: u64, seat: u32 }
 impl ReadSeat for Wide { fn read(&self) -> u32 { self.seat } }

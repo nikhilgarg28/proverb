@@ -58,7 +58,7 @@ def generate(seed, count):
         left, right = path(), path()
         if left == right:
             continue
-        result = rng.choice(["first", "shared"])
+        result = rng.choice(["first", "*shared"])
         src = header + f"""fn f(c: bool, shared: &u32, first: u32, g: G, {args}) -> u32 {{
     {setup}
     if c {{ {left} }} else {{ {right} }}

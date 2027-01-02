@@ -350,7 +350,7 @@ enum Due { At(Nanos), Soon, Never }
 fn code<T>(x: Option<T>) -> u32 { match x { Some(_) => 1, None => 0 } }
 fn wrap<T>(t: T, some: bool) -> Option<W<T>> { if some { Some(W { t, n: 4, ok: _ }) } else { None } }
 fn inner<T>(x: Option<W<T>>) -> u32 { match x { Some(w) => w.n as u32, None => 100 } }
-fn due(d: &Due) -> u32 { match d { Due::At(n) => n.nanos, Due::Soon => 5000, Due::Never => 6000 } }
+fn due(d: &Due) -> u32 { match &*d { Due::At(n) => n.nanos, Due::Soon => 5000, Due::Never => 6000 } }
 fn seven() -> Q<7> { Q { n: 6, ok: _ } }
 fn main() -> u32 needs(Abort) {
     assert(size_of<Option<Nanos>>() == 4);

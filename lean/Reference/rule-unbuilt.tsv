@@ -72,19 +72,17 @@ logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	Track computed values and array lengths across module edits.
 mod.signature	0243	Track computed values and array lengths across module edits.
 ops.assert	0248	Rust publication and validation remain unbuilt.
-ops.deref	0229	The build comes in steps, and none has finished this rule.
+ops.deref	0229	A reference kept in a value, which needs RFC 0227.
 ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compiler does the rest, the shared model doesn't yet.
 ops.deref.coerce	0229	The build comes in steps, and none has finished this rule.
-ops.deref.explicit	0229	The build comes in steps, and none has finished this rule.
+ops.deref.explicit	0229	It goes when `ops.deref.coerce` is built.
 ops.deref.limit	0229	At an argument, with `ops.deref.coerce`. The shared model has no limit yet.
-ops.deref.operand	0229	The build comes in steps, and none has finished this rule.
+ops.deref.operand	0229	Named and returned shared integer and Boolean borrows work in binary operations. Explicit borrow operands, unary and compound operations, other number types, trait selection on references and the shared model remain.
 ops.deref.star	0229	A reference kept in a value, which needs RFC 0227.
 ops.deref.std	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 ops.deref.trait	0229	The build comes in steps, and none has finished this rule.
 ops.deref.trait.shows	0229	The build comes in steps, and none has finished this rule.
-ops.deref.written	0229	`.*` is still accepted.
-ops.pat.modes	0227	The build comes in steps, and none has finished this rule.
-ops.precedence	0229	`.*` goes.
+ops.pat.modes	0227	A name bound by a pattern is the borrow and `*` gives its value. It still lasts to the end of its block, and can't be kept in a value.
 ops.receiver.only	0227	The build comes in steps, and none has finished this rule.
 ops.using.period.only	0227	The build comes in steps, and none has finished this rule.
 perm.borrows	0245	Check Borrows, split associated types and enforce the Copy and Send bounds.
@@ -107,7 +105,7 @@ refs.share	0227	The build comes in steps, and none has finished this rule.
 refs.shorter	0227	The build comes in steps, and none has finished this rule.
 refs.type	0227	The build comes in steps, and none has finished this rule.
 refs.use	0227	The build comes in steps, and none has finished this rule.
-refs.value	0227	The build comes in steps, and none has finished this rule.
+refs.value	0227	A name bound by `&` or `&mut` is the borrow, and `*` gives its value. A reference can't be kept in a value or replaced yet, and two aren't compared without `*`.
 rust.toolchain	0248	Rust publication and validation remain unbuilt.
 rustout.abort	0248	Rust publication and validation remain unbuilt.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.
@@ -167,10 +165,8 @@ rustout.validate	0248	Rust publication and validation remain unbuilt.
 static.made	0243	Evaluate source initializers and lower the resulting data.
 static.mut.init	0243	Evaluate source initializers and lower the resulting data.
 syntax.data	0248	Rust publication and validation remain unbuilt.
-syntax.expr	0229	`.*` goes.
 syntax.fn	0248	Rust publication and validation remain unbuilt.
 syntax.item	0248	Rust publication and validation remain unbuilt.
-syntax.lex.tokens	0229	`.*` goes.
 syntax.type	0248	Rust publication and validation remain unbuilt.
 thread.scoped	0227	The build comes in steps, and none has finished this rule.
 trust.abi	0248	Rust publication and validation remain unbuilt.
@@ -188,12 +184,12 @@ types.array.repeat	0243	Implement constant array blocks and their checked runs.
 types.array.repeat.const	0243	Implement constant array blocks and their checked runs.
 types.param.logical	0227	The build comes in steps, and none has finished this rule.
 types.tuple.dependent	0227	The build comes in steps, and none has finished this rule.
-values.alias	0227	The build comes in steps, and none has finished this rule.
+values.alias	0227	The name is the borrow, and `*` gives its value. It still lasts to the end of its block, and can't be kept in a value.
 values.alias.extent	0227	The build comes in steps, and none has finished this rule.
-values.alias.fixed	0227	The build comes in steps, and none has finished this rule.
+values.alias.fixed	0227	`*x = e` writes. `x = e` is an error until an exclusive reference is a type.
 values.alias.meaning	0227	The build comes in steps, and none has finished this rule.
 values.alias.not-value	0227	The build comes in steps, and none has finished this rule.
-values.alias.tuple	0227	The build comes in steps, and none has finished this rule.
+values.alias.tuple	0227	`let (a, b) = v.split_at_mut(k);` takes the places apart. A tuple of references can't be kept in a value yet.
 values.alias.whole	0227	The build comes in steps, and none has finished this rule.
 values.drop.contract	0227	The build comes in steps, and none has finished this rule.
 values.drop.discard	0227	The build comes in steps, and none has finished this rule.

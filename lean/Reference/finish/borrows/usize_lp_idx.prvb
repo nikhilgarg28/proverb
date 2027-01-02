@@ -1,5 +1,5 @@
 fn set(x: &mut u32, v: u32) {
-    x = v;
+    *x = v;
 }
 
 fn f(xs: [u32; 3], i: usize, j: usize, k: usize) needs(@(i < 3)) {

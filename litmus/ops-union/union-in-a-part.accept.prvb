@@ -9,8 +9,8 @@ struct Row { slots: [Slot; 4], last: (Named, u32) }
 fn field(s: &Named) -> u32
     needs(@(matches!(s.slot, Slot::Full(_))))
 {
-    match s.slot {
-        Slot::Full(v) => v,
+    match &s.slot {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }
@@ -18,8 +18,8 @@ fn field(s: &Named) -> u32
 fn element(a: &[Slot; 4], i: usize) -> u32
     needs(@(i < 4), @(matches!(a[i], Slot::Full(_))))
 {
-    match a[i] {
-        Slot::Full(v) => v,
+    match &a[i] {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }
@@ -27,8 +27,8 @@ fn element(a: &[Slot; 4], i: usize) -> u32
 fn first(a: &[Slot; 4]) -> u32
     needs(@(a[0] === Slot::Full(3)))
 {
-    match a[0] {
-        Slot::Full(v) => v,
+    match &a[0] {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }
@@ -37,8 +37,8 @@ fn written(s: &mut Named)
     needs(@(s.slot === Slot::Full(3)))
     gives(@(final!(s).slot === Slot::Full(8)))
 {
-    match s.slot {
-        Slot::Full(v) => { v = 8; }
+    match &mut s.slot {
+        Slot::Full(v) => { *v = 8; }
         Slot::Empty => unreachable(_),
     }
 }
@@ -46,12 +46,12 @@ fn written(s: &mut Named)
 fn deep(r: &mut Row, i: usize)
     needs(@(i < 4), @(matches!(r.slots[i], Slot::Full(_))), @(matches!(r.last.0.slot, Slot::Full(_))))
 {
-    match r.slots[i] {
-        Slot::Full(v) => { v = 5; }
+    match &mut r.slots[i] {
+        Slot::Full(v) => { *v = 5; }
         Slot::Empty => unreachable(_),
     }
-    match r.last.0.slot {
-        Slot::Full(v) => { v = 5; }
+    match &mut r.last.0.slot {
+        Slot::Full(v) => { *v = 5; }
         Slot::Empty => unreachable(_),
     }
 }

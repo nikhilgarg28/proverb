@@ -8,7 +8,7 @@ use super::{Input, K, Node, Site, Tokens, input_type, parameters, quote, signatu
 use proverb_resolve::{Def, LocalKind, Use};
 use proverb_syntax::Diagnostic;
 use proverb_types::{
-    Body, FnSig, Generic, Kind, Sigs, View, codes, items::contract_entries, ty::IntTy,
+    Body, FnSig, Generic, Kind, Mode, Sigs, View, codes, items::contract_entries, ty::IntTy,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -157,6 +157,14 @@ impl<'a> Context<'a> {
             K::WithPerms | K::ByExpr => self.value(first(n)?, names),
             // an argument, lent
             K::RefExpr => self.value(first(n)?, names),
+            // the value of a borrow; that of a `Box` or a handle is another
+            K::DerefExpr => {
+                let inner = first(n)?;
+                match self.is_borrow(inner) {
+                    true => self.value(inner, names),
+                    false => Err(unread(n)),
+                }
+            }
             K::Block => self.block(n, names, &|n, names| self.value(n, names)),
             K::PrefixExpr if self.operator(n) == "-" && self.integer(n).is_some() => {
                 self.within(n, |c| self.value(c, names))
@@ -236,6 +244,23 @@ impl<'a> Context<'a> {
 
     fn kind(&self, n: Node<'a>) -> Option<Kind> {
         Some(self.view.kind(*self.body.exprs.get(&n.index())?))
+    }
+
+    /// Whether `n` is a name that holds a borrow, or a call that returns one.
+    fn is_borrow(&self, n: Node<'a>) -> bool {
+        match n.kind() {
+            K::ParenExpr => first(n).is_ok_and(|n| self.is_borrow(n)),
+            K::PathExpr => n.subtree().any(|part| {
+                let used = self.used(part.index()).map(|u| u.def);
+                matches!(used, Some(Def::Local(l))
+                    if self.body.locals.get(&l.decl).is_some_and(|l| l.mode != Mode::Val))
+            }),
+            K::CallExpr | K::MethodCall => {
+                let call = self.body.calls.get(&n.index());
+                call.is_some_and(|c| signature(self.sigs, c.function).ret_mode != Mode::Val)
+            }
+            _ => false,
+        }
     }
 
     fn is_bool(&self, n: Node<'a>) -> bool {

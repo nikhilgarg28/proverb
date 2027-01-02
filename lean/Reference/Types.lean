@@ -1730,8 +1730,9 @@ def parts (c : ConstCx) (n : Nat) (want : Want) : Eval (List (Nat × Want)) := d
     | _ => throw .unsupported
   | "MethodCall" =>
     let some of := nodes.head? | throw .unsupported
-    -- `NAME.*.len()` and `NAME.len()` are the same
-    let of := if f.kind of == "DerefExpr" then ((f.nodes of)[0]?).getD of else of
+    -- `(*NAME).len()` and `NAME.len()` are the same
+    let step := unparen f of
+    let of := if f.kind step == "DerefExpr" then ((f.nodes step)[0]?).getD of else of
     let name := ((f.children n).toList.dropWhile (f.kind · != "Dot")).find? (f.kind · == "Ident")
     let args := ((f.child n "Args").map f.nodes).getD #[]
     if (name.map f.text) != some "len" || !args.isEmpty ||
@@ -2194,7 +2195,7 @@ partial def reads (c : ConstCx) (n : Nat) : Eval (List Nat) := do
     | "IndexExpr", [_, (i, _)], .array .. => pure [i]
     -- the dot follows one `Static`, and `.*` before it another
     | "MethodCall", _, _ =>
-      let steps := if f.has n "DerefExpr" then 1 else 0
+      let steps := if (f.nodes n)[0]?.any fun of => f.kind (unparen f of) == "DerefExpr" then 1 else 0
       let n := handles c.w of
       if n < steps || n > steps + 1 then throw .unsupported
       pure []

@@ -2,7 +2,7 @@
 // expected gives its address; a call through one knows only the types.
 fn half(x: u32) -> u32 { x / 2 }
 fn third(x: u32) -> u32 { x / 3 }
-fn shrink(x: &mut u32) { x = x / 4; }
+fn shrink(x: &mut u32) { *x = *x / 4; }
 fn same<T>(x: T) -> T { x }
 fn checked(x: u32) -> u32 needs(@(x % 2 == 0)) { x / 2 }
 fn named(x: u32) -> (r: u32) gives(@(r === x)) { x }

@@ -20,16 +20,16 @@ extern fn any<T>(_t: &mut T, _x: i32) { }
 fn ordinary(s: &mut Seen, x: i32) { s.n = x; }
 
 fn uses(s: &mut Seen, p: &mut (u32, u64)) {
-    each(&mut s, see);
-    each(&mut p, pair);
-    each(&mut s, any);
+    each(s, see);
+    each(p, pair);
+    each(s, any);
     maybe(&s, None);
     maybe(&s, Some(is_new));
 }
 
-fn of_another_type(s: &mut Seen) { each(&mut s, pair); }
-fn of_ordinary(s: &mut Seen) { each(&mut s, ordinary); }
-fn of_a_parameter<T>(t: &mut T) { each(&mut t, any); }
+fn of_another_type(s: &mut Seen) { each(s, pair); }
+fn of_ordinary(s: &mut Seen) { each(s, ordinary); }
+fn of_a_parameter<T>(t: &mut T) { each(t, any); }
 
 pub extern fn exported<T>(t: &mut T) { }
 pub extern fn given(f: extern fn(i32), g: extern fn((i32, i32))) { }

@@ -372,7 +372,7 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
         }
         // the entries of `&x # (p)` and `*x # (p)` belong to the exit
         K::RefExpr | K::DerefExpr => match first_expr(e) {
-            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            Some(v) if is_entries_after_value(v) => found(v),
             _ => found(e),
         },
         _ => found(e),
@@ -603,6 +603,10 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
+    /// The names, calls and borrows of run-time code that are checked as
+    /// logical code, such as the arguments of a logic function, sorted: a
+    /// borrowed name is the value there (`refs.value`).
+    pub in_logic: Vec<u32>,
     /// The constant expressions and names of statics that stand where a
     /// `Static` is expected, and form a handle to their value
     /// (`types.static.form`), sorted.
@@ -1091,6 +1095,8 @@ struct Fcx<'c, 'r> {
     /// the results `v # (p)` that pass the function's own `gives`: its
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
+    /// As in [`Body`], not sorted yet.
+    in_logic: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
@@ -1232,6 +1238,16 @@ pub(crate) fn is_pattern(k: K) -> bool {
             | K::SlicePat
             | K::ParenPat
     )
+}
+
+/// Grouping does not turn a single binding into a destructuring pattern.
+pub(crate) fn ungroup_pattern(mut p: Node<'_>) -> Node<'_> {
+    while p.kind() == K::ParenPat
+        && let Some(inner) = p.children().find(|c| is_pattern(c.kind()))
+    {
+        p = inner;
+    }
+    p
 }
 
 /// Whether a block statement is code that runs: an expression with
@@ -1443,7 +1459,12 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let ret = fcx.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
-    fcx.finish()
+    let mut result = fcx.finish();
+    if let Some(body) = &result.body {
+        let found = crate::readings::of_body(cx.reader.unrecorded(), sigs, f, body);
+        crate::readings::refuse(f, found, &mut result.diags);
+    }
+    result
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -1523,6 +1544,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             reference_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
+            in_logic: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
@@ -6214,6 +6236,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_int.dedup();
                     to_int
                 },
+                in_logic: {
+                    let mut in_logic = self.in_logic;
+                    in_logic.sort_unstable();
+                    in_logic.dedup();
+                    in_logic
+                },
                 handles: {
                     let mut handles = self.handles;
                     handles.sort_unstable();
@@ -7726,13 +7754,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
+        let binding = pat.map(ungroup_pattern);
+        let name = binding
+            .filter(|p| p.kind() == K::IdentPat)
+            .and_then(|p| p.child(K::Ident));
         let annot = s.children().find(|c| crate::items::is_type_node(c.kind()));
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
         // Preserve contextual callback types through simple local moves.
-        if let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+        if let Some(id) = name
             && let Some(value) = init
         {
             let literal = match value.kind() {
@@ -7762,10 +7794,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.lower_at(t, SomeAt::Value)
             };
             // the local's name tells two `let` opaque types apart
-            let local = pat
-                .filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident))
-                .map(|n| n.text(self.text).to_string());
+            let local = name.map(|n| n.text(self.text).to_string());
             let ty = match self.let_some(ty, t, local.as_deref()) {
                 Some((checked, bound)) => {
                     hidden_as = Some(bound);
@@ -7778,11 +7807,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(t) = annot {
             self.propositions(t);
         }
-        if let (Some(proof), Some(name)) = (
-            s.proof_annotation(),
-            pat.filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident)),
-        ) {
+        if let (Some(proof), Some(name)) = (s.proof_annotation(), name) {
             self.stated.insert(name.index(), proof.index());
         }
         // `let x = &p;` names a place
@@ -7821,7 +7846,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+            let mode = if annotated.is_some() && name.is_some() {
+                let mut d = Diagnostic::new(
+                    codes::MISMATCH,
+                    "a borrow is used where the value is needed",
+                    init.span(),
+                    "the binding declares a value",
+                );
+                if let Some(p) = place {
+                    let read = if self.borrowed(p).is_some() { "*" } else { "" };
+                    d = d.fix(
+                        "take the value",
+                        Span::new(init.span().start, p.span().start),
+                        read,
+                    );
+                }
+                self.report(d);
+                Mode::Val
+            } else if mutable {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            (ty, mode, false)
         } else {
             let exp = annotated.map(|(ty, span)| Exp {
                 ty,
@@ -7859,8 +7906,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a pattern that takes apart a place reached through a local
             // held by `&` or `&mut` matches it in that mode, as `match`
             // does (`ops.pat.modes`); a plain name still takes the value
-            let mode = match pat {
+            let mode = match binding {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
+                // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
+                Some(_) if !self.logic && annotated.is_none() => {
+                    let held = init.filter(|e| {
+                        let file = self.cx.reader.unrecorded().world.file(self.file);
+                        let root = self.root(*e).map(|(decl, _)| decl);
+                        !root.is_some_and(|decl| crate::readings::names_place(file, decl))
+                    });
+                    (held.and_then(|e| self.borrowed(e))).unwrap_or(Mode::Val)
+                }
                 _ => Mode::Val,
             };
             (ty, mode, diverges)
@@ -7902,10 +7958,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(p) = pat {
             let of = std::mem::replace(&mut self.matched, init);
-            self.pattern(p, ty, mode);
+            self.subject_pattern(p, ty, mode, init);
             self.matched = of;
             if mode != Mode::Val
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.origin = Origin::Alias;
@@ -7917,8 +7973,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.require_irrefutable(p, ty, "`let`");
             }
             if init.is_none()
-                && p.kind() == K::IdentPat
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.deferred = true;
@@ -9031,8 +9086,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "name the place with `let {name} = &mut ..` to change it"
             )),
             (Mode::Shr, _) => d
-                .also(span, "bound by a `match` on a borrow by `&`")
-                .help("match on `&mut ..` to change it"),
+                .also(span, "this pattern binds a shared borrow")
+                .help(format!(
+                    "to change `{name}`, the pattern needs a `&mut` here"
+                )),
             (_, Origin::Receiver) => d
                 .also(span, "taken by value")
                 .help("take `&mut self` to change it"),
@@ -9049,7 +9106,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
-        if self.f.const_fn && !self.logic {
+        if self.logic
+            && !self.f.logic
+            && matches!(
+                n.kind(),
+                K::PathExpr | K::CallExpr | K::MethodCall | K::RefExpr | K::StructExpr
+            )
+        {
+            self.in_logic.push(n.index());
+        } else if self.f.const_fn && !self.logic {
             self.const_expression(n);
         }
         let result = self.result;
@@ -17812,7 +17877,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let value = n.children().find(|c| is_expr(c.kind()));
         let (ty, mode) = self.scrutinee(value);
         if let Some(p) = n.children().find(|c| is_pattern(c.kind())) {
-            self.pattern(p, ty, mode);
+            self.subject_pattern(p, ty, mode, value);
             self.require_consumed_kept(value, mode, p, ty);
             // The implicit wildcard on the failure path owns a
             // temporary, whereas a place stays available to the caller.
@@ -18049,22 +18114,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// How a scrutinee's value is held: a place reached through a local
-    /// held by `&` or `&mut` is matched in that mode, so a pattern drops
-    /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
+    /// How a scrutinee's value is held. A borrow is matched as one, so a
+    /// pattern binds its parts by borrows and drops nothing of it. Any other
+    /// place, also one behind a borrow, is taken apart by its value
+    /// (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
-        match scrut {
-            // the place that a step yields is no part of the local's
-            Some(s) if mode == Mode::Val && self.is_place(s) && self.steps_to(s).is_empty() => {
-                match self.root(s) {
-                    Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
-                        Mode::Val
-                    }
-                    root => root.map_or(Mode::Val, |(_, l)| l.mode),
-                }
-            }
-            _ => mode,
+        let Some(s) = scrut.filter(|_| mode == Mode::Val) else {
+            return mode;
+        };
+        let dropped = (self.root(s))
+            .is_some_and(|(decl, l)| self.dropped_enum(decl, l.ty) && self.whole_local(s));
+        match self.borrowed(s) {
+            Some(mode) if !dropped => mode,
+            _ => Mode::Val,
         }
+    }
+
+    /// The modes of the places an accessor yields (`fn.accessor.one`).
+    fn returned_borrows(&self, e: Node<'r>) -> Option<&'r [Mode]> {
+        if matches!(e.kind(), K::ParenExpr | K::WithPerms) {
+            return self.returned_borrows(first_expr(e)?);
+        }
+        if !matches!(e.kind(), K::CallExpr | K::MethodCall) {
+            return None;
+        }
+        let call = self.calls.iter().rev().find(|c| c.0 == e.index())?;
+        let places = &self.cx.sigs.fns[call.1.0 as usize].ret_places;
+        (!places.is_empty()).then_some(places)
     }
 
     /// Whether the local declared at `decl`, of type `ty`, is the `self` of
@@ -18114,7 +18190,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some(p) = pat {
                 let outer = self.arm_scope.replace(arm.span());
                 let of = std::mem::replace(&mut self.matched, scrut);
-                self.pattern(p, sty, mode);
+                self.subject_pattern(p, sty, mode, scrut);
                 self.matched = of;
                 self.arm_scope = outer;
             }
@@ -18213,7 +18289,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// A pattern against the type of what it takes apart. `mode`: how the
     /// bindings hold their parts.
+    fn subject_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode, subject: Option<Node<'r>>) {
+        let places = subject
+            .filter(|_| matches!(p.kind(), K::TuplePat | K::ParenPat | K::OrPat))
+            .and_then(|s| self.returned_borrows(s))
+            .unwrap_or_default();
+        self.pattern_with_places(p, ty, mode, places);
+    }
+
     fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        self.pattern_with_places(p, ty, mode, &[]);
+    }
+
+    fn pattern_with_places(&mut self, p: Node<'r>, ty: Ty, mode: Mode, places: &[Mode]) {
         // what the pattern takes apart, for the stages after this one
         if self.cx.locals {
             self.pats.push((p.index(), ty));
@@ -18303,15 +18391,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             if s.kind() == K::RestPat {
                                 continue;
                             }
-                            let part = if i < before {
-                                parts.get(i)
+                            let index = if i < before {
+                                Some(i)
                             } else {
-                                parts
-                                    .len()
-                                    .checked_sub(after - (i - before - 1))
-                                    .and_then(|k| parts.get(k))
+                                parts.len().checked_sub(after - (i - before - 1))
                             };
-                            let part = part.copied().unwrap_or_else(|| self.unknown());
+                            let part = index
+                                .and_then(|k| parts.get(k))
+                                .copied()
+                                .unwrap_or_else(|| self.unknown());
+                            let mode = index.and_then(|k| places.get(k)).copied().unwrap_or(mode);
                             self.pattern(*s, part, mode);
                         }
                     }
@@ -18351,7 +18440,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::ParenPat | K::OrPat => {
                 for s in p.children().filter(|c| is_pattern(c.kind())) {
-                    self.pattern(s, ty, mode);
+                    self.pattern_with_places(s, ty, mode, places);
                 }
             }
             K::BindPat => self.bind_pattern(p, ty, mode),

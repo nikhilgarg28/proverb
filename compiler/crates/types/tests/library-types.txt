@@ -2745,7 +2745,7 @@ foundation/mem/mod.prvb:
   1010:9 h: @(..)
   1011:9 aligned_target: @(..)
   1015:9 a: Snap<A>
-  1016:30 b: Snap<B>
+  1016:29 b: Snap<B>
   1023:5 x: Snap<A>
   1024:5 build: Snap<A> -> Snap<B>
   1025:5 key: Snap<B> -> Snap<A>
@@ -3123,8 +3123,8 @@ foundation/mem/mod.prvb:
   1620:40 y: Snap<B>
   1621:37 x: Snap<A>
   1621:50 y: Snap<B>
-  1623:35 x: Snap<A>
-  1623:48 y: Snap<B>
+  1623:30 x: Snap<A>
+  1623:43 y: Snap<B>
   1630:18 x: Snap<A>
   1630:31 y: Snap<B>
   1641:5 owner: A, held by `&mut`
@@ -3203,8 +3203,8 @@ foundation/mem/mod.prvb:
   1746:40 y: Snap<B>
   1749:18 x: Snap<A>
   1749:31 y: Snap<B>
-  1752:35 x: Snap<A>
-  1752:48 y: Snap<B>
+  1752:30 x: Snap<A>
+  1752:43 y: Snap<B>
   1759:18 x: Snap<A>
   1759:31 y: Snap<B>
   1770:13 x: Snap<A>
@@ -3238,7 +3238,7 @@ foundation/mem/mod.prvb:
   1816:43 valid: @(..)
   1819:13 a: Snap<T>
   1820:13 _layout: @(..)
-  1821:37 b: Snap<B>
+  1821:36 b: Snap<B>
   1825:45 self: T, held by `&mut`
   1825:55 b: B
   1827:13 layout: @(..)
@@ -3251,8 +3251,8 @@ foundation/mem/mod.prvb:
   1839:44 y: Snap<B>
   1840:41 x: Snap<T>
   1840:54 y: Snap<B>
-  1842:38 x: Snap<T>
-  1842:51 y: Snap<B>
+  1842:33 x: Snap<T>
+  1842:46 y: Snap<B>
   1856:25 b: List<Snap<u8>>
   1856:44 x: Snap<u8>
   1862:25 b: List<Snap<u8>>
@@ -15743,7 +15743,7 @@ std/lifetime/api.prvb:
   972:13 s: A, held by `&`
   974:17 x: B, held by `&`
   975:17 view: Lending<B>, held by `&`
-  976:27 r: Ref<the key of a `using` block, B>
+  976:28 r: Ref<the key of a `using` block, B>
   977:21 a: Snap<A>
   978:21 b: Snap<B>
   979:21 lent: @(..)
@@ -15766,7 +15766,7 @@ std/lifetime/api.prvb:
   1016:29 bs: List<Snap<u8>>
   1017:29 valid: @(..)
   1020:21 x: B, held by `&mut`
-  1021:39 r: RefMut<the key of a `using` block, B>
+  1021:40 r: RefMut<the key of a `using` block, B>
   1036:5 all: <[A] as Model>::M
   1037:5 front: <[A] as Model>::M
   1038:5 mid: <[B] as Model>::M
@@ -15794,9 +15794,9 @@ std/lifetime/api.prvb:
   1076:13 l: Lending<[A]>, held by `&`
   1077:13 m: Lending<[B]>, held by `&`
   1078:13 r: Lending<[A]>, held by `&`
-  1079:20 x: Ref<the key of a `using` block, [A]>
-  1080:24 y: Ref<the key of a `using` block, [B]>
-  1081:28 z: Ref<the key of a `using` block, [A]>
+  1079:21 x: Ref<the key of a `using` block, [A]>
+  1080:25 y: Ref<the key of a `using` block, [B]>
+  1081:29 z: Ref<the key of a `using` block, [A]>
   1082:25 link: @(..)
   1083:25 before: @(..)
   1085:25 same: @(..)
@@ -15868,9 +15868,9 @@ std/lifetime/api.prvb:
   1197:29 n: @(..)
   1198:21 bs: List<Snap<u8>>
   1201:13 dest: [B], held by `&mut`
-  1202:34 x: RefMut<the key of a `using` block, [A]>
-  1203:38 y: RefMut<the key of a `using` block, [B]>
-  1204:43 z: RefMut<the key of a `using` block, [A]>
+  1202:35 x: RefMut<the key of a `using` block, [A]>
+  1203:39 y: RefMut<the key of a `using` block, [B]>
+  1204:44 z: RefMut<the key of a `using` block, [A]>
 std/mem.prvb:
   33:20 p: Snap<T>
   33:35 v: Snap<T>

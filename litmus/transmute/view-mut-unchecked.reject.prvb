@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 fn set(n: &mut u8) {
-    n.view_mut<bool>() = true; //~ error[P0312]: cannot prove
+    *n.view_mut<bool>() = true; //~ error[P0312]: cannot prove
 }
 
 fn main() {}

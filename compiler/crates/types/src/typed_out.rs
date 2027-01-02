@@ -4544,6 +4544,9 @@ impl<'a> Emit<'a> {
             {
                 Some(self.term(e)?)
             }
+            // the places that a call returns, which the pattern names, and
+            // `let y = x;` of a borrow `x` (`refs.value`)
+            Some(e) if self.returns_places(e) || self.names_borrow(pattern) => Some(self.expr(e)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -5843,6 +5846,31 @@ impl<'a> Emit<'a> {
             .calls
             .get(&n.index())
             .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+    }
+
+    /// Whether a `let` with this pattern gives a borrow a name.
+    fn names_borrow(&self, pattern: Node<'_>) -> bool {
+        let pattern = crate::check::ungroup_pattern(pattern);
+        pattern.kind() == K::IdentPat
+            && (pattern.child(K::Ident))
+                .and_then(|name| self.body.locals.get(&name.index()))
+                .is_some_and(|l| l.mode != Mode::Val)
+    }
+
+    /// A call returning a tuple of places (`values.alias.tuple`). Each
+    /// binding already has the mode of the corresponding result.
+    fn returns_places(&self, n: Node<'_>) -> bool {
+        if matches!(n.kind(), K::ParenExpr | K::WithPerms) {
+            return n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|inner| self.returns_places(inner));
+        }
+        self.body.calls.get(&n.index()).is_some_and(|call| {
+            !self.sigs.fns[call.function.0 as usize]
+                .ret_places
+                .is_empty()
+        })
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -9330,7 +9358,7 @@ impl<'a> Emit<'a> {
                     place: Box::new(place),
                 },
             ))
-        } else if self.place_expr(scrut) && !moves {
+        } else if self.returns_places(scrut) || (self.place_expr(scrut) && !moves) {
             self.expr(scrut)
         } else {
             self.value(scrut)

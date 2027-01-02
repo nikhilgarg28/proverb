@@ -12,31 +12,13 @@ error[P0200]: `self` must be a `Point`, or of a type that leads to one
    |             ^^^^ `u32` does not implement `Deref`
 help: write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter
 
-error[P0225]: `Point` does not implement `Deref`
-  --> app/main.prvb:29:15
-   |
-29 |     let _p = p.*;
-   |               ^^ `.*` on `Point`
-   |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `p` is the place it was lent, so write `p`
-
 error[P0225]: `u32` does not implement `Deref`
-  --> app/main.prvb:30:15
+  --> app/main.prvb:30:14
    |
-30 |     let _n = n.*;
-   |               ^^ `.*` on `u32`
+30 |     let _n = *n;
+   |              ^ `*` on `u32`
    |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-
-error[P0225]: `T` does not implement `Deref`
-  --> app/main.prvb:32:35
-   |
-32 | fn generic<T>(t: &T) { let _t = &t.*; }
-   |                                   ^^ `.*` on `T`
-   |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `t` is the place it was lent, so write `t`
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
 
 error[P0200]: expected `Point`, found `Box<Point, Malloc>`
   --> app/main.prvb:33:55
@@ -46,15 +28,15 @@ error[P0200]: expected `Point`, found `Box<Point, Malloc>`
 ...
 33 | fn unfollowed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
    |                                                       ^ this is `Box<Point, Malloc>`
-help: write `&b.*`
+help: write `&**b`
 
 error[P0225]: `u32` does not implement `Deref`
-  --> app/main.prvb:37:17
+  --> app/main.prvb:37:14
    |
-37 |     let _y = b.y.*;
-   |                 ^^ `.*` on `u32`
+37 |     let _y = *b.y;
+   |              ^ `*` on `u32`
    |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
 help: `b.y` is the place it was lent, so write `b.y`
 
 error[P0203]: `Point` has no field `z`
@@ -74,20 +56,19 @@ error[P0203]: `Point` has no method `go`
    = the functions of `Point` are `len`, `kept`, `other`, `none`
 
 error[P0203]: `Point` has no field `z`
-  --> app/main.prvb:43:18
+  --> app/main.prvb:43:19
    |
-43 |     let _c = b.*.z;
-   |                  ^ not a field
+43 |     let _c = (*b).z;
+   |                   ^ not a field
    |
    = its fields are `x`, `y`
 
-error[P0225]: `Shared` does not implement `DerefMut`
-  --> app/main.prvb:46:6
+error[P0200]: expected `Shared`, found `Point`
+  --> app/main.prvb:46:10
    |
-46 |     s.* = Point { x: 1, y: 2 };
-   |      ^^ the value it leads to is assigned
-   |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+46 |     *s = Point { x: 1, y: 2 };
+   |     -- the place assigned
+   |          ^^^^^^^^^^^^^^^^^^^^ this is `Point`
 
 error[P0225]: `Shared` does not implement `DerefMut`
   --> app/main.prvb:47:6
@@ -95,15 +76,15 @@ error[P0225]: `Shared` does not implement `DerefMut`
 47 |     s.x = 3;
    |      ^ the value it leads to is assigned
    |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+   = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
 error[P0225]: `Shared` does not implement `DerefMut`
-  --> app/main.prvb:48:6
+  --> app/main.prvb:48:9
    |
-48 |     s.*.x = 3;
-   |      ^^ the value it leads to is assigned
+48 |     (*s).x = 3;
+   |         ^ the value it leads to is assigned
    |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+   = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
 error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
   --> app/main.prvb:49:5
@@ -115,14 +96,14 @@ error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
    |     ^^^ assigned here
 help: take `b` by `&mut` to change it
 
-error[P0210]: `b` is held by `&`, so `b.*.x` cannot be assigned
+error[P0210]: `b` is held by `&`, so `(*b).x` cannot be assigned
   --> app/main.prvb:50:5
    |
 45 | fn shared(s: &mut Shared, b: &Box<Point, Malloc>) {
    |                           - taken by `&`
 ...
-50 |     b.*.x = 3;
-   |     ^^^^^ assigned here
+50 |     (*b).x = 3;
+   |     ^^^^^^ assigned here
 help: take `b` by `&mut` to change it
 
 error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
@@ -137,41 +118,47 @@ error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
 error[P0225]: `Point` does not satisfy `Copy` required by `get`
-  --> app/main.prvb:59:58
+  --> app/main.prvb:59:59
    |
-59 | fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
-   |                                                          ^^^^^^^ `Point` is not known to satisfy `Copy`
+59 | fn not_copied(p: Point) -> Point { using *p.lend() as r { r.get() } }
+   |                                                           ^^^^^^^ `Point` is not known to satisfy `Copy`
   ::: std/lifetime/body.prvb:10:19
    |
 10 | impl<k: Lifetime, T: ?Send + Copy> Ref<k, T> {
    |                   - `T` requires `Copy`
 help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
 
-error[P0200]: expected `u32`, found `bool`
-  --> app/main.prvb:61:11
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+  --> app/main.prvb:61:10
    |
-61 |     b.* = true;
-   |     --- the place assigned
-   |           ^^^^ this is `bool`
+61 |     *b = true;
+   |     -- the place assigned
+   |          ^^^^ this is `bool`
 
-error[P0200]: expected `u32`, found `u8`
-  --> app/main.prvb:62:12
+error[P0206]: `+=` is not defined for `Box<u32, Malloc>`
+  --> app/main.prvb:62:8
    |
-62 |     b.* += 1u8;
-   |     --- the place assigned
-   |            ^^^ this is `u8`
-help: write it as a `u32`
+62 |     *b += 1u8;
+   |        ^^ `+=` on `Box<u32, Malloc>`
    |
-62 |     b.* += 1u32;
+   = the arithmetic operators are defined on integers and floats of one type
+help: write `**b`, which is a `u32`
 
-error[P0200]: expected `bool`, found `u32`
+error[P0200]: expected `Box<u32, Malloc>`, found `u8`
+  --> app/main.prvb:62:11
+   |
+62 |     *b += 1u8;
+   |     -- the place assigned
+   |           ^^^ this is `u8`
+
+error[P0200]: expected `bool`, found `Box<u32, Malloc>`
   --> app/main.prvb:63:5
    |
 60 | fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
    |                                          ---- the function returns `bool`
 ...
-63 |     b.*
-   |     ^^^ this is `u32`
+63 |     *b
+   |     ^^ this is `Box<u32, Malloc>`
 
 error[P0200]: expected `Box<Point, Malloc>`, found `Point`
   --> app/main.prvb:67:14
@@ -182,26 +169,26 @@ error[P0200]: expected `Box<Point, Malloc>`, found `Point`
 67 |     let _p = p.kept();
    |              ^ this is `Point`
 
-error[P0230]: logical code cannot follow a value with `.*`
+error[P0230]: logical code cannot follow a value with `*`
   --> app/main.prvb:69:55
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                       ^^^ this step runs `Deref::deref`
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                       ^^ this step runs `Deref::deref`
 help: write `Box::value(b)`
 
-error[P0230]: logical code cannot follow a value with `.*`
-  --> app/main.prvb:69:63
+error[P0230]: logical code cannot follow a value with `*`
+  --> app/main.prvb:69:62
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                               ^^^ this step runs `Deref::deref`
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                              ^^ this step runs `Deref::deref`
 help: write `Box::value(b)`
 
-error[P0230]: logical code cannot follow a value with `.*`
+error[P0230]: logical code names a borrowed value without `*`
   --> app/main.prvb:70:46
    |
-70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
-   |                                              ^^^ this step runs `Deref::deref`
-help: write `Box::value(snap!(b))`
+70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(*b === 0)) {}
+   |                                              ^^ here the name stands for the value
+help: write `b`
 
 error[P0203]: `Point` has no method `nope`
   --> app/main.prvb:73:13

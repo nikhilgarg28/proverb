@@ -9,7 +9,7 @@ use std::partial::{Partible, Partial, finish_box};
 struct Point { x: u32, y: u64 }
 
 fn f<A: ?Discard + Allocator>(b: Box<Partial<Point>, A>) -> Box<Point, A>
-    needs(@(Point::full(snap!(b.*))))
+    needs(@(Point::full(snap!(*b))))
 {
     finish_box<Point, A>(b)
 }

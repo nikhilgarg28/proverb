@@ -316,7 +316,7 @@ fn found_at_the_exit(body: &str) -> (usize, usize) {
         "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) {{ x < 7 }}
         fn settle(x: &mut u32) -> (r: bool)
             gives(@(r <==> final!(x) < 7), @(final!(x) <= x)) {{
-            x = 0; true
+            *x = 0; true
         }}
         fn lower(x: &mut u32) -> (r: bool) gives(@(r ==> final!(x) <= x)) {{ false }}
         fn f(n: u32) -> u32 {{ let mut v = n; {body} v }}"

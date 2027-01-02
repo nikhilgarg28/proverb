@@ -70,4 +70,4 @@ fn ordinary_first(s: &Seven) -> u32 { s.own() }
 // and two traits that both have the name stay ambiguous
 fn ambiguous_by_value(s: &Seven) -> u32 { s.both() }
 
-fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&s) }
+fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&*s) }

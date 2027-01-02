@@ -72,7 +72,7 @@ enum Response { Accepted, Returned(Ticket) }
 fn redeem(t: Ticket) -> u32 { let Ticket { value } = t; value }
 fn fail(t: Ticket) -> Response { Response::Returned(t) }
 fn opaque(x: u32) -> u32 { x }
-fn reset(x: &mut u32) gives(@(final!(x) === 7)) { x = 7; }
+fn reset(x: &mut u32) gives(@(final!(x) === 7)) { *x = 7; }
 "#;
 
 const UNITS: &[&str] = &[
@@ -80,7 +80,7 @@ const UNITS: &[&str] = &[
     "let d_@ = opaque(x); if 0u32 < d_@ { x = 100u32 / d_@; }",
     "let mut i_@ = 0u32; while i_@ < 3 { i_@ += 1; } x = i_@;",
     "let t_@ = Ticket { value: x }; x = redeem(t_@);",
-    "let seen_@ = { let reference = &x; opaque(reference) }; x = seen_@;",
+    "let seen_@ = { let reference = &x; opaque(*reference) }; x = seen_@;",
     "reset(&mut x); prove!(x === 7);",
     "let reply_@ = fail(Ticket { value: x }); match reply_@ { Response::Accepted => {}, Response::Returned(t) => { x = redeem(t); } }",
 ];

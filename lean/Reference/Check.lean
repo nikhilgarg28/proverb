@@ -190,6 +190,9 @@ structure BSt where
   matched : Option Nat := none
   /-- the proof type written for each `let` name (`logic.prop`) -/
   stated : Std.HashMap Nat Nat := {}
+  /-- the expressions checked as logical code, where a borrowed name is the
+  value (`refs.value`) -/
+  inLogic : Std.HashSet Nat := {}
   /-- the types of the parameters written without one of each proof closure
   being checked (`logic.prop.forall`) -/
   hypotheses : List Ty := []
@@ -1418,6 +1421,13 @@ def literalId (text : String) : B Nat := do
 def patternsIn (f : SFile) (p : Nat) : Array Nat :=
   (f.nodes p).filter (fun c => isPatternKind (f.kind c))
 
+partial def ungroupPattern (f : SFile) (p : Nat) : Nat :=
+  if f.kind p == "ParenPat" then
+    match (patternsIn f p)[0]? with
+    | some inner => ungroupPattern f inner
+    | none => p
+  else p
+
 def isRestPart (f : SFile) (s : Nat) : Bool :=
   f.kind s == "RestPat" || (f.kind s == "BindPat" && (f.children s).any (fun c => f.kind c == "RestPat"))
 
@@ -2353,7 +2363,7 @@ def entriesAfterValue (f : SFile) (e : Nat) : Bool :=
 /-- What a function returns, without a prefix `&` or `*` before `v # (..)`:
 the entries belong to the exit, and not to `v`. -/
 def returnedValue (f : SFile) (e : Nat) : Nat :=
-  if ["RefExpr", "DerefExpr"].contains (f.kind e) && !f.has e "DotStar" then
+  if ["RefExpr", "DerefExpr"].contains (f.kind e) then
     match (f.nodes e)[0]? with
     | some v => if entriesAfterValue f v then v else e
     | none => e
@@ -2537,7 +2547,7 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
-/-- What `x.*` is for an `x` of some type (`ops.deref`). -/
+/-- What `*x` is for an `x` of some type (`ops.deref`). -/
 inductive Lead where
   /-- the place that this member of `Deref` yields, the trait at these types,
   and the type of the value there, as the implementation states it: it is
@@ -2575,7 +2585,7 @@ structure Way where
   steps : Array Leading := #[]
   stop : Option WayEnd := none
 
-/-- Where a step is recorded: at `x.*` itself, and at the dot or the bracket
+/-- Where a step is recorded: at `*x` itself, and at the dot or the bracket
 that leaves it out. -/
 def stepSite (f : SFile) (n : Nat) : Nat :=
   let token := match f.kind n with
@@ -2775,6 +2785,7 @@ mutual
 partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
   modify fun s => { s with result := false }
+  if (← get).logic then modify fun s => { s with inLogic := s.inLogic.insert n }
   let t ← handleOr n exp res
   let t ← inLogic (← resolvedType t)
   -- in logical code, `unreachable(p)` is a value of the type expected
@@ -2790,6 +2801,11 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
     if let some e := exp then let _ ← unify e .unknown
+  -- a run-time value that stands for its model (`types.logical.model`)
+  if !(← get).logic then
+    if let some e := exp then
+      if [Ty.nat, .logicInt, .prop].contains (← shallow e) then
+        modify fun s => { s with inLogic := s.inLogic.insert n }
   record n t
   return t
 
@@ -2994,7 +3010,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let value := parts.find? (fun c => !isPatternKind (f.kind c) && f.kind c != "PermBinds")
     let (t, mode) ← scrutineeOf value
     if let some p := parts.find? (fun c => isPatternKind (f.kind c)) then
-      pattern p t mode
+      subjectPattern p t mode value
       requireConsumedKept value mode p t
       modify fun st => { st with linkTypes := st.linkTypes.push (n, t) }
     -- `let p # (st) = it.next()`: its call's proofs (`ops.for.place`)
@@ -3052,8 +3068,20 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "DerefExpr" =>
-    let from_ ← expr parts[0]! none
-    let mark := ((f.child n "DotStar").orElse fun _ => f.child n "Star").getD n
+    -- `x.*` is no form of the language (`ops.deref.written`)
+    if f.has n "DotStar" then
+      let mut base := n
+      while f.kind base == "DerefExpr" && f.has base "DotStar" && !(f.nodes base).isEmpty do
+        base := (f.nodes base)[0]!
+      let _ ← expr base none
+      report "P0200" n
+      return .error
+    -- in `**b` for a borrow `b`, the inner star is none of its own in
+    -- logical code: `b` is the value there
+    let base := parts[0]!
+    let inner := if (← get).logic && (← samePlace base) then (f.nodes base)[0]! else base
+    let from_ ← expr inner none
+    let mark := (f.child n "Star").getD n
     if (← get).logic then
       -- a type's own logic fn names its value (`ops.deref.logic`), and a
       -- borrowed name is its value there
@@ -4107,6 +4135,8 @@ partial def letStmt (n : Nat) : B Bool := do
   let ann := parts.find? (fun c => isType (f.kind c))
   let init := parts.find? (fun c => some c != pat && some c != ann && f.kind c != "PermBinds")
   let init := init.filter (fun c => !((f.children n).toList.dropWhile (fun x => f.kind x != "Else")).contains c)
+  let binding := pat.map (ungroupPattern f)
+  let name := (binding.filter (f.kind · == "IdentPat")).bind (f.child · "Ident")
   -- a `Some` in the stated type hides the value (`gen.some.let`): the
   -- initializer is checked with each binder a variable, and the local has
   -- each binder's opaque type
@@ -4135,6 +4165,9 @@ partial def letStmt (n : Nat) : B Bool := do
       -- only a place is named (`values.alias`, `P0220`)
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
+      if ann.isSome && name.isSome then
+        report "P0200" e
+        mode := .val
     else
       -- the expected `Snap` gives the literal's fields their views, so the
       -- literal is checked in logic, with its proof fields
@@ -4152,11 +4185,11 @@ partial def letStmt (n : Nat) : B Bool := do
             if closureArity f e != params then report "P0201" e
           else if neverAClosure (← shallow found) then report "P0200" e
       t := annTy.getD found
-      -- a pattern that takes apart a place reached through a local held
-      -- by `&` or `&mut` matches it in that mode, as `match` does
-      -- (`ops.pat.modes`); a plain name still takes the value
-      if let some p := pat then
+      -- a pattern takes a borrow apart as one, as `match` does
+      -- (`ops.pat.modes`), and a name for a borrow is one (`refs.value`)
+      if let some p := binding then
         if f.kind p != "IdentPat" then mode ← heldMode (some e) .val
+        else if ann.isNone && !(← get).logic then mode := (← borrowedMode e).getD .val
   | none =>
     t ← match annTy with
       | some a => pure a
@@ -4175,15 +4208,15 @@ partial def letStmt (n : Nat) : B Bool := do
   if let some p := pat then
     let matched := (← get).matched
     modify fun s => { s with matched := init }
-    pattern p t mode
+    subjectPattern p t mode init
     modify fun s => { s with matched }
-    if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), f.child p "Ident") then
-      if f.kind p == "IdentPat" then modify fun s => { s with stated := s.stated.insert tok a }
+    if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), name) then
+      modify fun s => { s with stated := s.stated.insert tok a }
     if mode == .val then requireConsumedKept init .val p t
     if otherwise.isSome then requireRefutable p t else requireIrrefutable p t
     -- `let x;` is given its value later
     if init.isNone then
-      if let some tok := f.child p "Ident" then
+      if let some tok := name then
         modify fun s => { s with locals := s.locals.modify tok fun l => { l with later := true } }
   -- `let r # (e) = loop gives(..) { .. };`: the loop's proofs (`ops.loop.gives`)
   if let some e := init then
@@ -5011,7 +5044,7 @@ partial def stepChanges (n : Nat) : B Bool := do
     | .none =>
       let f ← file
       let code := if from_ matches .static _ then "P0228" else "P0225"
-      report code ((((f.child n "DotStar").orElse fun _ => f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
+      report code (((f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
       return false
     | _ => pure ()
   return true
@@ -6968,8 +7001,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   return t
 
 /-- What a `match` or a `let` link takes apart: `&e` and `&mut e` hold `e`
-in that mode, a place through a local held by `&` or `&mut` is held in that
-mode, anything else is held by value. -/
+in that mode, a borrow is held in its mode, anything else by value. -/
 partial def scrutineeOf (scrut : Option Nat) : B (Ty × Mode) := do
   let f ← file
   let some s := scrut | return (.unknown, .val)
@@ -6980,21 +7012,29 @@ partial def scrutineeOf (scrut : Option Nat) : B (Ty × Mode) := do
     let t ← expr i none
     if mode == .mut then changeable i s
     return (t, mode)
-  -- a place reached through a local held by `&` or `&mut` is matched in
-  -- that mode (`ops.pat.modes`)
+  -- a borrow is matched in its mode (`ops.pat.modes`)
   let t ← expr s none
   return (t, ← heldMode (some s) .val)
 
-/-- How a scrutinee's value is held: through a local held by `&` or `&mut`,
-in that mode (`ops.pat.modes`, `ops.pat.linear`). -/
+/-- Each place an accessor yields has its own mode (`fn.accessor.one`). -/
+partial def returnedBorrows (e : Nat) : B (Option (List Mode)) := do
+  let f ← file
+  if ["ParenExpr", "WithPerms"].contains (f.kind e) then
+    match (f.nodes e)[0]? with
+    | some i => return ← returnedBorrows i
+    | none => return none
+  if !["CallExpr", "MethodCall"].contains (f.kind e) then return none
+  let some (_, sig) := (← get).calls.find? (·.1 == e) | return none
+  if sig.retPlaces.isEmpty then return none
+  return some sig.retPlaces
+
+/-- How a scrutinee's value is held. A borrow is matched as one. Any other
+place, also one behind a borrow, is taken apart by its value
+(`ops.pat.modes`, `ops.pat.linear`). -/
 partial def heldMode (scrut : Option Nat) (mode : Mode) : B Mode := do
   let some s := scrut | return mode
-  if mode != .val || !(← isPlaceExpr s) then return mode
-  -- the place that a step yields is no part of the local's
-  if !(← stepsTo s).isEmpty then return .val
-  match ← placeRoot s with
-  | some (some d) => return (((← get).locals[d]?).map (·.mode)).getD .val
-  | _ => return .val
+  if mode != .val then return mode
+  return (← borrowedMode s).getD .val
 
 /-- `let p = e` and a `let` link: `p` consumes `e` when `e` is a value, or a
 place it moves a part out of. -/
@@ -7092,7 +7132,7 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let outer := (← get).armScope
       let matched := (← get).matched
       modify fun st => { st with armScope := some arm, matched := some scrut }
-      pattern p st mode
+      subjectPattern p st mode (some scrut)
       modify fun st => { st with armScope := outer, matched }
     -- `h: p =>` (`ops.match.named`)
     let rest := ap.extract 1 ap.size
@@ -7126,7 +7166,16 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
 
 /-- A pattern against the type of what it matches, binding its names with
 the mode the value is held by. -/
-partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
+partial def subjectPattern (n : Nat) (t : Ty) (mode : Mode) (subject : Option Nat) : B Unit := do
+  let places ← match subject with
+    | some e => returnedBorrows e
+    | none => pure none
+  patternWithPlaces n t mode (places.getD [])
+
+partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit :=
+  patternWithPlaces n t mode []
+
+partial def patternWithPlaces (n : Nat) (t : Ty) (mode : Mode) (places : List Mode) : B Unit := do
   let f ← file
   let w := (← read).w
   if ["WitnessPat", "BindPat", "TupleStructPat", "PathPat"].contains (f.kind n) then
@@ -7156,7 +7205,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if !(← unify first.ty t) then report "P0200" tok
     | _ => declare
   | "WildPat" | "RestPat" => pure ()
-  | "ParenPat" | "OrPat" => for s in patternsIn f n do pattern s t mode
+  | "ParenPat" | "OrPat" => for s in patternsIn f n do patternWithPlaces s t mode places
   | "BindPat" =>
     -- `x @ p` (`ops.pat.bind`); a proof's arm is `proofPattern`'s
     let subs := patternsIn f n
@@ -7213,8 +7262,12 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let subs := f.nodes n
     match ← shallow t with
     | .tuple ts =>
-      if ts.length != subs.size then report "P0200" n
-      for (p, u) in subs.toList.zip ts do pattern p u mode
+      let rest := subs.findIdx (fun p => f.kind p == "RestPat")
+      if rest == subs.size && ts.length != subs.size then report "P0200" n
+      for (p, i) in subs.toList.zipIdx do
+        if i == rest then continue
+        let j := if i < rest then i else ts.length - (subs.size - i)
+        pattern p (ts[j]?.getD .unknown) (places[j]?.getD mode)
     | .var _ =>
       let parts ← subs.mapM (fun _ => fresh)
       let _ ← unify t (.tuple parts.toList)
@@ -8707,6 +8760,174 @@ def ownResults (w : World) (hidden : Array (String × Array Ty)) : Array (Nat ×
         out := out.push (fi, "P0298", (w.files[fi]!.src.child node "Ret").getD node)
   return out
 
+/-- What an expression is used for, where a borrow is not its value
+(`refs.value`). -/
+inductive Used where
+  /-- its value is taken -/
+  | value
+  /-- a borrow or a value does here: a dot or an index follows it, or a
+  built-in form only looks at it -/
+  | either
+  /-- it is the argument of a parameter that is taken by a borrow -/
+  | lent
+  /-- it is what a `match` or a `let` takes apart or names, by this mode -/
+  | subject (mode : Option Mode)
+  /-- it is what the function returns -/
+  | result
+  deriving BEq
+
+/-- Code where a borrowed name stands for the value. -/
+def readsValues (kind : String) : Bool :=
+  isType kind || ["Needs", "Gives", "WhereClause", "ProveExpr", "AssumeExpr", "UnfoldExpr", "DecideExpr",
+    "ClassicalExpr", "NamesExpr", "ModelExpr", "SnapExpr", "FinalExpr", "QuantExpr", "PermEntry", "NamedPerms",
+    "WitnessExpr", "FnItem"].contains kind
+
+/-- The strongest mode of the borrows that a pattern binds, if any. -/
+def bindsBorrows (p : Nat) : B (Option Mode) := do
+  let st ← get
+  let modes := (binderToks (← file) p).filterMap fun t => (st.locals[t]?).map (·.mode)
+  return if modes.contains .mut then some .mut else if modes.contains .shr then some .shr else none
+
+/-- The errors for a borrow where the value is needed, for the value where a
+borrow is, and for a borrow of a borrow, in the run-time code `n`. `returns`
+and `places` are how the function returns its result (`refs.value`). -/
+partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (used : Used) : B Unit := do
+  let f ← file
+  let kind := f.kind n
+  if f.isToken n || readsValues kind || (← get).inLogic.contains n then return
+  let go := borrowsAsValues returns places
+  let parts := f.nodes n
+  let subject (e : Nat) (mode : Option Mode) : B Unit := do
+    let rec apart (e : Nat) (fuel : Nat) : B Unit := do
+      let mut inside := e
+      while ["ParenExpr", "WithPerms", "ByExpr"].contains (f.kind inside) && !(f.nodes inside).isEmpty do
+        inside := (f.nodes inside)[0]!
+      match fuel, f.kind inside with
+      | fuel + 1, "TupleExpr" => for c in f.nodes inside do apart c fuel
+      | _, k =>
+        let borrow := (← borrowedMode inside).isSome
+        if k == "PathExpr" && borrow then return
+        if k == "RefExpr" then go inside (.subject none)
+        else if mode.isNone && borrow then go e .either
+        else go e (.subject mode)
+    apart e 64
+  if ["PathExpr", "CallExpr", "MethodCall"].contains kind then
+    if (← borrowedMode n).isSome && (← returnedBorrows n).isNone then
+      let wrong : Bool := match used with
+        | .value => true
+        | .result => returns == .val
+        | .subject mode => mode.isNone
+        | .either | .lent => false
+      if wrong then report "P0200" n
+      if kind == "PathExpr" then return
+  if ["PathExpr", "FieldExpr", "IndexExpr"].contains kind || (kind == "DerefExpr" && f.has n "Star") then
+    if used == .result && returns != .val then report "P0200" n
+  match kind with
+  | "PathExpr" => return
+  | "ParenExpr" | "WithPerms" | "ByExpr" => if let some e := parts[0]? then go e used
+  | "FieldExpr" | "DerefExpr" => if let some e := parts[0]? then go e .either
+  | "IndexExpr" => for (c, i) in parts.toList.zipIdx do go c (if i == 0 then .either else .value)
+  | "RefExpr" =>
+    let some e := parts[0]? | return
+    let shared := !f.has n "Mut"
+    if (← returnedBorrows e).isSome then
+      if used == .subject none then report "P0211" n
+    else if (← borrowedMode e).isSome then
+      let through := used == .subject none || (shared && (used == .lent || used == .result))
+      if !through then report "P0211" n
+    go e .either
+  | "CallExpr" | "MethodCall" =>
+    let sig := ((← get).calls.find? (·.1 == n)).map (·.2)
+    -- a call of a logic function is logical code
+    if sig.any (·.logic) then return
+    for (c, i) in parts.toList.zipIdx do
+      if f.kind c == "Args" then
+        for (a, i) in (f.nodes c).toList.zipIdx do
+          let mode := sig.bind fun sig => match sig.receiver with
+            | some (m, _) => if kind == "CallExpr" then
+                (if i == 0 then some m else (sig.params[i - 1]?).map (·.mode))
+              else (sig.params[i]?).map (·.mode)
+            | none => (sig.params[i]?).map (·.mode)
+          let mut inside := a
+          while ["ParenExpr", "WithPerms", "ByExpr"].contains (f.kind inside) && !(f.nodes inside).isEmpty do
+            inside := (f.nodes inside)[0]!
+          let plain := f.kind inside != "RefExpr"
+          go a (match mode with
+            | none => if plain then .value else .either
+            | some .val => if plain then .value else .lent
+            | some _ => .lent)
+      else if i == 0 then go c .either
+  | "TupleExpr" =>
+    if used == .result && !places.isEmpty then
+      for (c, mode) in parts.toList.zip places do borrowsAsValues mode places c .result
+    else for c in parts do go c .value
+  | "Block" => for (c, i) in parts.toList.zipIdx do go c (if i + 1 == parts.size then used else .either)
+  | "ExprStmt" => if let some e := parts[0]? then go e (if f.has n "Semi" then .either else used)
+  | "ReturnExpr" => if let some e := parts[0]? then go e .result
+  | "IfExpr" => for c in parts do go c (if ["Block", "IfExpr"].contains (f.kind c) then used else .value)
+  | "MatchExpr" =>
+    let some e := parts[0]? | return
+    let arms := parts.extract 1 parts.size
+    let mut mode := none
+    for arm in arms do
+      if let some p := (f.nodes arm)[0]? then
+        if let some m ← bindsBorrows p then mode := if m == .mut then some m else mode <|> some m
+    subject e mode
+    for arm in arms do go arm used
+  | "MatchArm" =>
+    for (c, i) in parts.toList.zipIdx do
+      if i != 0 then go c (if i + 1 == parts.size then used else .value)
+  | "LetExpr" | "LetStmt" =>
+    let some p := parts[0]? | return
+    let p := ungroupPattern f p
+    let mode ← bindsBorrows p
+    let names := f.kind p == "IdentPat" || f.kind p == "WildPat"
+    for c in parts.toList.drop 1 do
+      if f.kind c == "Block" && kind == "LetStmt" && f.has n "Else" then go c .either
+      else if names then
+        if mode.isSome then go c (.subject mode)
+        else if f.kind p == "WildPat" && (← borrowedMode c).isSome then go c .either
+        else go c .value
+      else subject c mode
+  | "BinExpr" =>
+    -- Built-in binary arithmetic reads one shared reference (ops.deref.operand).
+    let arithmetic := ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains (operator f n)
+    let mut primitive := arithmetic
+    for c in parts do
+      if primitive then
+        match ← recorded c with
+        | some (.int _) | some .bool => pure ()
+        | _ => primitive := false
+    for c in parts do
+      let shared := (← borrowedMode c) == some .shr
+      go c (if primitive && shared then .either else .value)
+  | "FieldInit" =>
+    match parts[0]? with
+    | some e => go e .value
+    | none =>
+      if let some name := f.child n "Ident" then
+        if let .loc d _ ← nameOf name then
+          if ((← get).locals[d]?).any fun l => l.borrow && l.mode != .val then report "P0200" name
+  | "CaptureList" =>
+    for entry in f.children n do
+      if f.kind entry == "Capture" && !f.has entry "Star" then
+        if let some name := f.child entry "Ident" <|> f.child entry "SelfLower" then
+          if let .loc d _ ← nameOf name then
+            if ((← get).locals[d]?).any fun l => l.borrow && l.mode != .val then report "P0211" entry
+  | "ClosureExpr" =>
+    match ← recorded n with
+    | some (.arrow ..) | some .proof => return
+    | _ => for c in parts do borrowsAsValues .val [] c .value
+  | "FormatHole" | "DebugExpr" | "BangExpr" => for c in parts do go c .either
+  | "MatchesExpr" =>
+    let some e := parts[0]? | return
+    let mode ← match parts[1]? with
+      | some p => bindsBorrows p
+      | none => pure none
+    subject e mode
+    for c in parts.toList.drop 2 do go c .value
+  | _ => for c in parts do go c .value
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -8810,6 +9031,10 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
           if entriesAfterValue f t then
             modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some ret) true
+        -- In the test of a proof field, the name of a field is its place and
+        -- not a borrow of it. A derive writes such a test.
+        unless f.generatedFrom.any (· ≤ f.elems[s.node]!.start) do
+          borrowsAsValues s.retMode s.retPlaces b .result
     finishChecks w tb s sc
     -- the hidden types of `let`s' and of a result's `Some` types
     -- (`gen.some.let`, `gen.some.result`)

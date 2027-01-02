@@ -6,6 +6,6 @@ impl Named { pub fn spot(&self) -> &Point { &self.at } }
 
 fn make() -> Named { Named { at: Point { x: 3, y: 4 } } }
 fn width() -> u32 {
-    let p = &make().spot();
+    let p = &*make().spot();
     p.x
 }

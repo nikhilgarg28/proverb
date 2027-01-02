@@ -61,7 +61,7 @@ fn typed_local_signature() needs(Abort) {
     let plus: |u32, u32| -> u32 = |x, y| x.wrapping_add(y);
     let update: |&mut u32| =
         |x| {
-            x = x.wrapping_add(2u32);
+            *x = x.wrapping_add(2u32);
         };
     let mut n = plus(20, 20);
     update(&mut n);
@@ -89,14 +89,14 @@ fn twice(f: ||) {
 impl Counter {
     fn increment(&mut self) {
         twice(
-            [&mut self] || {
+            [&mut *self] || {
                 self.value = self.value.wrapping_add(1u32);
             },
         );
     }
 
     fn read(&self) -> u32 {
-        let get = [&self] || self.value;
+        let get = [&*self] || self.value;
         get()
     }
 

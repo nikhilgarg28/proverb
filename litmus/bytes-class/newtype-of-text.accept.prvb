@@ -19,7 +19,7 @@ logic fn path(b: List<Snap<u8>>, n: @(fits<Path>(len(b))), t: @(<str as TryFromB
 }
 
 fn ok(b: [u8; 2]) -> bool {
-    Path::check(&b.view<[u8]>())
+    Path::check(b.view<[u8]>())
 }
 
 fn main() {}

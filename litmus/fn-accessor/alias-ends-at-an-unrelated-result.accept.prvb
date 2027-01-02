@@ -38,7 +38,7 @@ fn parts(p: &mut Outer) -> (l: &mut u32, r: &mut u32) {
     let x = &mut p.a;
     let y = &mut p.d;
     *y = 6;
-    (x.b, x.c)
+    (&mut x.b, &mut x.c)
 }
 fn main() -> u32 {
     let mut p = Outer { a: Inner { b: 0, c: 0 }, d: 0 };
@@ -50,7 +50,7 @@ fn main() -> u32 {
     let three = p.a.b == 5 && p.d == 7;
     { let e = &mut *choose(&mut p, false); *e = 8; }
     let four = p.a.c == 8 && p.d == 7;
-    { let (l, r) = &mut parts(&mut p); *l = 9; *r = 10; }
+    { let (l, r) = parts(&mut p); *l = 9; *r = 10; }
     let five = p.a.b == 9 && p.a.c == 10 && p.d == 6;
     if one && two && three && four && five { 42 } else { 0 }
 }

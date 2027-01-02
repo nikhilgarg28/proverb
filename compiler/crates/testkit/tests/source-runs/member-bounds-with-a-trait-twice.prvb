@@ -37,12 +37,12 @@ struct Decimal<T> { t: T }
 
 impl<T> Reader<Tens> for Decimal<T> {
     fn read<E: Part<Ones> + Part<Tens, Out = u32> + Part<Ones>>(&self, d: &E) -> u32 {
-        <E as Part<Tens>>::out(&d).wrapping_mul(10).wrapping_add(<E as Part<Ones>>::digit(&d))
+        <E as Part<Tens>>::out(d).wrapping_mul(10).wrapping_add(<E as Part<Ones>>::digit(d))
     }
 }
 
 fn read_with<R: Reader<Tens>>(r: &R, p: &Pair) -> u32 {
-    r.read(&p)
+    r.read(p)
 }
 
 fn main() -> u32 {

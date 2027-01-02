@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn larger(x: &u32, y: &u32) -> u32 {\n    let m = if *x > *y { *x } else { *y };\n    *m\n}\n\nfn f() -> u32 { larger(&42, &1) }\n\n// f() => 42\n"
+    "app/main.prvb": "fn larger(x: &u32, y: &u32) -> u32 {\n    let m = if *x > *y { x } else { y };\n    *m\n}\n\nfn f() -> u32 { larger(&42, &1) }\n\n// f() => 42\n"
   }
 }

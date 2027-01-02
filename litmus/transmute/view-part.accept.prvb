@@ -14,8 +14,8 @@ struct Header {
 fn second(s: &[u8]) -> u8
     needs(@(4 <= s.len()))
 {
-    let (front, _) = &s.split_at(4);
-    let h = &front.view<Header>();
+    let (front, _) = s.split_at(4);
+    let h = &*front.view<Header>();
     h.kind[1]
 }
 

@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "fn read(n: &u32) -> u32 { n.* }\nfn main() {}\n"
+    "app/src/main.prvb": "fn read(n: &u32) -> u32 { **n }\nfn main() {}\n"
   },
   "error": {
     "path": "app/src/main.prvb",

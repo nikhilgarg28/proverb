@@ -226,14 +226,14 @@ fn matches_byte(actual: Option<u8>, expected: u8) -> bool {
 fn trim_views() -> TestResult {
     let bytes = [9u8, 65u8, 11u8, 32u8];
     let s = &bytes[..];
-    let t = &s.trim_ascii();
+    let t = &*s.trim_ascii();
     let other = [97u8, 11u8];
     prove(trimmed_end(trimmed_start(s)) === t);
     if !t.eq_ignore_ascii_case(&other[..]) || !s.is_ascii() {
         return expect(false);
     }
-    let left = &s.trim_ascii_start();
-    let right = &s.trim_ascii_end();
+    let left = &*s.trim_ascii_start();
+    let right = &*s.trim_ascii_end();
     if left.len() != 3usize || right.len() != 3usize {
         return expect(false);
     }
@@ -241,15 +241,15 @@ fn trim_views() -> TestResult {
     if high[..].is_ascii() || s.eq_ignore_ascii_case(&t) {
         return expect(false);
     }
-    let empty = &s[0..0].trim_ascii();
+    let empty = &*s[0..0].trim_ascii();
     if empty.len() != 0usize {
         return expect(false);
     }
     // Only whitespace: nothing is left, on either side.
     let blank = [32u8, 9u8, 10u8, 12u8, 13u8];
-    let none = &blank[..].trim_ascii();
-    let none_start = &blank[..].trim_ascii_start();
-    let none_end = &blank[..].trim_ascii_end();
+    let none = &*blank[..].trim_ascii();
+    let none_start = &*blank[..].trim_ascii_start();
+    let none_end = &*blank[..].trim_ascii_end();
     expect(none.len() == 0 && none_start.len() == 0 && none_end.len() == 0)
 }
 

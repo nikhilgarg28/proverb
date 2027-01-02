@@ -307,7 +307,7 @@ impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Dr
     fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
 }
 
-// `v.*` is the elements as a slice.
+// `*v` is the elements as a slice.
 impl<T: ?Discard, A: ?Discard + Allocator> Deref for Vec<T, A> {
     type Target = [T];
 

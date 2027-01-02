@@ -118,7 +118,7 @@ fn step_stays_at_zero(s: &[u32]) {
 
 fn first_after_the_end(s: &[u32]) {
     let end = &s[s.len()..];
-    let (_x, _tail) = &end.split_first(); //~ error[P0312]
+    let (_x, _tail) = end.split_first(); //~ error[P0312]
 }
 
 fn loan_changes_nothing(s: &mut [u32]) -> (r: &mut [u32]) gives(@(final!(s) === s)) {
@@ -196,11 +196,11 @@ fn rchunks_exact_mut_of_nothing(s: &mut [u32]) {
 }
 
 fn split_first_of_any(a: &[u32]) {
-    let (_x, _r) = &a.split_first(); //~ error[P0312]
+    let (_x, _r) = a.split_first(); //~ error[P0312]
 }
 
 fn split_last_mut_of_any(a: &mut [u32]) {
-    let (_x, _r) = &mut a.split_last_mut(); //~ error[P0312]
+    let (_x, _r) = a.split_last_mut(); //~ error[P0312]
 }
 
 fn range_past_the_end(a: &[u32]) {
