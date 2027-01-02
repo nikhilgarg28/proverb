@@ -136,7 +136,6 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
-    #[cfg(test)]
     pub(crate) fn original_location(&self, i: usize) -> Option<(FileId, u32)> {
         if let Some(p) = &self.image
             && let Some(e) = p.entries.get(i)

@@ -290,11 +290,13 @@ impl Sigs {
         let mut sites = self.derive_sites();
         let mut definitions = FastMap::default();
         for &i in self.macro_fns.iter().chain(self.library_templates.iter()) {
-            let Some(f) = self.fns.original(i) else {
+            // The library index already holds each template's source site.
+            // Building diagnostic context must not decode its signature.
+            let Some(site @ (file, node)) = self.fns.original_location(i) else {
                 continue;
             };
-            if let Some(id) = self.identities.item_at(f.file, f.node) {
-                definitions.insert(id, (f.file, f.node));
+            if let Some(id) = self.identities.item_at(file, node) {
+                definitions.insert(id, site);
             }
         }
         if !definitions.is_empty() {
