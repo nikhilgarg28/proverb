@@ -170,6 +170,30 @@ once, before building that direction. Do not extend the C exception for
 returning boxes to arbitrary trusted declarations. Keep Rust's private
 cell opaque (`rust.generic.values`).
 
+### What the trial tells us
+
+The [trial](../../spikes/rust-owned-trial/README.md) ran on Linux x86-64.
+A temporary std module supplied all four implementations with `when` and
+`becomes`. Each body took a snapshot before the move and proved that the
+result held the same owner. The caller could recover the vector, including
+its capacity and element, and the boxed value. Removing the bodies gave
+four P0290 errors. Returning or mutating either whole container from
+ordinary bodyless trusted declarations gave four more.
+
+The Rust types in that test were stand-ins that kept a Proverb owner.
+A separate Rust program recovered the same pointers through the public
+raw parts operations and counted three drops. Neither test established
+authority to import a Rust allocation. That remains a condition for
+acceptance.
+
+A pointer, length and capacity occupied 24 bytes. With or without a proof
+on the capacity, an option around that header also took 24 bytes. The
+pointer already excludes null. A **second** option distinguished the two
+headers. With the proof it stayed at 24 bytes. Removing the proof made it
+larger. The current Proverb vector gave 24, 24 and 32 bytes respectively.
+A test for the proposed representation should check which word encodes
+absence as well as checking sizes.
+
 ### Maps, references and slices
 
 Use `rust::std::collections::HashMap` when a Rust library needs a Rust

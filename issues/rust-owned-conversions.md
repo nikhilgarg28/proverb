@@ -58,3 +58,9 @@ a general exception to `env.birth`.
 Opened for the draft. The name and signature of the common trait depend on
 the representation design. The draft neither accepts that design nor
 changes the current byte conversions.
+
+The trial for this draft moved an existing owner through four checked
+bodies. Without the bodies P0290 rejected all four. Neither result
+justifies minting an owner for a pointer obtained from Rust. The review
+needs to identify a consuming operation for the incoming Rust value
+that establishes the right to the current block, even after growth.

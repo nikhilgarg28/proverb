@@ -1,0 +1,6 @@
+use foundation::mem::size_of;
+struct Header { ptr: Ptr<u32>, len: usize, cap: usize, ok: @(cap <= 9223372036854775807) }
+fn main() -> u32 {
+    if size_of<Header>() != 24 || size_of<Option<Header>>() != 24 { return 1; }
+    if size_of<Option<Option<Header>>>() == 24 { 0 } else { 42 }
+}

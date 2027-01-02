@@ -1,0 +1,16 @@
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+use std::trial::{Transmute, RustBox, RustVec};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.push(40).or_abort();
+    let cap = v.capacity();
+    let rv: RustVec = v.transmute();
+    let w: Vec<u32, Malloc> = rv.transmute();
+    let b = Box<u32, Malloc>::new(2).or_abort();
+    let rb: RustBox = b.transmute();
+    let c: Box<u32, Malloc> = rb.transmute();
+    if w.capacity() == cap && w.len() == 1 && w[0] == 40 && *c.get() == 2 { 0 } else { 1 }
+}

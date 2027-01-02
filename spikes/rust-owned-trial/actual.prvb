@@ -1,0 +1,11 @@
+use foundation::mem::size_of;
+use std::perm::{Heap, Abort};
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<(), Malloc> = Vec::new();
+    v.push(()).or_abort();
+    if v.capacity() != usize::MAX || v.len() != 1 { return 1; }
+    if size_of<Vec<u32, Malloc>>() != 24 { return 2; }
+    if size_of<Option<Vec<u32, Malloc>>>() != 24 { return 3; }
+    if size_of<Option<Option<Vec<u32, Malloc>>>>() != 32 { return 4; }
+    0
+}

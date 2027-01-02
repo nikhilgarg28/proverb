@@ -1,0 +1,84 @@
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::proof::Goal;
+
+pub trait Transmute<B: ?Discard + ?Send>: ?Send {
+    logic fn when(x: Snap<Self>) -> Prop;
+    logic fn becomes(x: Snap<Self>, y: Snap<B>) -> Prop;
+    fn transmute(self) -> (out: B)
+        needs(@(Self::when(snap!(self))))
+        gives(@(Self::becomes(snap!(self), snap!(out))));
+}
+
+#[derive(!Discard)]
+pub struct RustVec { inner: Vec<u32, Malloc> }
+#[derive(!Discard)]
+pub struct RustBox { inner: Box<u32, Malloc> }
+
+impl Transmute<RustVec> for Vec<u32, Malloc> {
+    logic fn when(x: Snap<Self>) -> Prop { true === true }
+    logic fn becomes(x: Snap<Self>, y: Snap<RustVec>) -> Prop { x === y.inner }
+
+    trusted "The trial transfers the existing owner intact"
+    fn transmute(self) -> (out: RustVec)
+        needs(@(Self::when(snap!(self))))
+        gives(@(Self::becomes(snap!(self), snap!(out))))
+    {
+        let before = snap!(self);
+        let out = RustVec { inner: self };
+        let same: @(Self::becomes(before, snap!(out))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::becomes)).check();
+        out
+    }
+}
+
+impl Transmute<Vec<u32, Malloc>> for RustVec {
+    logic fn when(x: Snap<Self>) -> Prop { true === true }
+    logic fn becomes(x: Snap<Self>, y: Snap<Vec<u32, Malloc>>) -> Prop { x.inner === y }
+
+    trusted "The trial transfers the existing owner intact"
+    fn transmute(self) -> (out: Vec<u32, Malloc>)
+        needs(@(Self::when(snap!(self))))
+        gives(@(Self::becomes(snap!(self), snap!(out))))
+    {
+        let before = snap!(self);
+        let RustVec { inner: out } = self;
+        let same: @(Self::becomes(before, snap!(out))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::becomes)).check();
+        out
+    }
+}
+
+impl Transmute<RustBox> for Box<u32, Malloc> {
+    logic fn when(x: Snap<Self>) -> Prop { true === true }
+    logic fn becomes(x: Snap<Self>, y: Snap<RustBox>) -> Prop { x === y.inner }
+
+    trusted "The trial transfers the existing owner intact"
+    fn transmute(self) -> (out: RustBox)
+        needs(@(Self::when(snap!(self))))
+        gives(@(Self::becomes(snap!(self), snap!(out))))
+    {
+        let before = snap!(self);
+        let out = RustBox { inner: self };
+        let same: @(Self::becomes(before, snap!(out))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::becomes)).check();
+        out
+    }
+}
+
+impl Transmute<Box<u32, Malloc>> for RustBox {
+    logic fn when(x: Snap<Self>) -> Prop { true === true }
+    logic fn becomes(x: Snap<Self>, y: Snap<Box<u32, Malloc>>) -> Prop { x.inner === y }
+
+    trusted "The trial transfers the existing owner intact"
+    fn transmute(self) -> (out: Box<u32, Malloc>)
+        needs(@(Self::when(snap!(self))))
+        gives(@(Self::becomes(snap!(self), snap!(out))))
+    {
+        let before = snap!(self);
+        let RustBox { inner: out } = self;
+        let same: @(Self::becomes(before, snap!(out))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::becomes)).check();
+        out
+    }
+}
