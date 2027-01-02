@@ -100,3 +100,17 @@ pub extern fn round_trip(seed: u32) -> u32 {
     );
     assert!(ops.next().is_none(), "{body}");
 }
+
+#[test]
+fn finish_after_separate_writes() {
+    let source = include_str!("slot-image/separate-writes.prvb");
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    runs::refused(&source.replace("a[1].write(6);", ""), "P0312", "let one");
+}
