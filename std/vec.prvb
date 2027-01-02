@@ -67,8 +67,22 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
     pub fn len(&self) -> (n: usize)
         gives(@(n === len(Self::elems(snap!(self)))), @(n === length(model!(self))));
 
+    // How many more elements fit without allocating.
+    pub logic fn room(self: Snap<Self>) -> Nat;
+
     // How many elements fit without allocating.
-    pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
+    pub fn capacity(&self) -> (n: usize)
+        gives(@(n === len(Self::elems(snap!(self))) + Self::room(snap!(self))));
+
+    // Make room for at least this many more elements. Overflow or
+    // allocation failure leaves the elements and block unchanged.
+    pub fn reserve(&mut self, additional: usize) -> (r: Result<(), ()>)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+            @(matches!(snap!(r), Ok(_)) ==> additional <= Self::room(snap!(final!(self)))),
+        );
 
     // Appends `x`, or gives `x` back if the allocator has no room.
     pub fn push(&mut self, x: T) -> (r: Result<(), T>)

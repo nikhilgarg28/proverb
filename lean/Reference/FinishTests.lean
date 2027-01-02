@@ -1,3 +1,4 @@
+import Reference.ContractCallTests
 import Reference.FinishDiscardTests
 import Reference.FinishBorrowTests
 import Reference.FinishAggregateRules

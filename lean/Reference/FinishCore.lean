@@ -44,42 +44,42 @@ theorem checkSplitShaped {out edges tail site arms k} {j : JoinSummary T L}
 
 -- spec: core.check.loop
 theorem checkCycle {out edges tail site b k} {top exit : JoinSummary T L}
-    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
     (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved []
       (enterFlow K D S exit.listed exit.unavailable exit.params))
     (body : Checks K D h
-      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
-      (enterFlow K D S top.listed []) b edges)
+      (enterFlow K D S top.listed [] top.params) b edges)
     (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k tail)
     (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ tail) :
     Checks K D h J S (cycle site top exit b k) out := .loop first entered leaving body rest (by intro e he; cases he) emit
 
 -- spec: core.check.loop
 theorem checkCycleShaped {out edges tail site b k} {top exit : JoinSummary T L}
-    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
     (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved exit.shaped
       (shapedEntry K D S exit))
     (body : Checks K D h
-      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved, shaped := exit.shaped}) :: J)
-      (enterFlow K D S top.listed []) b edges)
+      (enterFlow K D S top.listed [] top.params) b edges)
     (rest : Checks K D h J (shapedEntry K D S exit) k tail)
     (keep : Retains K D S ("$loop" ++ site ++ ".exit") edges exit.shaped)
     (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ tail) :
     Checks K D h J S (cycle site top exit b k) out := .loop first entered leaving body rest keep emit
 
 theorem checkCycleNoExit {out edges site b} {top : JoinSummary T L}
-    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
     (leaving : Enters K D S [] (falseExit K site) [] [] [] (S.addLogic (falseExit K site)))
     (proof : K.hasType (S.addLogic (falseExit K site)).logic (K.var (falseExitName site)) K.falseProp)
     (body : Checks K D h
-      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := [], params := falseExit K site, base := S, unavailable := []}) :: J)
-      (enterFlow K D S top.listed []) b edges)
+      (enterFlow K D S top.listed [] top.params) b edges)
     (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ []) :
     Checks K D h J S (cycleNoExit K site top b) out :=
   .loop first entered leaving body (.absurd proof) (by intro e he; cases he) emit
@@ -701,7 +701,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
+      | some ``Stmt.assign | some ``Stmt.letE | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -721,6 +721,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       fresh := fresh + 1
   let result := Syntax.mkNumLit (toString (fresh - 1))
   let tactic ← match body.getAppFn.constName? with
+    | some ``Stmt.absurd => `(tactic| (apply Checks.absurd; rfl))
     | some ``Stmt.ret => `(tactic| (checkReturn))
     | some ``cycleNoExit => `(tactic| (
         apply checkCycleNoExit
@@ -790,6 +791,10 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         · exact fragmentValue _ _ _
         · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
         · ownedWrite))
+    | some ``Stmt.letE => `(tactic| (
+        apply Checks.letE
+        · freshId
+        · rfl))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
         · freshId
