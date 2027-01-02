@@ -9895,7 +9895,7 @@ impl<'p> Kernel<'p> {
 
     /// Keep the list and its length bound, forgetting UTF-8 validity.
     pub fn text_bytes(&self, st: &mut Store, t: Tm) -> Tm {
-        let e = int_ty(st, 8, false);
+        let e = Elems::ordinary(int_ty(st, 8, false));
         let r = text_range(st, self.usize());
         let xs = seq_list(st, e, r, t);
         let h = seq_proof(st, e, r, t);
