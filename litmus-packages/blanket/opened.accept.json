@@ -1,0 +1,14 @@
+{
+  "question": "Can a call use a blanket associated function at an opened witness?",
+  "spec": [
+    "core.check.evidence",
+    "core.check.trait",
+    "gen.any.no-impl"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::marker::Phantom;\n#[derive(Phantom)] struct Marker<F> {}\nfn marker<F>() -> Marker<F> { Marker {} }\ntrait A {fn a()->u32;}\nimpl A for u8 {fn a()->u32 {4u32}}\ntrait B {fn b()->u32;}\nimpl<T:A> B for T {fn b()->u32 {T::a()}}\ntrait C { fn c()->u32; }\nimpl<T:B> C for T { fn c()->u32 {T::b().wrapping_add(1u32)} }\nfn read<T:C>()->u32 {T::c()}\ntype Message = Any<|F:A| -> Marker<F>>;\nfn call(m: Message)->u32 {let Any::<F>(_p)=m; read<F>().wrapping_add(F::b())}\nfn main()->u32 {call(Any(marker<u8>()))}\n"
+  }
+}

@@ -394,9 +394,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         counts: false,
     }];
     scope.extend(tr.generics.iter().cloned());
-    if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
-        return unsupported(decl, "a trait with a const parameter");
-    }
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, sigs, id));
@@ -557,10 +554,9 @@ pub fn emit_impl(
         e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
-    // a derived trait's one implementation: its functions are called
-    // directly, as an inherent implementation's are (`gen.impl.no-blanket`)
+    // A direct method call can bypass a dictionary. Bounds and supertraits
+    // still need the implementation itself, including for a derived trait.
     let r#trait = match &imp.interface {
-        _ if imp.derived => None,
         None => None,
         Some((Def::Item(interface), _)) => {
             let Some(arguments) = imp.interface_args.clone() else {
@@ -2209,9 +2205,19 @@ impl<'a> Emit<'a> {
         };
         let parts = self.view.list(l).to_vec();
         if projected
-            && parts
-                .first()
-                .is_none_or(|&r| matches!(self.view.kind(r), Kind::Param(_)))
+            && parts.first().is_none_or(|&r| {
+                matches!(self.view.kind(r), Kind::Param(_))
+                    && !self.sigs.impls_of_trait.get(&item).is_some_and(|all| {
+                        all.matching(self.view.kind(r)).any(|i| {
+                            matches!(
+                                self.sigs
+                                    .interner
+                                    .global_kind(self.sigs.impls[i.0 as usize].self_ty),
+                                Kind::Param(_)
+                            )
+                        })
+                    })
+            })
         {
             return;
         }

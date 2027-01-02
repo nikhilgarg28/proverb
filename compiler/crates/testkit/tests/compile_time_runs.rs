@@ -107,3 +107,15 @@ fn main() -> u32 { let _ = shifted(); 0 }",
         [u128::MAX]
     );
 }
+
+#[test]
+fn a_generic_caller_supplies_a_blanket_implementation() {
+    // Only A is in scope in forward. Its call to read needs B, whose
+    // implementation calls A again after specialization.
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/blanket/evaluated.accept.json"
+    ))
+    .unwrap();
+    let source = case["files"]["app/src/lib.prvb"].as_str().unwrap();
+    assert_eq!(result(source, "main"), Ok(Val::Int(42)));
+}
