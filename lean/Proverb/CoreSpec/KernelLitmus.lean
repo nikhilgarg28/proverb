@@ -2484,6 +2484,65 @@ def partCases : List TraitCase :=
         (.endE "p" (.var "p" u8 (.assign p (.use (.const (.int 1 8 false false))) jump)))
         (.assign p (.use (.copy (loc "b"))) jump))) "core.check.join" ]
 
+/-- A name that only the way to a join point binds, in a type the join point
+is checked with (`core.check.join`). The body may bind the same name to
+something else. But for the one with a later parameter, each refused program
+would prove a falsehood. -/
+def pathNameCases : List TraitCase :=
+  let T : KTm := c "Bool.true"
+  let F : KTm := c "Bool.false"
+  let nat : KTm := c "Nat"
+  let isTrue (x : String) : KTy := .ty (eq boolTy (v x) T)
+  let o := loc "o"
+  let t := loc "t"
+  let r := loc "r"
+  let set (q : Place KTm KTy) (x : Operand KTm KTy) (k : S) : S := .assign q (.use x) k
+  let sink (k : S) : S :=
+    .var "s" .bool (.assign (loc "s") (.call { callee := .fn "sink" } [.val (.move (.field o "0"))] [] [] []) (.endE "s" k))
+  let claim : Sig := { spendSig (.tuple [opt, .bool]) with gives := [("pf", isTrue "result")] }
+  let done : S := .ret (.copy (.field o "1")) [.term (v "y")]
+  -- the way binds `o.1`, which is what the join point calls that field
+  let way (leave : S) : S := .letE "o.1" (.ty boolTy) T (sink leave)
+  let shaped (name : String) (body : S) : TraitCase :=
+    { name := s!"a parameter's type names a variable of the path, {name}", sig := claim, fns := [("pair_get", pairGetSig), ("sink", sinkSig)],
+      body := .unpack o body, expect := "core.check.join" }
+  -- `False` from `y : x = true` and `h : x = false`
+  let absurdity (x y h : KTm) : KTm :=
+    let isT (b : KTm) : KTm := apps (c "Bool.rec" [1]) [.lam boolTy (.sort 0), c "False", c "True", b]
+    let px := apps (c "Eq.rec" [0, 1]) [boolTy, x, .lam boolTy (.lam (eq boolTy x (.bound 0)) (.pi (isT (.bound 1)) (isT x))),
+      .lam (isT x) (.bound 0), T, y, c "True.intro"]
+    apps (c "Eq.rec" [0, 1]) [boolTy, x, .lam boolTy (.lam (eq boolTy x (.bound 0)) (isT (.bound 1))), px, F, h]
+  let tag (i : KTm) : Ty := .named "Tag" [] [i] []
+  let zero (k : S) : S := .assign r (.call { callee := .fn "zero" } [] [] [] []) k
+  let seen (q : String) : S := .var "s" .bool (.assign (loc "s")
+    (.call { callee := .fn "seen", indices := [v q] } [.shr r] [] ["z"] []) (.ret (.copy (loc "s")) [.term (v "z")]))
+  -- `zero() -> Tag<; 0>` and `seen<; n>(x: &Tag<; n>) -> (bool; pf: n = 0)`
+  let typed (name : String) (body : S) : TraitCase :=
+    { name := s!"a local's type names a variable of the path, {name}", expect := "core.check.join"
+      sig := { ret := .owned .bool, gives := [("pf", .ty (eq nat (.nat 1) (.nat 0)))] }
+      fns := [("pair_get", pairGetSig), ("zero", { params := [], ret := .owned (tag (.nat 0)) }),
+        ("seen", { generic := [("n", .ty nat)], params := [("x", .shr, tag (v "n"))], ret := .owned .bool
+                   gives := [("pf", .ty (eq nat (v "n") (.nat 0)))] })]
+      body := .var "r" (tag (v "q")) body }
+  [ shaped "a field's name after a join" (.join "j" [] [("y", isTrue "o.1")] done (way (.jump "j" [.term (refl boolTy T)]))),
+    shaped "a field's name after a loop" (.loop "l" [] [] [] [] [("y", isTrue "o.1")] (way (.break "l" [.term (refl boolTy T)])) done),
+    { name := "a parameter's type names a variable of the path, an absurd statement reached", expect := "core.check.join"
+      sig := { ret := .owned .bool }
+      body := .var "t" (.tuple [.bool, .bool]) (.unpack t (set (.field t "0") (.const (.bool true)) (set (.field t "1") (.const (.bool false))
+        (.join "j" [] [("y", isTrue "t.1")]
+          (.case (.copy (.field t "1")) "k" [("true", none, .ret (.const (.bool true)) []), ("false", none, .absurd (absurdity (v "t.1") (v "y") (v "k")))])
+          (.letE "t.1" (.ty boolTy) T (.clear (.field t "0") (.jump "j" [.term (refl boolTy T)]))))))) },
+    { name := "a parameter's type names a later parameter and a variable of the path", sig := keepSig, expect := "core.check.join"
+      body := .join "j" [] [("y", .ty (eq boolTy (v "h") (v "b"))), ("h", .ty boolTy)] (.ret (.copy (loc "b")) [.term (refl boolTy (v "b"))])
+        (.letE "h" (.ty boolTy) (v "b") (.jump "j" [.term (refl boolTy (v "b")), .term T])) },
+    { name := "a parameter's type names a listed variable, and the path binds its name", sig := keepSig, expect := "ok"
+      body := .var "p" .bool (.join "j" [("p", "pv")] [("y", .ty (eq boolTy (v "pv") (v "b")))] (.ret (.copy (loc "p")) [.term (v "y")])
+        (.letE "pv" (.ty boolTy) T (set (loc "p") (.copy (loc "b")) (.jump "j" [.term (refl boolTy (v "b"))])))) },
+    typed "a join" (.join "j" [("r", "rv")] [] (.letE "q" (.ty nat) (.nat 1) (seen "q"))
+      (.letE "q" (.ty nat) (.nat 0) (zero (.jump "j" [])))),
+    typed "a loop" (.loop "l" [] [] [] [("r", "rv")] [] (.letE "q" (.ty nat) (.nat 0) (zero (.break "l" [])))
+      (.letE "q" (.ty nat) (.nat 1) (seen "q"))) ]
+
 /-- A join's variable defined as the value every arrival leaves its place
 (`core.check.join`). -/
 def keepCases : List TraitCase := [
@@ -2494,7 +2553,7 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++ pathNameCases
 
 /-- Breaks may leave a common partial shape. The checker must infer it
 from the actual breaks and keep the missing field unavailable. -/
