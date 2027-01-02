@@ -13,7 +13,7 @@ import os, pathlib, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 proverb, work = sys.argv[1], pathlib.Path(sys.argv[2]).resolve() / "popular"
-START = """use rust::Rust;
+START = """use rust::prelude::Rust;
 use rust::helpers::same;
 use std::ops::abort;
 use std::perm::{Abort, Globals, Heap};
@@ -81,7 +81,7 @@ fn right(b: &[u8]) -> bool { if b.len() == 32 { b[0] == 0xba && b[31] == 0xad } 
     }
     check(rows == 2);""",
         "pub fn reader(text: &str) -> csv::Reader<std::io::Cursor<Vec<u8>>> { csv::Reader::from_reader(std::io::Cursor::new(text.into())) }\n"),
-    "toml": ('"0.9"', "use rust::toml::Table;\nuse rust::rust_std::str::FromStr;", "", """    match Table::from_str("[package]\\nname = \\"a\\"\\nyear = 2024") {
+    "toml": ('"0.9"', "use rust::toml::Table;\nuse rust::std::str::FromStr;", "", """    match Table::from_str("[package]\\nname = \\"a\\"\\nyear = 2024") {
         Ok(t) => {
             check(t.len() == 1);
             using t.lend() as r {
@@ -93,7 +93,7 @@ fn right(b: &[u8]) -> bool { if b.len() == 32 { b[0] == 0xba && b[31] == 0xad } 
         }
         Err(_) => abort(),
     }""", ""),
-    "flate2": ('"1"', "use rust::helpers::{Gz, UnGz, vec_of};\nuse rust::flate2::Compression;\nuse rust::rust_std::io::Write;", "", """    let mut z = Gz::new(vec_of(), Compression::default());
+    "flate2": ('"1"', "use rust::helpers::{Gz, UnGz, vec_of};\nuse rust::flate2::Compression;\nuse rust::std::io::Write;", "", """    let mut z = Gz::new(vec_of(), Compression::default());
     let input = [7u8; 1000];
     match z.write_all(&input[..]) { Ok(_) => {} Err(_) => abort() }
     let packed = match z.finish() { Ok(v) => { check(v.len() < 100); v } Err(_) => abort() };
@@ -108,7 +108,7 @@ fn right(b: &[u8]) -> bool { if b.len() == 32 { b[0] == 0xba && b[31] == 0xad } 
     m.sort_keys();
     check(m.get_index_of("b") == Some(1));""",
         "pub type Map = indexmap::IndexMap<String, u32>;\npub fn owned(s: &str) -> String { s.into() }\n"),
-    "num-bigint": ('"0.4"', "use rust::num_bigint::BigUint;\nuse rust::rust_std::ops::Mul;\nuse rust::rust_std::str::FromStr;", """
+    "num-bigint": ('"0.4"', "use rust::num_bigint::BigUint;\nuse rust::std::ops::Mul;\nuse rust::std::str::FromStr;", """
 fn number(text: &str) -> BigUint needs(&Rust) { match BigUint::from_str(&text) { Ok(n) => n, Err(_) => abort() } }
 """, """    let p = number("2").pow(100);
     check(same(&p.to_string().as_str(), "1267650600228229401496703205376"));
@@ -147,7 +147,7 @@ pub fn echo(text: &str) -> std::io::Result<String> {
     })
 }
 """),
-    "tokio-direct": ('{ package = "tokio", version = "1", features = ["net", "time", "io-util"] }', "use rust::tokio_direct::net::{TcpListener, TcpStream};\nuse rust::tokio_direct::io::{AsyncReadExt, AsyncWriteExt};\nuse rust::tokio_direct::time::sleep;\nuse rust::rust_std::time::Duration;", "", """    sleep(Duration::from_millis(5)).wait();
+    "tokio-direct": ('{ package = "tokio", version = "1", features = ["net", "time", "io-util"] }', "use rust::tokio_direct::net::{TcpListener, TcpStream};\nuse rust::tokio_direct::io::{AsyncReadExt, AsyncWriteExt};\nuse rust::tokio_direct::time::sleep;\nuse rust::std::time::Duration;", "", """    sleep(Duration::from_millis(5)).wait();
     let l = match TcpListener::bind("127.0.0.1:0") { Ok(l) => l, Err(_) => abort() };
     let at = match l.local_addr() { Ok(a) => a.to_string(), Err(_) => abort() };
     let mut s = match TcpStream::connect(&at.as_str()) { Ok(s) => s, Err(_) => abort() };

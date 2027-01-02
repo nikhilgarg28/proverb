@@ -7,7 +7,7 @@ mod lockfile;
 mod patches;
 mod resolution;
 pub mod rust_crates;
-mod rust_toolchain;
+pub(crate) mod rust_toolchain;
 mod script;
 mod sources;
 mod workspace;
@@ -557,6 +557,26 @@ fn select_inner(
         },
         workspace.as_ref(),
     )?;
+    let mut rust: BTreeSet<_> = rust.iter().map(rust_crates::Entry::name).collect();
+    if !rust.is_empty() {
+        let triple = options.platform.triple();
+        if options.target != options.platform.target() {
+            return Err(bad(
+                &path,
+                "Rust needs a target that rustc knows. Use --target without --pointer-width or --endian",
+            ));
+        }
+        if rust_toolchain::supports_std(triple) {
+            rust.insert("std".into());
+        } else if rust.contains("std") {
+            return Err(bad(
+                &path,
+                format!(
+                    "Rust has no standard library for {triple}. Remove `std = true` for this target"
+                ),
+            ));
+        }
+    }
     let feature_keys = feature_dependency_keys(
         &manifest,
         lib.into_iter()
@@ -578,7 +598,7 @@ fn select_inner(
         own_library,
         dependencies,
         features,
-        rust: rust.iter().map(rust_crates::Entry::name).collect(),
+        rust,
     }))
 }
 
@@ -818,7 +838,10 @@ fn dependencies(
         let crates = table.get(rust_crates::KEY).and_then(Value::as_table);
         crates.map_or_else(BTreeSet::new, |crates| crates.keys().cloned().collect())
     };
-    if let Some(key) = listed(shared).intersection(&listed(local)).next() {
+    if let Some(key) = listed(shared)
+        .intersection(&listed(local))
+        .find(|key| *key != "std")
+    {
         return Err(bad(
             path,
             format!("Rust crate `{key}` occurs in both unconditional tables"),

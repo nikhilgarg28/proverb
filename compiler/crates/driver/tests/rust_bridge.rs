@@ -174,7 +174,7 @@ fn slices_are_lent_without_a_copy() {
 fn rust_calls_a_proverb_type_that_may_abort() {
     let rust = "pub trait Keep { fn keep(&self, n: u32) -> bool; }
          pub fn count(upto: u32, k: &dyn Keep) -> u32 { (0..upto).filter(|n| k.keep(*n)).count() as u32 }";
-    let uses = "use rust::Rust;
+    let uses = "use rust::prelude::Rust;
 use rust::helpers::{Keep, count};
 struct Below { n: u32 }
 impl Keep for Below {
@@ -279,7 +279,7 @@ fn a_package_that_uses_rust_is_trusted_by_name() {
     );
     f.write(
         "near/src/lib.prvb",
-        "use rust::Rust;\nuse rust::helpers::one;\n\npub fn first() -> u32 needs(&Rust) { one() }\n",
+        "use rust::prelude::Rust;\nuse rust::helpers::one;\n\npub fn first() -> u32 needs(&Rust) { one() }\n",
     );
     f.fails(&["run"], "needs a `trusted` approval for version 0.1.0");
     f.write("Proverb.toml", &manifest(", trusted = \"=0.1.0\""));
@@ -701,7 +701,7 @@ fn a_rust_function_may_never_return() {
     f.main("use rust::helpers::take;", "    let _n = take(Ok(3));");
     f.fails(&["check"], "`rust::helpers::take`");
     f.main(
-        "use rust::Rust;\nuse rust::helpers::{End, quit, until};\nstruct Quits {}\nimpl End for Quits { fn end(&self, n: u32) -> ! needs(&Rust) { quit(i32::truncate(n)) } }",
+        "use rust::prelude::Rust;\nuse rust::helpers::{End, quit, until};\nstruct Quits {}\nimpl End for Quits { fn end(&self, n: u32) -> ! needs(&Rust) { quit(i32::truncate(n)) } }",
         "    let quits = Quits {};\n    let _n = until(&quits);",
     );
     let (output, said) = f.proverb(&["run"]);
@@ -748,7 +748,7 @@ fn rust_values_lie_in_place() {
 use std::mem::{align_of, size_of};
 struct Shelf { a: Book, n: u32, b: Book }
 impl Drop for Shelf {
-    type Needs = rust::Rust;
+    type Needs = rust::prelude::Rust;
     type NeedsMut = ();
     type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _a = self.a; let _b = self.b; }
@@ -834,13 +834,13 @@ fn main() {}
 /// Gives the number of the first thing that is wrong, or 0.
 const SHELVES: &str = r#"struct Pair { a: u64, b: u8 }
 struct Held { t: Token, n: u32 }
-impl Drop for Held { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+impl Drop for Held { type Needs = rust::prelude::Rust; type NeedsMut = (); type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
 struct Node { n: u32, kids: Shelf<Node> }
-impl Drop for Node { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+impl Drop for Node { type Needs = rust::prelude::Rust; type NeedsMut = (); type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _k = self.kids; } }
-fn held(n: u32) -> Held needs(&rust::Rust) { Held { t: Token::new(n), n: n } }
-fn plain() -> u32 needs(&rust::Rust) {
+fn held(n: u32) -> Held needs(&rust::prelude::Rust) { Held { t: Token::new(n), n: n } }
+fn plain() -> u32 needs(&rust::prelude::Rust) {
     if same(7u32) != 7 { return 1; }
     let p = same(Pair { a: 5, b: 6 });
     if p.a != 5 || p.b != 6 { return 2; }
@@ -858,7 +858,7 @@ fn plain() -> u32 needs(&rust::Rust) {
     match s.take() { Some(_) => { return 7; }, None => {} }
     0
 }
-fn owned() -> u32 needs(&rust::Rust) {
+fn owned() -> u32 needs(&rust::prelude::Rust) {
     {
         let mut s = Shelf::new();
         s.put(held(1)); s.put(held(2)); s.put(held(4));
@@ -877,7 +877,7 @@ fn owned() -> u32 needs(&rust::Rust) {
     if a.n != 2 || b.t.n() != 1 { return 24; }
     0
 }
-fn nested() -> u32 needs(&rust::Rust) {
+fn nested() -> u32 needs(&rust::prelude::Rust) {
     let mut top = Node { n: 1, kids: Shelf::new() };
     let mut mid = Node { n: 2, kids: Shelf::new() };
     mid.kids.put(Node { n: 3, kids: Shelf::new() });
@@ -895,7 +895,7 @@ fn nested() -> u32 needs(&rust::Rust) {
     if gone() != 16 { return 36; }
     0
 }
-fn lent() -> u32 needs(&rust::Rust) {
+fn lent() -> u32 needs(&rust::prelude::Rust) {
     let mut a = Shelf::new(); a.put(held(1));
     let mut b = Shelf::new(); b.put(held(2)); b.put(held(3));
     let n = using (a.lend(), b.lend()) as (x, y) { longer(x, y).count() };
@@ -904,7 +904,7 @@ fn lent() -> u32 needs(&rust::Rust) {
     if n != 3 { return 42; }
     0
 }
-fn all() -> u32 needs(&rust::Rust) {
+fn all() -> u32 needs(&rust::prelude::Rust) {
     let n = plain(); if n != 0 { return n; }
     let n = owned(); if n != 0 { return n; }
     let _ = gone();
@@ -978,8 +978,8 @@ pub fn longer<'a, T>(a: &'a Shelf<T>, b: &'a Shelf<T>) -> &'a Shelf<T> { if a.co
 #[test]
 #[ignore = "needs rustc-dev"]
 fn bounds_by_rust_traits_are_kept() {
-    let uses = "use rust::rust_std::collections::HashMap;
-use rust::rust_std::string::String as Text;
+    let uses = "use rust::std::collections::HashMap;
+use rust::std::string::String as Text;
 struct P { a: u32 }";
     let main = "    let k = 1u32;
     let mut a: HashMap<u32, P> = HashMap::new();
@@ -1014,29 +1014,29 @@ struct P { a: u32 }";
 #[ignore = "needs rustc-dev"]
 fn types_of_the_program_are_keys_of_rust() {
     let uses = "use rust::helpers::{fresh, least, two};
-use rust::rust_std::clone::Clone;
-use rust::rust_std::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
-use rust::rust_std::collections::{BTreeMap, HashMap};
-use rust::rust_std::default::Default;
-use rust::rust_std::hash::{Hash, Hasher};
+use rust::std::clone::Clone;
+use rust::std::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
+use rust::std::collections::{BTreeMap, HashMap};
+use rust::std::default::Default;
+use rust::std::hash::{Hash, Hasher};
 struct Key { a: u32, b: u64 }
 // `b` doesn't count
-impl PartialEq for Key { fn eq(&self, other: &Self) -> bool needs(&rust::Rust) { self.a == other.a } }
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool needs(&rust::prelude::Rust) { self.a == other.a } }
 impl Eq for Key {}
 impl Hash for Key {
-    fn hash<H: Hasher + ?Discard + ?Send>(&self, state: &mut H) needs(&rust::Rust) { self.a.hash(&mut state) }
+    fn hash<H: Hasher + ?Discard + ?Send>(&self, state: &mut H) needs(&rust::prelude::Rust) { self.a.hash(&mut state) }
 }
 // the greatest first
 impl Ord for Key {
-    fn cmp(&self, other: &Self) -> Ordering needs(&rust::Rust) {
+    fn cmp(&self, other: &Self) -> Ordering needs(&rust::prelude::Rust) {
         if self.a > other.a { Ordering::Less } else if self.a < other.a { Ordering::Greater } else { Ordering::Equal }
     }
 }
 impl PartialOrd for Key {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> needs(&rust::Rust) { Some(self.cmp(&other)) }
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> needs(&rust::prelude::Rust) { Some(self.cmp(&other)) }
 }
-impl Default for Key { fn default() -> Self needs(&rust::Rust) { Key { a: 77, b: 0 } } }
-impl Clone for Key { fn clone(&self) -> Self needs(&rust::Rust) { Key { a: self.a.wrapping_add(1), b: self.b } } }";
+impl Default for Key { fn default() -> Self needs(&rust::prelude::Rust) { Key { a: 77, b: 0 } } }
+impl Clone for Key { fn clone(&self) -> Self needs(&rust::prelude::Rust) { Key { a: self.a.wrapping_add(1), b: self.b } } }";
     let f = Fixture::new(
         "pub fn least<T: Ord>(a: T, b: T) -> T { if a < b { a } else { b } }
          pub fn fresh<T: Default>() -> T { T::default() }
@@ -1111,17 +1111,17 @@ fn types_of_the_program_implement_traits_of_a_crate() {
             "use rust::helpers::{{around, {with}, named, read, right, test, watch, watch_it, Shape, Sink, Watch}};
 struct Sq {{ side: u32 }}
 impl Shape for Sq {{
-    fn area(&self) -> u64 needs(&rust::Rust) {{ (self.side as u64).wrapping_mul(self.side as u64) }}
-    fn grow(&mut self, by: u32) needs(&rust::Rust) {{ self.side = self.side.wrapping_add(by); }}
-    fn name(&self) -> Option<char> needs(&rust::Rust) {{ Some('q') }}
-    fn split(self) -> (Self, Self) needs(&rust::Rust) {{ (Sq {{ side: 1 }}, Sq {{ side: self.side }}) }}
-    fn parse(text: &str) -> Result<Self, u8> needs(&rust::Rust) {{ if text.len() == 3 {{ Ok(Sq {{ side: 3 }}) }} else {{ Err(4u8) }} }}
-    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) {{ {show} }}
+    fn area(&self) -> u64 needs(&rust::prelude::Rust) {{ (self.side as u64).wrapping_mul(self.side as u64) }}
+    fn grow(&mut self, by: u32) needs(&rust::prelude::Rust) {{ self.side = self.side.wrapping_add(by); }}
+    fn name(&self) -> Option<char> needs(&rust::prelude::Rust) {{ Some('q') }}
+    fn split(self) -> (Self, Self) needs(&rust::prelude::Rust) {{ (Sq {{ side: 1 }}, Sq {{ side: self.side }}) }}
+    fn parse(text: &str) -> Result<Self, u8> needs(&rust::prelude::Rust) {{ if text.len() == 3 {{ Ok(Sq {{ side: 3 }}) }} else {{ Err(4u8) }} }}
+    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::prelude::Rust) {{ {show} }}
 }}
 struct Two<T> {{ x: T, y: T }}
-impl<T: Watch> Watch for Two<T> {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.x.seen(n).wrapping_add(self.y.seen(1)) }} }}
+impl<T: Watch> Watch for Two<T> {{ fn seen(&self, n: u32) -> u32 needs(&rust::prelude::Rust) {{ self.x.seen(n).wrapping_add(self.y.seen(1)) }} }}
 struct Plus {{ a: u32 }}
-impl Watch for Plus {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.a.wrapping_add(n) }} }}"
+impl Watch for Plus {{ fn seen(&self, n: u32) -> u32 needs(&rust::prelude::Rust) {{ self.a.wrapping_add(n) }} }}"
         )
     };
     let main = "    let (n, a, b) = test(Sq { side: 3 });
@@ -1153,7 +1153,7 @@ impl Watch for Plus {{ fn seen(&self, n: u32) -> u32 needs(&rust::Rust) {{ self.
     f.main(
         "use rust::helpers::{watch_it, Watch};
 struct P { a: u32 }
-impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend) { n } }",
+impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::prelude::Rust, &mut Suspend) { n } }",
         "",
     );
     f.fails(&["check"], "seen");
@@ -1248,8 +1248,8 @@ fn types_named_through_a_trait_keep_their_lifetimes() {
 fn the_caller_picks_lists_and_results() {
     let uses =
         "use rust::helpers::{letters, names, lengths, sum_of, Bag, Chars, Gives, Numbers, Only};
-use rust::rust_std::string::String as Text;
-use rust::rust_std::vec::Vec as List;";
+use rust::std::string::String as Text;
+use rust::std::vec::Vec as List;";
     let f = Fixture::new(
         "pub struct Name(String);
          impl From<String> for Name { fn from(x: String) -> Self { Name(x) } }
@@ -1335,7 +1335,7 @@ use rust::rust_std::vec::Vec as List;";
 #[ignore = "needs rustc-dev"]
 fn a_key_is_looked_up_by_text() {
     let uses = "use rust::helpers::{Bag, Tin, twice};
-use rust::rust_std::string::String as Text;
+use rust::std::string::String as Text;
 struct P { a: u32 }";
     let f = Fixture::new(
         "use std::borrow::Borrow;
@@ -1612,10 +1612,10 @@ impl Drop for Busy { type Needs = (); type NeedsMut = std::thread::Suspend; type
          pub fn lose<T>(x: T, f: impl FnOnce(T) -> T) -> T { drop(f); x }",
         uses,
         "    let (t, u) = (Token::new(5), Token::new(6));
-    check(once(2u32, [t, u] |x: u32| -> u32 needs(&rust::Rust) { x.wrapping_add(t.n()).wrapping_add(u.n()) }) == 13);
+    check(once(2u32, [t, u] |x: u32| -> u32 needs(&rust::prelude::Rust) { x.wrapping_add(t.n()).wrapping_add(u.n()) }) == 13);
     check(alive() == 0);
     let t = Token::new(6);
-    check(lose(1u32, [t] |x: u32| -> u32 needs(&rust::Rust) { x.wrapping_add(t.n()) }) == 1);
+    check(lose(1u32, [t] |x: u32| -> u32 needs(&rust::prelude::Rust) { x.wrapping_add(t.n()) }) == 1);
     check(alive() == 0);
     let t = Token::new(8);
     let back = once(1u32, [t] |_x| -> Token { t });
@@ -1625,7 +1625,7 @@ impl Drop for Busy { type Needs = (); type NeedsMut = std::thread::Suspend; type
         let mut jobs = Jobs::new();
         let t = Token::new(7);
         let mut all = 0u32;
-        jobs.add([t, mut all] |x: u32| -> u32 needs(&rust::Rust) { all = all.wrapping_add(x).wrapping_add(t.n()); all });
+        jobs.add([t, mut all] |x: u32| -> u32 needs(&rust::prelude::Rust) { all = all.wrapping_add(x).wrapping_add(t.n()); all });
         check(jobs.run(1) == 8 && jobs.run(1) == 16 && alive() == 1);
     }
     check(alive() == 0);",
@@ -1887,24 +1887,24 @@ fn rust_keeps_closures_of_the_program() {
         "use rust::helpers::{apply, change, count, forward, left, look, maybe, never, once, there, twice, weigh, Jobs, Kept, Number, Seen, Shape, Sink, Token};
 use rust::{rust_FnMut_u32_u32, rust_FnOnce_T0_T1, rust_FnOnce_u32_u32};
 struct Point { x: u32, t: Token }
-impl Drop for Point { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+impl Drop for Point { type Needs = rust::prelude::Rust; type NeedsMut = (); type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
 impl rust_FnMut_u32_u32 for Point {
-    fn call(&mut self, x: u32) -> u32 needs(&rust::Rust) { self.x = self.x.wrapping_add(x); self.x.wrapping_add(self.t.n()) }
+    fn call(&mut self, x: u32) -> u32 needs(&rust::prelude::Rust) { self.x = self.x.wrapping_add(x); self.x.wrapping_add(self.t.n()) }
 }
 struct Once { t: Token }
-impl Drop for Once { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+impl Drop for Once { type Needs = rust::prelude::Rust; type NeedsMut = (); type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
-impl rust_FnOnce_u32_u32 for Once { fn call(self, x: u32) -> u32 needs(&rust::Rust) { self.t.n().wrapping_add(x) } }
+impl rust_FnOnce_u32_u32 for Once { fn call(self, x: u32) -> u32 needs(&rust::prelude::Rust) { self.t.n().wrapping_add(x) } }
 struct Both { n: u32 }
-impl rust_FnOnce_T0_T1<u32> for Both { type Output = u32; fn call(self, x: u32) -> u32 needs(&rust::Rust) { x.wrapping_add(self.n) } }
-impl rust_FnOnce_T0_T1<u64> for Both { type Output = bool; fn call(self, x: u64) -> bool needs(&rust::Rust) { x == 9 } }
+impl rust_FnOnce_T0_T1<u32> for Both { type Output = u32; fn call(self, x: u32) -> u32 needs(&rust::prelude::Rust) { x.wrapping_add(self.n) } }
+impl rust_FnOnce_T0_T1<u64> for Both { type Output = bool; fn call(self, x: u64) -> bool needs(&rust::prelude::Rust) { x == 9 } }
 struct Inner { a: u32 }
-impl Shape for Inner { fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) { to.put(\"abc\") } }
+impl Shape for Inner { fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::prelude::Rust) { to.put(\"abc\") } }
 struct Outer { a: u32 }
 impl Shape for Outer {
     // a sink of another type is used while this one is
-    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) {
+    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::prelude::Rust) {
         let a = to.put(\"abc\");
         let s = Inner { a: 1 };
         let b = forward(&s, [] |t| -> usize { t.len() });
@@ -1912,7 +1912,7 @@ impl Shape for Outer {
         to.put(\"d\")
     }
 }
-fn all() -> u32 needs(&rust::Rust) {
+fn all() -> u32 needs(&rust::prelude::Rust) {
     let k = 3u32;
     if twice([k] |x: u32| -> u32 { x.wrapping_mul(k) }) != 9 { return 1; }
     if there([k] |x: u32| -> u32 { x.wrapping_mul(k) }) != 21 { return 2; }
@@ -1960,8 +1960,9 @@ fn all() -> u32 needs(&rust::Rust) {
     f.succeeds(&["run", "--backend", "c"]);
 
     let refused = |names: &str, body: &str, why: &str| {
-        let text =
-            format!("use rust::helpers::{{{names}}};\nfn go() needs(&rust::Rust) {{ {body} }}");
+        let text = format!(
+            "use rust::helpers::{{{names}}};\nfn go() needs(&rust::prelude::Rust) {{ {body} }}"
+        );
         f.main(&text, "");
         f.fails(&["check"], why);
     };
@@ -2015,7 +2016,7 @@ fn slices_of_any_type_cross() {
         "use rust::helpers::{flags, lens, sums, Book, change, count, first, many, none, swap, tail, Bag};
 struct Point { x: u32, y: u8 }
 fn sum(all: &[Point]) -> u32 { let mut n = 0u32; for i in 0..all.len() { n = n.wrapping_mul(10).wrapping_add(all[i].x); } n }
-fn go() -> u32 needs(&rust::Rust) {
+fn go() -> u32 needs(&rust::prelude::Rust) {
     let mut a = [Point { x: 1, y: 1 }, Point { x: 2, y: 1 }, Point { x: 3, y: 1 }];
     if count(&a[..]) != 3 { return 1; }
     if count(&a[1..2]) != 1 { return 2; }
@@ -2080,7 +2081,7 @@ fn rust_keeps_text_that_lives_forever() {
         FOREVER,
         "use rust::helpers::{bytes, keep, Names};
 struct Point { x: u32 }
-fn go() -> u32 needs(&rust::Rust) {
+fn go() -> u32 needs(&rust::prelude::Rust) {
     let mut n = Names::new();
     n.add(\"one\");
     n.add(\"three\");
@@ -2097,7 +2098,7 @@ fn go() -> u32 needs(&rust::Rust) {
     f.succeeds(&["run", "--backend", "c"]);
     // text that the program may let go
     f.main(
-        "use rust::helpers::Names;\nfn add(n: &mut Names, name: &str) needs(&rust::Rust) { n.add(name) }",
+        "use rust::helpers::Names;\nfn add(n: &mut Names, name: &str) needs(&rust::prelude::Rust) { n.add(name) }",
         "",
     );
     f.fails(&["check"], "Static<str>");
@@ -2130,7 +2131,7 @@ fn bounds_of_types_are_declared_once() {
          }";
     // the bridge reads the methods whose names the program calls
     let uses = "use rust::helpers::{sing, Choir, Text, Trouble};
-fn none(_x: Option<Choir<Trouble>>) needs(&rust::Rust) {}
+fn none(_x: Option<Choir<Trouble>>) needs(&rust::prelude::Rust) {}
 struct Me { n: u32 }
 impl Me {
     fn other(&self) -> u32 { self.n }
@@ -2219,14 +2220,14 @@ fn what_borrows_has_no_bounds_by_rust_traits() {
          pub struct Keep<T> { x: T }
          impl<T: PartialEq> Keep<T> { pub fn same(&self) -> bool { self.x == self.x } }",
         "use rust::helpers::Keep;
-fn later(x: &Keep<u32>) -> bool needs(&rust::Rust) { x.same() }",
+fn later(x: &Keep<u32>) -> bool needs(&rust::prelude::Rust) { x.same() }",
         "",
     );
     f.succeeds(&["check"]);
     f.main(
         "use rust::helpers::{Keep, Part};
 use std::lifetime::Lifetime;
-fn later<k: Lifetime>(x: &Keep<Part<k>>) -> bool needs(&rust::Rust) { x.same() }",
+fn later<k: Lifetime>(x: &Keep<Part<k>>) -> bool needs(&rust::prelude::Rust) { x.same() }",
         "",
     );
     f.fails(&["check"], "does not satisfy `rust_PartialEq`");
@@ -2395,8 +2396,8 @@ fn usual_first_examples_cross() {
     let f = Fixture::new(
         USUAL,
         "use rust::helpers::{Big, Down, Packer, Pair, Same, Tool};
-use rust::rust_std::io::Write;
-use rust::rust_std::vec::Vec;
+use rust::std::io::Write;
+use rust::std::vec::Vec;
 struct Point { x: u32 }",
         "    let mut all = 0u32;
     for n in Down::from_top(3) { all = all.wrapping_mul(10).wrapping_add(n); }
@@ -2470,7 +2471,7 @@ fn arithmetic_in_types_is_said_of_the_types_that_need_it() {
     );
     f.main(
         "use rust::typenum::{plain, Buffer, Digit, End, Hash, One, Zero};
-fn room(x: &Buffer<Digit<Digit<Digit<Digit<End, One>, Zero>, Zero>, Zero>>) -> usize needs(&rust::Rust) { x.room() }",
+fn room(x: &Buffer<Digit<Digit<Digit<Digit<End, One>, Zero>, Zero>, Zero>>) -> usize needs(&rust::prelude::Rust) { x.room() }",
         "    let b = Hash::new().buffer();\n    check(room(&b) == 8);
     let p = plain<Digit<Digit<End, One>, One>>();
     check(p.size() == 3);",
@@ -2579,4 +2580,40 @@ fn nothing_outside_turns_off_the_abort() {
     assert!(said.contains("lost"), "{said}");
     let said = aborts("RUSTFLAGS", "-Cpanic=unwind");
     assert!(said.contains("has to end a Proverb program"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_std_packages() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages/rust-std");
+    for file in fs::read_dir(cases).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let f = Fixture(tempfile::tempdir().unwrap());
+        let entry = proverb_testkit::package_fixture::materialize(
+            &f.0.path().join("case"),
+            data["entry"].as_str().unwrap(),
+            &serde_json::from_value(data["files"].clone()).unwrap(),
+        )
+        .unwrap();
+        let expected = data["error"]["contains"].as_str();
+        let action = if expected.is_some() { "check" } else { "run" };
+        let output = f.command(&[action]).current_dir(entry).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.status.success(),
+            expected.is_none(),
+            "{path:?}: {text}"
+        );
+        if let Some(expected) = expected {
+            assert!(text.contains(expected), "{path:?}: {text}");
+        }
+    }
 }

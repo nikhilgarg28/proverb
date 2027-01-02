@@ -17,6 +17,20 @@ pub struct Declaration {
 }
 
 impl Declaration {
+    /// Rust requires approval even when no item was imported.
+    pub fn rust(unit: &crate::manifest::Selected) -> Option<Self> {
+        let name = unit
+            .rust
+            .iter()
+            .find(|name| *name != "std")
+            .or_else(|| unit.rust.first())?;
+        Some(Self {
+            kind: "Rust dependency",
+            name: name.clone(),
+            file: unit.manifest.clone(),
+        })
+    }
+
     /// The first one in a file.
     pub fn of(file: &FileInput) -> Option<Self> {
         file.parsed.tree.all().find_map(|node| {

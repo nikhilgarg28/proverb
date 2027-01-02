@@ -185,12 +185,12 @@ fn a_crate_is_listed_once_for_one_target() {
 #[test]
 fn packages_share_one_resolution() {
     let f = Fixture::new(
-        "[dependencies]\nnear = { path = \"../near\" }\n\
+        "[dependencies]\nnear = { path = \"../near\", trusted = \"1\" }\n\
          [dependencies.rust]\nhelpers = { path = \"../helpers\" }\n",
     );
     f.package(
         "near",
-        "[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"1\" }\n",
+        "version = \"1.0.0\"\n[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"1\" }\n",
     );
     f.rust("helpers", "helpers", "");
     f.accepts(&[]);
@@ -199,7 +199,7 @@ fn packages_share_one_resolution() {
 
     f.package(
         "near",
-        "[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"2\" }\n",
+        "version = \"1.0.0\"\n[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"2\" }\n",
     );
     let output = f.check(&[]);
     assert!(!output.status.success());
@@ -388,5 +388,160 @@ fn cargo_runs_on_the_crates_of_the_program() {
         said(&build).contains("takes `tree` or `update`"),
         "{}",
         said(&build)
+    );
+}
+
+#[test]
+fn std_is_a_switch_and_does_not_change_the_lock() {
+    let f = Fixture::new("");
+    f.accepts(&[]);
+    let before = f.read(LOCK);
+    f.package("app", "[dependencies.rust]\nstd = true\n");
+    f.accepts(&["--frozen"]);
+    assert_eq!(f.read(LOCK), before);
+    assert!(
+        !f.0.path()
+            .join("app/target/proverb-cache/rust/Cargo.toml")
+            .exists()
+    );
+    f.package(
+        "app",
+        "[dependencies.rust]\nstd = true\n[lib.dependencies.rust]\nstd = true\n",
+    );
+    f.accepts(&[]);
+    for value in [
+        "false",
+        "\"1\"",
+        "{ workspace = true }",
+        "{ package = \"helpers\" }",
+    ] {
+        f.package("app", &format!("[dependencies.rust]\nstd = {value}\n"));
+        f.refuses(&[], "std = true");
+    }
+}
+
+#[test]
+fn std_and_a_listed_crate_can_share_a_table() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
+    f.rust("app/rust", "helpers", "");
+    f.accepts(&[]);
+    let before = f.read(LOCK);
+    f.package(
+        "app",
+        "[dependencies.rust]\nhelpers = { path = \"rust\" }\nstd = true\n",
+    );
+    f.accepts(&["--frozen"]);
+    assert_eq!(f.read(LOCK), before);
+}
+
+#[test]
+fn only_an_active_std_switch_needs_rust() {
+    let f = Fixture::new(
+        "[dev-dependencies.rust]\nstd = true\n\
+        [target.'cfg(windows)'.dependencies.rust]\nstd = true\n",
+    );
+    let without_rust = || {
+        f.command(&["--offline"])
+            .env("PROVERB_RUST", f.0.path())
+            .output()
+            .unwrap()
+    };
+    let output = without_rust();
+    assert!(output.status.success(), "{}", said(&output));
+    for text in [
+        "use rust::std::vec::Vec;",
+        "pub type Bytes = rust::std::vec::Vec<u8>;",
+    ] {
+        f.write("app/src/lib.prvb", text);
+        let output = without_rust();
+        let why = said(&output);
+        assert!(!output.status.success());
+        for expected in [
+            "std = true",
+            "[dependencies.rust]",
+            "[dev-dependencies.rust]",
+        ] {
+            assert!(why.contains(expected), "{why}");
+        }
+        assert!(!why.contains("PROVERB_RUST"), "{why}");
+    }
+    f.package("app", "[dependencies.rust]\nstd = true\n");
+    let output = without_rust();
+    assert!(
+        !output.status.success() && said(&output).contains("PROVERB_RUST"),
+        "{}",
+        said(&output)
+    );
+    f.refuses(
+        &["--target", "thumbv7em-none-eabi"],
+        "Rust has no standard library for thumbv7em-none-eabi",
+    );
+}
+
+#[test]
+fn approving_std_does_not_turn_it_on_for_the_caller() {
+    let f = Fixture::new("[dependencies]\nnear = { path = \"../near\" }\n");
+    f.package(
+        "near",
+        "version = \"1.0.0\"\n[dependencies.rust]\nstd = true\n",
+    );
+    f.refuses(&[], "needs a `trusted` approval for version 1.0.0");
+    f.package(
+        "app",
+        "[dependencies]\nnear = { path = \"../near\", trusted = \"=1.0.0\" }\n",
+    );
+    f.accepts(&[]);
+    f.write("app/src/lib.prvb", "pub use rust::std::vec::Vec;\n");
+    f.refuses(&[], "std = true");
+}
+
+/// Exercise Cargo, both generated packages and name resolution on machines
+/// without rustc-dev. Only rustc's description of the requested item is fixed.
+#[test]
+fn a_std_only_view_exports_the_prelude_and_keeps_proverbs_std() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("[dependencies.rust]\nstd = true\n");
+    f.write(
+        "app/src/lib.prvb",
+        "pub use rust::std::time::Stamp;\npub use rust::prelude::Rust;\n",
+    );
+    let wrapper = f.0.path().join("describe");
+    f.write(
+        "describe",
+        r#"#!/bin/sh
+set -eu
+case "$*" in
+  *"--crate-name proverb_rust_names"*)
+    grep -qx 'use std::time::Stamp' "$PROVERB_BRIDGE_USED"
+    root="$PROVERB_BRIDGE_TO/proverb/src"
+    mkdir -p "$root/rust_std"
+    printf 'pub mod rust_std;\nuse std::perm::Abort;\npub type Rust = Abort;\n' > "$root/lib.prvb"
+    echo 'pub mod time;' > "$root/rust_std/mod.prvb"
+    echo 'pub struct Stamp {}' > "$root/rust_std/time.prvb"
+    : > "$PROVERB_BRIDGE_TO/generic.txt"
+    ;;
+esac
+exec "$@"
+"#,
+    );
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = || {
+        f.command(&["--offline"])
+            .env("PROVERB_RUST", sysroot())
+            .env("PROVERB_RUST_BRIDGE", &wrapper)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(output.status.success(), "{}", said(&output));
+    f.write(
+        "app/src/lib.prvb",
+        "pub use rust::std::time::Stamp;\npub use rust::rust_std::time::Stamp as Old;\n",
+    );
+    let output = run();
+    assert!(
+        !output.status.success() && said(&output).contains("rust_std"),
+        "{}",
+        said(&output)
     );
 }

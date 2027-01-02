@@ -83,14 +83,10 @@ impl Callbacks for Ask {
         let shim = print::only_here(&shim, &mut files, &names);
         // This crate names each of them as `pub extern crate`, and the library
         // has them under the same names.
-        let shim = shim
-            .replace("crate::rust_std::", "std::")
-            .replace("crate::", "");
+        let shim = shim.replace("crate::", "");
         write(&self.to.join("shim/src/lib.rs"), &shim);
         let table = files.remove("generic.txt").unwrap_or_default();
-        let table = table
-            .replace("crate::rust_std::", "std::")
-            .replace("crate::", "");
+        let table = table.replace("crate::", "");
         write(&self.to.join("generic.txt"), &table);
         for (path, text) in files {
             write(&self.to.join("proverb").join(path), &text);

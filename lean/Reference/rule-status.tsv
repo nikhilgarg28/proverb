@@ -1041,7 +1041,7 @@ rust.claims	outside the fragment
 rust.drop	outside the fragment
 rust.generic	outside the fragment
 rust.generic.bounds	outside the fragment
-rust.generic.bytes	outside the fragment
+rust.generic.bytes	outside the fragment		The model does not cover Rust bridge types.
 rust.generic.implement	outside the fragment
 rust.generic.implement.lifetimes	outside the fragment
 rust.generic.instances	outside the fragment
@@ -1055,9 +1055,9 @@ rust.generic.type	outside the fragment
 rust.generic.types	outside the fragment
 rust.generic.values	outside the fragment
 rust.instances	outside the fragment
-rust.names	outside the fragment
+rust.names	outside the fragment		The model does not cover Rust bridge modules.
 rust.never	outside the fragment
-rust.package	outside the fragment
+rust.package	outside the fragment		The model does not cover Rust dependency tables.
 rust.panic	outside the fragment
 rust.references	outside the fragment
 rust.references.checked	outside the fragment
@@ -1066,10 +1066,10 @@ rust.references.mut	outside the fragment
 rust.resolve	outside the fragment
 rust.rights	outside the fragment
 rust.rights.stated	outside the fragment
-rust.std	outside the fragment
+rust.std	outside the fragment		The model does not cover scope of the Rust standard library.
 rust.threads	outside the fragment
 rust.threads.stay	outside the fragment
-rust.toolchain	outside the fragment
+rust.toolchain	outside the fragment		The model does not cover Rust toolchain selection.
 rust.types	outside the fragment
 rust.types.arrays	outside the fragment
 rust.types.copied	outside the fragment

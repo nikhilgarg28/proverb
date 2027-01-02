@@ -24,7 +24,7 @@ pub struct Crates {
     /// What Cargo's lock file holds, which `Proverb.lock` keeps.
     pub lock: Table,
     /// The folder of the Rust to use, and of what is made for Rust.
-    pub toolchain: PathBuf,
+    pub toolchain: std::sync::OnceLock<PathBuf>,
     pub folder: PathBuf,
     /// By name in Proverb. An entry is written as in a cargo manifest.
     pub listed: BTreeMap<String, Listed>,
@@ -63,6 +63,50 @@ impl Entry {
     }
 }
 
+/// Leave the toolchain switch out of the local manifest checksum too.
+/// Prune only the tables made empty by dropping that switch.
+pub(super) fn without_std(manifest: &mut Table) {
+    fn remove(scope: &mut Table, path: &[&str]) -> bool {
+        let Some((key, rest)) = path.split_first() else {
+            return scope.remove("std").is_some();
+        };
+        let Some(child) = scope.get_mut(*key).and_then(Value::as_table_mut) else {
+            return false;
+        };
+        let changed = remove(child, rest);
+        if changed && child.is_empty() {
+            scope.remove(*key);
+        }
+        changed
+    }
+    fn strip(scope: &mut Table) {
+        remove(scope, &["dependencies", KEY]);
+        remove(scope, &["dev-dependencies", KEY]);
+        if let Some(targets) = scope.get_mut("target").and_then(Value::as_table_mut) {
+            let before = targets.len();
+            targets.retain(|_, target| {
+                !target
+                    .as_table_mut()
+                    .is_some_and(|t| remove(t, &["dependencies", KEY]) && t.is_empty())
+            });
+            if before > 0 && targets.is_empty() {
+                scope.remove("target");
+            }
+        }
+    }
+    strip(manifest);
+    if let Some(lib) = manifest.get_mut("lib").and_then(Value::as_table_mut) {
+        strip(lib);
+    }
+    for kind in ["bin", "test"] {
+        if let Some(items) = manifest.get_mut(kind).and_then(Value::as_array_mut) {
+            for item in items.iter_mut().filter_map(Value::as_table_mut) {
+                strip(item);
+            }
+        }
+    }
+}
+
 /// The table that holds an entry.
 pub struct Place<'a> {
     pub owner: &'a str,
@@ -87,7 +131,15 @@ pub(super) fn read(
     crates
         .iter()
         .map(|(key, value)| {
-            let mut value = entry(key, value, path)?;
+            let mut value = if key == "std" {
+                if value.as_bool() != Some(true) {
+                    return Err(bad(path, "Rust's standard library comes with Rust. Write `std = true` to use it"));
+                }
+                // Keep the scope like any other entry, but never pass it to Cargo.
+                Table::new()
+            } else {
+                entry(key, value, path)?
+            };
             let mut directory = path;
             if let Some(inherits) = value.remove("workspace") {
                 if inherits != Value::Boolean(true) {
@@ -210,6 +262,22 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     if packages.iter().all(|package| package.entries.is_empty()) {
         return Ok(None);
     }
+    // Resolution visits even unselected tests, targets and workspace members.
+    // With only std there are no versions to resolve. Find Rust at build time.
+    if packages
+        .iter()
+        .flat_map(|p| p.entries)
+        .all(|entry| entry.key == "std")
+    {
+        return Ok(Some(Crates {
+            lock: Table::new(),
+            toolchain: Default::default(),
+            folder: request.cache_root.join("rust"),
+            listed: BTreeMap::new(),
+            found: BTreeMap::new(),
+            tokio: BTreeSet::new(),
+        }));
+    }
     if !request.whole_target {
         return Err(bad(
             request.root,
@@ -283,7 +351,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     let (found, tokio) = libraries(&metadata, &listed);
     Ok(Some(Crates {
         lock,
-        toolchain,
+        toolchain: toolchain.into(),
         folder,
         listed,
         found,
@@ -319,7 +387,7 @@ fn write_workspace<'a>(packages: &[Package<'a>], folder: &Path) -> Result<Vec<Me
     let mut names = BTreeSet::new();
     for package in packages {
         let mut owners: BTreeMap<&str, Vec<&Entry>> = BTreeMap::new();
-        for entry in package.entries {
+        for entry in package.entries.iter().filter(|e| e.key != "std") {
             owners.entry(&entry.owner).or_default().push(entry);
         }
         for (owner, entries) in owners {
