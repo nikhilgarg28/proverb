@@ -790,6 +790,7 @@ mod tests {
             foreign: false,
             merged: false,
             order: None,
+            closed: vec![],
         };
         for mutate in [
             |d: &mut StructDecl| d.linear = true,
@@ -862,6 +863,7 @@ mod tests {
             foreign: false,
             merged: false,
             order: None,
+            closed: vec![],
         });
         use crate::proof_kernel::{Definition, Level, Term};
         let mut ty = Term::Sort {
