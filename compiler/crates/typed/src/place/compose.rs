@@ -1219,7 +1219,7 @@ impl Placer<'_> {
                 actual.len()
             ));
         }
-        for (i, (arg, ty)) in actual.iter().zip(types).enumerate() {
+        for (i, (arg, ty)) in actual.iter_mut().zip(types).enumerate() {
             let (expected, role) = match view {
                 View::Value => (*ty, Role::Runtime),
                 View::Snapshot => (self.t.ty(Ty::Snap(*ty)), Role::Term),
@@ -1233,6 +1233,27 @@ impl Placer<'_> {
                     Role::Term,
                 ),
             };
+            // A stored Var<Any> element is initially a move. Once the
+            // binder is known to have exactly the required ModelOf<T>
+            // type, read that logical local directly. No runtime value
+            // or computation can stand for a payload's model here.
+            if matches!(view, View::Model(_))
+                && arg.ty == expected
+                && let ExprKind::Use {
+                    mode: UseMode::Placed,
+                    place,
+                } = &arg.kind
+                && let ExprKind::Local(local) = place.kind
+                && place.ty == expected
+                && self
+                    .t
+                    .locals
+                    .get(local.0 as usize)
+                    .is_some_and(|l| l.ty == expected)
+            {
+                arg.kind = ExprKind::Local(local);
+                arg.role = Role::Term;
+            }
             if arg.ty != expected || arg.role != role {
                 return self.refuse(format!(
                     "argument {} of variant `{name}` has the wrong type",

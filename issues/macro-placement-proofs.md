@@ -96,3 +96,27 @@ one payload in the model constructor at a time, an element fragment needs
 to carry the logical binder of the substitution with the payload's model
 type. A runtime variable substitution cannot do that. Keep the controls
 for swapped payloads and for reading proof variables as runtime values.
+
+### Transport through enum constructors, 2027-01-02
+
+Standard-library Clone now uses the pattern equation to obtain the model
+of the selected constructor. Each payload clone returns a proof about its
+model. The loop calls `replace_payload` with that proof and a function
+that rebuilds the model with the earlier copies and the later inputs.
+Congruence and transitivity update the equality after each copy. The
+empty variant needs only the pattern equation. There is no final request
+to find the equality of the whole result.
+
+An element carrying a model local through `Var<Any>` initially looks like
+a move. Only a bare local whose declaration, place and argument all have
+the exact model projection of the payload may become a logical read at
+that slot. The generic three-payload regression checks a clone that
+changes the display value while preserving the model. The unmodified
+input gives a different answer.
+
+Checking the pattern equation with exact evidence, closing bare holes in
+logic methods, and the extensionality step for records remain separate
+tasks. Requiring an exact fact for every local `let law = prove!(...)`
+also exposes a search in the compiler's `macro-enum-duplicate.prvb`
+fixture. Its positive case and the rejected field permutations need to
+be exercised with the same explicit transport.

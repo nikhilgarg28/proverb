@@ -149,9 +149,32 @@ logic fn add_field(p: Prop, q: Prop, prior: @(p), field: @(q)) -> @(p && q) {
     _
 }
 
+use std::logical::{ModelOf, congr, sym, trans};
+
+open logic fn model_at<T: Model>(v: Snap<T>) -> ModelOf<T> {
+    <T as Model>::model(v)
+}
+
+logic fn matched_model<T: Model>(a: Snap<T>, b: Snap<T>, h: @(a === b)) -> @(
+    <T as Model>::model(a) === <T as Model>::model(b)
+) {
+    congr(h, |x: Snap<T>| <T as Model>::model(x))
+}
+
+logic fn replace_payload<T: Model, U: Model>(
+    m: Snap<U>,
+    x: Snap<T>,
+    y: Snap<T>,
+    h: @(model_at(x) === model_at(y)),
+    f: ModelOf<T> -> ModelOf<U>,
+    prev: @(f(model_at(y)) === model_at(m)),
+) -> @(f(model_at(x)) === model_at(m)) {
+    trans(congr(h, f), prev)
+}
+
 derive Clone using clone_record;
 
-macro fn clone_record<S: DerivedModel>(subject: Decl<S>) -> Impl<S: Clone> {
+macro fn clone_record<S: DerivedModel + Model>(subject: Decl<S>) -> Impl<S: Clone> {
     let me: Var<S> = Var::receiver();
     let mut gens: Generics = ``;
     for param in subject.generics {
@@ -210,19 +233,58 @@ macro fn clone_record<S: DerivedModel>(subject: Decl<S>) -> Impl<S: Clone> {
                     for v in e.variants {
                         let b = v.bind();
                         let mut args: Elems = ``;
-                        let mut steps: Stmts = ``;
+                        let mut initial: Elems = ``;
                         for x in b.fields {
-                            let p: Some<|T: Clone| -> Expr<T>> = x.require();
+                            let p: Some<|T: Clone + Model| -> Expr<T>> = x.require();
+                            initial += `snap!($p),`;
+                        }
+                        let original: Expr<Snap<S>> = `$v($initial)`;
+                        let law: Var<Any> = Var::new("law");
+                        let mut steps: Stmts = `let $law =
+                            sym(matched_model<S>(snap!($me), $original, _));`;
+                        // Replace one model at a time. Earlier payloads are copies,
+                        // later ones still come from the pattern. A clone preserves
+                        // the model even when its runtime representation changes.
+                        let mut before: Elems = ``;
+                        let mut i = 0usize;
+                        for x in b.fields {
+                            let p: Some<|T: Clone + Model| -> Expr<T>> = x.require();
                             let copy: Var<Any> = Var::new("copy");
-                            steps += `let $copy # h = $p.clone();`;
+                            let view: Var<Any> = Var::new("view");
+                            let arg: Var<Any> = Var::new("arg");
+                            let mut models: Elems = before;
+                            models += `$arg,`;
+                            let mut j = 0usize;
+                            for next in b.fields {
+                                if j > i {
+                                    let q: Some<|T: Clone + Model| -> Expr<T>> = next.require();
+                                    models += `model_at(snap!($q)),`;
+                                }
+                                j = j.wrapping_add(1usize);
+                            }
+                            let updated: Expr<ModelOf<S>> = `$v($models)`;
+                            steps += `let cloned # h = $p.clone(); let $view =
+                                model_at(snap!(cloned)); let $law =
+                                replace_payload(
+                                    snap!($me),
+                                    snap!(cloned),
+                                    snap!($p),
+                                    h,
+                                    |model| {
+                                        let $arg = model;
+                                        $updated
+                                    },
+                                    $law,
+                                ); let $copy = cloned;`;
                             args += `$copy,`;
+                            before += `$view,`;
+                            i = i.wrapping_add(1usize);
                         }
                         let out: Expr<S> = `$v($args)`;
                         arms += `$(b.pat) => {
                             $steps;
                             let result = $out;
-                            let law = prove!(result === $me);
-                            result # (law)
+                            result # ($law)
                         },`;
                     }
                 },

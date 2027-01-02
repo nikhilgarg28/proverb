@@ -3321,3 +3321,33 @@ fn generated_logic_applications_cannot_search_for_a_premise() {
         Some(("error[P0312]", "matching fact in scope")),
     );
 }
+
+#[test]
+fn cloned_variants_transport_model_equality_across_each_payload() {
+    let src = r#"
+pub struct Key { id: u32, display: u32 }
+impl Model for Key {
+    type M = Nat;
+    logic fn model(s: Snap<Key>) -> Nat { <u32 as Model>::model(s.id) }
+}
+impl Clone for Key {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Key { id: self.id, display: 43u32 }
+    }
+}
+#[derive(Model, Clone)]
+enum Choice<T> { Empty, Single(T), Many(T, bool, T) }
+fn main() -> u32 {
+    let a = Choice::Many(Key { id: 3, display: 7 }, true, Key { id: 5, display: 8 });
+    match a.clone() {
+        Choice::Many(x, flag, y) => {
+            if flag && x.id == 3 && y.id == 5 && x.display == 43 { y.display } else { 0u32 }
+        },
+        _ => 1u32,
+    }
+}
+"#;
+    let run = program_runner();
+    run(src, 43, None);
+    run(&src.replace("a.clone()", "a"), 0, None);
+}

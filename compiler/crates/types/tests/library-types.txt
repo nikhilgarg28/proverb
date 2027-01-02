@@ -14011,6 +14011,17 @@ std/clone.prvb:
   148:29 q: Prop
   148:38 prior: @(..)
   148:51 field: @(..)
+  154:34 v: Snap<T>
+  158:34 a: Snap<T>
+  158:46 b: Snap<T>
+  158:58 h: @(..)
+  161:15 x: Snap<T>
+  165:5 m: Snap<U>
+  166:5 x: Snap<T>
+  167:5 y: Snap<T>
+  168:5 h: @(..)
+  169:5 f: <T as Model>::M -> <U as Model>::M
+  170:5 prev: @(..)
 std/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`
