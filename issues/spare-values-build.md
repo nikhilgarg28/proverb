@@ -253,7 +253,7 @@ each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 n
   holds for a program of some size, but not for a very small one that computes a layout.
 - Editing a type in a live session rebuilds the layouts that hold it: `chapter13_live_edits_of_types_reach_the_layouts_passed_to_generic_code`.
 
-### 2027-01-01, milestone 3, started
+### 2027-01-01, milestone 3
 
 - The rule for the run of ruled out numbers is written twice, `SpareValues.conditioned` in Lean and `layout::conditioned` in
   `proverb_target`. Lean proves that no number that meets the conditions is dropped (`kept_sound`), and the Rust one is compared with a
@@ -263,3 +263,18 @@ each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 n
 - **Found:** `layout.spare.read` says that `5 - 10` on `Nat` is 0, and `logic.hole.linear.split` says so too. The compiler proves
   `a - b === -5` for these and refuses `a - b === 0`: `Nat - Nat` is the `Int` `Int.subNatNat`. Nikhil is asked which should hold. The
   build gives a bound the value that it has in the proof. With that, `read-subtraction.accept` has no spare value and would change.
+- **Built.** The elaborator reads the proof fields (`number_bounds.rs`) and gives the core a list of conditions with their proofs, which
+  the kernel checks (`core.check.spare`). Layouts use only that list. For a field whose type is a type parameter, as in `NonZero<T>`,
+  there is a list for each integer type that meets the parameter's bounds. The record that shared code gets of a type has one more word:
+  which integer type it is, or 0.
+- `size_of` in a constant is computed from the source (`types/src/constants/layout`), so it reads the bounds there as well. A
+  constant that needs its own size is refused now (`const.eval.order`).
+- `Option<NonZero<T>>` has the size of `T` for all twelve integer types, in development and release builds, also from shared code.
+- 35 of the 51 package examples behave as decided. Three wait for the order of fields, and the others for the parts listed above, for
+  constants that a trait declares, for the snapshot type of a function pointer, or for the limit below.
+- **Limit:** where `T` is not known, the kernel has no layout for `NonZero<T>` at all, so a statement about its size is
+  refused as not supported. Its size is the size of `T` whatever the spare values are, so that could be proved. `nonzero-of-parameter.reject`
+  and `read-equal-layouts.reject` are refused for that reason and not with the message that they ask for. No program in `std` or the tests
+  needs it.
+- No destructor can leave a bounded field out of its range: a write to a field that a proof depends on is refused (P0313).
+- `Vec`'s bound on its capacity is left for the work on conversions without a copy, which is what it is for.
