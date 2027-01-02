@@ -100,6 +100,10 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
             f(Written::Const(n));
             operand(o, f);
         }
+        RVal::RepeatedVariant { ty, n, .. } => {
+            f(Written::Ty(ty));
+            f(Written::Const(n));
+        }
         RVal::AnyMk {
             ty, witnesses, o, ..
         } => {

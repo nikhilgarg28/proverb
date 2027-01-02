@@ -15965,6 +15965,306 @@ std/representation.prvb:
   201:17 g: Goal
   207:26 x: Snap<u64>
   208:23 g: Goal
+std/partial.prvb:
+  13:23 self: Slot<T>, held by `&mut`
+  13:29 x: T
+  24:22 self: Slot<T>, held by `&mut`
+  24:32 x: T
+  29:24 v: T
+  39:5 f: A -> B
+  40:5 g: A -> B
+  41:5 h: @(..)
+  42:5 e: @(..)
+  44:9 one: @(..)
+  44:57 r: A -> B
+  48:49 s: Slot<T>
+  48:65 v: T
+  53:20 v: T
+  59:5 s: Snap<Slot<T>>
+  60:5 h: @(..)
+  63:20 v: Snap<T>
+  69:5 s: Snap<Slot<T>>
+  70:5 h: @(..)
+  73:20 v: Snap<T>
+  74:17 full: Snap<Slot<T>>
+  75:17 known: @(..)
+  79:18 _k: _
+  80:17 same: @(..)
+  81:17 moved: @(..)
+  86:22 q: Snap<Slot<T>>
+  124:48 s: Slot<T>
+  129:21 p: Slot<u8>
+  137:24 p: Snap<Slot<u8>>
+  141:26 v: Snap<u8>
+  145:25 p: Snap<Slot<u8>>
+  145:44 h: @(..)
+  147:24 x: Snap<u8>
+  152:20 v: Snap<u8>
+  156:21 p: Snap<Slot<u8>>
+  156:40 h: @(..)
+  160:24 x: Snap<u8>
+  161:21 q: Snap<Slot<u8>>
+  162:21 known: @(..)
+  162:90 _k: _
+  163:21 same: @(..)
+  164:21 moved: @(..)
+  167:26 s: Snap<Slot<u8>>
+  176:22 v: Snap<u8>
+  184:21 p: Slot<u16>
+  192:24 p: Snap<Slot<u16>>
+  196:26 v: Snap<u16>
+  200:25 p: Snap<Slot<u16>>
+  200:45 h: @(..)
+  202:24 x: Snap<u16>
+  207:20 v: Snap<u16>
+  211:21 p: Snap<Slot<u16>>
+  211:41 h: @(..)
+  215:24 x: Snap<u16>
+  216:21 q: Snap<Slot<u16>>
+  217:21 known: @(..)
+  217:90 _k: _
+  218:21 same: @(..)
+  219:21 moved: @(..)
+  222:26 s: Snap<Slot<u16>>
+  232:22 v: Snap<u16>
+  240:21 p: Slot<u32>
+  248:24 p: Snap<Slot<u32>>
+  252:26 v: Snap<u32>
+  256:25 p: Snap<Slot<u32>>
+  256:45 h: @(..)
+  258:24 x: Snap<u32>
+  263:20 v: Snap<u32>
+  267:21 p: Snap<Slot<u32>>
+  267:41 h: @(..)
+  271:24 x: Snap<u32>
+  272:21 q: Snap<Slot<u32>>
+  273:21 known: @(..)
+  273:90 _k: _
+  274:21 same: @(..)
+  275:21 moved: @(..)
+  278:26 s: Snap<Slot<u32>>
+  288:22 v: Snap<u32>
+  296:21 p: Slot<u64>
+  304:24 p: Snap<Slot<u64>>
+  308:26 v: Snap<u64>
+  312:25 p: Snap<Slot<u64>>
+  312:45 h: @(..)
+  314:24 x: Snap<u64>
+  319:20 v: Snap<u64>
+  323:21 p: Snap<Slot<u64>>
+  323:41 h: @(..)
+  327:24 x: Snap<u64>
+  328:21 q: Snap<Slot<u64>>
+  329:21 known: @(..)
+  329:90 _k: _
+  330:21 same: @(..)
+  331:21 moved: @(..)
+  334:26 s: Snap<Slot<u64>>
+  344:22 v: Snap<u64>
+  352:21 p: Slot<u128>
+  360:24 p: Snap<Slot<u128>>
+  364:26 v: Snap<u128>
+  368:25 p: Snap<Slot<u128>>
+  368:46 h: @(..)
+  370:24 x: Snap<u128>
+  375:20 v: Snap<u128>
+  379:21 p: Snap<Slot<u128>>
+  379:42 h: @(..)
+  383:24 x: Snap<u128>
+  384:21 q: Snap<Slot<u128>>
+  385:21 known: @(..)
+  385:90 _k: _
+  386:21 same: @(..)
+  387:21 moved: @(..)
+  390:26 s: Snap<Slot<u128>>
+  400:22 v: Snap<u128>
+  408:21 p: Slot<usize>
+  416:24 p: Snap<Slot<usize>>
+  420:26 v: Snap<usize>
+  424:25 p: Snap<Slot<usize>>
+  424:47 h: @(..)
+  426:24 x: Snap<u64>
+  431:20 v: Snap<usize>
+  435:21 p: Snap<Slot<usize>>
+  435:43 h: @(..)
+  439:24 x: Snap<u64>
+  440:21 q: Snap<Slot<usize>>
+  441:21 known: @(..)
+  441:90 _k: _
+  442:21 same: @(..)
+  443:21 moved: @(..)
+  446:26 s: Snap<Slot<usize>>
+  456:22 v: Snap<usize>
+  464:21 p: Slot<i8>
+  472:24 p: Snap<Slot<i8>>
+  476:26 v: Snap<i8>
+  480:25 p: Snap<Slot<i8>>
+  480:44 h: @(..)
+  482:24 x: Snap<i8>
+  487:20 v: Snap<i8>
+  491:21 p: Snap<Slot<i8>>
+  491:40 h: @(..)
+  495:24 x: Snap<i8>
+  496:21 q: Snap<Slot<i8>>
+  497:21 known: @(..)
+  497:90 _k: _
+  498:21 same: @(..)
+  499:21 moved: @(..)
+  502:26 s: Snap<Slot<i8>>
+  511:22 v: Snap<i8>
+  519:21 p: Slot<i16>
+  527:24 p: Snap<Slot<i16>>
+  531:26 v: Snap<i16>
+  535:25 p: Snap<Slot<i16>>
+  535:45 h: @(..)
+  537:24 x: Snap<i16>
+  542:20 v: Snap<i16>
+  546:21 p: Snap<Slot<i16>>
+  546:41 h: @(..)
+  550:24 x: Snap<i16>
+  551:21 q: Snap<Slot<i16>>
+  552:21 known: @(..)
+  552:90 _k: _
+  553:21 same: @(..)
+  554:21 moved: @(..)
+  557:26 s: Snap<Slot<i16>>
+  567:22 v: Snap<i16>
+  575:21 p: Slot<i32>
+  583:24 p: Snap<Slot<i32>>
+  587:26 v: Snap<i32>
+  591:25 p: Snap<Slot<i32>>
+  591:45 h: @(..)
+  593:24 x: Snap<i32>
+  598:20 v: Snap<i32>
+  602:21 p: Snap<Slot<i32>>
+  602:41 h: @(..)
+  606:24 x: Snap<i32>
+  607:21 q: Snap<Slot<i32>>
+  608:21 known: @(..)
+  608:90 _k: _
+  609:21 same: @(..)
+  610:21 moved: @(..)
+  613:26 s: Snap<Slot<i32>>
+  623:22 v: Snap<i32>
+  631:21 p: Slot<i64>
+  639:24 p: Snap<Slot<i64>>
+  643:26 v: Snap<i64>
+  647:25 p: Snap<Slot<i64>>
+  647:45 h: @(..)
+  649:24 x: Snap<i64>
+  654:20 v: Snap<i64>
+  658:21 p: Snap<Slot<i64>>
+  658:41 h: @(..)
+  662:24 x: Snap<i64>
+  663:21 q: Snap<Slot<i64>>
+  664:21 known: @(..)
+  664:90 _k: _
+  665:21 same: @(..)
+  666:21 moved: @(..)
+  669:26 s: Snap<Slot<i64>>
+  679:22 v: Snap<i64>
+  687:21 p: Slot<i128>
+  695:24 p: Snap<Slot<i128>>
+  699:26 v: Snap<i128>
+  703:25 p: Snap<Slot<i128>>
+  703:46 h: @(..)
+  705:24 x: Snap<i128>
+  710:20 v: Snap<i128>
+  714:21 p: Snap<Slot<i128>>
+  714:42 h: @(..)
+  718:24 x: Snap<i128>
+  719:21 q: Snap<Slot<i128>>
+  720:21 known: @(..)
+  720:90 _k: _
+  721:21 same: @(..)
+  722:21 moved: @(..)
+  725:26 s: Snap<Slot<i128>>
+  735:22 v: Snap<i128>
+  743:21 p: Slot<isize>
+  751:24 p: Snap<Slot<isize>>
+  755:26 v: Snap<isize>
+  759:25 p: Snap<Slot<isize>>
+  759:47 h: @(..)
+  761:24 x: Snap<i64>
+  766:20 v: Snap<isize>
+  770:21 p: Snap<Slot<isize>>
+  770:43 h: @(..)
+  774:24 x: Snap<i64>
+  775:21 q: Snap<Slot<isize>>
+  776:21 known: @(..)
+  776:90 _k: _
+  777:21 same: @(..)
+  778:21 moved: @(..)
+  781:26 s: Snap<Slot<isize>>
+  791:22 v: Snap<isize>
+  799:21 p: Slot<bool>
+  807:24 p: Snap<Slot<bool>>
+  811:26 v: bool
+  815:25 p: Snap<Slot<bool>>
+  815:46 h: @(..)
+  817:24 x: bool
+  822:20 v: bool
+  826:21 p: Snap<Slot<bool>>
+  826:42 h: @(..)
+  830:24 x: bool
+  831:21 q: Snap<Slot<bool>>
+  832:21 known: @(..)
+  832:90 _k: _
+  833:21 same: @(..)
+  834:21 moved: @(..)
+  837:26 s: Snap<Slot<bool>>
+  847:22 v: bool
+  855:21 p: Slot<char>
+  863:24 p: Snap<Slot<char>>
+  867:26 v: Snap<char>
+  871:25 p: Snap<Slot<char>>
+  871:46 h: @(..)
+  873:24 x: Snap<char>
+  878:20 v: Snap<char>
+  882:21 p: Snap<Slot<char>>
+  882:42 h: @(..)
+  886:24 x: Snap<char>
+  887:21 q: Snap<Slot<char>>
+  888:21 known: @(..)
+  888:90 _k: _
+  889:21 same: @(..)
+  890:21 moved: @(..)
+  893:26 s: Snap<Slot<char>>
+  903:22 v: Snap<char>
+  911:21 p: Slot<f32>
+  919:24 p: Snap<Slot<f32>>
+  923:26 v: Snap<f32>
+  927:25 p: Snap<Slot<f32>>
+  927:45 h: @(..)
+  929:24 x: Snap<f32>
+  934:20 v: Snap<f32>
+  938:21 p: Snap<Slot<f32>>
+  938:41 h: @(..)
+  942:24 x: Snap<f32>
+  943:21 q: Snap<Slot<f32>>
+  944:21 known: @(..)
+  944:90 _k: _
+  945:21 same: @(..)
+  946:21 moved: @(..)
+  949:26 s: Snap<Slot<f32>>
+  959:22 v: Snap<f32>
+  967:21 p: Slot<f64>
+  975:24 p: Snap<Slot<f64>>
+  979:26 v: Snap<f64>
+  983:25 p: Snap<Slot<f64>>
+  983:45 h: @(..)
+  985:24 x: Snap<f64>
+  990:20 v: Snap<f64>
+  994:21 p: Snap<Slot<f64>>
+  994:41 h: @(..)
+  998:24 x: Snap<f64>
+  999:21 q: Snap<Slot<f64>>
+  1000:21 known: @(..)
+  1000:90 _k: _
+  1001:21 same: @(..)
+  1002:21 moved: @(..)
+  1005:26 s: Snap<Slot<f64>>
+  1015:22 v: Snap<f64>
 std/num/api.prvb:
   21:26 b: Nat
   47:25 sofar: Option<Nat>
@@ -41054,623 +41354,623 @@ std/slice/body.prvb:
   5308:48 x: T, held by `&`
   5308:55 key: T, held by `&`
   5308:68 r: bool
-  5321:23 self: [T], held by `&`
-  5321:29 key: T, held by `&`
-  5321:42 r: Result<usize, usize>
-  5323:13 sorted: @(..)
-  5324:25 j: Nat
-  5326:37 k: Nat
-  5335:24 i: usize
-  5337:37 k: Nat
-  5343:37 k: Nat
-  5348:25 i: usize
-  5350:37 k: Nat
-  5356:37 k: Nat
-  5365:13 cut: usize
-  5366:13 left: @(..)
-  5367:21 k: Nat
-  5370:13 right: @(..)
-  5371:21 k: Nat
-  5374:13 _hi: @(..)
-  5375:21 k: Nat
-  5378:14 k: _
-  5378:17 _h: _
-  5378:21 b: _
-  5380:17 p: usize
-  5381:17 h: @(..)
-  5382:17 b: @(..)
-  5383:17 _before: @(..)
-  5384:17 equal: bool
-  5386:21 _lo: @(..)
-  5387:29 k: Nat
-  5390:22 k: _
-  5390:25 _h: _
-  5390:29 b: _
-  5391:21 _hi: @(..)
-  5392:29 k: Nat
-  5395:22 k: _
-  5395:25 _h: _
-  5395:29 b: _
-  5398:17 miss: @(..)
-  5399:17 below: @(..)
-  5400:25 k: Nat
-  5403:18 k: Nat
-  5403:21 _h: _
-  5404:22 _b: _
-  5404:26 bad: @(..)
-  5405:29 before: @(..)
-  5418:26 z: Nat
-  5422:26 _b: _
-  5427:13 _strict: @(..)
-  5428:21 k: Nat
-  5431:14 k: Nat
-  5431:17 lt: @(..)
-  5431:21 _b: _
-  5444:10 self: [T], held by `&`
-  5445:13 compare: F
-  5446:11 r: Result<usize, usize>
-  5450:24 i: usize
-  5451:25 i: usize
-  5456:17 lo: usize
-  5457:17 hi: usize
-  5458:17 left: @(..)
-  5459:17 right: @(..)
-  5461:17 m: usize
-  5462:17 greater: bool
-  5475:17 i: usize
-  5476:17 same: bool
-  5490:8 self: [T], held by `&`
-  5490:14 key: K, held by `&`
-  5490:27 extract: F
-  5490:43 r: Result<usize, usize>
-  5494:24 i: usize
-  5495:25 i: usize
-  5500:17 lo: usize
-  5501:17 hi: usize
-  5502:17 left: @(..)
-  5503:17 right: @(..)
-  5505:17 m: usize
-  5506:17 value: K
-  5507:17 greater: bool
-  5520:17 i: usize
-  5521:17 value: K
-  5532:5 le: (X, X) -> Prop
-  5533:5 orig: List<X>
-  5534:5 xs: List<X>
-  5535:5 prior: @(..)
-  5537:13 p: List<X> -> Prop
-  5540:25 zs: List<X>
-  5540:38 u: Nat
-  5540:46 v: Nat
-  5541:29 hu: @(..)
-  5541:52 hv: @(..)
-  5547:60 _x: X
-  5549:46 _y: X
-  5557:10 q: Prop
-  5563:5 le: (X, X) -> Prop
-  5564:5 orig: List<X>
-  5565:5 xs: List<X>
-  5566:5 h: @(..)
-  5567:17 p: List<X> -> Prop
-  5570:29 zs: List<X>
-  5570:42 u: Nat
-  5570:50 v: Nat
-  5571:33 hu: @(..)
-  5571:56 hv: @(..)
-  5577:64 _x: X
-  5579:50 _y: X
-  5588:10 q: Prop
-  5593:48 le: (X, X) -> Prop
-  5593:68 xs: List<X>
-  5596:56 _p: _
-  5596:60 h: @(..)
-  5596:63 _step: _
-  5600:5 le: (X, X) -> Prop
-  5601:5 xs: List<X>
-  5602:5 i: Nat
-  5603:5 j: Nat
-  5604:5 a: @(..)
-  5605:5 b: @(..)
-  5606:5 adjacent: @(..)
-  5607:5 inverted: @(..)
-  5608:5 p: List<X> -> Prop
-  5609:5 h: @(..)
-  5610:5 step: @(..)
-  5611:17 zs: List<X>
-  5611:30 u: Nat
-  5611:38 v: Nat
-  5612:21 hu: @(..)
-  5612:44 hv: @(..)
-  5618:52 _x: X
-  5620:38 _y: X
-  5624:32 _x: X
-  5624:63 _y: X
-  5629:5 le: (X, X) -> Prop
-  5630:5 orig: List<X>
-  5631:5 xs: List<X>
-  5632:5 i: Nat
-  5633:5 j: Nat
-  5634:5 a: @(..)
-  5635:5 b: @(..)
-  5636:5 adjacent: @(..)
-  5637:5 inverted: @(..)
-  5638:5 prior: @(..)
-  5643:31 _x: X
-  5643:62 _y: X
-  5646:9 result: List<X>
-  5646:40 _x: X
-  5646:71 _y: X
-  5647:9 expanded: @(..)
-  5648:17 p: List<X> -> Prop
-  5651:29 zs: List<X>
-  5651:42 u: Nat
-  5651:50 v: Nat
-  5652:33 hu: @(..)
-  5652:56 hv: @(..)
-  5658:64 _x: X
-  5660:50 _y: X
-  5671:10 p: List<X> -> Prop
-  5671:13 h: _
-  5671:16 step: @(..)
-  5689:5 le: (X, X) -> Prop
-  5690:5 xs: List<X>
-  5691:5 end: Nat
-  5692:5 hole: Nat
-  5694:13 r: Nat
-  5697:29 br: @(..)
-  5698:29 l: Nat
-  5700:41 bl: @(..)
-  5705:5 le: (X, X) -> Prop
-  5706:5 a: X
-  5707:5 b: X
-  5708:5 x: X
-  5709:5 y: X
-  5710:5 h: @(..)
-  5711:5 u: @(..)
-  5712:5 v: @(..)
-  5714:9 e: @(..)
-  5714:49 g: Goal
-  5715:15 p: (X, X)
-  5719:5 xs: List<X>
-  5720:5 x: X
-  5721:5 j: Nat
-  5722:5 k: Nat
-  5723:5 h: @(..)
-  5724:5 b: @(..)
-  5725:5 a: @(..)
-  5726:5 known: @(..)
-  5728:9 base: @(..)
-  5728:25 f: @(..)
-  5728:75 _f: _
-  5729:9 at_k: @(..)
+  5322:23 self: [T], held by `&`
+  5322:29 key: T, held by `&`
+  5322:42 r: Result<usize, usize>
+  5324:13 sorted: @(..)
+  5325:25 j: Nat
+  5327:37 k: Nat
+  5336:24 i: usize
+  5338:37 k: Nat
+  5344:37 k: Nat
+  5349:25 i: usize
+  5351:37 k: Nat
+  5357:37 k: Nat
+  5366:13 cut: usize
+  5367:13 left: @(..)
+  5368:21 k: Nat
+  5371:13 right: @(..)
+  5372:21 k: Nat
+  5375:13 _hi: @(..)
+  5376:21 k: Nat
+  5379:14 k: _
+  5379:17 _h: _
+  5379:21 b: _
+  5381:17 p: usize
+  5382:17 h: @(..)
+  5383:17 b: @(..)
+  5384:17 _before: @(..)
+  5385:17 equal: bool
+  5387:21 _lo: @(..)
+  5388:29 k: Nat
+  5391:22 k: _
+  5391:25 _h: _
+  5391:29 b: _
+  5392:21 _hi: @(..)
+  5393:29 k: Nat
+  5396:22 k: _
+  5396:25 _h: _
+  5396:29 b: _
+  5399:17 miss: @(..)
+  5400:17 below: @(..)
+  5401:25 k: Nat
+  5404:18 k: Nat
+  5404:21 _h: _
+  5405:22 _b: _
+  5405:26 bad: @(..)
+  5406:29 before: @(..)
+  5419:26 z: Nat
+  5423:26 _b: _
+  5428:13 _strict: @(..)
+  5429:21 k: Nat
+  5432:14 k: Nat
+  5432:17 lt: @(..)
+  5432:21 _b: _
+  5445:10 self: [T], held by `&`
+  5446:13 compare: F
+  5447:11 r: Result<usize, usize>
+  5451:24 i: usize
+  5452:25 i: usize
+  5457:17 lo: usize
+  5458:17 hi: usize
+  5459:17 left: @(..)
+  5460:17 right: @(..)
+  5462:17 m: usize
+  5463:17 greater: bool
+  5476:17 i: usize
+  5477:17 same: bool
+  5491:8 self: [T], held by `&`
+  5491:14 key: K, held by `&`
+  5491:27 extract: F
+  5491:43 r: Result<usize, usize>
+  5495:24 i: usize
+  5496:25 i: usize
+  5501:17 lo: usize
+  5502:17 hi: usize
+  5503:17 left: @(..)
+  5504:17 right: @(..)
+  5506:17 m: usize
+  5507:17 value: K
+  5508:17 greater: bool
+  5521:17 i: usize
+  5522:17 value: K
+  5533:5 le: (X, X) -> Prop
+  5534:5 orig: List<X>
+  5535:5 xs: List<X>
+  5536:5 prior: @(..)
+  5538:13 p: List<X> -> Prop
+  5541:25 zs: List<X>
+  5541:38 u: Nat
+  5541:46 v: Nat
+  5542:29 hu: @(..)
+  5542:52 hv: @(..)
+  5548:60 _x: X
+  5550:46 _y: X
+  5558:10 q: Prop
+  5564:5 le: (X, X) -> Prop
+  5565:5 orig: List<X>
+  5566:5 xs: List<X>
+  5567:5 h: @(..)
+  5568:17 p: List<X> -> Prop
+  5571:29 zs: List<X>
+  5571:42 u: Nat
+  5571:50 v: Nat
+  5572:33 hu: @(..)
+  5572:56 hv: @(..)
+  5578:64 _x: X
+  5580:50 _y: X
+  5589:10 q: Prop
+  5594:48 le: (X, X) -> Prop
+  5594:68 xs: List<X>
+  5597:56 _p: _
+  5597:60 h: @(..)
+  5597:63 _step: _
+  5601:5 le: (X, X) -> Prop
+  5602:5 xs: List<X>
+  5603:5 i: Nat
+  5604:5 j: Nat
+  5605:5 a: @(..)
+  5606:5 b: @(..)
+  5607:5 adjacent: @(..)
+  5608:5 inverted: @(..)
+  5609:5 p: List<X> -> Prop
+  5610:5 h: @(..)
+  5611:5 step: @(..)
+  5612:17 zs: List<X>
+  5612:30 u: Nat
+  5612:38 v: Nat
+  5613:21 hu: @(..)
+  5613:44 hv: @(..)
+  5619:52 _x: X
+  5621:38 _y: X
+  5625:32 _x: X
+  5625:63 _y: X
+  5630:5 le: (X, X) -> Prop
+  5631:5 orig: List<X>
+  5632:5 xs: List<X>
+  5633:5 i: Nat
+  5634:5 j: Nat
+  5635:5 a: @(..)
+  5636:5 b: @(..)
+  5637:5 adjacent: @(..)
+  5638:5 inverted: @(..)
+  5639:5 prior: @(..)
+  5644:31 _x: X
+  5644:62 _y: X
+  5647:9 result: List<X>
+  5647:40 _x: X
+  5647:71 _y: X
+  5648:9 expanded: @(..)
+  5649:17 p: List<X> -> Prop
+  5652:29 zs: List<X>
+  5652:42 u: Nat
+  5652:50 v: Nat
+  5653:33 hu: @(..)
+  5653:56 hv: @(..)
+  5659:64 _x: X
+  5661:50 _y: X
+  5672:10 p: List<X> -> Prop
+  5672:13 h: _
+  5672:16 step: @(..)
+  5690:5 le: (X, X) -> Prop
+  5691:5 xs: List<X>
+  5692:5 end: Nat
+  5693:5 hole: Nat
+  5695:13 r: Nat
+  5698:29 br: @(..)
+  5699:29 l: Nat
+  5701:41 bl: @(..)
+  5706:5 le: (X, X) -> Prop
+  5707:5 a: X
+  5708:5 b: X
+  5709:5 x: X
+  5710:5 y: X
+  5711:5 h: @(..)
+  5712:5 u: @(..)
+  5713:5 v: @(..)
+  5715:9 e: @(..)
+  5715:49 g: Goal
+  5716:15 p: (X, X)
+  5720:5 xs: List<X>
+  5721:5 x: X
+  5722:5 j: Nat
+  5723:5 k: Nat
+  5724:5 h: @(..)
+  5725:5 b: @(..)
+  5726:5 a: @(..)
+  5727:5 known: @(..)
+  5729:9 base: @(..)
   5729:25 f: @(..)
-  5730:24 t: Nat
-  5730:40 f: @(..)
-  5738:5 le: (X, X) -> Prop
-  5739:5 xs: List<X>
-  5740:5 ys: List<X>
-  5741:5 end: Nat
-  5742:5 j: Nat
-  5743:5 p: Nat
-  5744:5 adj: @(..)
-  5745:5 inside: @(..)
-  5746:5 a: @(..)
-  5747:5 b: @(..)
-  5748:5 c: @(..)
-  5749:5 d: @(..)
-  5750:5 after_p: @(..)
-  5751:5 after_j: @(..)
-  5752:5 size: @(..)
-  5753:5 frame: @(..)
-  5754:17 k: Nat
-  5755:21 u: @(..)
-  5756:25 v: @(..)
-  5759:5 pair: @(..)
-  5760:5 prior: @(..)
-  5762:9 before: @(..)
-  5763:17 r: Nat
-  5766:33 br: @(..)
-  5767:33 l: Nat
-  5769:45 bl: @(..)
-  5774:14 q: Prop
-  5778:13 r: Nat
-  5778:16 reach: _
-  5778:23 not_p: _
-  5778:30 br: @(..)
-  5778:34 l: Nat
-  5778:37 lt: _
-  5778:41 bl: @(..)
-  5779:17 y: @(..)
-  5781:21 x: @(..)
-  5793:21 u: @(..)
-  5794:21 x: @(..)
-  5795:21 h: @(..)
-  5808:17 v: @(..)
-  5809:17 y: @(..)
-  5811:21 x: @(..)
-  5812:21 h: @(..)
-  5825:25 x: @(..)
-  5826:25 h: @(..)
-  5838:25 u: @(..)
-  5839:25 x: @(..)
-  5840:25 h: @(..)
-  5859:5 le: (X, X) -> Prop
-  5860:5 xs: List<X>
-  5861:5 end: Nat
-  5862:5 j: Nat
-  5863:5 p: Nat
-  5864:5 adj: @(..)
-  5865:5 inside: @(..)
-  5866:5 a: @(..)
-  5867:5 b: @(..)
-  5868:5 step: @(..)
-  5869:5 transitive: @(..)
-  5869:27 x: X
-  5869:33 y: X
-  5869:39 z: X
-  5870:5 prior: @(..)
-  5872:9 before: @(..)
-  5873:17 r: Nat
-  5876:33 br: @(..)
-  5877:33 l: Nat
-  5879:45 bl: @(..)
-  5884:14 q: Prop
-  5888:13 r: Nat
-  5888:16 reach: _
-  5888:23 _not_end: _
-  5888:33 br: @(..)
-  5888:37 l: Nat
-  5888:40 lt: _
-  5888:44 bl: @(..)
-  5889:17 y: @(..)
-  5891:21 x: @(..)
-  5903:21 h: @(..)
-  5904:21 u: @(..)
-  5923:5 le: (X, X) -> Prop
-  5924:5 xs: List<X>
-  5925:5 i: Nat
-  5926:5 prior: @(..)
-  5928:9 before: @(..)
-  5929:17 r: Nat
-  5932:33 br: @(..)
-  5933:33 l: Nat
-  5935:45 bl: @(..)
-  5940:14 q: Prop
-  5944:13 r: _
-  5944:16 _reach: _
-  5944:24 diff: _
-  5944:30 br: _
-  5944:34 l: _
-  5944:37 lt: _
-  5944:41 bl: _
-  5948:5 le: (X, X) -> Prop
-  5949:5 xs: List<X>
-  5950:5 end: Nat
-  5951:5 j: Nat
-  5952:5 z: @(..)
-  5953:5 prior: @(..)
-  5955:9 before: @(..)
-  5956:17 r: Nat
-  5959:33 br: @(..)
-  5960:33 l: Nat
-  5962:45 bl: @(..)
-  5967:14 q: Prop
-  5971:13 r: _
-  5971:16 reach: _
-  5971:23 _diff: _
-  5971:30 br: _
-  5971:34 l: _
-  5971:37 lt: _
-  5971:41 bl: _
-  5976:5 le: (X, X) -> Prop
-  5977:5 xs: List<X>
-  5978:5 ys: List<X>
-  5979:5 end: Nat
-  5980:5 j: Nat
-  5981:5 p: Nat
-  5982:5 adj: @(..)
-  5983:5 inside: @(..)
-  5984:5 a: @(..)
-  5985:5 b: @(..)
-  5986:5 size: @(..)
-  5987:5 exact: @(..)
-  5987:43 _q: X
-  5987:74 _q: X
-  5988:5 pair: @(..)
-  5989:5 prior: @(..)
-  5991:9 x: X
-  5992:9 y: X
-  5993:9 mid: List<X>
-  5993:30 _q: X
-  5994:9 result: List<X>
-  5994:34 _q: X
-  5995:9 mb: @(..)
-  5996:9 last: @(..)
-  5997:9 c: @(..)
-  5998:9 d: @(..)
-  5999:9 from_j: @(..)
-  6001:9 other: @(..)
-  6002:60 v: X
-  6003:9 apart: @(..)
-  6004:10 _h: _
-  6005:17 _bad: @(..)
-  6008:9 keep: @(..)
-  6009:17 k: Nat
-  6010:21 v: @(..)
-  6016:57 q: X
-  6033:10 k: _
-  6033:13 _u: _
-  6033:17 v: _
-  6033:20 dj: _
-  6033:24 dp: _
-  6039:49 le: (X, X) -> Prop
-  6039:69 xs: List<X>
-  6043:13 r: Nat
-  6043:16 h: @(..)
-  6043:19 _d: _
-  6043:23 br: @(..)
-  6043:27 l: Nat
-  6043:30 _lt: _
-  6043:35 bl: @(..)
-  6053:5 le: (X, X) -> Prop
-  6054:5 xs: List<X>
-  6055:5 i: Nat
-  6056:5 full: @(..)
-  6057:5 done: @(..)
-  6059:13 r: Nat
-  6060:17 br: @(..)
-  6061:21 l: Nat
-  6063:33 bl: @(..)
-  6065:9 before: @(..)
-  6066:17 r: Nat
-  6069:33 br: @(..)
-  6070:33 l: Nat
-  6072:45 bl: @(..)
-  6077:14 q: Prop
-  6080:6 r: _
-  6080:9 br: _
-  6080:13 l: _
-  6080:16 lt: _
-  6080:20 bl: _
-  6083:48 x: T, held by `&`
-  6083:55 y: T, held by `&`
-  6083:66 r: bool
-  6101:5 s: [T], held by `&mut`
-  6102:5 j: usize
-  6103:7 next: usize
-  6108:9 pending: @(..)
-  6110:18 pair: (Snap<T>, Snap<T>)
-  6119:9 perm: @(..)
-  6120:9 stable: @(..)
-  6122:18 pair: (Snap<T>, Snap<T>)
-  6135:18 pair: (Snap<T>, Snap<T>)
-  6148:18 pair: (Snap<T>, Snap<T>)
-  6158:9 prev: usize
-  6159:9 broken: bool
-  6161:13 before: List<Snap<T>>
-  6162:13 a: @(..)
-  6163:13 b: @(..)
-  6164:13 bad: @(..)
-  6170:13 adjacent: @(..)
-  6171:13 pair: @(..)
-  6177:13 inside: @(..)
-  6178:13 moved: @(..)
-  6180:18 pair: (Snap<T>, Snap<T>)
-  6195:13 after: List<Snap<T>>
-  6196:13 changed: @(..)
-  6197:13 exact: @(..)
-  6200:40 _x: Snap<T>
-  6202:22 _y: Snap<T>
-  6205:13 _perm: @(..)
-  6205:40 l: List<Snap<T>>
-  6206:13 _stable: @(..)
-  6209:18 l: List<Snap<T>>
-  6210:22 pair: (Snap<T>, Snap<T>)
-  6219:13 _row: @(..)
-  6221:18 pair: (Snap<T>, Snap<T>)
-  6241:9 aa: @(..)
-  6242:9 bb: @(..)
-  6243:9 next_pair: @(..)
-  6244:9 adjacent: @(..)
-  6245:9 inside: @(..)
-  6246:9 _done: @(..)
-  6248:14 pair: (Snap<T>, Snap<T>)
-  6261:14 x: Snap<T>
-  6261:17 y: Snap<T>
-  6261:20 z: Snap<T>
-  6261:23 h: @(..)
-  6261:26 k: @(..)
-  6274:18 self: [T], held by `&mut`
-  6277:25 j: Nat
-  6279:37 k: Nat
-  6291:22 pair: (Snap<T>, Snap<T>)
-  6301:13 original: List<Snap<T>>
-  6302:17 perm: @(..)
-  6303:17 stable: @(..)
-  6305:18 pair: (Snap<T>, Snap<T>)
-  6314:18 pair: (Snap<T>, Snap<T>)
-  6320:13 n: usize
-  6321:17 i: usize
-  6322:17 size: @(..)
-  6323:17 done: @(..)
-  6325:18 pair: (Snap<T>, Snap<T>)
-  6335:18 pair: (Snap<T>, Snap<T>)
-  6342:21 j: usize
-  6343:21 valid: @(..)
-  6344:21 inside: @(..)
-  6345:21 pending: @(..)
-  6347:22 pair: (Snap<T>, Snap<T>)
-  6357:22 pair: (Snap<T>, Snap<T>)
-  6366:21 next: usize
-  6375:17 complete: @(..)
-  6377:22 pair: (Snap<T>, Snap<T>)
-  6390:13 full: @(..)
-  6391:13 _sorted: @(..)
-  6393:18 pair: (Snap<T>, Snap<T>)
-  6407:47 self: [T], held by `&mut`
-  6407:57 compare: F
-  6413:13 original: List<Snap<T>>
-  6414:17 perm: @(..)
-  6415:13 n: usize
-  6416:17 i: usize
-  6417:17 size: @(..)
-  6419:21 j: usize
-  6420:21 valid: @(..)
-  6422:21 prev: usize
-  6423:21 less: bool
-  6428:25 before: List<Snap<T>>
-  6429:25 a: @(..)
-  6430:25 b: @(..)
-  6432:25 after: List<Snap<T>>
-  6433:25 changed: @(..)
-  6434:25 exact: @(..)
-  6437:52 _x: Snap<T>
-  6439:34 _y: Snap<T>
-  6442:47 l: List<Snap<T>>
-  6464:21 self: ByKey<T, K, F>, held by `&mut`
-  6464:27 x: T, held by `&`
-  6464:34 y: T, held by `&`
-  6465:13 a: K
-  6466:13 b: K
-  6473:14 self: [T], held by `&mut`
-  6474:9 key: F
-  6481:13 order: ByKey<T, K, F>
-  6489:27 self: [T], held by `&mut`
-  6492:25 j: Nat
-  6494:37 k: Nat
-  6511:56 self: [T], held by `&mut`
-  6511:66 compare: F
-  6525:12 self: [T], held by `&mut`
-  6525:18 key: F
-  6531:13 order: ByKey<T, K, F>
-  6537:5 le: (X, X) -> Prop
-  6538:5 xs: List<X>
-  6539:5 i: Nat
-  6540:5 hi: @(..)
-  6541:5 size: @(..)
-  6542:5 order: @(..)
-  6543:17 j: Nat
-  6544:21 hj: @(..)
-  6545:25 k: Nat
-  6547:37 hk: @(..)
-  6551:13 k: Nat
-  6552:17 hk: @(..)
-  6555:6 k: Nat
-  6555:9 hk: @(..)
-  6556:13 lt: @(..)
-  6557:13 fits: @(..)
-  6558:13 eq: @(..)
-  6560:25 y: X
-  6565:5 le: (X, X) -> Prop
-  6566:5 xs: List<X>
-  6567:5 i: Nat
-  6568:5 n: Nat
-  6569:5 hi: @(..)
-  6570:5 size: @(..)
-  6571:5 right: @(..)
-  6572:5 order: @(..)
-  6573:17 j: Nat
-  6574:21 hj: @(..)
-  6575:25 k: Nat
-  6577:37 hk: @(..)
-  6581:13 k: Nat
-  6582:17 hk: @(..)
-  6585:6 k: Nat
-  6585:14 hk: @(..)
-  6586:13 lt: @(..)
-  6587:13 fits: @(..)
-  6588:13 lim: @(..)
-  6589:13 full: @(..)
-  6590:13 h: @(..)
-  6591:13 e: @(..)
-  6596:13 f: @(..)
-  6600:14 y: X
-  6609:5 n: Nat
-  6610:5 ys: List<X>
-  6611:5 zs: List<X>
-  6612:5 same: @(..)
-  6613:5 i: Nat
-  6614:5 m: Nat
-  6615:5 pos: @(..)
-  6616:5 eq: @(..)
-  6617:5 a: List<X>
-  6618:5 x: X
-  6619:5 b: List<X>
-  6624:73 _old: X
-  6630:19 g: Goal
-  6634:33 self: [T], held by `&mut`
-  6634:39 i: usize
-  6634:53 a: [T]
-  6634:66 x: T
-  6634:77 b: [T]
-  6645:23 k: Nat
+  5729:75 _f: _
+  5730:9 at_k: @(..)
+  5730:25 f: @(..)
+  5731:24 t: Nat
+  5731:40 f: @(..)
+  5739:5 le: (X, X) -> Prop
+  5740:5 xs: List<X>
+  5741:5 ys: List<X>
+  5742:5 end: Nat
+  5743:5 j: Nat
+  5744:5 p: Nat
+  5745:5 adj: @(..)
+  5746:5 inside: @(..)
+  5747:5 a: @(..)
+  5748:5 b: @(..)
+  5749:5 c: @(..)
+  5750:5 d: @(..)
+  5751:5 after_p: @(..)
+  5752:5 after_j: @(..)
+  5753:5 size: @(..)
+  5754:5 frame: @(..)
+  5755:17 k: Nat
+  5756:21 u: @(..)
+  5757:25 v: @(..)
+  5760:5 pair: @(..)
+  5761:5 prior: @(..)
+  5763:9 before: @(..)
+  5764:17 r: Nat
+  5767:33 br: @(..)
+  5768:33 l: Nat
+  5770:45 bl: @(..)
+  5775:14 q: Prop
+  5779:13 r: Nat
+  5779:16 reach: _
+  5779:23 not_p: _
+  5779:30 br: @(..)
+  5779:34 l: Nat
+  5779:37 lt: _
+  5779:41 bl: @(..)
+  5780:17 y: @(..)
+  5782:21 x: @(..)
+  5794:21 u: @(..)
+  5795:21 x: @(..)
+  5796:21 h: @(..)
+  5809:17 v: @(..)
+  5810:17 y: @(..)
+  5812:21 x: @(..)
+  5813:21 h: @(..)
+  5826:25 x: @(..)
+  5827:25 h: @(..)
+  5839:25 u: @(..)
+  5840:25 x: @(..)
+  5841:25 h: @(..)
+  5860:5 le: (X, X) -> Prop
+  5861:5 xs: List<X>
+  5862:5 end: Nat
+  5863:5 j: Nat
+  5864:5 p: Nat
+  5865:5 adj: @(..)
+  5866:5 inside: @(..)
+  5867:5 a: @(..)
+  5868:5 b: @(..)
+  5869:5 step: @(..)
+  5870:5 transitive: @(..)
+  5870:27 x: X
+  5870:33 y: X
+  5870:39 z: X
+  5871:5 prior: @(..)
+  5873:9 before: @(..)
+  5874:17 r: Nat
+  5877:33 br: @(..)
+  5878:33 l: Nat
+  5880:45 bl: @(..)
+  5885:14 q: Prop
+  5889:13 r: Nat
+  5889:16 reach: _
+  5889:23 _not_end: _
+  5889:33 br: @(..)
+  5889:37 l: Nat
+  5889:40 lt: _
+  5889:44 bl: @(..)
+  5890:17 y: @(..)
+  5892:21 x: @(..)
+  5904:21 h: @(..)
+  5905:21 u: @(..)
+  5924:5 le: (X, X) -> Prop
+  5925:5 xs: List<X>
+  5926:5 i: Nat
+  5927:5 prior: @(..)
+  5929:9 before: @(..)
+  5930:17 r: Nat
+  5933:33 br: @(..)
+  5934:33 l: Nat
+  5936:45 bl: @(..)
+  5941:14 q: Prop
+  5945:13 r: _
+  5945:16 _reach: _
+  5945:24 diff: _
+  5945:30 br: _
+  5945:34 l: _
+  5945:37 lt: _
+  5945:41 bl: _
+  5949:5 le: (X, X) -> Prop
+  5950:5 xs: List<X>
+  5951:5 end: Nat
+  5952:5 j: Nat
+  5953:5 z: @(..)
+  5954:5 prior: @(..)
+  5956:9 before: @(..)
+  5957:17 r: Nat
+  5960:33 br: @(..)
+  5961:33 l: Nat
+  5963:45 bl: @(..)
+  5968:14 q: Prop
+  5972:13 r: _
+  5972:16 reach: _
+  5972:23 _diff: _
+  5972:30 br: _
+  5972:34 l: _
+  5972:37 lt: _
+  5972:41 bl: _
+  5977:5 le: (X, X) -> Prop
+  5978:5 xs: List<X>
+  5979:5 ys: List<X>
+  5980:5 end: Nat
+  5981:5 j: Nat
+  5982:5 p: Nat
+  5983:5 adj: @(..)
+  5984:5 inside: @(..)
+  5985:5 a: @(..)
+  5986:5 b: @(..)
+  5987:5 size: @(..)
+  5988:5 exact: @(..)
+  5988:43 _q: X
+  5988:74 _q: X
+  5989:5 pair: @(..)
+  5990:5 prior: @(..)
+  5992:9 x: X
+  5993:9 y: X
+  5994:9 mid: List<X>
+  5994:30 _q: X
+  5995:9 result: List<X>
+  5995:34 _q: X
+  5996:9 mb: @(..)
+  5997:9 last: @(..)
+  5998:9 c: @(..)
+  5999:9 d: @(..)
+  6000:9 from_j: @(..)
+  6002:9 other: @(..)
+  6003:60 v: X
+  6004:9 apart: @(..)
+  6005:10 _h: _
+  6006:17 _bad: @(..)
+  6009:9 keep: @(..)
+  6010:17 k: Nat
+  6011:21 v: @(..)
+  6017:57 q: X
+  6034:10 k: _
+  6034:13 _u: _
+  6034:17 v: _
+  6034:20 dj: _
+  6034:24 dp: _
+  6040:49 le: (X, X) -> Prop
+  6040:69 xs: List<X>
+  6044:13 r: Nat
+  6044:16 h: @(..)
+  6044:19 _d: _
+  6044:23 br: @(..)
+  6044:27 l: Nat
+  6044:30 _lt: _
+  6044:35 bl: @(..)
+  6054:5 le: (X, X) -> Prop
+  6055:5 xs: List<X>
+  6056:5 i: Nat
+  6057:5 full: @(..)
+  6058:5 done: @(..)
+  6060:13 r: Nat
+  6061:17 br: @(..)
+  6062:21 l: Nat
+  6064:33 bl: @(..)
+  6066:9 before: @(..)
+  6067:17 r: Nat
+  6070:33 br: @(..)
+  6071:33 l: Nat
+  6073:45 bl: @(..)
+  6078:14 q: Prop
+  6081:6 r: _
+  6081:9 br: _
+  6081:13 l: _
+  6081:16 lt: _
+  6081:20 bl: _
+  6084:48 x: T, held by `&`
+  6084:55 y: T, held by `&`
+  6084:66 r: bool
+  6102:5 s: [T], held by `&mut`
+  6103:5 j: usize
+  6104:7 next: usize
+  6109:9 pending: @(..)
+  6111:18 pair: (Snap<T>, Snap<T>)
+  6120:9 perm: @(..)
+  6121:9 stable: @(..)
+  6123:18 pair: (Snap<T>, Snap<T>)
+  6136:18 pair: (Snap<T>, Snap<T>)
+  6149:18 pair: (Snap<T>, Snap<T>)
+  6159:9 prev: usize
+  6160:9 broken: bool
+  6162:13 before: List<Snap<T>>
+  6163:13 a: @(..)
+  6164:13 b: @(..)
+  6165:13 bad: @(..)
+  6171:13 adjacent: @(..)
+  6172:13 pair: @(..)
+  6178:13 inside: @(..)
+  6179:13 moved: @(..)
+  6181:18 pair: (Snap<T>, Snap<T>)
+  6196:13 after: List<Snap<T>>
+  6197:13 changed: @(..)
+  6198:13 exact: @(..)
+  6201:40 _x: Snap<T>
+  6203:22 _y: Snap<T>
+  6206:13 _perm: @(..)
+  6206:40 l: List<Snap<T>>
+  6207:13 _stable: @(..)
+  6210:18 l: List<Snap<T>>
+  6211:22 pair: (Snap<T>, Snap<T>)
+  6220:13 _row: @(..)
+  6222:18 pair: (Snap<T>, Snap<T>)
+  6242:9 aa: @(..)
+  6243:9 bb: @(..)
+  6244:9 next_pair: @(..)
+  6245:9 adjacent: @(..)
+  6246:9 inside: @(..)
+  6247:9 _done: @(..)
+  6249:14 pair: (Snap<T>, Snap<T>)
+  6262:14 x: Snap<T>
+  6262:17 y: Snap<T>
+  6262:20 z: Snap<T>
+  6262:23 h: @(..)
+  6262:26 k: @(..)
+  6275:18 self: [T], held by `&mut`
+  6278:25 j: Nat
+  6280:37 k: Nat
+  6292:22 pair: (Snap<T>, Snap<T>)
+  6302:13 original: List<Snap<T>>
+  6303:17 perm: @(..)
+  6304:17 stable: @(..)
+  6306:18 pair: (Snap<T>, Snap<T>)
+  6315:18 pair: (Snap<T>, Snap<T>)
+  6321:13 n: usize
+  6322:17 i: usize
+  6323:17 size: @(..)
+  6324:17 done: @(..)
+  6326:18 pair: (Snap<T>, Snap<T>)
+  6336:18 pair: (Snap<T>, Snap<T>)
+  6343:21 j: usize
+  6344:21 valid: @(..)
+  6345:21 inside: @(..)
+  6346:21 pending: @(..)
+  6348:22 pair: (Snap<T>, Snap<T>)
+  6358:22 pair: (Snap<T>, Snap<T>)
+  6367:21 next: usize
+  6376:17 complete: @(..)
+  6378:22 pair: (Snap<T>, Snap<T>)
+  6391:13 full: @(..)
+  6392:13 _sorted: @(..)
+  6394:18 pair: (Snap<T>, Snap<T>)
+  6408:47 self: [T], held by `&mut`
+  6408:57 compare: F
+  6414:13 original: List<Snap<T>>
+  6415:17 perm: @(..)
+  6416:13 n: usize
+  6417:17 i: usize
+  6418:17 size: @(..)
+  6420:21 j: usize
+  6421:21 valid: @(..)
+  6423:21 prev: usize
+  6424:21 less: bool
+  6429:25 before: List<Snap<T>>
+  6430:25 a: @(..)
+  6431:25 b: @(..)
+  6433:25 after: List<Snap<T>>
+  6434:25 changed: @(..)
+  6435:25 exact: @(..)
+  6438:52 _x: Snap<T>
+  6440:34 _y: Snap<T>
+  6443:47 l: List<Snap<T>>
+  6465:21 self: ByKey<T, K, F>, held by `&mut`
+  6465:27 x: T, held by `&`
+  6465:34 y: T, held by `&`
+  6466:13 a: K
+  6467:13 b: K
+  6474:14 self: [T], held by `&mut`
+  6475:9 key: F
+  6482:13 order: ByKey<T, K, F>
+  6490:27 self: [T], held by `&mut`
+  6493:25 j: Nat
+  6495:37 k: Nat
+  6512:56 self: [T], held by `&mut`
+  6512:66 compare: F
+  6526:12 self: [T], held by `&mut`
+  6526:18 key: F
+  6532:13 order: ByKey<T, K, F>
+  6538:5 le: (X, X) -> Prop
+  6539:5 xs: List<X>
+  6540:5 i: Nat
+  6541:5 hi: @(..)
+  6542:5 size: @(..)
+  6543:5 order: @(..)
+  6544:17 j: Nat
+  6545:21 hj: @(..)
+  6546:25 k: Nat
+  6548:37 hk: @(..)
+  6552:13 k: Nat
+  6553:17 hk: @(..)
+  6556:6 k: Nat
+  6556:9 hk: @(..)
+  6557:13 lt: @(..)
+  6558:13 fits: @(..)
+  6559:13 eq: @(..)
+  6561:25 y: X
+  6566:5 le: (X, X) -> Prop
+  6567:5 xs: List<X>
+  6568:5 i: Nat
+  6569:5 n: Nat
+  6570:5 hi: @(..)
+  6571:5 size: @(..)
+  6572:5 right: @(..)
+  6573:5 order: @(..)
+  6574:17 j: Nat
+  6575:21 hj: @(..)
+  6576:25 k: Nat
+  6578:37 hk: @(..)
+  6582:13 k: Nat
+  6583:17 hk: @(..)
+  6586:6 k: Nat
+  6586:14 hk: @(..)
+  6587:13 lt: @(..)
+  6588:13 fits: @(..)
+  6589:13 lim: @(..)
+  6590:13 full: @(..)
+  6591:13 h: @(..)
+  6592:13 e: @(..)
+  6597:13 f: @(..)
+  6601:14 y: X
+  6610:5 n: Nat
+  6611:5 ys: List<X>
+  6612:5 zs: List<X>
+  6613:5 same: @(..)
+  6614:5 i: Nat
+  6615:5 m: Nat
+  6616:5 pos: @(..)
+  6617:5 eq: @(..)
+  6618:5 a: List<X>
+  6619:5 x: X
+  6620:5 b: List<X>
+  6625:73 _old: X
+  6631:19 g: Goal
+  6635:33 self: [T], held by `&mut`
+  6635:39 i: usize
+  6635:53 a: [T]
+  6635:66 x: T
+  6635:77 b: [T]
   6646:23 k: Nat
-  6661:13 n: usize
-  6662:13 bound: @(..)
-  6663:13 count: usize
-  6664:13 pos: @(..)
-  6665:13 diff: @(..)
-  6666:13 old: List<Snap<T>>
-  6668:13 sorted: List<Snap<T>>
-  6669:13 size: @(..)
-  6671:13 head: @(..)
-  6672:13 tail: @(..)
-  6673:13 len: @(..)
-  6674:13 h: @(..)
-  6675:13 perm: @(..)
-  6676:13 left_len: @(..)
-  6677:13 fit: @(..)
-  6678:13 fits: @(..)
-  6679:13 right_len: @(..)
-  6680:13 _apart: @(..)
-  6681:13 eq: @(..)
-  6690:13 order: @(..)
-  6691:21 j: Nat
-  6692:25 hj: @(..)
-  6693:29 k: Nat
-  6695:41 hk: @(..)
-  6705:33 ys: List<Snap<T>>
-  6707:22 pair: (Snap<T>, Snap<T>)
-  6718:22 pair: (Snap<T>, Snap<T>)
-  6731:18 a: Snap<[T]>
-  6731:32 x: Snap<T>
-  6731:44 b: Snap<[T]>
-  6753:62 self: [T], held by `&mut`
-  6753:68 i: usize
-  6753:78 cmp: F
-  6754:9 a: [T]
-  6755:9 x: T
-  6756:9 b: [T]
-  6782:13 n: usize
-  6783:13 bound: @(..)
-  6784:13 count: usize
-  6785:13 pos: @(..)
-  6786:13 diff: @(..)
-  6787:13 old: List<Snap<T>>
-  6789:13 sorted: List<Snap<T>>
-  6790:13 size: @(..)
-  6792:13 head: @(..)
-  6793:13 tail: @(..)
-  6794:13 len: @(..)
-  6795:13 h: @(..)
-  6796:13 perm: @(..)
-  6797:13 left_len: @(..)
-  6798:13 fit: @(..)
-  6799:13 fits: @(..)
-  6800:13 right_len: @(..)
-  6801:13 _apart: @(..)
-  6802:13 eq: @(..)
-  6815:33 ys: List<Snap<T>>
-  6817:18 a: Snap<[T]>
-  6817:32 x: Snap<T>
-  6817:44 b: Snap<[T]>
-  6842:12 self: [T], held by `&mut`
-  6842:18 i: usize
-  6842:28 key: F
-  6842:40 a: [T]
-  6842:53 x: T
-  6842:64 b: [T]
-  6867:13 order: ByKey<T, K, F>
+  6647:23 k: Nat
+  6662:13 n: usize
+  6663:13 bound: @(..)
+  6664:13 count: usize
+  6665:13 pos: @(..)
+  6666:13 diff: @(..)
+  6667:13 old: List<Snap<T>>
+  6669:13 sorted: List<Snap<T>>
+  6670:13 size: @(..)
+  6672:13 head: @(..)
+  6673:13 tail: @(..)
+  6674:13 len: @(..)
+  6675:13 h: @(..)
+  6676:13 perm: @(..)
+  6677:13 left_len: @(..)
+  6678:13 fit: @(..)
+  6679:13 fits: @(..)
+  6680:13 right_len: @(..)
+  6681:13 _apart: @(..)
+  6682:13 eq: @(..)
+  6691:13 order: @(..)
+  6692:21 j: Nat
+  6693:25 hj: @(..)
+  6694:29 k: Nat
+  6696:41 hk: @(..)
+  6706:33 ys: List<Snap<T>>
+  6708:22 pair: (Snap<T>, Snap<T>)
+  6719:22 pair: (Snap<T>, Snap<T>)
+  6732:18 a: Snap<[T]>
+  6732:32 x: Snap<T>
+  6732:44 b: Snap<[T]>
+  6754:62 self: [T], held by `&mut`
+  6754:68 i: usize
+  6754:78 cmp: F
+  6755:9 a: [T]
+  6756:9 x: T
+  6757:9 b: [T]
+  6783:13 n: usize
+  6784:13 bound: @(..)
+  6785:13 count: usize
+  6786:13 pos: @(..)
+  6787:13 diff: @(..)
+  6788:13 old: List<Snap<T>>
+  6790:13 sorted: List<Snap<T>>
+  6791:13 size: @(..)
+  6793:13 head: @(..)
+  6794:13 tail: @(..)
+  6795:13 len: @(..)
+  6796:13 h: @(..)
+  6797:13 perm: @(..)
+  6798:13 left_len: @(..)
+  6799:13 fit: @(..)
+  6800:13 fits: @(..)
+  6801:13 right_len: @(..)
+  6802:13 _apart: @(..)
+  6803:13 eq: @(..)
+  6816:33 ys: List<Snap<T>>
+  6818:18 a: Snap<[T]>
+  6818:32 x: Snap<T>
+  6818:44 b: Snap<[T]>
+  6843:12 self: [T], held by `&mut`
+  6843:18 i: usize
+  6843:28 key: F
+  6843:40 a: [T]
+  6843:53 x: T
+  6843:64 b: [T]
+  6868:13 order: ByKey<T, K, F>
 std/slice/sort.prvb:
   44:21 a: Nat
   44:29 b: Nat

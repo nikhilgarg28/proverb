@@ -465,7 +465,8 @@ pub(super) fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
-        && let Some(p) = super::table::prove(k, st, l, goal)
+        && let Some(p) = super::arrays::repeated_read(k, st, l, goal)
+            .or_else(|| super::table::prove(k, st, l, goal))
     {
         return Some(p);
     }
@@ -4448,7 +4449,7 @@ fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) ->
         }
     }
     let zero = mk::nat(st, 0);
-    let mut parts = tm!(st, ["Layout.placed" zero zero ["Bool.false"]]);
+    let mut parts = tm!(st, ["Layout.placed" zero zero zero ["Layout.nothing"]]);
     let mut step = tm!(st, ["Layout.uniform_start" ["Layout.size" m elem]]);
     let mut previous = parts;
     // Bounds use the prefix ending with this field. An offset
@@ -4545,7 +4546,7 @@ pub(super) fn field_bound(
                 return Some(here);
             }
         }
-        if let Some([n, _, _]) = args_of(st, parts, "Layout.placed") {
+        if let Some([n, _, _, _]) = args_of(st, parts, "Layout.placed") {
             let [fits, end] = args_of(st, goal, "And")?;
             let yes = decided_as(st, true);
             let ok = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.true"] ["Bool.true"]]);

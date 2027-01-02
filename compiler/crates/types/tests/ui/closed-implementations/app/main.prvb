@@ -45,3 +45,9 @@ enum Held<S: Tr> { Yes(S), No }
 fn held_in_a_struct<T>(t: T) -> u32 { let _h = Hold { s: W { t } }; 1 }
 fn held_in_an_enum<T>(t: T) -> u32 { let _h = Held::Yes(W { t }); 1 }
 fn held_closed<T: Closed>(t: T) -> u32 { let _h = Hold { s: W { t } }; 1 }
+
+// a repeated variant builds values of its type, as one variant does
+enum Shut<T: Closed> { Yes(T), No }
+
+fn repeated<T>() -> u32 { let _a = [Shut<T>::No; 2]; 1 }
+fn repeated_closed<T: Closed>() -> u32 { let _a = [Shut<T>::No; 2]; 1 }

@@ -1,0 +1,11 @@
+//~ question: May a partial struct hold a user-defined Phantom permission?
+//~ spec: partial.derive.reject
+// Regression for the accepted rule in RFC 0216.
+
+use std::partial::Partible;
+
+#[derive(Phantom)]
+struct Pass { _seal: () }
+
+#[derive(Partible)] //~ error[P0225]: `pass` holds a permission
+struct Builder { x: u32, pass: Pass }

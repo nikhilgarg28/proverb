@@ -1,0 +1,22 @@
+//~ exit 42
+use std::heap::Slot;
+
+fn make(first: bool, x: u32) -> (s: Slot<u32>) gives(@(s === Slot::Init(x))) {
+    if first {
+        return Slot::Init(x);
+    }
+    let mut other: Slot<u32> = Slot::Uninit;
+    other = Slot::Init(x);
+    other
+}
+
+fn read(first: bool, x: u32) -> u32 {
+    match make(first, x) {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    read(true, 17).wrapping_add(read(false, 25))
+}

@@ -310,7 +310,7 @@ theorem uniformOffset (used k m i count align max offset : Nat)
 
 A slot and its payload, and two records of such parts, have layouts that
 agree in the exponent, the count and the range flag. They need not be one
-term: only the payload may be marked as a pointer. The three numbers are
+term: only the payload gives spare values. The three numbers are
 one value, so that one equation says it. Every program loads these proofs:
 keep them short. -/
 

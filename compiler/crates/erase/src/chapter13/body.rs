@@ -13,6 +13,7 @@ use proverb_core::chapter13::{
 };
 use proverb_core::intern::{FxMap, Name};
 
+mod enum_layout;
 pub(crate) mod result;
 pub(crate) mod rust;
 mod shared;
@@ -23,7 +24,7 @@ use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 use shared::shared_sig;
-pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
+pub(crate) use shared::{Constraints, RECORD, byte_ptr, integer, thunk_abi, u64_const};
 
 // Recognize a checked body by its entire runtime shape, never its name.
 // Keep the erased arguments and gives out of this test. They have already
@@ -1211,6 +1212,20 @@ impl<'p> Fx<'_, 'p> {
 
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        // Core already checked the move and the proof for every slot.
+        // Elide the call before either ABI materializes the array argument.
+        if let Callee::Fn { g } = &f.callee
+            && g.as_str() == "std::partial::forget_empty"
+            && self.cx.body(g).is_none()
+            && let Some(sig) = self.read_sig(g)
+            && !sig.c_abi
+            && sig.needs.len() == 1
+            && matches!(&sig.ret, FnResult::Owned { ty } if *ty == Ty::unit())
+            && let [(_, (CMode::Val, Ty::Array { elem, .. }))] = sig.params.as_slice()
+            && matches!(elem.as_ref(), Ty::Named { name, .. } if name.as_str() == "std::heap::Slot")
+        {
+            return Ok(Some(Value::Use(Operand::Unit)));
+        }
         // An erased member has no table slot. Its declaration settles
         // this even when the receiver is still abstract, before either
         // ABI looks up an implementation.
@@ -2467,6 +2482,22 @@ impl<'p> Fx<'_, 'p> {
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
+            c::RVal::RepeatedVariant { ty, v, .. } => {
+                let one = c::RVal::Variant {
+                    ty: ty.clone(),
+                    v: v.clone(),
+                    fields: vec![],
+                    logical: vec![],
+                };
+                let ty = self.close(ty);
+                let rt = self.rty(&ty)?;
+                let Some(value) = self.value(&one, &ty)? else {
+                    return Err(unsupported("an array of logical values"));
+                };
+                let element = self.temp(rt);
+                self.emit(Stmt::Assign(Place::local(element), value));
+                Some(Value::ArrayRepeat(Operand::Read(Place::local(element))))
+            }
             c::RVal::Len { p } => {
                 let PlaceL::Whole(path, source) = self.place(p)? else {
                     return Err(unsupported("the length of a place that is not whole"));
@@ -3398,6 +3429,9 @@ pub(crate) struct RuntimeSig {
 /// may name its type parameters.
 pub(crate) struct SharedSig {
     pub type_params: Vec<c::TyParam>,
+    /// The enums among the types of the parameters and the result whose layout
+    /// depends on a type parameter. The caller passes what it knows of each.
+    pub enums: Vec<Ty>,
     pub params: Vec<(String, (CMode, Ty))>,
     pub ret: FnResult,
     pub intrinsic: Option<c::Intrinsic>,
@@ -3806,6 +3840,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         InstanceKey::RustUses { .. } => return rust::lower_use(cx, inst),
         InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
+        InstanceKey::EnumLayout => return Ok(enum_layout::lower(cx, inst)),
         InstanceKey::SharedNamedGlue(..)
         | InstanceKey::SharedTupleGlue(_)
         | InstanceKey::SharedArrayGlue(_) => {

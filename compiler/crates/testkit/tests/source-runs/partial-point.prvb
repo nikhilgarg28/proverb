@@ -1,0 +1,20 @@
+//~ exit 42
+use std::partial::{Partible, Slot};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+
+fn fill(p: &mut PointPartial)
+    needs(@(p.x === Slot::Uninit), @(p.y === Slot::Uninit))
+    gives(@(final!(p).x === Slot::Init(17)), @(final!(p).y === Slot::Init(25)))
+{
+    p.y.write(25);
+    p.x.write(17);
+}
+
+fn main() -> u32 {
+    let mut p = Point::uninit();
+    fill(&mut p);
+    let q = p.finish();
+    q.x.wrapping_add(q.y)
+}

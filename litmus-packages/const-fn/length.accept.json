@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "const fn words(bits: usize) -> usize { if bits % 64 == 0 { bits / 64 } else { bits / 64 + 1 } }\nconst WORDS: usize = words(100);\nstruct Set { bits: [u64; WORDS] }\nfn empty() -> Set { Set { bits: [0u64; 2] } }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }

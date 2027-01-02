@@ -9,8 +9,8 @@ struct Line {
     p: Ptr<u32>,
 }
 
-// a tag, then the struct at 64: not the size of a pointer
-logic fn size() -> @(layout_size<Option<Line>>() === 128 && layout_align<Option<Line>>() === 64) {
+// the size of the struct, whose pointer is null for nothing
+logic fn size() -> @(layout_size<Option<Line>>() === 64 && layout_align<Option<Line>>() === 64) {
     _
 }
 

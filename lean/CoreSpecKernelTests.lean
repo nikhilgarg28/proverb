@@ -676,6 +676,75 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- values.drop.union. Selecting the empty arm by value consumes a
+  -- Slot<T> even at T: ?Discard. Change only the evidence in the control.
+  let linear : Kernel.TyParam := { name := "T", maybeLinear := true }
+  let decl := { slotDecl true with typeParams := [linear] }
+  for want in ["Empty", "Full"] do
+    let sig : Sig := { typeParams := [linear], params := [("s", .val, slot (.param "T"))]
+                       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") want }]
+                       ret := .owned (.tuple []) }
+    let body : S := .selectVal (.move (loc "s")) "Empty" (v "h") "g" [] (.ret (.const .unit) [])
+    let t : TraitCase :=
+      { name := want, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)]
+        sig, body, expect := if want == "Empty" then "ok" else "core.check.select" }
+    let got := match (traitProgram P t).check with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    if got != t.expect then
+      IO.println s!"FAIL empty slot with evidence for {want}: {got}"
+      bad := bad + 1
+  -- partial.drop: open the owned record, select the proved field and
+  -- consume its payload. The same evidence cannot select the other arm.
+  let elem : Ty := slot (.param "T")
+  let holder : Kernel.StructDecl :=
+    { name := "Holder", typeParams := [{ name := "T" }], fields := [("s", elem)], plain := true }
+  for full in [false, true] do
+    for correct in [true, false] do
+      let variant := if full then "Full" else "Empty"
+      let fact := if full == correct then "Full" else "Empty"
+      let sig : Sig := { typeParams := [{ name := "T" }]
+                         params := [("r", .val, .named "Holder" [.param "T"] [] [])]
+                         needs := [{ name := "h", ty := slotIs (.var "T") (.field (v "r") "s") fact }]
+                         ret := .owned (.tuple []) }
+      let body : S := .unpack (loc "r") (.selectVal (.move (.field (loc "r") "s")) variant
+        (v "h") "g" (if full then ["x"] else [])
+        (if full then ignoreBody else .ret (.const .unit) []))
+      let t : TraitCase := { name := variant, enums := [slotDecl true], structs := [holder]
+                             fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)]
+                             sig, body, expect := if correct then "ok" else "core.check.select" }
+      let got := match (traitProgram P t).check with
+        | .ok _ => "ok"
+        | .error e => e.rule
+      if got != t.expect then
+        IO.println s!"FAIL field cleanup {variant} with {fact}: {got}"
+        bad := bad + 1
+  -- partial.slot.repeat: a fresh call and move for each element,
+  -- including no call for zero. Never duplicate a non-Copy result.
+  let E := slot .bool
+  let make : Sig := { params := [], ret := .owned E }
+  let makeBody : S := .var "s" E (.assign (loc "s") (.variant E "Empty" [] []) (.ret (.move (loc "s")) []))
+  for n in [0, 1, 2, 5] do
+    let A : Ty := .array E (.lit n)
+    let xs := (List.range n).map fun i => s!"x{i}"
+    let done : S := .var "a" A (.assign (loc "a")
+      (.array E (xs.map fun x => .move (loc x))) (.ret (.move (loc "a")) []))
+    let body := xs.foldr (fun x rest => Stmt.var x E (.assign (loc x)
+      (.call { callee := .fn "make", types := [] } [] [] [] []) rest)) done
+    let t : TraitCase := { name := "fresh", enums := [slotDecl true], sig := { params := [], ret := .owned A }
+                           fns := [("pair_get", pairGetSig), ("make", make)]
+                           bodies := [("pair_get", pairGetBody), ("make", makeBody)], body, expect := "ok" }
+    if let .error e := (traitProgram P t).check then
+      IO.println s!"FAIL fresh repeat {n}: {e}"
+      bad := bad + 1
+    if n > 1 then
+      let dup : S := .var "x" E (.assign (loc "x")
+        (.call { callee := .fn "make", types := [] } [] [] [] [])
+        (.var "a" A (.assign (loc "a") (.array E (List.replicate n (.move (loc "x"))))
+          (.ret (.move (loc "a")) []))))
+      if let .ok _ := (traitProgram P { t with body := dup }).check then
+        IO.println s!"FAIL moved one initializer result {n} times"
+        bad := bad + 1
   unless floatChecks base 32 0x7f800000 && floatChecks base 64 0x7ff0000000000000 do
     IO.println "FAIL floating snapshot or logical model"
     bad := bad + 1
@@ -1053,7 +1122,7 @@ def main (args : List String) : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} exact types, {t.name}: {got}"
-  for t in sizeCases ++ openAlignCases do
+  for t in sizeCases ++ conditionCases ++ openAlignCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -1099,7 +1168,7 @@ def main (args : List String) : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} admission order, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ foreignObjectCases ++ foreignEnumCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ exclusiveScopeCases ++ keyedScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ classCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ dropContractCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases ++ CellLitmus.cases ++ appliedCases ++ closedCases do
+  for t in repeatedVariantCases ++ staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ foreignObjectCases ++ foreignEnumCases ++ scopeCases ++ signatureNameCases ++ fieldNameCases ++ exclusiveScopeCases ++ keyedScopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ classCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ dropContractCases ++ listCases ++ propCases ++ arrayLengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases ++ CellLitmus.cases ++ appliedCases ++ closedCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -1400,7 +1469,7 @@ def main (args : List String) : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + (ReinterpretLitmus.cases P).length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length + CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.shapes.length + CellLitmus.sharedCases.length + appliedCases.length + closedCases.length
+  let total := 2 + repeatedVariantCases.length + conditionCases.length + filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + (ReinterpretLitmus.cases P).length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length + CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.shapes.length + CellLitmus.sharedCases.length + appliedCases.length + closedCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
@@ -1426,4 +1495,4 @@ def main (args : List String) : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + appliedCases.length + closedCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + appliedCases.length + closedCases.length + conditionCases.length + repeatedVariantCases.length then 0 else 1)
