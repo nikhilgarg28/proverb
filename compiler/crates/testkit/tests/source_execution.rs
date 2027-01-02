@@ -1509,6 +1509,35 @@ fn fields_lie_where_every_kind_of_code_looks_for_them() {
     assert_source_returns_42(include_str!("source-runs/field-order.prvb"));
 }
 
+/// No function works out the order of fields when it runs where every type gives the
+/// same, as in `Vec`, or where the caller knows it.
+#[test]
+fn shared_code_is_told_the_order_of_fields() {
+    let source = "struct Pair<K, V> { k: K, n: u32, v: V } \
+         fn swap<K, V>(p: Pair<K, V>) -> Pair<V, K> { Pair { k: p.v, n: p.n, v: p.k } } \
+         fn some<K, V>(p: (K, V)) -> Option<(K, V)> { Option::Some(p) } \
+         struct Ends<T> { first: Ptr<T>, n: u32, last: Ptr<T> } \
+         fn count<T: Copy>(e: Option<Ends<T>>) -> u32 \
+         { match e { Option::Some(e) => e.n, Option::None => 2 } } \
+         fn main() -> u32 { let p = swap(Pair { k: 1u8, n: 30, v: 4u64 }); \
+         let Option::Some((a, b)) = some((3u16, 5u32)) else { return 0; }; \
+         let none: Option<Ends<u64>> = Option::None; \
+         if p.k == 4 && p.n == 30 && p.v == 1 && a == 3 && b == 5 && count(none) == 2 { 42 } else { 1 } }";
+    source::compare_with(source, "returns 42", false, |ir| {
+        let Some(k) = ir.functions.iter().position(|f| f.name == "$layout.enum") else {
+            return;
+        };
+        let call = format!("Call({k}, ");
+        let own = ir
+            .functions
+            .iter()
+            .filter(|f| f.name.starts_with("example::"));
+        for f in own {
+            assert!(!format!("{:?}", f.statements).contains(&call), "{}", f.name);
+        }
+    });
+}
+
 #[test]
 fn a_quotient_of_a_difference_has_the_facts_of_one() {
     assert_source_returns_42(include_str!("source-runs/int-quotients.prvb"));

@@ -609,7 +609,9 @@ impl Rule {
             let log = whole.iter().map(|(l, ..)| l.log).max()?;
             let count = units(whole[held].0.size(), log);
             let size = count << log;
-            let mut at: Vec<_> = (0..variants.len()).map(|i| place(fields(i), 0, 0).1).collect();
+            let mut at: Vec<_> = (0..variants.len())
+                .map(|i| place(fields(i), 0, 0).1)
+                .collect();
             for (i, (l, ..)) in whole.iter().enumerate() {
                 if i == held || l.size() <= spare.at {
                     continue;

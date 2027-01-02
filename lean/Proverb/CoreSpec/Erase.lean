@@ -876,9 +876,9 @@ structure Shared where
   built : List (String × IOperand) := []
   /-- The member-table pointer of each bound: (type parameter, trait, type arguments). -/
   tables : List ((String × String × List Kernel.Ty) × Nat)
-  /-- The enums that the caller told the words of, each with a pointer to
-  them, by `tyKey`. -/
-  enums : List (String × Nat) := []
+  /-- The types that the caller told the layout of, each with a pointer to its
+  words, by `tyKey`. -/
+  given : List (String × Nat) := []
   /-- Where a dynamic result is written. -/
   out : Option (Nat × Kernel.Ty)
   /-- The slot stack's top on entry. -/
@@ -1079,6 +1079,28 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
         (v, ts.map fun t => normTy P (P.substTyEv s [] evs d.typeParams t)))
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
+
+/-- A runtime type laid out as `t` is, where that is the same for every type that its
+parameters stand for: none of them lies in it, other than behind a pointer. `isOpen`
+tells the types that depend on one. -/
+partial def form (isOpen : Kernel.Ty → Bool) (t : Kernel.Ty) : Except String (Option RTy) := do
+  if !isOpen t then return some (← rty P t)
+  let byte : RTy := .int 8 false
+  match t with
+  | .static (.slice _) => pure (some (.static (.slice byte)))
+  | .ptr _ | .static _ | .fnPtr .. => pure (some (.ptr byte))
+  | .array e (.lit n) => return (← form isOpen e).map (.array · n)
+  | .tuple ts .. => return (← ts.mapM (form isOpen)).mapM id |>.map .tuple
+  | .named n args _ _ =>
+    if isPhantom P t then return some .erased
+    if namesBoundTypes P n then return none
+    let parts ← if P.structs.any (·.name == n) then (·.map (·.2)) <$> structFields P t
+      else (·.flatMap (·.2)) <$> enumVariants P t
+    for u in parts do
+      if (← form isOpen u).isNone then return none
+    let args ← args.mapM fun a => if isOpen a then pure byte else rty P a
+    pure (some (.named n args []))
+  | _ => pure none
 
 /-- Whether a type has no values: it is `!`, or has a part that has none
 (`layout.enum.absent`). -/
@@ -2127,6 +2149,28 @@ def product (t : Kernel.Ty) : FxM Product := do
   let some_ ← fields.zipIdx.filterM fun (t, _) => hasForm P t
   pure { fields, some_ := some_.map (·.2), fixed, align := P.declaredAlign t }
 
+/-- The `form` of a type in the body being lowered. -/
+def formOf (t : Kernel.Ty) : FxM (Option RTy) := do
+  let fx ← get
+  let isOpen (t : Kernel.Ty) := (isDyn t).run' fx matches .ok true
+  liftM (form P isOpen t)
+
+/-- The layout of a struct or a tuple that has this `form`. -/
+def formed (p : Product) (f : RTy) : FxM DynLayout := do
+  let zero ← wordC 0
+  if !f.isRuntime then
+    let fields := p.fields.zipIdx.map fun (_, i) => if p.some_.contains i then some zero else none
+    return { size := zero, align := ← wordC 1, fields }
+  let it ← typeOf P f
+  let mut fields := []
+  let mut next := 0
+  for (t, i) in p.fields.zipIdx do
+    if (← formOf P t).any (·.isRuntime) then
+      fields := fields ++ [some (.offsetOf it next)]
+      next := next + 1
+    else fields := fields ++ [if p.some_.contains i then some zero else none]
+  pure { size := .sizeOf it, align := .alignOf it, fields, spares := (List.range 5).map (.spareOf it) }
+
 mutual
 /-- What `IOperand.spareOf` says of a type. -/
 partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
@@ -2201,6 +2245,8 @@ partial def knownSpares (t : Kernel.Ty) : FxM (List (Option (List IOperand))) :=
 
 /-- The spare values of the fields of a struct or a tuple. -/
 partial def productSpares (t : Kernel.Ty) : FxM (List IOperand) := do
+  if let some f ← formOf P t then
+    return ← if f.isRuntime then sparesOf P f else pure noSpares
   let p ← product P t
   match p.some_ with
   | [] => pure noSpares
@@ -2323,6 +2369,12 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
 several fields. -/
 partial def productLayout (t : Kernel.Ty) : FxM DynLayout := do
   let p ← product P t
+  if let some f ← formOf P t then return ← formed P p f
+  if let some l := (← sh).given.lookup (tyKey t) then
+    let word (i : Nat) : IOperand := .read ⟨l, [.deref, .field i]⟩
+    let fields := p.fields.zipIdx.map fun (_, i) =>
+      if p.some_.contains i then some (IOperand.read ⟨l, [.deref, .field 7, .element (.literal i)]⟩) else none
+    return { size := word 0, align := word 1, fields, spares := [2, 3, 4, 5, 6].map word }
   if p.some_.length > 1 && !p.fixed then
     let known ← knownSpares t
     return ← ordered p known
@@ -2375,7 +2427,7 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
           | some (.int w ..) => cUnion types (some (w, d.tagValues))
           | _ =>
             if d.union then cUnion types none else
-            match (← sh).enums.lookup (tyKey t) with
+            match (← sh).given.lookup (tyKey t) with
             | some l => told ⟨l, [.deref]⟩ types
             | none => computed types
         | none => computed types
@@ -3063,32 +3115,56 @@ def laysOut (t : Kernel.Ty) : Bool :=
   | .named n _ _ _ => (P.enums.find? (·.name == n)).any fun d => !d.union && d.tag.isNone
   | _ => false
 
-/-- The enums in `t` that a shared body gets words of, after those in `out`:
-`t` itself, and those in a tuple, in an array and in such an enum. Any other is
-laid out when the body starts. -/
-partial def passedEnums (t : Kernel.Ty) (out : List Kernel.Ty := []) : List Kernel.Ty :=
+/-- Whether the order of the fields of `t`, a tuple or a struct, depends on a type
+parameter. -/
+def orders (t : Kernel.Ty) : Except String Bool := do
+  let fields ← match t with
+    | .tuple ts .. => pure ts
+    | .named n .. =>
+      if P.structs.any fun d => d.name == n && !d.fixedLayout && !d.phantom then
+        (·.map (·.2)) <$> structFields P t
+      else return false
+    | _ => return false
+  let some_ ← fields.filterM fun t => if mentionsParam t then pure true else (·.isRuntime) <$> rty P t
+  return some_.length > 1 && (← form P mentionsParam t).isNone
+
+/-- The types in `t` whose layout a shared body gets, after those in `out`: `t`
+itself, and those in a tuple, in an array and among the arguments of such a type.
+Any other is laid out when the body starts. -/
+partial def passedLayouts (t : Kernel.Ty) (out : List Kernel.Ty := []) : List Kernel.Ty :=
+  if !mentionsParam t then out else
+  let passed := laysOut P t || (orders P t matches .ok true)
+  let out := if passed && !out.any (tyKey · == tyKey t) then out ++ [t] else out
   match t with
-  | .tuple ts .. => ts.foldl (fun out t => passedEnums t out) out
-  | .array t _ | .slice t => passedEnums t out
-  | .named _ args _ _ =>
-    if !(mentionsParam t && laysOut P t) then out else
-    let out := if out.any (tyKey · == tyKey t) then out else out ++ [t]
-    args.foldl (fun out t => passedEnums t out) out
+  | .tuple ts .. => ts.foldl (fun out t => passedLayouts t out) out
+  | .array t _ | .slice t => passedLayouts t out
+  | .named _ args _ _ => if passed then args.foldl (fun out t => passedLayouts t out) out else out
   | _ => out
 
-/-- The enums among the types of the parameters and the result of a shared
-function whose layout depends on a type parameter. The caller passes what it
-knows of each. -/
-def sharedEnums (sig : FnSig KTm KTy) : List Kernel.Ty :=
+/-- The types among those of the parameters and the result of a shared function
+whose layout depends on a type parameter. The caller passes what it knows of
+each. -/
+def sharedLayouts (sig : FnSig KTm KTy) : List Kernel.Ty :=
   let ret := match sig.ret with
     | .owned t => [t]
     | .places cs => cs.map (·.2)
-  (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedEnums P t out) []
+  (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedLayouts P t out) []
 
-/-- The type of the words of an enum. -/
-def enumWordsRty (t : Kernel.Ty) : Except String RTy := do
-  let each := (← enumVariants P t).map fun (_, ts) => headerWords + partWords * ts.length
-  pure (.array (.int 64 false) (each.foldl (· + ·) resultWords))
+/-- The layout of a struct or a tuple of so many fields: its size, its alignment, its
+spare values, and the offset of each field. -/
+def productWords (word fields : Nat) : RTy :=
+  let size := .size word false
+  .tuple ([size, size] ++ List.replicate 5 (.int 64 false) ++ [.array size fields])
+
+/-- The type of the words of a layout: those that `enumLayout` writes for an enum, and
+`productWords` for a struct or a tuple. -/
+def wordsRty (word : Nat) (t : Kernel.Ty) : Except String RTy := do
+  if laysOut P t then
+    let each := (← enumVariants P t).map fun (_, ts) => headerWords + partWords * ts.length
+    return .array (.int 64 false) (each.foldl (· + ·) resultWords)
+  match t with
+  | .tuple ts .. => pure (productWords word ts.length)
+  | _ => pure (productWords word (← structFields P t).length)
 
 def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
@@ -4407,15 +4483,26 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
   if !recs.isEmpty then emit (.assign ⟨rec, [.field recordWords]⟩ (.array recs))
   byteAddress P (← addressOf ⟨rec, []⟩ rt)
 
-/-- The address of the words of the enum `t`, for a shared body. -/
-def enumArg (t : Kernel.Ty) : LM IOperand := do
-  let words ← liftE (enumWordsRty P t)
+/-- The words of the layout of a struct or a tuple, in a temporary. -/
+def productTable (l : DynLayout) (words : RTy) : FxM IPlace := do
+  let zero ← wordC 0
+  let table ← temp words
+  for (part, i) in ([l.size, l.align] ++ l.spares).zipIdx do
+    entry (.assign ⟨table, [.field i]⟩ (.use part))
+  entry (.assign ⟨table, [.field 7]⟩ (.array (l.fields.map (·.getD zero))))
+  pure ⟨table, []⟩
+
+/-- The address of the words of the layout of `t`, for a shared body. -/
+def layoutArg (t : Kernel.Ty) : LM IOperand := do
+  let words ← liftE (wordsRty P (← getThe Fx).word t)
   if !mentionsParam t then return ← staticTable P .enum t words
   let fx ← getThe Fx
-  if let some l := fx.shared.bind (·.enums.lookup (tyKey t)) then return .read ⟨l, []⟩
+  if let some l := fx.shared.bind (·.given.lookup (tyKey t)) then return .read ⟨l, []⟩
   let address : FxM IOperand := do
-    let .computed table .. := (← layout P t).tag
-      | throw (EraseError.of (unsupported "an enum with a declared tag"))
+    let l ← layout P t
+    let table ← match l.tag with
+      | .computed table .. => pure table
+      | _ => productTable l words
     let to ← temp (.ptr words)
     entry (.assign ⟨to, []⟩ (.address table))
     pure (.read ⟨to, []⟩)
@@ -4437,8 +4524,8 @@ def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg 
     for b in boundRefs P p do
       let e := broughtEv P p ((byParam.lookup p.name).getD []) b
       out := out.push (← tableOf P (boundAt P b sig.typeParams s byParam scope) t e)
-  for t in sharedEnums P sig do
-    out := out.push (← enumArg P (normTy { P with scope } (P.substTyEv s [] byParam sig.typeParams t)))
+  for t in sharedLayouts P sig do
+    out := out.push (← layoutArg P (normTy { P with scope } (P.substTyEv s [] byParam sig.typeParams t)))
   if params.length != as.length then
     throwE (unsupported "a call with the wrong number of arguments")
   -- The shared body's ABI follows the declared types: a parameter of
@@ -5848,11 +5935,11 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
         let l ← newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait))
         params := params ++ [(l, IMode.value)]
         tables := tables ++ [((p.name, b.trait, b.args), l)]
-    let mut enums := []
-    for (t, i) in (sharedEnums P sig).zipIdx do
-      let l ← newLocal s!"enum{i}" (.ptr (← liftM (enumWordsRty P t)))
+    let mut given := []
+    for (t, i) in (sharedLayouts P sig).zipIdx do
+      let l ← newLocal s!"layout{i}" (.ptr (← liftM (wordsRty P (← get).word t)))
       params := params ++ [(l, IMode.value)]
-      enums := enums ++ [(tyKey t, l)]
+      given := given ++ [(tyKey t, l)]
     let mut dynParams := []
     for (x, m, t) in sig.params do
       if mentionsParam t then
@@ -5871,7 +5958,7 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
       -- An accessor: a pointer per place, a byte pointer where generic.
       | .places cs => do pure (none, ← liftM (sharedPlacesRty P cs))
     let mark ← newLocal "mark" (← wordR)
-    modify fun fx => { fx with shared := some { params := [], records, tables, enums, out, mark, result } }
+    modify fun fx => { fx with shared := some { params := [], records, tables, given, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
     for (name, r) in records do
       loadWitness P name r
@@ -6884,6 +6971,24 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     let conv : RM (IType × IInit × List (String × List String)) := do
       if k == .enum then
         let rt ← liftM (rty P t)
+        if !laysOut P t then
+          let fields ← match t with
+            | .tuple ts .. => pure ts
+            | _ => (·.map (·.2)) <$> liftM (structFields P t)
+          let it ← itype P rt
+          let ty ← needed (← itype P (productWords word fields.length))
+          let head : List IOperand := match it with
+            | some it => [.sizeOf it, .alignOf it] ++ (List.range 5).map (IOperand.spareOf it)
+            | none => [usizeC word 0, usizeC word 1] ++ noSpares
+          let mut offsets : List IOperand := []
+          let mut next := 0
+          for u in fields do
+            match it, (← liftM (rty P u)).isRuntime with
+            | some it, true =>
+              offsets := offsets ++ [.offsetOf it next]
+              next := next + 1
+            | _, _ => offsets := offsets ++ [usizeC word 0]
+          return (ty, .parts (head.map .value ++ [.parts (offsets.map .value)]), [])
         let runtime (u : Kernel.Ty) : RM Bool := do pure (rt.isRuntime && (← liftM (rty P u)).isRuntime)
         let word ← match ← itype P rt with
           | some it => pure (IOperand.enumOf it)

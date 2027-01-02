@@ -509,7 +509,12 @@ impl Rule<'_> {
         };
         let after = parts.into_iter().zip(&variants).fold(
             apps(c("Layout.tag", &[]), [tag.clone()]),
-            |after, (p, v)| self.call("Layout.after", [after, p, place(start.clone(), tag.clone(), v)]),
+            |after, (p, v)| {
+                self.call(
+                    "Layout.after",
+                    [after, p, place(start.clone(), tag.clone(), v)],
+                )
+            },
         );
         let whole = |bits: u32| flag(self.numbers.scalars.int(bits) == bits / 8);
         Layout::Open(apps(

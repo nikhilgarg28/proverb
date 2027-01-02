@@ -59,21 +59,21 @@ pub(super) fn shared_sig(
         }
     }
     let closed = close_sig_in(cx, &sig, &Subst::new(), &type_params);
-    let mut enums = vec![];
+    let mut layouts = vec![];
     for (_, (_, t)) in &closed.params {
-        passed_enums(cx, t, &mut enums);
+        passed_layouts(cx, t, &mut layouts);
     }
     match &closed.ret {
-        FnResult::Owned { ty } => passed_enums(cx, ty, &mut enums),
+        FnResult::Owned { ty } => passed_layouts(cx, ty, &mut layouts),
         FnResult::Places { components } => {
             for (_, t) in components {
-                passed_enums(cx, t, &mut enums);
+                passed_layouts(cx, t, &mut layouts);
             }
         }
     }
     Ok(SharedSig {
         type_params,
-        enums,
+        layouts,
         params: closed.params,
         ret: closed.ret,
         intrinsic: closed.intrinsic,
@@ -86,30 +86,131 @@ fn lays_out(cx: &Cx<'_>, t: &Ty) -> bool {
         if declared(&cx.p.enums, name).is_some_and(|d| !d.union && d.tag.is_none()))
 }
 
-/// The enums in `t` that a shared body gets words of: `t` itself, and those in
-/// a tuple, in an array and in such an enum. Any other is laid out when the body
-/// starts.
-fn passed_enums(cx: &Cx<'_>, t: &Ty, out: &mut Vec<Ty>) {
+/// Whether the order of the fields of `t`, a tuple or a struct, depends on a type
+/// parameter.
+fn orders(cx: &Cx<'_>, t: &Ty) -> Result<bool> {
+    let fields = match t {
+        Ty::Tuple { elems, .. } => elems.to_vec(),
+        Ty::Named { name, .. }
+            if declared(&cx.p.structs, name).is_some_and(|d| !d.fixed_layout && !d.phantom) =>
+        {
+            cx.struct_fields(t)?.into_iter().map(|f| f.1).collect()
+        }
+        _ => return Ok(false),
+    };
+    let mut some = 0;
+    for t in &fields {
+        some += usize::from(mentions_param(t) || cx.rty(t)?.is_runtime());
+    }
+    Ok(some > 1 && form(cx, t, &mentions_param)?.is_none())
+}
+
+/// The types in `t` whose layout a shared body gets: `t` itself, and those in a
+/// tuple, in an array and among the arguments of such a type. Any other is laid
+/// out when the body starts.
+fn passed_layouts(cx: &Cx<'_>, t: &Ty, out: &mut Vec<Ty>) {
+    if !mentions_param(t) {
+        return;
+    }
+    let passed = lays_out(cx, t) || orders(cx, t).unwrap_or(false);
+    if passed && !out.contains(t) {
+        out.push(t.clone());
+    }
     match t {
-        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| passed_enums(cx, t, out)),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => passed_enums(cx, elem, out),
-        Ty::Named { args, .. } if mentions_param(t) && lays_out(cx, t) => {
-            if !out.contains(t) {
-                out.push(t.clone());
-            }
-            args.iter().for_each(|t| passed_enums(cx, t, out));
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| passed_layouts(cx, t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => passed_layouts(cx, elem, out),
+        Ty::Named { args, .. } if passed => {
+            args.iter().for_each(|t| passed_layouts(cx, t, out));
         }
         _ => {}
     }
 }
 
-/// The type of the words of an enum.
-fn enum_words_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
+/// The type of the words of a layout: those that `$layout.enum` writes for an enum,
+/// and [`product_words`] for a struct or a tuple.
+fn words_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
     use super::enum_layout::{HEADER, PART, result};
-    let variants = cx.enum_variants(t)?;
-    let each = variants.iter().map(|(_, ts)| HEADER + PART * ts.len());
-    let words = result::WORDS + each.sum::<usize>();
-    Ok(RTy::array(RTy::int(64, false), words as u64))
+    let fields = match t {
+        Ty::Tuple { elems, .. } => elems.len(),
+        _ if lays_out(cx, t) => {
+            let variants = cx.enum_variants(t)?;
+            let each = variants.iter().map(|(_, ts)| HEADER + PART * ts.len());
+            let words = result::WORDS + each.sum::<usize>();
+            return Ok(RTy::array(RTy::int(64, false), words as u64));
+        }
+        _ => cx.struct_fields(t)?.len(),
+    };
+    Ok(product_words(cx, fields))
+}
+
+/// The layout of a struct or a tuple of so many fields: its size, its alignment, its
+/// spare values, and the offset of each field.
+pub(crate) fn product_words(cx: &Cx<'_>, fields: usize) -> RTy {
+    let mut parts = vec![cx.usize_rty(); 2];
+    parts.extend(vec![RTy::int(64, false); Spare::ALL.len()]);
+    parts.push(RTy::array(cx.usize_rty(), fields as u64));
+    RTy::tuple(parts)
+}
+
+/// A runtime type laid out as `t` is, where that is the same for every type
+/// that its parameters stand for: none of them lies in it, other than behind a
+/// pointer. `open` tells the types that depend on one.
+fn form(cx: &Cx<'_>, t: &Ty, open: &dyn Fn(&Ty) -> bool) -> Result<Option<RTy>> {
+    if !open(t) {
+        return cx.rty(t).map(Some);
+    }
+    let byte = RTy::int(8, false);
+    Ok(match t {
+        Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
+            Some(RTyKind::Static(RTy::slice(byte)).into())
+        }
+        Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => Some(byte_ptr()),
+        Ty::Array {
+            elem,
+            len: c::Len::Lit { n },
+        } => form(cx, elem, open)?.map(|e| RTy::array(e, *n)),
+        Ty::Tuple { elems, .. } => {
+            let parts = elems.iter().map(|t| form(cx, t, open));
+            let parts: Option<Vec<_>> = parts.collect::<Result<_>>()?;
+            parts.map(RTy::tuple)
+        }
+        Ty::Named { name, args, .. } => {
+            let (phantom, parts) = match declared(&cx.p.structs, name) {
+                Some(d) => {
+                    let fields = cx.struct_fields(t)?;
+                    (d.phantom, fields.into_iter().map(|f| f.1).collect())
+                }
+                None => {
+                    let variants = cx.enum_variants(t)?;
+                    let parts: Vec<_> = variants.into_iter().flat_map(|v| v.1).collect();
+                    let d = declared(&cx.p.enums, name);
+                    (d.is_some_and(|d| d.phantom), parts)
+                }
+            };
+            if phantom {
+                return Ok(Some(RTyKind::Erased.into()));
+            }
+            if cx.names_bound_types(name) {
+                return Ok(None);
+            }
+            for t in &parts {
+                if form(cx, t, open)?.is_none() {
+                    return Ok(None);
+                }
+            }
+            let args = args.iter().map(|a| match open(a) {
+                true => Ok(byte),
+                false => cx.rty(a),
+            });
+            let named = RTyKind::Named {
+                name: name.as_str().into(),
+                args: args.collect::<Result<_>>()?,
+                impls: vec![],
+            };
+            Some(named.into())
+        }
+        _ => None,
+    })
 }
 
 /// What a call of the shared ABI passes.
@@ -709,8 +810,8 @@ pub(super) struct Shared {
     /// parameter, as byte pointers.
     built: Vec<(Ty, Operand)>,
     tables: Vec<TableSlot>,
-    /// The enums that the caller told the words of, each with a pointer to them.
-    enums: Vec<(Ty, LocalId)>,
+    /// The types that the caller told the layout of, each with a pointer to its words.
+    given: Vec<(Ty, LocalId)>,
     /// Where a dynamic result is written.
     out: Option<(LocalId, Ty)>,
     /// The slot stack's top on entry.
@@ -1347,33 +1448,53 @@ impl Fx<'_, '_> {
         })
     }
 
-    /// The address of the words of each of these enums of a callee, at its type
+    /// The words that the caller told of the layout of `t`.
+    fn given(&self, t: &Ty) -> Option<Place> {
+        let given = &self.shared.as_ref()?.given;
+        let (_, l) = given.iter().find(|(u, _)| u == t)?;
+        Some(Place::local(*l).deref())
+    }
+
+    /// The address of the words of each layout that a callee gets, at its type
     /// arguments.
-    fn enum_args(&mut self, sig: &SharedSig, s: &Subst, es: &EvSubst) -> Result<Vec<Operand>> {
+    fn layout_args(&mut self, sig: &SharedSig, s: &Subst, es: &EvSubst) -> Result<Vec<Operand>> {
         let scope = self.scope.clone();
         let close = |cx: &Cx<'_>, t| cx.close_ev(t, s, es, &sig.type_params, &scope);
-        let types: Vec<Ty> = sig.enums.iter().map(|t| close(self.cx, t)).collect();
+        let types: Vec<Ty> = sig.layouts.iter().map(|t| close(self.cx, t)).collect();
         let address = |t: &Ty| {
-            let words = enum_words_rty(self.cx, t)?;
+            let words = words_rty(self.cx, t)?;
             if !mentions_param(t) {
                 return Ok(self.static_table(Table::Enum, t, words, None).0);
             }
-            let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
+            let given = self.shared.as_ref().map_or(&[][..], |s| &s.given);
             if let Some((_, l)) = given.iter().find(|(u, _)| u == t) {
                 return Ok(Operand::Read(Place::local(*l)));
             }
             let layout = self.layout(t)?;
-            let Tag::Computed { table, .. } = &layout.tag else {
-                unreachable!("an enum without a declared tag")
+            let table = match &layout.tag {
+                Tag::Computed { table, .. } => table.clone(),
+                _ => Place::local(self.product_table(&layout, words)),
             };
             let to = self.temp(RTy::ptr(words));
-            self.entry(Stmt::Assign(
-                Place::local(to),
-                Value::Address(table.clone()),
-            ));
+            self.entry(Stmt::Assign(Place::local(to), Value::Address(table)));
             Ok(Operand::Read(Place::local(to)))
         };
         types.iter().map(address).collect()
+    }
+
+    /// The words of the layout of a struct or a tuple, in a temporary.
+    fn product_table(&mut self, l: &Layout, words: RTy) -> LocalId {
+        let zero = self.cx.usize_const(0);
+        let offsets = l.fields.iter().map(|f| f.clone().unwrap_or(zero.clone()));
+        let offsets = offsets.collect();
+        let table = self.temp(words);
+        let parts = [l.size.clone(), l.align.clone()].into_iter();
+        for (i, part) in parts.chain(l.spares.clone()).enumerate() {
+            self.entry(Stmt::Assign(Place::local(table).field(i), Value::Use(part)));
+        }
+        let last = Place::local(table).field(7);
+        self.entry(Stmt::Assign(last, Value::Array(offsets)));
+        table
     }
 
     /// A `usize` as a `u64`, and the other way, on entry.
@@ -1474,68 +1595,11 @@ impl Fx<'_, '_> {
         Ok((table, at))
     }
 
-    /// A runtime type laid out as `t` is, where that is the same for every type
-    /// that its parameters stand for: none of them lies in it, other than behind a
-    /// pointer.
     fn form(&self, t: &Ty) -> Result<Option<RTy>> {
-        if !self.is_dyn(t) {
-            return self.rty(t).map(Some);
-        }
-        let byte = RTy::int(8, false);
-        Ok(match t {
-            Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
-                Some(RTyKind::Static(RTyKind::Slice(byte).into()).into())
-            }
-            Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => Some(byte_ptr()),
-            Ty::Array {
-                elem,
-                len: c::Len::Lit { n },
-            } => self.form(elem)?.map(|e| RTy::array(e, *n)),
-            Ty::Tuple { elems, .. } => {
-                let parts = elems.iter().map(|t| self.form(t));
-                let parts: Option<Vec<_>> = parts.collect::<Result<_>>()?;
-                parts.map(|ts| RTyKind::Tuple(ts).into())
-            }
-            Ty::Named { name, args, .. } => {
-                let (phantom, parts) = match declared(&self.cx.p.structs, name) {
-                    Some(d) => {
-                        let fields = self.cx.struct_fields(t)?;
-                        (d.phantom, fields.into_iter().map(|f| f.1).collect())
-                    }
-                    None => {
-                        let variants = self.cx.enum_variants(t)?;
-                        let parts: Vec<_> = variants.into_iter().flat_map(|v| v.1).collect();
-                        let d = declared(&self.cx.p.enums, name);
-                        (d.is_some_and(|d| d.phantom), parts)
-                    }
-                };
-                if phantom {
-                    return Ok(Some(RTyKind::Erased.into()));
-                }
-                if self.cx.names_bound_types(name) {
-                    return Ok(None);
-                }
-                for t in &parts {
-                    if self.form(t)?.is_none() {
-                        return Ok(None);
-                    }
-                }
-                let args = args.iter().map(|a| match mentions_param(a) {
-                    true => Ok(byte.clone()),
-                    false => self.rty(a),
-                });
-                let named = RTyKind::Named {
-                    name: name.as_str().into(),
-                    args: args.collect::<Result<_>>()?,
-                    impls: vec![],
-                };
-                Some(named.into())
-            }
-            _ => None,
-        })
+        form(self.cx, t, &|t| self.is_dyn(t))
     }
 
-    /// The layout of a struct or a tuple that has a [`Self::form`].
+    /// The layout of a struct or a tuple that has a [`form`].
     fn formed(&mut self, t: &Ty, form: RTy) -> Result<Layout> {
         let p = self.product(t)?;
         let zero = self.cx.usize_const(0);
@@ -1569,6 +1633,25 @@ impl Fx<'_, '_> {
     fn product_layout(&mut self, t: &Ty) -> Result<Layout> {
         if let Some(form) = self.form(t)? {
             return self.formed(t, form);
+        }
+        if let Some(words) = self.given(t) {
+            let fields = match t {
+                Ty::Tuple { elems, .. } => elems.to_vec(),
+                _ => (self.cx.struct_fields(t)?.into_iter())
+                    .map(|f| f.1)
+                    .collect(),
+            };
+            let word = |i| Operand::Read(words.clone().field(i));
+            let mut at = vec![];
+            for (i, t) in fields.iter().enumerate() {
+                let offset = words.clone().field(7).element(Index::Literal(i as u64));
+                at.push(self.has_form(t)?.then_some(Operand::Read(offset)));
+            }
+            return Ok(Layout {
+                fields: at,
+                spares: [2, 3, 4, 5, 6].map(word),
+                ..Layout::of(word(0), word(1))
+            });
         }
         let p = self.product(t)?;
         if p.some.len() > 1 && !p.fixed {
@@ -1737,9 +1820,8 @@ impl Fx<'_, '_> {
                     let values = decl.tag_values.clone();
                     self.c_union(&types, bits.map(|bits| (bits, values)))?
                 } else {
-                    let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
-                    match given.iter().find(|(u, _)| u == t) {
-                        Some((_, l)) => self.told(Place::local(*l).deref(), &types)?,
+                    match self.given(t) {
+                        Some(words) => self.told(words, &types)?,
                         None => self.computed(&types, &[], false, 1)?,
                     }
                 }
@@ -3330,7 +3412,7 @@ impl Fx<'_, '_> {
                 out.push(table);
             }
         }
-        for words in self.enum_args(sig, &s, &es)? {
+        for words in self.layout_args(sig, &s, &es)? {
             out.push(words);
         }
         if closed.params.len() != args.len() {
@@ -3892,17 +3974,17 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             });
         }
     }
-    let mut enums = vec![];
-    for (i, t) in sig.enums.iter().enumerate() {
-        let words = RTy::ptr(enum_words_rty(cx, t)?);
-        let l = fx.new_local(&format!("enum{i}"), words);
+    let mut layouts = vec![];
+    for (i, t) in sig.layouts.iter().enumerate() {
+        let words = RTy::ptr(words_rty(cx, t)?);
+        let l = fx.new_local(&format!("layout{i}"), words);
         params.push(Param {
             local: l,
             mode: Mode::Value,
             limits: None,
             apart: true,
         });
-        enums.push((t.clone(), l));
+        layouts.push((t.clone(), l));
     }
     let mut dyn_params = vec![];
     for (x, (mode, t)) in &sig.params {
@@ -3940,7 +4022,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         records: records.clone(),
         built: vec![],
         tables,
-        enums,
+        given: layouts,
         out,
         mark,
         prologue: vec![],
@@ -5058,7 +5140,7 @@ impl Fx<'_, '_> {
             records,
             built: vec![],
             tables,
-            enums: vec![],
+            given: vec![],
             out: None,
             mark,
             prologue: vec![],
@@ -5265,7 +5347,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         records: FxMap::default(),
         built: vec![],
         tables: vec![],
-        enums: vec![],
+        given: vec![],
         out: None,
         mark,
         prologue: vec![],
