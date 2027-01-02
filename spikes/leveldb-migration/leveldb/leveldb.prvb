@@ -9,6 +9,10 @@ pub mod db {
 
     pub mod log_writer;
 
+    pub mod version_edit;
+
+    pub mod version_picker;
+
     pub mod write_batch;
 }
 
@@ -24,6 +28,8 @@ pub mod table {
 
 pub mod util {
     pub mod bloom;
+
+    pub mod cache;
 
     pub mod coding;
 

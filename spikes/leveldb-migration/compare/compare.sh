@@ -16,8 +16,12 @@ side() { # side <name> <source tree> <flags>
   local files="util/hash util/crc32c util/coding util/logging util/comparator
     util/bloom util/filter_policy util/status util/options util/env
     util/env_posix util/arena db/dbformat db/filename db/log_reader
-    db/log_writer db/memtable db/write_batch table/block table/block_builder
+    util/cache db/version_edit db/log_writer db/memtable db/write_batch
+    table/block table/block_builder
     table/filter_block table/format table/iterator"
+  if [ "$1" = after ]; then
+    files="$files db/version_picker"
+  fi
   for f in $files; do
     echo "g++ $flags $3 $inc -c $2/$f.cc -o $out/$1/$(basename $f).o"
   done

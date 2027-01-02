@@ -8,11 +8,11 @@ that C++ did not?
 
 ## Answer
 
-Fifteen of LevelDB's 38 source files (2,320 of 10,519 lines) moved, or rather
-the part of each that works on bytes, numbers and memory. LevelDB's 211 tests
-pass, and the ported functions give the same results as the original ones on
-100,000 rounds of random, valid and damaged input. That leaves out the input
-for which the C++ version is undefined.
+The first four chunks moved the parts of 15 of LevelDB's 38 source files that
+work on bytes, numbers and memory, covering 2,320 of 10,519 lines. The later
+chunks add the LRU cache, manifest decoder and version file selection.
+Across 100,000 rounds of random, valid and damaged input with defined C++
+behavior, the original and ported functions gave the same results.
 
 | File | C++ before | C++ after | Proverb |
 |---|---|---|---|
@@ -214,26 +214,109 @@ files.
 **One difference.** The log reader takes a record's type from a signed `char`, so its
 message for type 129 says "unknown record type 4294967169". The port says 129.
 
-## What stopped the rest
+## Chunk 5: the LRU cache
 
-- **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to
-  other C++ objects between calls. Exported functions cannot take over such a
-  pointer yet, so the log writer keeps its file on the C++ side.
-- **`Status`.** Errors go back as a number or a `bool`, and C++ makes the
-  `Status` from it.
-- **Threads, locks and atomics.** Six files, with 45% of the code, need them.
+`util/cache.cc`. The hash table, the two lists and the reference counts are in
+`util/cache.prvb`. C++ owns the keys, values, deleters and public handles and
+holds each shard's `port::Mutex` around every call. Proverb returns slot
+numbers, and C++ uses them to find its own handles. The Proverb lists link
+slot numbers and check them against the vector length on each use.
 
-## What Proverb lacked
+LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
+without the change, does 1.5 million random inserts, lookups, releases, erases
+and capacity changes. It compares deletion counts and order-sensitive hashes
+and checks that handles remain usable when their entry is replaced or erased.
+The pointer-owning version measured about 120 ns against 100 ns for lookup
+and release, and 195 ns against 160 ns for insert and release in one thread
+with 20,000 keys. The slot interface uses a separate C++ payload table.
 
-- No constant tables: `static T: [u32; 4] = [..]` stops with P0300.
-- No way to write the bytes of a text. `b"LOG"` and `"LOG".as_bytes()` do not
-  compile, so `db/filename.prvb` spells names out letter by letter.
-- `if` cannot give a borrow as its value (`if c { &s[9..] } else { &s }`).
-- `checked_add` and `checked_mul` have no body, so `logging_get_decimal` tests
-  for overflow by hand. The compiler checks that the test is right.
-- An `extern fn` cannot state what it needs, so each one tests its input again.
-- Exported names are global in C++. The Proverb struct `BlockBuilder` made the
-  name ambiguous wherever a file says `using namespace leveldb`.
+The cache crosses the C boundary with these explicit trust claims:
+
+- The shard owns `cache_entries` and its mutex serializes concurrent calls.
+  The constructor and destructor have exclusive access.
+- `cache_entry_matches` reads the live payload at the supplied slot and
+  compares its key with the borrowed bytes. It aborts if the payload is absent.
+- `cache_entry_delete` clears the C++ slot, invokes its deleter and frees
+  the C++ payload.
+
+C++ installs each inserted payload in the returned slot before releasing the
+lock. Proverb increments the slot's reference count on a lookup and asks C++
+to delete the payload when the last reference goes away.
+
+Not proved: that the lists and counts are right. A wrong slot number stops the
+program instead of reading freed memory. Releasing a handle twice is still C++'s
+mistake to make.
+
+## Chunk 6: decoding manifest records
+
+`db/version_edit.cc`. `VersionEdit::DecodeFrom` reads a record of the manifest,
+which comes from disk. The decoder is now in `db/version_edit.prvb` and calls the
+public setters of `VersionEdit`. Every index into the record is proven in bounds.
+Encoding stays in C++.
+
+LevelDB's tests pass. `compare/edit_trace.cc` writes length-delimited input,
+status, and re-encoded output for each record. Run it against the two libraries
+and compare the binary outputs with `cmp`. It exercises one million random,
+damaged and truncated records, plus two structured edits whose debug
+renderings are identical.
+
+The manifest decoder trusts eight C++ setters. `edit_set_comparator` sets the
+comparator name. `edit_set_log_number`, `edit_set_prev_log_number`,
+`edit_set_next_file`, and `edit_set_last_sequence` set their respective
+counters. `edit_add_compact_pointer` copies the key for the level,
+`edit_remove_file` records a deletion, and `edit_add_file` records the new
+file with copies of both keys.
+
+## Chunk 7: version and compaction file selection
+
+Proverb selects files for version lookups and compaction. It implements the
+binary search over sorted levels, range overlap tests, the level-zero scan
+that widens and restarts, the scan past the saved compaction cursor, and
+selection of boundary files with the same user key.
+
+C++ lends the existing file vector and invokes the configured comparator. It
+owns the metadata, writes out the selected pointers, computes compaction
+scores, and manages version lifetimes and locks. Proverb carries expanded
+bounds and selected files as indices. C++ reads key slices during an individual
+comparison and resolves the final indices after the call. A file index used
+by a comparison must be proved to lie inside the borrowed list.
+
+`version_set.patch` wires the selection into the pinned upstream version set.
+The C++ adapter is in `db/version_picker.cc`, next to the Proverb module.
+`compare/version_trace.cc` drives both libraries through the same random
+version queries and compaction operations and records the sets they select.
+After `build.sh` and `compare/compare.sh`, build the library in the
+`original` checkout with CMake. Compile the trace once per library with
+`-DLEVELDB_PLATFORM_POSIX=1`, `-fno-rtti`, the corresponding source and
+include paths, and `-pthread`. Compare the two programs' output with `cmp`.
+
+The version trace matched byte-for-byte across 100,000 operations with
+bytewise and reverse comparators. LevelDB reported 211 passing tests and
+two skipped compression cases. All 28 weakened programs were rejected,
+including three checks of file indices used during selection.
+
+## Language and interop gaps
+
+Status on `main` at `92f9f2b0a3`. See [the small programs and results](language-gaps.md).
+A work item in the last column identifies the public effort. Where no active
+work is listed, there is no public assignment for that gap.
+
+| Area | Status on main | Work |
+| --- | --- | --- |
+| Constant tables | Fixed. Static arrays compile and run. | Landed in the static-data implementation. |
+| Byte literals and string bytes | `b"LOG"` works as a static byte slice. Converting `str` with `as_bytes()` remains missing. | Sol's work on string bytes and equality. |
+| Borrow from an `if` | Returning a borrow from either arm works. Binding the conditional as a local value still gives P0211. | Astra's [references implementation](../../design/rfcs/0227-references-with-lifetimes.md). |
+| Checked integer arithmetic | On `2d7da28b3e`, unsigned `checked_mul` works. `u64::checked_add` and signed `checked_mul` have pending bodies. | [PR 1395](https://github.com/nikhilgarg28/proverb/pull/1395) supplies the addition and [PR 1401](https://github.com/nikhilgarg28/proverb/pull/1401) supplies signed multiplication. |
+| Vector length with foreign fields | Fixed. The proof search retains the length fact for elements with their own models. | [PR 1107](https://github.com/nikhilgarg28/proverb/pull/1107) merged. |
+| Vector length in a proposition | Fixed in the probe. `needs(@(i < v.len()))` now checks. | Present on main. |
+| Empty vector after a drain loop | On `2d7da28b3e`, consuming each ticket and deinitializing in the empty arm checks. Deinitializing after the loop gives P0312 for the emptiness proof. | No public assignment for this case. |
+| Proofs at the C boundary | Exports can borrow allowed permissions. C callers cannot supply a proof precondition. C++ storage does not preserve a Proverb proof. Trusted imports can state contracts about declared logical fields. | RFC 0115 defines this boundary. |
+| Borrowed slice returned by C | Hand-written C imports cannot return a borrowed slice or text. Proverb exports can return them. | RFC 0115 defines the C boundary. [RFC 0228](../../design/rfcs/0228-rust-crates.md) covers the Rust boundary. |
+| Letting C++ fill a `Vec` | A Proverb vector can lend its elements for an allowed borrow. C++ cannot update the vector's private length or allocation through an opaque pointer. | No public assignment for C. The Rust ownership design is [PR 1378](https://github.com/nikhilgarg28/proverb/pull/1378). |
+| Holding a foreign object | `Foreign<T>` can own an imported object. Ownership transfer is different from retaining a borrowed pointer from a call. The log writer still leaves its borrowed file with C++. Thread-tied values follow the `Current` rules. | RFC 0115 defines these forms. No public assignment for the log writer's borrowed file. |
+| C++ names and `Status` | Generated names enter the global C scope and can collide with C++ names. Opaque C++ classes still cross behind a pointer, so the wrappers construct `Status` from the result code. | No public assignment for these C++ ABI limits. |
+| Threads, cells, locks, and atomic links | Threads, cells, and primitive atomics are on main. `Mutex`, `lock_when`, and atomic reference links are absent. | The concurrency work has branches for [Mutex](https://github.com/nikhilgarg28/proverb/tree/claude/std-mutex), [lock_when](https://github.com/nikhilgarg28/proverb/tree/claude/lock-when), and [atomic links](https://github.com/nikhilgarg28/proverb/tree/claude/atomic-links). |
+| LLVM verification and abort paths | Release builds skip verification after each optimization pass. LLVM uses a shared cold abort function. | [PR 1092](https://github.com/nikhilgarg28/proverb/pull/1092) and [PR 1108](https://github.com/nikhilgarg28/proverb/pull/1108) merged. The port has not measured their effects again. |
 
 ## A test that fails now and then
 

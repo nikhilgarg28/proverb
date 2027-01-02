@@ -66,6 +66,15 @@ CASES = [
      "    cxx_string_free(filters);\n", "    cxx_string_free(filters);\n" * 2),
     ("table/block_builder.prvb", "add to the block while its bytes are in use",
      "append(&mut b.last_key, &key);", "append(&mut b.buffer, &b.buffer.as_slice());"),
+    ("db/version_picker.prvb", "compare a file at the end of the list",
+     "version_compare_largest(&files, mid, &key)",
+     "version_compare_largest(&files, count, &key)"),
+    ("db/version_picker.prvb", "read the first position past the overlap list",
+     "while i < count {\n        if version_compare_lower(&files, &range, i, lower, true) < 0",
+     "while i <= count {\n        if version_compare_lower(&files, &range, i, lower, true) < 0"),
+    ("db/version_picker.prvb", "treat the no-boundary sentinel as an index",
+     "best >= count || version_compare_starts",
+     "best > count || version_compare_starts"),
 ]
 
 

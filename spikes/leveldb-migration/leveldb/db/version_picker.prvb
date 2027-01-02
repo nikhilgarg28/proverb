@@ -1,0 +1,162 @@
+//! File selection for version lookups and compaction. C++ lends the file
+//! list and supplies the configured key ordering. Only C++ keeps file pointers.
+use std::perm::{Abort, Heap};
+
+import c "version_picker_c.h" {
+    pub trusted "the comparator can be shared and the borrowed file list stays fixed"
+    struct version_files { pub count: Nat }
+
+    pub struct version_input_range;
+    pub struct version_input_output;
+    pub struct version_boundary_key;
+
+    trusted "reports the length of the borrowed file list"
+    fn version_files_count(files: &version_files) -> (n: usize)
+        gives(@(n === files.count));
+
+    trusted "compares the file's largest internal key with key"
+    fn version_compare_largest(files: &version_files, i: usize, key: &[u8]) -> i32
+        needs(@(i < files.count));
+
+    trusted "compares a user key with the lower bound, or returns zero for an open bound"
+    fn version_compare_lower(
+        files: &version_files, range: &version_input_range, i: usize, bound: usize, largest: bool,
+    ) -> i32 needs(@(i < files.count), @(bound <= files.count));
+
+    trusted "compares a user key with the upper bound, or returns zero for an open bound"
+    fn version_compare_upper(
+        files: &version_files, range: &version_input_range, i: usize, bound: usize, largest: bool,
+    ) -> i32 needs(@(i < files.count), @(bound <= files.count));
+
+    trusted "clears the output vector of indices"
+    fn version_clear_inputs(out: &mut version_input_output);
+
+    trusted "appends one file index to the output vector"
+    fn version_add_input(out: &mut version_input_output, i: usize) needs(&Heap, &Abort);
+
+    trusted "checks that the file starts after the boundary and at the same user key"
+    fn version_is_boundary(files: &version_files, key: &version_boundary_key, i: usize) -> bool
+        needs(@(i < files.count));
+
+    trusted "compares the smallest internal keys of two files in the same list"
+    fn version_compare_starts(files: &version_files, i: usize, j: usize) -> i32
+        needs(@(i < files.count), @(j < files.count));
+}
+
+/// Lower bound on the largest internal key of a sorted file list.
+fn find_file(files: &version_files, key: &[u8], count: usize) -> (index: usize)
+    needs(@(count === files.count))
+    gives(@(index <= count))
+{
+    let mut left = 0usize;
+    let mut right = count;
+    let mut bounded: @(right <= count) = _;
+    while left < right {
+        let mid = left + (right - left) / 2;
+        if version_compare_largest(&files, mid, &key) < 0 {
+            left = mid + 1;
+        } else {
+            let next_bound: @(mid <= count) = _;
+            right = mid;
+            bounded = next_bound;
+        }
+    }
+    right
+}
+
+pub extern fn version_find_file(files: &version_files, key: &[u8]) -> usize {
+    let count = version_files_count(&files);
+    find_file(&files, &key, count)
+}
+
+/// On sorted lists the C++ caller supplies the internal seek key for the
+/// lower user bound, or an empty slice when the lower bound is open.
+pub extern fn version_range_overlaps(
+    files: &version_files, range: &version_input_range, sorted: bool, seek: &[u8],
+) -> bool {
+    let count = version_files_count(&files);
+    if sorted {
+        let index = if seek.len() == 0 { 0usize } else { find_file(&files, &seek, count) };
+        return index < count && version_compare_upper(&files, &range, index, count, false) <= 0;
+    }
+    let mut i = 0usize;
+    while i < count {
+        if version_compare_lower(&files, &range, i, count, true) >= 0
+            && version_compare_upper(&files, &range, i, count, false) <= 0
+        {
+            return true;
+        }
+        i = i + 1;
+    }
+    false
+}
+
+/// On level zero, a newly included file can expand the range and make files
+/// already skipped overlap. Start again whenever either bound changes.
+/// The count is a sentinel for the original caller-supplied bound.
+pub extern fn version_collect_inputs(
+    files: &version_files, range: &version_input_range, out: &mut version_input_output,
+    expand: bool,
+) needs(&Heap, &Abort) {
+    version_clear_inputs(&mut out);
+    let count = version_files_count(&files);
+    let mut lower = count;
+    let mut upper = count;
+    let mut lower_valid: @(lower <= count) = _;
+    let mut upper_valid: @(upper <= count) = _;
+    let mut i = 0usize;
+    while i < count {
+        if version_compare_lower(&files, &range, i, lower, true) < 0
+            || version_compare_upper(&files, &range, i, upper, false) > 0
+        {
+            i = i + 1;
+        } else if expand && version_compare_lower(&files, &range, i, lower, false) < 0 {
+            lower = i;
+            lower_valid = _;
+            version_clear_inputs(&mut out);
+            i = 0;
+        } else if expand && version_compare_upper(&files, &range, i, upper, true) > 0 {
+            upper = i;
+            upper_valid = _;
+            version_clear_inputs(&mut out);
+            i = 0;
+        } else {
+            version_add_input(&mut out, i);
+            i = i + 1;
+        }
+    }
+}
+
+/// Choose the first file past the saved compaction cursor. The list can
+/// overlap or be unsorted at level zero, so this is a linear scan.
+pub extern fn version_pick_after(files: &version_files, cursor: &[u8]) -> usize {
+    if cursor.len() == 0 {
+        return 0;
+    }
+    let count = version_files_count(&files);
+    let mut i = 0usize;
+    while i < count {
+        if version_compare_largest(&files, i, &cursor) > 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+/// The successor with the smallest starting key among files that share a
+/// user key with the boundary. The list length means there is no successor.
+pub extern fn version_find_boundary(files: &version_files, key: &version_boundary_key) -> usize {
+    let count = version_files_count(&files);
+    let mut best = count;
+    let mut i = 0usize;
+    while i < count {
+        if version_is_boundary(&files, &key, i) {
+            if best >= count || version_compare_starts(&files, i, best) < 0 {
+                best = i;
+            }
+        }
+        i = i + 1;
+    }
+    best
+}

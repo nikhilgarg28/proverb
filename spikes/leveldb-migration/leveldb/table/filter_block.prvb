@@ -144,7 +144,7 @@ pub extern fn filter_builder_finish(
 
 /// Where things are in a filter block. The filters end at `offsets`, where a
 /// table of `count` starting points begins, followed by its own position.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct FilterShape {
     pub offsets: usize,
     pub count: usize,
@@ -190,7 +190,7 @@ fn entry(n: usize, offsets: usize, i: usize) -> (inside: bool, at: usize)
 
 /// The filter to ask about a block. With `ask` false there is none to ask, and
 /// `present` is the answer.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct FilterRange {
     pub ask: bool,
     pub present: bool,
