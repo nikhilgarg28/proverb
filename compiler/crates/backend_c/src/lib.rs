@@ -759,6 +759,12 @@ fn initializer(
     constant: &impl Fn(&Operand, TypeId) -> Result<String>,
 ) -> Result<Option<String>> {
     let parts = match p.types[t.0] {
+        Type::Unit => {
+            // Unit occupies an IR operand but no C field.
+            let unit = scalars.next();
+            debug_assert_eq!(unit, Some(&Operand::Unit));
+            return Ok(None);
+        }
         Type::Array(t, n) => {
             let mut parts = vec![];
             let mut whole = true;
