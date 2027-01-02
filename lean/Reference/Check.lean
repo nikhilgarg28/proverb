@@ -8865,6 +8865,18 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
         else if (← borrowedMode c).isSome then go c .either
         else go c .value
       else subject c mode
+  | "BinExpr" =>
+    -- Built-in binary arithmetic reads one shared reference (ops.deref.operand).
+    let arithmetic := ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains (operator f n)
+    let mut primitive := arithmetic
+    for c in parts do
+      if primitive then
+        match ← recorded c with
+        | some (.int _) | some .bool => pure ()
+        | _ => primitive := false
+    for c in parts do
+      let shared := (← borrowedMode c) == some .shr
+      go c (if primitive && shared then .either else .value)
   | "FieldInit" =>
     match parts[0]? with
     | some e => go e .value

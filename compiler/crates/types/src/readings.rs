@@ -317,6 +317,33 @@ impl<'a> Finder<'a> {
             .is_some_and(|&ty| matches!(view.kind(ty), Kind::Arrow(..) | Kind::Proof))
     }
 
+    /// Built-in arithmetic reads a shared integer or boolean reference
+    /// directly. A trait call still takes its operands as written.
+    fn primitive_binary(&self, n: Node<'_>) -> bool {
+        let mut tokens = n.children().filter(|c| c.is_token());
+        let Some(first) = tokens.next() else {
+            return false;
+        };
+        let last = tokens.last().unwrap_or(first);
+        let op = self.text(Span::new(first.span().start, last.span().end));
+        if !matches!(
+            op,
+            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+        ) {
+            return false;
+        }
+        let view = View {
+            global: &self.sigs.interner,
+            local: &self.body.local,
+        };
+        n.children().filter(|c| !c.is_token()).all(|c| {
+            self.body
+                .exprs
+                .get(&c.index())
+                .is_some_and(|&ty| matches!(view.kind(ty), Kind::Int(_) | Kind::Bool))
+        })
+    }
+
     /// A place that is no borrow itself, where the function returns one.
     fn place(&mut self, n: Node<'_>, used: Use) {
         if used == Use::Result && self.returns != Mode::Val {
@@ -462,6 +489,12 @@ impl<'a> Finder<'a> {
                         _ if names => self.walk(c, Use::Value),
                         _ => self.subject(c, mode),
                     }
+                }
+            }
+            K::BinExpr if self.primitive_binary(n) => {
+                for c in n.children().filter(|c| !c.is_token()) {
+                    let shared = matches!(self.borrow(c), Some((_, Mode::Shr)));
+                    self.walk(c, if shared { Use::Either } else { Use::Value });
                 }
             }
             K::AssignExpr => {

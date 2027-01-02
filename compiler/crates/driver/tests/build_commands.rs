@@ -14609,6 +14609,33 @@ fn deref_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("deref", &pending), 38);
 }
 
+/// A built-in operation may read a shared integer reference once. Its
+/// exclusive counterpart still needs a star (`ops.deref.operand`).
+#[test]
+fn binary_arithmetic_reads_shared_integer_references() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn bits(x: &u32, y: &u32) -> u32 { x ^ y }
+fn main() -> u32 { let x = 43u32; let y = 1u32; bits(&x, &y) }
+"#,
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "main.prvb",
+        "fn bits(x: &mut u32, y: &u32) -> u32 { x ^ y }",
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("a borrow is used where the value is needed"),
+        "{}",
+        text(&out)
+    );
+}
+
 /// The examples of RFC 0229. Those pending need the part of it that is not
 /// built, or a reference as a type (RFC 0227).
 #[test]

@@ -25,3 +25,6 @@ fn main() {}
 // the proofs after `&x` and `*x` belong to the return
 fn lent(p: &Point) -> (r: &u32) gives(@(r === p.x)) { &p.x # (_) }
 fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }
+
+// A built-in binary operation reads the integers in shared references.
+fn bits(x: &u32, y: &u32) -> u32 { x ^ y }

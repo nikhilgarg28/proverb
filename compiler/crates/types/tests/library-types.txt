@@ -3238,7 +3238,7 @@ foundation/mem/mod.prvb:
   1816:43 valid: @(..)
   1819:13 a: Snap<T>
   1820:13 _layout: @(..)
-  1821:37 b: Snap<B>
+  1821:36 b: Snap<B>
   1825:45 self: T, held by `&mut`
   1825:55 b: B
   1827:13 layout: @(..)
@@ -3251,8 +3251,8 @@ foundation/mem/mod.prvb:
   1839:44 y: Snap<B>
   1840:41 x: Snap<T>
   1840:54 y: Snap<B>
-  1842:38 x: Snap<T>
-  1842:51 y: Snap<B>
+  1842:33 x: Snap<T>
+  1842:46 y: Snap<B>
   1856:25 b: List<Snap<u8>>
   1856:44 x: Snap<u8>
   1862:25 b: List<Snap<u8>>
