@@ -325,7 +325,7 @@ jobs:
         working-directory: lean
         run: lake build proof-kernel term-store proof-library frame-check reference core-instances core-erase core-run
       - name: Save the Lean toolchain and build
-        if: always() && inputs.mode == 'main' && steps.validation.outputs.lean-hit != 'true'
+        if: success() && inputs.mode == 'main' && steps.validation.outputs.lean-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

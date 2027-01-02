@@ -85,7 +85,11 @@ consume compiled imports without checking Lake's build traces.
 
 Agent dispatches have read-only cache tokens, including dispatches on the
 main ref. The automatic compiler and model jobs on main keep the shared
-entries warm. This uses the existing cache keys and storage allowance.
+entries warm. The model job saves its Lean cache after a successful build
+and test. The agent runner restores Lean artifacts for direct `lake build`,
+`lake exe`, and `lake lean` commands that use normal dependency checks.
+Shell wrappers and commands such as `lake env lean` use a fresh build
+directory. This uses the existing cache keys and storage allowance.
 Set `restore-cache=false` in a manual dispatch to measure a cold run.
 
 The comparisons with the Lean model run in four jobs side by side: `model`
