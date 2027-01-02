@@ -251,8 +251,35 @@ mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
 signature binds each name once: its type and logical parameters, its
 parameters, its `needs`, its result and its `gives` have names apart, and so
-do a trait's parameters and those of its members. A
-function with no body is a trusted declaration: its contract is assumed,
+do a trait's parameters and those of its members.
+
+Each part of a signature may name only what the signature declares before it:
+
+| Part | What it may name |
+|---|---|
+| a generic logical parameter's type | the generic ones before it |
+| a bound of a type parameter | all generic logical parameters |
+| a parameter's type | those, and the parameters before it |
+| a `needs` entry | those, all parameters, and the `needs` entries before it |
+| a logical result's type, and the result type `R` | those, all `needs` entries, `final x` for each `&mut x`, and the logical results before it |
+| any other `gives` entry | all of those, the result, `final` of a result that is a place, and the `gives` entries before it |
+
+Each part may also name the signature's type parameters and what belongs to
+them, such as a parameter's model type. In a trait's member, the trait's own
+parameters come first. Terms and evidence inside a type follow the same rule,
+and a trait value type's binders are in scope inside that type: each logical
+one in the types of those after it, and all of them in its bounds and body.
+Any other name is an error at the signature, whether or not anything calls the
+function. Otherwise the name could mean one thing in the body and another at a
+call.
+
+A name that belongs to a type is never bound again. No signature or other
+declaration binds a name such as `T::Flag`, and a body opens no type by one.
+Nor does a body give a value the name of a type in scope, or one that belongs to
+it: `T` or `T::Flag`, where `T` is a type or const parameter of its function or
+a type that it opens.
+
+A function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
 use an explicit assumption site within that body under `trust.assume.local`.
@@ -301,6 +328,23 @@ declarations (the standard library, checked when the compiler is built)
 are not checked again in a program that adds declarations to it; the
 program's own bodies, its implementations against every implementation in
 `D`, and the admission of every logical declaration still are.
+
+The types of a declaration name only what it declares before them, as those of
+a signature do ([core.syntax.functions](#syntax)). Each may name the
+declaration's type parameters and its logical indices. Beyond those, a struct
+field's type may name the fields before it, and an associated type's
+definition the logical parameters that it binds itself. In a trait, the type
+of an associated type's logical parameter may name the ones before it of the
+same associated type, and a bound on an associated type may name all of them:
+`type At<n: Nat>: Tagged<n>`. The payloads of an enum or a union, the
+supertraits and other bounds of a trait, and the receiver, arguments, indices
+and evidence of an implementation name nothing more. The evidence for a bound
+on an associated type may name what that type's definition may. A static's type
+names no variable at all.
+
+A trait or an implementation binds each name once: its type parameters, its
+logical indices and, for each associated type, that type's own logical
+parameters. Two associated types may use the same name.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
