@@ -1,0 +1,156 @@
+error[P0200]: `plain` has the bound `D: Copy` here, and not in `Takes`
+  --> app/main.prvb:65:14
+   |
+18 |     fn plain<D>(&self, d: D) -> u32;
+   |        ----- declared here
+...
+65 |     fn plain<D: Copy>(&self, d: D) -> u32 { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `linear` has the bound `D: ?Discard` in `Takes`, and not here
+  --> app/main.prvb:67:15
+   |
+20 |     fn linear<D: ?Discard>(&self, d: &D) -> u32;
+   |        ------ declared here
+...
+67 |     fn linear<D>(&self, d: &D) -> u32 { 0 }
+   |               ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `local` has the bound `D: ?Send` in `Takes`, and not here
+  --> app/main.prvb:69:14
+   |
+22 |     fn local<D: ?Send>(&self, d: &D) -> u32;
+   |        ----- declared here
+...
+69 |     fn local<D>(&self, d: &D) -> u32 { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `copied` has the bound `D: Closed` here, and not in `Takes`
+  --> app/main.prvb:71:15
+   |
+24 |     fn copied<D: Copy>(&self, d: D) -> u32;
+   |        ------ declared here
+...
+71 |     fn copied<D: Copy + Closed>(&self, d: D) -> u32 { 0 }
+   |               ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `reads` has the bound `D: Reads<u64>` here, and not in `Takes`
+  --> app/main.prvb:73:14
+   |
+26 |     fn reads<D: Reads<Y> + Shown>(&self, d: &D) -> u32;
+   |        ----- declared here
+...
+73 |     fn reads<D: Reads<u32> + Reads<u64> + Shown>(&self, d: &D) -> u32 { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `output` has the bound `<D as Reads<u32>>::Out = u32` here, and not in `Takes`
+  --> app/main.prvb:75:8
+   |
+28 |     fn output<D: Reads<Y>>(&self, d: &D) -> u32;
+   |        ------ declared here
+...
+75 |     fn output<D: Reads<u32, Out = u32>>(&self, d: &D) -> u32 { 0 }
+   |        ^^^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `alone` has the bound `T: Shown` here, and not in `Takes`
+  --> app/main.prvb:79:8
+   |
+32 |     fn alone(&self) -> u32;
+   |        ----- declared here
+...
+79 |     fn alone(&self) -> u32
+   |        ^^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `plain` has the bound `D: ?Discard` here, and not in `Takes`
+  --> app/main.prvb:89:14
+   |
+18 |     fn plain<D>(&self, d: D) -> u32;
+   |        ----- declared here
+...
+89 |     fn plain<D: ?Discard>(&self, d: &D) -> u32 { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `linear` has the bound `D: ?Send` here, and not in `Takes`
+  --> app/main.prvb:91:15
+   |
+20 |     fn linear<D: ?Discard>(&self, d: &D) -> u32;
+   |        ------ declared here
+...
+91 |     fn linear<D: ?Discard + ?Send>(&self, d: &D) -> u32 { 0 }
+   |               ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `copied` has the bound `D: Copy` in `Takes`, and not here
+  --> app/main.prvb:95:15
+   |
+24 |     fn copied<D: Copy>(&self, d: D) -> u32;
+   |        ------ declared here
+...
+95 |     fn copied<D>(&self, d: D) -> u32 { 0 }
+   |               ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `reads` has the bound `D: Shown` in `Takes`, and not here
+  --> app/main.prvb:97:14
+   |
+26 |     fn reads<D: Reads<Y> + Shown>(&self, d: &D) -> u32;
+   |        ----- declared here
+...
+97 |     fn reads<D: Reads<T>>(&self, d: &D) -> u32 { 0 }
+   |              ^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `output` has the bound `<D as Reads<T>>::Out: Copy` here, and not in `Takes`
+  --> app/main.prvb:99:8
+   |
+28 |     fn output<D: Reads<Y>>(&self, d: &D) -> u32;
+   |        ------ declared here
+...
+99 |     fn output<D: Reads<T>>(&self, d: &D) -> u32
+   |        ^^^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
+error[P0200]: `alone` has the bound `T: Copy` here, and not in `Takes`
+   --> app/main.prvb:105:8
+    |
+ 32 |     fn alone(&self) -> u32;
+    |        ----- declared here
+...
+105 |     fn alone(&self) -> u32
+    |        ^^^^^ differs from the trait's declaration
+    |
+    = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: a caller may know only the trait, so give the method the same bounds there and here
+
