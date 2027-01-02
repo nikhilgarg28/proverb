@@ -8808,6 +8808,15 @@ impl Types<'_> {
         }
         let ty = self.ty(st, to.node, to.ty)?;
         let init = self.datum(st, to, placed)?;
+        Ok(Self::place_datum(st, ty, init, placed))
+    }
+
+    fn place_datum(
+        st: &Store,
+        ty: c::Ty,
+        init: c::Datum,
+        placed: &mut Vec<c::StaticDecl>,
+    ) -> String {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
@@ -8822,7 +8831,7 @@ impl Types<'_> {
                 init,
             });
         }
-        Ok(name)
+        name
     }
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
@@ -13617,8 +13626,8 @@ impl<'a> Body<'a> {
         }
         let written_entries = passed(needs);
         let mut args = self.args(&[args, written_entries].concat())?;
-        // Omitted unit permissions (including leaves of shared groups)
-        // materialize as temporaries. A named result keeps the call held
+        // Omitted unit permissions can materialize as temporaries.
+        // A named result keeps the call held
         // past the let statement, so its backing places must survive too.
         let start = self.seg.flow.scope.len();
         let entries = self.value_args(e.node, &mut args, needs)?;

@@ -479,6 +479,18 @@ impl Body<'_> {
                     let o = c::Operand::Const { c: c::Const::Unit };
                     return Ok(c::Arg::Val { o });
                 }
+                // An accessor can yield the result of a Deref call.
+                // Its omitted shared () must outlive the caller's hold,
+                // just like a written constant (fn.accessor.origin).
+                Part::Unit if m == t::Mode::Shr && self.accessor => {
+                    let x = Types::place_datum(
+                        self.st,
+                        c::Ty::unit(),
+                        c::Datum::Const { c: c::Const::Unit },
+                        &mut self.constants,
+                    );
+                    c::Place::Stat { x }
+                }
                 Part::Unit => self.unit_place(),
                 Part::Ambient(ty) => self.ambient_place(node, ty)?,
             });

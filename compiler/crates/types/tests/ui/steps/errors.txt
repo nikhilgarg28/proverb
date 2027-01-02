@@ -228,7 +228,6 @@ error[P0225]: nothing was found in 128 steps from `Grow<u32>`
     |
     = a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on
 
-
 error[P0225]: `Loop` leads to itself
    --> app/main.prvb:104:20
     |
@@ -244,3 +243,4 @@ error[P0225]: nothing was found in 128 steps from `Grow<u32>`
     |                    ^ each type on the way leads to another
     |
     = a borrow follows `Deref` until it reaches the expected type
+
