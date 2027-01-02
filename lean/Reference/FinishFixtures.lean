@@ -20,6 +20,7 @@ deriving instance Lean.ToExpr for EnumPattern
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
 deriving instance Lean.ToExpr for EnumDecl
+deriving instance Lean.ToExpr for CmpOp
 deriving instance Lean.ToExpr for Header
 deriving instance Lean.ToExpr for World
 deriving instance Lean.ToExpr for Input

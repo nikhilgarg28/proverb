@@ -333,7 +333,7 @@ fn.closure.no-consume	outside the fragment
 fn.closure.result	outside the fragment
 fn.closure.second-class	outside the fragment
 fn.closure.type	outside the fragment
-fn.contract	outside the fragment
+fn.contract	partly	Reference.Shared.Header.sig	Named and anonymous proof inputs and outputs on monomorphic functions. Permission modes are outside this fragment.
 fn.contract.ambient	outside the fragment
 fn.contract.determined	outside the fragment
 fn.contract.determined.gives	outside the fragment
@@ -615,7 +615,7 @@ logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
 logic.prove	partly	Reference.Shared.establish	Named and inferred scalar proof statements establish block-local evidence.
 logic.prove.due	partly	Reference.Shared.JsonInput.proofExpr	Expected propositions for typed proof bindings and kept proof updates with explicit evidence. No rewrite context.
-logic.prove.procedure	outside the fragment
+logic.prove.procedure	partly	Reference.Shared.proofAt	Checks candidate terms for compute and linear. The sample supplies limited literal computation and no linear solver.
 logic.prove.strategy	outside the fragment
 logic.rewrite	outside the fragment
 logic.rewrite.by	outside the fragment
