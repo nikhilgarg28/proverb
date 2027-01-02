@@ -258,6 +258,24 @@ class BooleanGuard:
         return result, (result == y) == self.positive
 
 
+@dataclass(frozen=True)
+class ExitPolarity:
+    shape: str
+    goal = "r < 3"
+
+    def source(self):
+        yes = "if n < 3 {} else { return 0; }"
+        no = "if n >= 3 { return 0; }"
+        left = no if self.shape == "negative_exits" else yes
+        right = yes if self.shape == "positive_exits" else no
+        return ("fn f(n: u32, c: bool) -> (r: u32) gives(@(r < 3)) "
+                + f"{{ if c {{ {left} }} else {{ {right} }} n }}\n")
+
+    def run(self, n, c):
+        result = n if n < 3 else 0
+        return result, result < 3
+
+
 def inputs(case):
     if isinstance(case, BooleanGuard):
         return product(range(4), repeat=2)
@@ -315,6 +333,8 @@ def cases():
         yield Tail(shape, binding)
     for op, form, positive in product(("==", "!="), ("direct", "local", "negated"), (False, True)):
         yield BooleanGuard(op, form, positive)
+    for shape in ("positive_exits", "negative_exits", "mixed_exits"):
+        yield ExitPolarity(shape)
 
 
 def programs():

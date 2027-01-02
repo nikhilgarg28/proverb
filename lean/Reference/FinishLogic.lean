@@ -705,12 +705,16 @@ instance : JoinOps Term SortOf where
       | some (_,x) => Term.var x
       | none => t
     (localFacts ++ branchFacts edge).filterMap fun (proof,q) => do
+      let negative := match proof with
+        | .guardFact _ (.var arm) => (edge.lookup arm matches some (.arm _ "false"))
+        | .var name => name.startsWith "$exitFact.neg."
+        | _ => false
       let goal := q.mapTerms rename
       match goal with
       | .arm a _ => guard (visible a)
       | .equal a b | .ne a b | .lt a b | .neg (.lt a b) => guard (visible a && visible b)
       | _ => none
-      return (proof,goal)
+      return (proof,negative,goal)
   renameTerm := Term.rename
   renameSort f := SortOf.mapTerms (Term.rename f)
   scope base edge t :=

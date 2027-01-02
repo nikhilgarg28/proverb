@@ -724,7 +724,7 @@ class JoinOps (T L : Type) where
   refl : T → T
   arbitrary : L → L
   unknown : L → L
-  exitEvidence : List (String × L) → List (String × L) → List (T × String) → List (T × L)
+  exitEvidence : List (String × L) → List (String × L) → List (T × String) → List (T × Bool × L)
   renameTerm : (String → String) → T → T
   renameSort : (String → String) → L → L
 
@@ -1543,12 +1543,15 @@ private def carryExits [JoinOps T L] (p : String) (edges : At (Flow T L))
     (tag,JoinOps.exitEvidence j.entry.logic edge.logic names)
   let (_,first) :: _ := arrivals | return j
   let mut out := j
-  for (_,goal) in first do
-    if out.entry.logic.any (fun e => decide (e.2 = goal)) then continue
+  -- Keep the polarity of the source proposition. The false arm of
+  -- n >= k proves n < k in Core, but its source fact is !(n >= k).
+  for (_,negative,goal) in first do
+    let exitPrefix := if negative then "$exitFact.neg." else "$exitFact.pos."
+    if out.entry.logic.any (fun e => e.1.startsWith exitPrefix && decide (e.2 = goal)) then continue
     let some args := arrivals.mapM (fun (tag,choices) => do
-      let (proof,_) ← choices.find? fun e => decide (e.2 = goal)
+      let (proof,_) ← choices.find? fun e => e.2.1 == negative && decide (e.2.2 = goal)
       return (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term proof])) | continue
-    let name := "$exitFact." ++ p ++ "." ++ toString out.params.length
+    let name := exitPrefix ++ p ++ "." ++ toString out.params.length
     out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
                      entry := out.entry.addLogic [(name,goal)]}
   return out
