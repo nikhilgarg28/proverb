@@ -186,16 +186,17 @@ pub(crate) logic fn show_visible<K: Copy + Key, V: Copy>(
     earlier: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))),
     placed: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)),
 ) -> @(visible<K, V>(xs, key, value)) {
-    rewrite visible<K, V>(xs, key, value)
-        => (unfold!(visible<K, V>(xs, key, value)))
-        by prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)));
     let _hit: @(
         forall |c: @(i < length(xs))|
             prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
                 && Slot<K, V>::model(read_at(xs, i, c)) === Slot::Live(key, value)
     ) =
         |_c| _;
-    Exists::Witness(i) @ _
+    subst(
+        sym(prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)))),
+        |p: Prop| p,
+        Exists::Witness(i) @ _,
+    )
 }
 
 pub(crate) logic fn all_occupied<K: Copy + Key, V: Copy>(
@@ -206,16 +207,17 @@ pub(crate) logic fn all_occupied<K: Copy + Key, V: Copy>(
     done: @(length(xs) === 0 || (home === K::hash_code(key) % length(xs) && length(xs) <= steps)),
     prior: @(prefix<K, V>(xs, key, false, home + steps)),
 ) -> @(full_for<K, V>(xs, key)) {
-    rewrite full_for<K, V>(xs, key)
-        => (unfold!(full_for<K, V>(xs, key)))
-        by prove!(full_for<K, V>(xs, key) === unfold!(full_for<K, V>(xs, key)));
     let cells = earlier_cells<K, V>(xs, key, false, home + steps, prior);
-    |j, b| {
-        let lt: @(rank<K>(key, length(xs), j) < home + steps) = prove!(_)
-            by |g: Goal| g.search(names!(rank));
-        let _occupied = cells(j, b, lt);
-        prove!(_) by |g: Goal| g.search(names!(passes))
-    }
+    subst(
+        sym(prove!(full_for<K, V>(xs, key) === unfold!(full_for<K, V>(xs, key)))),
+        |p: Prop| p,
+        |j, b| {
+            let lt: @(rank<K>(key, length(xs), j) < home + steps) = prove!(_)
+                by |g: Goal| g.search(names!(rank));
+            let _occupied = cells(j, b, lt);
+            prove!(_) by |g: Goal| g.search(names!(passes))
+        },
+    )
 }
 
 // Open and close the quantified prefix once here. Letting the checker infer

@@ -178,9 +178,6 @@ logic fn witness<K: Copy + Key, V: Copy>(
     h: @(Slot<K, V>::model(read_at(slots, i, b)) === Slot::Live(actual, value)),
     eq: @(actual == key),
 ) -> @(contains<K, V>(slots, key, value)) {
-    rewrite contains<K, V>(slots, key, value)
-        => (unfold!(contains<K, V>(slots, key, value)))
-        by prove!(contains<K, V>(slots, key, value) === unfold!(contains<K, V>(slots, key, value)));
     let hit: @(
         forall |a: @(i < length(slots))|
             match Slot<K, V>::model(read_at(slots, i, a)) {
@@ -196,7 +193,11 @@ logic fn witness<K: Copy + Key, V: Copy>(
             },
             _,
         );
-    Exists::Witness(i) @ _
+    subst(
+        sym(prove!(contains<K, V>(slots, key, value) === unfold!(contains<K, V>(slots, key, value)))),
+        |p: Prop| p,
+        Exists::Witness(i) @ _,
+    )
 }
 
 pub fn new<K: Copy, V: Copy, const N: usize>() -> [Slot<K, V>; N] needs(@(0 < N)) {

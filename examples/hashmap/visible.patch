@@ -94,18 +94,20 @@
          if decide!(rank<K>(key, length(xs), j) < end) {
              let before = earlier_cells<K, V>(xs, key, true, end, earlier);
              let there = before(j, b, _);
-@@ -189,13 +180,7 @@
-     rewrite visible<K, V>(xs, key, value)
-         => (unfold!(visible<K, V>(xs, key, value)))
-         by prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)));
+@@ -186,15 +177,9 @@
+     earlier: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))),
+     placed: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)),
+ ) -> @(visible<K, V>(xs, key, value)) {
 -    let _hit: @(
 -        forall |c: @(i < length(xs))|
 -            prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
 -                && Slot<K, V>::model(read_at(xs, i, c)) === Slot::Live(key, value)
 -    ) =
 -        |_c| _;
--    Exists::Witness(i) @ _
-+    Visible::At(i) @ (b, earlier, placed)
+     subst(
+         sym(prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)))),
+         |p: Prop| p,
+-        Exists::Witness(i) @ _,
++        Visible::At(i) @ (b, earlier, placed),
+     )
  }
-
- pub(crate) logic fn all_occupied<K: Copy + Key, V: Copy>(

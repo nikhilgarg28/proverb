@@ -221,7 +221,7 @@ shared map implementation. I wouldn't want to repeat it in clients.
   in scope, proving equality of the remainders took two `congr` calls
   and `trans`. I repeatedly used `subst` to move a prefix proof between
   equal endpoints. A reusable congruence lemma for `%` and a way to
-  rewrite inside an existing proof's type would help. The existing
+  substitute inside an existing proof's type would help. The existing
   `written` and `kept` lemmas were exactly what I wanted for slices.
 - **Packaging the invariant.** I wanted a single-constructor `prop` so
   I could name the parts of the witness when unpacking it. The reduced
