@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Reference.Cst
+import Proverb.SpareValues
 
 /-!
 Type checking of runtime code, written from chapters 2 to 7 of the
@@ -20,6 +21,8 @@ not be total.
 namespace Reference.Types
 
 open Reference
+open Proverb
+open Proverb.SpareValues (Layout)
 
 /-! ## Types -/
 
@@ -684,6 +687,10 @@ def metByEvery (w : World) (key : String) : Bool :=
 type meets by its structure. -/
 def isTyped (w : World) (key : String) : Bool := w.lang.get? "typed" == some key
 
+/-- A blanket would replace evidence supplied by the compiler. -/
+def structuralTrait (w : World) (key : String) : Bool :=
+  ["typed", "model", "drop", "scope", "scope_mut", "fungible"].any (fun n => w.lang.get? n == some key)
+
 /-- `Typed` by a type's structure (`logic.typeid`): none when `t` has no
 key, else the type parameters and associated types it is made of, which
 must have keys of their own. A type with a logical index, a function
@@ -1280,8 +1287,10 @@ inductive Shape
   | pointer
   /-- a pointer to a function -/
   | function
-  /-- a logical type, a proof or `!`, whose values take no bytes -/
+  /-- a logical type or a proof, whose values take no bytes -/
   | empty
+  /-- `!`, which has no values -/
+  | never
   /-- another type of the language -/
   | named (name : String)
   | other
@@ -1292,55 +1301,6 @@ inductive Formed
   | own
   | static (key : String)
   | value (node : Nat)
-
-/-- How a type is laid out (`mach.value`). `pointer` says that a value is one
-pointer and nothing else: an enum of it or nothing stores no tag. -/
-structure Layout where
-  size : Nat := 0
-  align : Nat := 1
-  pointer : Bool := false
-  deriving Inhabited
-
-namespace Layout
-
-/-- The first multiple of `align` from `n` on. -/
-def upTo (n align : Nat) : Nat := (n + align - 1) / align * align
-
-/-- A number of so many bits, aligned to its size. -/
-def scalar (bits : Nat) : Layout := { size := bits / 8, align := bits / 8 }
-
-/-- A struct or a tuple of these fields. -/
-def product (fields : List Layout) : Layout :=
-  let all := fields.foldl (init := ({} : Layout)) fun all l =>
-    { size := upTo all.size l.align + l.size
-      align := max all.align l.align
-      pointer := if l.size == 0 then all.pointer else all.size == 0 && l.pointer }
-  { all with size := upTo all.size all.align }
-
-/-- A union of these variants. -/
-def over (variants : List Layout) : Layout :=
-  let size := (variants.map (·.size)).foldl max 0
-  let align := (variants.map (·.align)).foldl max 1
-  { size := upTo size align, align }
-
-/-- An enum of these variants: a pointer alone where the other variant is
-nothing, and otherwise the variants after a tag of 32 bits. -/
-def tagged (variants : List Layout) : Layout :=
-  match variants with
-  | [a, b] =>
-    if a.pointer && b.size == 0 then { a with pointer := false }
-    else if b.pointer && a.size == 0 then { b with pointer := false }
-    else behindTag
-  | _ => behindTag
-where
-  behindTag : Layout :=
-    let all := over variants
-    let size := (variants.map (·.size)).foldl max 0
-    if size == 0 then scalar 32 else
-      let align := max all.align 4
-      { size := upTo (upTo 4 all.align + size) align, align }
-
-end Layout
 
 /-- Where a constant expression stands. -/
 structure ConstCx where
@@ -1445,7 +1405,8 @@ def shape (w : World) (want : Want) (fuel : Nat := aliasLimit) : Shape :=
         if f.kind c != "Param" then within c
         else (((f.nodes c).find? (isType <| f.kind ·)).map within).getD .unknown)
     | "FnType" => return .function
-    | "NeverType" | "ProofType" => return .empty
+    | "NeverType" => return .never
+    | "ProofType" => return .empty
     | "PathType" | "PathExpr" =>
       if logicalTy w fi n then return .empty
       let (toks, args) := segments f n
@@ -1668,7 +1629,7 @@ def variants (w : World) (key : String) (args : List Want) : List (List Want) :=
 def phantom (w : World) (want : Want) : Nat → Bool
   | 0 => false
   | fuel + 1 => match shape w want with
-    | .empty => true
+    | .empty | .never => true
     | .tuple parts => parts.all (phantom w · fuel)
     | .array elem _ => phantom w elem fuel
     | .data key args => (w.locate key).any fun (fi, decl) =>
@@ -2106,28 +2067,28 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
   if c.depth == 0 then throw .unsupported
   let c := { c with depth := c.depth - 1 }
   let bits := c.w.pointerBits
-  let word := Layout.scalar bits
+  let word := Layout.scalar (bits / 8)
   let fits (l : Layout) : Eval Layout := do
     if l.size < 2 ^ (bits - 1) then return l
     throw .unsupported
-  let product (parts : List Want) := do fits (Layout.product (← parts.mapM c.layout))
+  let product (parts : List Want) := do fits (SpareValues.product (← parts.mapM c.layout))
   match shape c.w want with
   | .empty => return {}
-  | .int name => return .scalar (width name bits)
-  | .named "bool" => return .scalar 8
-  | .named "char" | .named "f32" => return .scalar 32
-  | .named "f64" => return .scalar 64
-  | .pointer => return { word with pointer := true }
-  | .function => return word
+  | .never => return SpareValues.never
+  | .int name => return .scalar (width name bits / 8)
+  | .named "bool" => return SpareValues.bool
+  | .named "char" => return SpareValues.char
+  | .named "f32" => return .scalar 4
+  | .named "f64" => return .scalar 8
+  | .pointer | .function => return SpareValues.pointer word.size
   | .static target => match shape c.w target with
-    | .slice _ | .named "str" => return .product [word, word]
+    | .slice _ | .named "str" => return SpareValues.slice word.size
     | .other => throw .unsupported
-    | _ => return { word with pointer := true }
+    | _ => return SpareValues.pointer word.size
   | .array elem len =>
     let elem ← c.layout elem
     let len ← c.lengthOf len
-    if elem.size * len == 0 then return {}
-    fits { size := elem.size * len, align := elem.align }
+    fits (SpareValues.array elem len)
   | .tuple parts => product parts
   | .slice _ | .named _ | .other => throw .unsupported
   | .data key args =>
@@ -2144,21 +2105,24 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
         if c.active.length - 1 - i ≥ c.inline then throw .unsupported
         let circle := c.active.take (i + 1)
         throw (if circle.all (·.2) then .sizes (circle.map (·.1)) else .declared)
-    let product (parts : List Want) := do fits (Layout.product (← parts.mapM c.layout))
+    let product (parts : List Want) := do fits (SpareValues.product (← parts.mapM c.layout))
     match c.w.kinds.getD key "" with
     | "StructItem" =>
       let l ← product (fields c.w key args)
       -- what lies in a cell gives no spare values (`cell.bytes`)
-      let l := if c.w.files[fi]!.src.langAttr decl == some "cell.content" then { l with pointer := false } else l
+      let l := if c.w.files[fi]!.src.langAttr decl == some "cell.content" then l.bare else l
       let (si, spec) := c.w.structSpecs.getD at_ at_
       let some n := c.w.files[si]!.src.declaredAlign spec | return l
       let n ← c.lengthOf (.written si n (standing c.w si spec args) none)
       if l.size == 0 || n ≤ l.align || n > 2 ^ 28 || n != 2 ^ n.log2 then return l
-      fits { size := Layout.upTo l.size n, align := n }
+      fits (l.aligned n)
     | kind =>
       if kind == "EnumItem" && phantom c.w want 64 then return {}
-      let variants ← (variants c.w key args).mapM product
-      fits (if kind == "UnionItem" then Layout.over variants else Layout.tagged variants)
+      let variants := variants c.w key args
+      if kind == "UnionItem" then return ← fits (SpareValues.over (← variants.mapM product))
+      -- a variant over the largest size is refused by `product`
+      let _ ← variants.mapM product
+      fits (SpareValues.enum (· / 8) (← variants.mapM (·.mapM c.layout))).layout
 
 /-- The length of a text or an array, or of one that a handle leads to. -/
 partial def length : ConstValue → Eval Nat
@@ -2177,7 +2141,7 @@ def count (c : ConstCx) (n : Nat) : Eval Nat :=
   | .int "usize" => do
     let .int v ← c.value n (.int "usize") | throw .unsupported
     return v.toNat
-  | .pointer | .function | .empty | .other => throw .unsupported
+  | .pointer | .function | .empty | .never | .other => throw .unsupported
   | _ => throw (.stops "P0200")
 
 /-- Whether an implementation of the type has a function of this name. -/
@@ -3731,6 +3695,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             let tok ← (segments f path).1.back?
             let .item key ← tf.names[tok]? | none
             if w.kinds[key]? == some "TraitItem" then some key else none
+        if (selfTy matches .param _) && implementedTrait.any (structuralTrait w) then continue
         let traitContext := implementedTrait.map fun key =>
           let (_, args) := segments f tys[0]!
           {key,receiver := selfTy,arguments := (argNodes f args).map (readTy w sc) : TraitApplication}

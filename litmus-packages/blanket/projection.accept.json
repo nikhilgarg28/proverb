@@ -1,0 +1,12 @@
+{
+  "question": "Does the named implementation determine the output at an abstract receiver?",
+  "spec": [
+    "core.ty.assoc"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Out { type O; }\nimpl<T> Out for T { type O = u32; }\nfn f<T>(y: <T as Out>::O) -> u32 { y }\nfn g(y: <bool as Out>::O) -> u32 { y }\n"
+  }
+}

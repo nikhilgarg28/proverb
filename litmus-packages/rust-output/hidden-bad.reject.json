@@ -1,0 +1,18 @@
+{
+  "question": "Can this hidden item be safe?",
+  "spec": [
+    "rustout.hidden"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "The function transfers a sealed permission whose holder alone can release a resource. The checked caller proves the obligation.\n",
+    "app/candidate.txt": "Publish a hidden safe function relying only on the name being absent from rustdoc.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "permission"
+  }
+}

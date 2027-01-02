@@ -1,0 +1,12 @@
+{
+  "question": "Can a caller pass a concrete receiver to a generic function using a blanket implementation?",
+  "spec": [
+    "core.check.evidence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Count { fn count(&self) -> u32; }\nimpl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\nfn read<T: Count>(x: &T) -> u32 { x.count() }\nfn test() -> u32 { let x = true; read(&x) }\n"
+  }
+}

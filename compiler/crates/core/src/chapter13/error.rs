@@ -119,6 +119,8 @@ pub enum Rule {
     CheckRun,
     #[serde(rename = "core.check.static.made")]
     CheckStaticMade,
+    #[serde(rename = "core.check.spare")]
+    CheckSpare,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
@@ -129,6 +131,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.trait.acyclic")]
+    CheckTraitAcyclic,
     #[serde(rename = "core.check.evidence")]
     CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
@@ -239,10 +243,12 @@ impl Rule {
             Rule::CheckForeign => "core.check.foreign",
             Rule::CheckRun => "core.check.run",
             Rule::CheckStaticMade => "core.check.static.made",
+            Rule::CheckSpare => "core.check.spare",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
+            Rule::CheckTraitAcyclic => "core.check.trait.acyclic",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",

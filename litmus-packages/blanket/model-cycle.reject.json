@@ -1,0 +1,16 @@
+{
+  "question": "Can a trait requirement on ModelOf<Self> close a path through a blanket?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::ModelOf;\ntrait A where ModelOf<Self>: B {}\ntrait B {}\nimpl<T: A> B for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cycle"
+  }
+}

@@ -1,3 +1,5 @@
+import Reference.ContractCallTests
+import Reference.LogicFunctionsTests
 import Reference.FinishDiscardTests
 import Reference.FinishBorrowTests
 import Reference.FinishAggregateRules
@@ -9,6 +11,9 @@ import Reference.FinishValidityTests
 import Reference.FinishOwnedTests
 import Reference.StraightWitness
 import Reference.StraightSearch
+import Reference.BranchSearch
+import Reference.NestedTests
+import Reference.LoopSearch
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000

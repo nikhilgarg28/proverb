@@ -175,8 +175,6 @@ def checkDeclarations (p : Program) (definedClasses := true) : Except String Uni
     for b in t.bounds do applicationWellFormed p (traitScope t) b
     for m in t.members do checkMember p (traitScope t) m
   for d in p.impls do
-    if let .param _ := d.application.receiver then
-      throw s!"{d.name}: a general blanket implementation is not permitted"
     let some t := p.traits.find? (·.name == d.application.name) |
       throw s!"{d.name}: unknown trait {d.application.name}"
     unique "implementation type parameter" (d.parameters.map (·.name))

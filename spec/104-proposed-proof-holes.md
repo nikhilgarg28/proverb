@@ -137,10 +137,13 @@ Where one side of a fact `p || q` contradicts the other facts, the other side is
 fact. Where a fact is `if c { p } else { q }`, and one branch with its condition
 contradicts the other facts, the other branch and its condition are facts. This
 is repeated with the facts it gives until there is nothing new.
-A side contradicts the other facts when adding that side makes
-`False` provable and the other facts alone do not prove `False`.
-If the other facts already prove `False`, the hole does not rule out a
-side on that basis. A fact with neither side ruled out is not taken
+A side is ruled out if adding it makes `False` provable where the
+other facts alone did not prove `False`. A denial of a disjunct can
+also decide a disjunction by `logic.hole.fact` even when the scope
+already proves `False`. The proof of the disjunction must be independent
+of the disjunct being denied. The existing contradiction alone never
+rules out a side. [RFC 0255](../design/rfcs/0255-independent-facts.md)
+A fact with neither side ruled out is not taken
 apart: `_` never proves a goal in one case and then in the other.
 
 A `bool` value `b` that is in the goal and in a fact, and that no

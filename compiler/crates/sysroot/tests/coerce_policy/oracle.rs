@@ -260,6 +260,7 @@ mod tests {
                     maybe_local: false,
                 }],
                 indices: vec![],
+                conditions: vec![],
                 proof_indices: vec![],
                 fields: vec![
                     (
