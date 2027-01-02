@@ -442,6 +442,28 @@ impl<'e, 'r> Within<'e, 'r> {
     pub(crate) fn handle(self, file: FileId, e: Node<'r>, target: Ty) -> R<Option<ConstValue>> {
         self.eval().formed(file, e, &Want::Type(target))
     }
+
+    /// A computed constant used as an instruction operand (`asm.operand`).
+    /// Literal and named operands already have their own paths. In particular,
+    /// an unsigned `-n` literal uses the assembly immediate rule.
+    pub(crate) fn asm_constant(
+        self,
+        file: FileId,
+        e: Node<'r>,
+        target: Ty,
+    ) -> Option<R<ConstValue>> {
+        if matches!(e.kind(), K::PathExpr | K::Lit)
+            || e.kind() == K::PrefixExpr
+                && e.child(K::Minus).is_some()
+                && crate::check::first_expr(e).is_some_and(|n| n.child(K::Int).is_some())
+        {
+            return None;
+        }
+        let mut eval = self.eval();
+        let want = Want::Type(target);
+        eval.is_constant(file, e, &want).ok()?;
+        Some(eval.expr(file, e, &want))
+    }
 }
 
 /// The error where a `static mut` is named and a handle is expected.

@@ -6426,6 +6426,17 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
           if !(intValue (f.text tok)).any fun v => v != 0 && literalFits name (v - 1) false bits then
             report "P0207" g
           return t
+    if number.isNone && !["PathExpr", "Lit"].contains (f.kind g) then
+      let cx ← constCx
+      let want := Want.type (← zonk t)
+      if (cx.isConstant g want).isOk then
+        let before := (← get).errors.size
+        modify fun s => { s with asmCode := false }
+        let found ← expr g exp
+        modify fun s => { s with asmCode := true }
+        if (← get).errors.size == before then
+          if let .error (.stops err) := cx.value g want then report err g
+        return found
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr",
       -- logical code, whose value no instruction takes
       "SnapExpr", "ModelExpr", "OperandExpr"]

@@ -17875,6 +17875,55 @@ fn main() { }
     assert!(!failed.status.success(), "{}", text(&failed));
 }
 
+/// A constant expression is an immediate, subject to the instruction's
+/// encoding constraint (`asm.operand`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_folds_constant_operands_before_checking_the_encoding() {
+    let w = Workspace::new();
+    let program = "use foundation::arch::x86_64::add;
+
+fn main() -> u32 {
+    asm x86_64 [rax = 40] { add(&mut rax, 1 + 1); rax.u32() }
+}
+";
+    w.write("main.prvb", program);
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&["run", "main.prvb", &format!("--backend={backend}")]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+
+    w.write(
+        "main.prvb",
+        program.replace("1 + 1", "1073741824 + 1073741823"),
+    );
+    success(w.run(&["check", "main.prvb"]));
+
+    w.write(
+        "main.prvb",
+        program.replace("1 + 1", "1073741824 + 1073741824"),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+
+    w.write(
+        "main.prvb",
+        program
+            .replace("fn main()", "fn next(step: u64)")
+            .replace("1 + 1", "step + 1"),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0292"),
+        "{}",
+        text(&out)
+    );
+}
+
 /// An `if` on `cfg!` in asm code: the lines of the branch that is selected
 /// stand in its place, and a name declared in the braces ends with them
 /// (`asm.code`).

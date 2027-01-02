@@ -75,7 +75,7 @@ impl<'r> Fcx<'_, 'r> {
         Some(expected)
     }
 
-    fn within(&self) -> Within<'_, 'r> {
+    pub(super) fn within(&self) -> Within<'_, 'r> {
         Within {
             reader: &self.cx.reader,
             sigs: self.cx.sigs,

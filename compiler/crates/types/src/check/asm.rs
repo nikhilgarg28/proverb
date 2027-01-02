@@ -9,6 +9,7 @@
 
 use super::{Exp, Fcx, Local, Mode, Origin, exprs, first_expr, last_segment, segments};
 use crate::codes;
+use crate::constants::NoValue;
 use crate::items::{FnSig, Sigs};
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_resolve::asm::Arch;
@@ -551,6 +552,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
     pub(super) fn asm_operand(&mut self, a: Node<'r>, formal: Ty) -> Option<Ty> {
         if self.register_holds(formal).is_some() {
             return None;
+        }
+        let expected = self.zonk(formal);
+        if let Some(value) = self.within().asm_constant(self.file, a, expected) {
+            let was_asm = std::mem::replace(&mut self.asm_code, false);
+            let before = self.diags.len();
+            let read = self.check(
+                a,
+                Some(&Exp {
+                    ty: formal,
+                    why: None,
+                }),
+            );
+            self.asm_code = was_asm;
+            if self.diags.len() == before
+                && let Err(NoValue::Stops(file, diag)) = value
+                && file == self.file
+                && a.span().start <= diag.primary.span.start
+                && diag.primary.span.end <= a.span().end
+            {
+                self.report(*diag);
+            }
+            return Some(read);
         }
         match a.kind() {
             K::PathExpr if self.names_register(a) => {

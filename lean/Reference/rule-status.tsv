@@ -1,18 +1,18 @@
 rule	status	lean	note
-asm.arch	outside the fragment
+asm.arch	partly	Reference.Resolve.asmArch	Checks the target-selected Foundation module and skips resolution in a rejected block. The shared model receives the selected target files.
 asm.arch.has	outside the fragment
 asm.block	outside the fragment
 asm.block.facts	outside the fragment
 asm.code	outside the fragment
 asm.exact	outside the fragment
-asm.input	outside the fragment
+asm.input	partly	Reference.Resolve.visit, Reference.Types.asmBlock	Resolves input expressions in the outer scope, checks register names and types, and rejects duplicate registers. Register facts and runtime input order are outside the reference checker.
 asm.instr	outside the fragment
 asm.instr.atomic	outside the fragment
 asm.instr.needs	outside the fragment
 asm.instr.params	outside the fragment
 asm.instr.text	outside the fragment
 asm.jump	outside the fragment
-asm.label	outside the fragment
+asm.label	partly	Reference.Resolve.visit, Reference.Types.labelStmt	Resolves block-wide labels and checks proof entries. Labels carrying other erased entries, reachability and emitted code are outside the reference checker.
 asm.label.align	outside the fragment
 asm.label.facts	outside the fragment
 asm.label.table	outside the fragment
@@ -20,7 +20,7 @@ asm.mem.address	outside the fragment
 asm.mem.address.number	outside the fragment
 asm.mem.right	outside the fragment
 asm.mem.wrap	outside the fragment
-asm.operand	outside the fragment
+asm.operand	partly	Reference.Types.lentPlace	Checks the surface forms of registers, frame places and constant expressions. The Core checker and backends handle operand facts and instruction encodings.
 asm.operand.form	outside the fragment
 asm.operand.form.contract	outside the fragment
 asm.operand.memory	outside the fragment

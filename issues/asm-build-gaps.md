@@ -8,9 +8,9 @@
 ## Goal
 
 Blocks with general registers, labels and jumps run from source, with proofs, through every
-backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 57 are. Most
-others need what is not built: vectors, `flags` in source, label tables and more instructions. This issue is about what is built
-and falls short of a rule or an example.
+backend. The 127 accepted examples in `litmus-packages/asm-code` state the intended behavior.
+Some still need vectors, `flags` in source, label tables or more instructions. This issue tracks
+gaps in the features that the compiler implements.
 
 ## Required behavior
 
@@ -99,6 +99,8 @@ and falls short of a rule or an example.
    writing them to variables. The same shows without asm code on main: a proof by `linear` that needs
    two equalities rewritten first isn't found. A likely cause is the table of facts of RFC 0201
    replacing search steps, which is not confirmed.
+   In `asm-code/alias-of-a-fixed-register.accept`, the product guarantee after `mul(rcx)` and
+   `acc.get()` also gets P0312. The cause of that failure has yet to be isolated.
 14. **Labels that ask for more than a proof** (`asm.label`). A `needs` entry of a label that is a
    permission or another value is refused with P0300, so
    `asm-code/label-passes-a-permission-on.accept` and `label-took-the-permission.reject` don't give the

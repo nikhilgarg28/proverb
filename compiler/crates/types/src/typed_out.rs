@@ -5220,6 +5220,26 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Fold an instruction argument with the same evaluator as a declaration's
+    /// initializer, so elaboration sees the value and its immediate encoding.
+    fn asm_constant(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let Some(&ty) = self.body.exprs.get(&n.index()) else {
+            return Ok(None);
+        };
+        let reader = crate::items::Reader::new(self.resolved);
+        let within = crate::constants::Within {
+            reader: &reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        };
+        match within.asm_constant(self.file, n, ty) {
+            Some(Ok(value)) => self.constant_expr(n, &value, ty, None).map(Some),
+            Some(Err(_)) => unsupported(n, "this constant instruction operand"),
+            None => Ok(None),
+        }
+    }
+
     /// The use of the static `name` as the expression `n`: its place, or the
     /// call that lends it where it is a shared static (`static.shared`).
     fn static_use(&mut self, n: Node<'a>, name: t::PathId) -> R<t::ExprKind> {
@@ -9094,7 +9114,10 @@ impl<'a> Emit<'a> {
             } else {
                 let formal = i.checked_sub(offset).map(|i| sig.params[i].ty);
                 let operand = match formal.filter(|_| sig.instruction.is_some() && m == Mode::Val) {
-                    Some(formal) => self.part_or_address(a, formal)?,
+                    Some(formal) => match self.part_or_address(a, formal)? {
+                        Some(operand) => Some(operand),
+                        None => self.asm_constant(a)?,
+                    },
                     None => None,
                 };
                 args.push(match operand {

@@ -8003,7 +8003,7 @@ def asmFns : List (String × Sig) :=
   [("set", on "x86_64" "set {d}, {s}"
       { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, word)]
         gives := [("h", full (finalName "d"))] }),
-   ("flip", on "x86_64" "flip {d}"
+   ("flip_reg", on "x86_64" "flip {d}"
       { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg)]
         needs := [{ name := "h", ty := full "d" }], gives := [("g", full (finalName "d"))] }),
    ("set2", on "x86_64" "set2 {d}, {e}"
@@ -8113,7 +8113,7 @@ def asmCases : List TraitCase :=
   let set (x r : String) (h : String) (rest : S) : S :=
     call "set" [nTy r] [.mut (loc x), one] [] [h] rest
   let flip (x r : String) (h g : String) (rest : S) : S :=
-    call "flip" [nTy r] [.mut (loc x)] [.term (v h)] [g] rest
+    call "flip_reg" [nTy r] [.mut (loc x)] [.term (v h)] [g] rest
   let setA (h : String) (rest : S) : S := set "rax" "Rax" h rest
   let flipA (h g : String) (rest : S) : S := flip "rax" "Rax" h g rest
   let fullAt (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Reg"
