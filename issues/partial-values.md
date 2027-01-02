@@ -484,3 +484,20 @@ Steps 2 to 5 are in PR 1168, which contains PRs 1109, 1110, 1114 and 1132. Of th
 pieces, A (PR 1178), G0 (PR 1187) and H1 (PR 1174) are built and reviewed, and not yet
 merged. B, C, D, E, F, G and H2 remain, and so does step 9. They wait for PR 994,
 directly or through another piece.
+
+### 2027-01-02, PR #1360
+
+Piece D still lacks two cases of `partial.derive`. For a field `x: T` with
+`T: Partible`, the partial field must be `T::Partial`. The same requirement
+applies when the field type implements `Partible` by hand. The compiler
+currently reports P0225 at the derive and names the field.
+
+The layout check for a pair of structs recognizes slots, arrays and other
+derived pairs. It cannot yet use the size and alignment proofs from the
+field's `converts()` to justify the offsets of the enclosing pair. The derive
+also needs to use the field's own operations and conversion proofs. Giving
+every such field a slot would lose its declared partial form.
+
+[The bounded field](../litmus/partial/derive-bound.accept.prvb) should run
+and return 42. Check a handwritten implementation with a partial type other
+than a slot as well. Keep refusing conversions without the field proofs.

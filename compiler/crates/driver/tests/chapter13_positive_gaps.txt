@@ -66,6 +66,7 @@ ops-using/using-block-value.accept.prvb P0200
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0203
 partial/array-of-structs.accept.prvb P0200
+partial/derive-bound.accept.prvb P0225
 partial/drop.accept.prvb P0100
 partial/finish-array.accept.prvb P0203
 partial/finish-box.accept.prvb P0100

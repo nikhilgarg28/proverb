@@ -1,0 +1,14 @@
+//~ question: Can a derived partial struct use the partial form of a type parameter?
+//~ spec: partial.derive, partial.derive.layout
+
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct B<T: Partible> { x: T }
+
+fn main() -> u32 {
+    let mut p = B<u32>::uninit();
+    p.x.write(42);
+    let b = p.finish();
+    b.x
+}

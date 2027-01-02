@@ -213,21 +213,28 @@ impl Partible for Manual {
 fn main() {}
 "#;
     checked::finished(source, target, &lib).unwrap();
-    for (name, fields) in [
-        ("Bound", "<T: Partible> { x: T }"),
-        ("Custom", " { x: Manual }"),
+    for (name, fields, reason) in [
+        ("Bound", "<T: Partible> { x: T }", "a `Partible` bound"),
+        (
+            "Custom",
+            " { x: Manual }",
+            "a handwritten `Partible` implementation",
+        ),
     ] {
         let derived = format!("{source}\n#[derive(Partible)]\nstruct {name}{fields}");
-        // Without the link even the derive's own image proof must fail.
-        let (_, p) = checked::elaborated(&derived, target).unwrap();
-        let d = p
-            .structs
-            .iter()
-            .find(|d| d.name.ends_with(&format!("::{name}Partial")))
-            .unwrap();
-        assert!(d.partial_of.is_none());
+        // Diagnose the field before trying the generated conversion proof.
         let error = checked::finished(&derived, target, &lib).err().unwrap();
-        assert!(error.contains("elab.hole"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "error[P0225]: cannot derive `Partible` for `{name}`"
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("field `x`") && error.contains(reason),
+            "{error}"
+        );
+        assert_eq!(error.matches("error[").count(), 1, "{error}");
     }
 }
 

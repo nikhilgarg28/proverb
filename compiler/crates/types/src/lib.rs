@@ -3550,6 +3550,40 @@ fn field_reference(reader: &Reader<'_>, file: FileId, node: proverb_syntax::Node
     node.children().any(|n| field_reference(reader, file, n))
 }
 
+// The layout check can follow another derive or check a slot directly.
+// An arbitrary associated Partial needs evidence from the field's converts.
+// Keep the source diagnostic and the request for a layout link in sync.
+fn partial_child(
+    world: &proverb_resolve::World,
+    sigs: &Sigs,
+    interface: ItemId,
+    adt: &AdtSig,
+    ty: Ty,
+) -> Result<Option<ItemId>, &'static str> {
+    if adt
+        .bounds
+        .iter()
+        .any(|b| b.receiver == ty && b.interface == interface)
+    {
+        return Err("a `Partible` bound");
+    }
+    let Kind::Adt(child, _) = sigs.interner.global_kind(ty) else {
+        return Ok(None);
+    };
+    let mut nested = None;
+    for i in sigs.impls_of.get(&child).into_iter().flatten() {
+        let imp = &sigs.impls[i.0 as usize];
+        if matches!(imp.interface, Some((proverb_resolve::Def::Item(t), _)) if t == interface) {
+            let file = world.file(imp.file);
+            if !file.in_derive(file.parsed.tree.node(imp.node).span().start) {
+                return Err("a handwritten `Partible` implementation");
+            }
+            nested = Some(child);
+        }
+    }
+    Ok(nested)
+}
+
 fn partial_rejection(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Option<Diagnostic> {
     let item = reader.item(adt.item);
     let bounds = reader.node(adt.file, item.node).child(K::Bounds)?;
@@ -3593,6 +3627,11 @@ fn partial_rejection(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Option<D
                 Some(format!(
                     "field `{}` is less visible than `{}`",
                     f.name, adt.name
+                ))
+            } else if let Err(via) = partial_child(reader.std(), sigs, interface, adt, f.ty) {
+                Some(format!(
+                    "the derive cannot yet determine the layout of field `{}` in the partial struct from {via}",
+                    f.name
                 ))
             } else {
                 None

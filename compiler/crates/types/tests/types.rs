@@ -50,6 +50,29 @@ fn identity_integer_casts_have_no_proof_slot() {
 }
 
 #[test]
+fn partial_derive_names_the_field_that_needs_a_layout() {
+    let source = include_str!("../../../../litmus/partial/derive-bound.accept.prvb");
+    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let shown = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{shown}");
+    assert!(
+        shown.contains("error[P0225]: cannot derive `Partible` for `B`"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("field `x`") && shown.contains("bound"),
+        "{shown}"
+    );
+
+    // An unconstrained parameter uses a slot, even with the same caller.
+    let plain = source.replace("T: Partible", "T");
+    let (resolved, checked) = after_prefix(PackageSource::from_example(&plain));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
+#[test]
 fn unused_local_function_bodies_are_still_checked() {
     let resolved = resolve(PackageSource::from_example(
         "fn main() -> u32 { let x = { 0 }; fn unused() -> u32 { false } x }",

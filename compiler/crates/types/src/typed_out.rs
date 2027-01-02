@@ -3853,8 +3853,7 @@ impl<'a> Emit<'a> {
                 .get(i)
                 .is_some_and(|g| g.kind == GenericKind::Logical)
         };
-        if arguments.len()
-            != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
+        if arguments.len() != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
             && sig.generics.iter().any(|g| g.kind == GenericKind::Logical)
         {
             return unsupported(n, "a call of a function with a logical parameter");
@@ -9657,24 +9656,12 @@ fn partial_supported(
     memo.insert(id, false);
     let a = &sigs.adts[&id];
     let ok = a.fields.iter().all(|f| {
-        if a.bounds
-            .iter()
-            .any(|b| b.receiver == f.ty && b.interface == tr)
-        {
-            return false;
+        let field = crate::partial_child(&resolved.world, sigs, tr, a, f.ty);
+        match field {
+            Ok(None) => true,
+            Ok(Some(child)) => partial_supported(resolved, sigs, tr, child, memo),
+            Err(_) => false,
         }
-        let Kind::Adt(child, _) = sigs.interner.global_kind(f.ty) else {
-            return true;
-        };
-        sigs.impls_of.get(&child).into_iter().flatten().all(|i| {
-            let imp = &sigs.impls[i.0 as usize];
-            if !matches!(imp.interface, Some((Def::Item(t), _)) if t == tr) {
-                return true;
-            }
-            let file = resolved.world.file(imp.file);
-            file.in_derive(file.parsed.tree.node(imp.node).span().start)
-                && partial_supported(resolved, sigs, tr, child, memo)
-        })
     });
     memo.insert(id, ok);
     ok

@@ -304,6 +304,7 @@ ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
 partial/array-of-structs.accept.prvb: P0200
 partial/array-of-structs.reject.prvb: P0200
+partial/derive-bound.accept.prvb: P0225
 partial/derive-dependent-field.reject.prvb: P0225
 partial/derive-on-enum.reject.prvb: P0225
 partial/derive-with-drop.reject.prvb: P0225
