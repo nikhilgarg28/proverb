@@ -1,0 +1,12 @@
+//~ question: Does a generic call with no dictionary arguments keep its declaration identity?
+//~ spec: lowering.dispatch
+//~ rfc: 0090
+
+fn first<T>(_t: &T) -> u32 { 11 }
+fn second<T>(_t: &T) -> u32 { 29 }
+fn main() -> u32 {
+    let b = true;
+    first(&b).wrapping_mul(2).wrapping_add(second(&b))
+}
+
+//~ run: main() => 51
