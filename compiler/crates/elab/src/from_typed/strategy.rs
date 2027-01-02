@@ -673,7 +673,14 @@ impl Host<'_, '_> {
         };
         let l = Context::clone(&self.goals[goal.0].l);
         let want = self.goals[goal.0].want;
-        let facts = self.facts_of(goal);
+        let mut facts = self.facts_of(goal);
+        // An obligation lifted out of a proposition by read_term (such
+        // as an index bound) is available to check, but the program
+        // never stated it as a separate fact.
+        facts.retain(|f| {
+            !mk::as_var(self.logic.st, f.proof)
+                .is_some_and(|x| x.starts_with(super::logic::NEED_PREFIX))
+        });
         let mut show = show::Show::new(&mut self.logic, l, &self.names);
         let want = show.goal(want);
         let known = facts.iter().filter_map(|f| show.fact(f.says));

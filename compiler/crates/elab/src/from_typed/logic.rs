@@ -912,9 +912,11 @@ pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     t_::apps(t_::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+pub(super) const NEED_PREFIX: &str = "$need";
+
 /// The name of the proof `id` of what a call in a statement needs.
 pub(super) fn need(id: u32) -> String {
-    format!("$need{id}")
+    format!("{NEED_PREFIX}{id}")
 }
 
 /// The name a binder of the scope stands under while a term is taken

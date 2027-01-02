@@ -198,3 +198,72 @@ fn keep(t: [u32; 3]) -> (r: u32)
         );
     }
 }
+
+#[test]
+fn permission_entries_keep_their_places() {
+    let source = r#"use std::perm::Heap;
+fn req(t: [u32; 3]) needs(&Heap, @(forall |k: Nat| k < 3 ==> t[k] < 7)) {}
+fn caller(t: [u32; 3]) needs(&Heap, @(t[0] < 7), @(t[1] < 7), @(t[2] < 7)) { req(t); }"#;
+    let last = source
+        .replace("needs(&Heap, @(forall", "needs(@(forall")
+        .replace("t[k] < 7))", "t[k] < 7), &Heap)");
+    for (program, edit) in [
+        (source, "req(t) # (_, prove!(_) by unroll)"),
+        (&last, "req(t) # (prove!(_) by unroll, _)"),
+    ] {
+        let shown = check(program, false);
+        assert!(shown.contains(&format!("write `{edit}`")), "{shown}");
+        check(&program.replace("req(t);", &format!("{edit};")), true);
+    }
+}
+
+#[test]
+fn local_shadow_at_the_call() {
+    let source = r#"fn req(t: [u32; 3]) needs(a: @(t[0] < 7), b: @(forall |k: Nat| k < 3 ==> t[k] < 7), c: @(t[2] < 7)) {}
+fn caller(unroll: u32, t: [u32; 3]) needs(@(t[0] < 7), @(t[1] < 7), @(t[2] < 7)) { req(t); }"#;
+    let local = source
+        .replace("unroll: u32, ", "")
+        .replace("req(t);", "let unroll = 0u32; req(t);");
+    for program in [source, &local] {
+        let shown = check(program, false);
+        let edit = "req(t) # (_, prove!(_) by std::proof::unroll, _)";
+        assert!(shown.contains(&format!("write `{edit}`")), "{shown}");
+        check(&program.replace("req(t);", &format!("{edit};")), true);
+    }
+}
+
+#[test]
+fn guarantee_after_a_sum() {
+    let source = r#"fn ret(t: [u32; 3]) -> (r: u32)
+    needs(@(t[0] < 7), @(t[1] < 7), @(t[2] < 7))
+    gives(@(t[0] < 7), @(forall |k: Nat| k < 3 ==> t[k] < 7), @(t[2] < 7))
+{ 1u32 + 2u32 }"#;
+    let shown = check(source, false);
+    let edit = "(1u32 + 2u32) # (_, prove!(_) by unroll, _)";
+    assert!(shown.contains(&format!("return `{edit}`")), "{shown}");
+    check(&source.replace("1u32 + 2u32", edit), true);
+}
+
+#[test]
+fn failed_index_shows_only_source_facts() {
+    let source = r#"fn test(t: [u32; 3]) needs(@(t[0] < 7), @(t[1] < 7)) {
+    let all: @(forall |k: usize| 1 + 2 > k ==> t[k] < 7) = prove!(_) by unroll;
+}"#;
+    let shown = check(source, false);
+    assert!(
+        shown.contains("`check` could not prove `t[2] < 7`"),
+        "{shown}"
+    );
+    let facts = shown
+        .lines()
+        .find(|line| line.contains("known here"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(
+        facts.contains("t[0] < 7") && facts.contains("t[1] < 7"),
+        "{shown}"
+    );
+    assert!(
+        !facts.contains("forall") && !shown.contains("x4"),
+        "{shown}"
+    );
+}

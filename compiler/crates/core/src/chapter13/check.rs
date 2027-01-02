@@ -2786,6 +2786,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                                 err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
                             }
                             if let Some(Why::Unroll(hint)) = err.why.as_deref_mut() {
+                                if let Callee::Fn { g } = &f.callee {
+                                    hint.callee = Some(g.to_string());
+                                }
                                 hint.before = at;
                                 hint.after = qs.len();
                             }

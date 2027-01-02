@@ -120,23 +120,85 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
         ));
     }
     if let SourceMessage::Unroll(hint) = &error.message {
-        return d.help(unroll_help(at, text, hint, false));
+        return d.help(unroll_help(at, text, hint, None, false));
     }
     d.help(error.help.clone())
 }
 
-/// Only on a failed automatic proof. Keep the receiver and arguments
-/// of a call, since its proof belongs in the explicit contract list.
-fn unroll_help(at: Node<'_>, text: &str, hint: &UnrollHint, guarantee: bool) -> String {
-    // Resolution gives an inline module its own file and item list.
-    let shadowed = at.file().children().any(|item| {
+/// Check the scopes enclosing the edit, including the bindings of a
+/// preceding let, but not a later binding or one in a sibling block.
+fn shadows_unroll(at: Node<'_>, text: &str) -> bool {
+    let named = |item: Node<'_>| {
         item.child(Kind::Ident)
             .is_some_and(|n| n.text(text) == "unroll")
+    };
+    let declares = |item: Node<'_>| {
+        named(item)
             || (item.kind() == Kind::UseItem
                 && item
                     .subtree()
                     .any(|n| n.kind() == Kind::Ident && n.text(text) == "unroll"))
-    });
+    };
+    // Resolution gives an inline module its own file and item list.
+    if at.file().children().any(declares) {
+        return true;
+    }
+    let binds = |pat: Node<'_>| {
+        pat.subtree()
+            .any(|n| n.kind() == Kind::IdentPat && named(n))
+    };
+    for scope in std::iter::successors(at.parent(), |n| n.parent()) {
+        for child in scope.children() {
+            let shadow = match child.kind() {
+                Kind::Params | Kind::Needs | Kind::Generics => {
+                    child.children().any(|n| named(n) || binds(n))
+                }
+                Kind::LetStmt if child.end_index() <= at.index() => child
+                    .children()
+                    .take_while(|n| n.kind() != Kind::Eq)
+                    .any(binds),
+                Kind::FnItem | Kind::UseItem if scope.kind() == Kind::Block => declares(child),
+                _ if matches!(scope.kind(), Kind::MatchArm | Kind::ForExpr)
+                    && child.end_index() <= at.index() =>
+                {
+                    binds(child)
+                }
+                _ => false,
+            };
+            if shadow {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Runtime entries move to ordinary parameters or results in Core.
+/// Count from the last proof so proof parameters before `needs` don't
+/// contribute to its length. Recover the positions of the other entries
+/// from the source signature, only on a diagnostic.
+fn proof_position(contract: Node<'_>, after: usize) -> Option<(usize, usize)> {
+    let entries = contract
+        .children()
+        .filter(|n| n.kind() == Kind::ContractItem)
+        .collect::<Vec<_>>();
+    let (pos, _) = entries
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, n)| n.proof_annotation().is_some())
+        .nth(after)?;
+    Some((pos, entries.len() - pos - 1))
+}
+
+fn unroll_help(
+    at: Node<'_>,
+    text: &str,
+    hint: &UnrollHint,
+    contract: Option<Node<'_>>,
+    guarantee: bool,
+) -> String {
+    let shadowed = shadows_unroll(at, text);
     let name = if shadowed {
         "std::proof::unroll"
     } else {
@@ -145,19 +207,26 @@ fn unroll_help(at: Node<'_>, text: &str, hint: &UnrollHint, guarantee: bool) -> 
     let proof = format!("prove!(_) by {name}");
     let range = &hint.range;
     let entries = || {
-        format!(
-            "# ({}{proof}{})",
-            "_, ".repeat(hint.before),
-            ", _".repeat(hint.after)
-        )
+        let (before, after) = contract
+            .and_then(|n| proof_position(n, hint.after))
+            .unwrap_or((hint.before, hint.after));
+        format!("# ({}{proof}{})", "_, ".repeat(before), ", _".repeat(after))
     };
     if guarantee {
-        // A list directly after a call supplies its needs. Parentheses
-        // make the list belong to the enclosing function's result.
+        // Group the whole result so # cannot attach to a call or to
+        // the last operand of an expression.
         let entries = entries();
         if matches!(
             at.kind(),
-            Kind::CallExpr | Kind::MethodCall | Kind::DerefExpr
+            Kind::CallExpr
+                | Kind::MethodCall
+                | Kind::DerefExpr
+                | Kind::BinExpr
+                | Kind::PrefixExpr
+                | Kind::CastExpr
+                | Kind::RefExpr
+                | Kind::ChainExpr
+                | Kind::RangeExpr
         ) {
             let value = at.text(text);
             return format!(
@@ -407,11 +476,12 @@ pub fn rejection<'a>(
             return Ok((f.file, d));
         }
         failure.message = GUARANTEE.into();
+        let gives = tree.node(f.decl.0).child(Kind::Gives);
         failure.help = match e.why.as_deref() {
-            Some(Why::Unroll(hint)) => unroll_help(at, text, hint, true),
+            Some(Why::Unroll(hint)) => unroll_help(at, text, hint, gives, true),
             _ => GUARANTEE_HELP.into(),
         };
-        if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
+        if let Some(gives) = gives {
             failure
                 .notes
                 .insert(0, format!("the function promises `{}`", gives.text(text)));
@@ -443,7 +513,12 @@ pub fn rejection<'a>(
         return Ok((f.file, d));
     }
     if let Some(Why::Unroll(hint)) = e.why.as_deref() {
-        failure.help = unroll_help(at, text, hint, false);
+        let needs = hint.callee.as_ref().and_then(|name| {
+            let callee = origins.iter().find(|origin| origin.name == *name)?;
+            let (source, _) = file(callee.file)?;
+            source.node(callee.decl.0).child(Kind::Needs)
+        });
+        failure.help = unroll_help(at, text, hint, needs, false);
     }
     Ok((f.file, failure.at(at, text)))
 }

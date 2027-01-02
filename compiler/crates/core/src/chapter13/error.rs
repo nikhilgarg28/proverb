@@ -394,6 +394,8 @@ pub enum Why {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UnrollHint {
     pub range: String,
+    /// Look up the written contract only when reporting the failed call.
+    pub callee: Option<String>,
     pub before: usize,
     pub after: usize,
 }
