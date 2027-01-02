@@ -1,0 +1,17 @@
+{
+  "question": "Is a Rust toolchain required to print a package with no dependencies?",
+  "spec": [
+    "rust.toolchain"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/candidate.txt": "Check with a different Rust version when there are no Rust dependencies.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "toolchain"
+  }
+}

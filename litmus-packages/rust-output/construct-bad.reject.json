@@ -1,0 +1,20 @@
+{
+  "question": "May the generated Rust type make this field writable?",
+  "spec": [
+    "rustout.construct"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Sample { pub code: u32 }\npub extern \"C\" fn demo_read(s: &Sample) -> u32 { s.code }\n",
+    "app/candidate.rs": "pub struct Sample { pub code: u32 }\n"
+  },
+  "error": {
+    "path": "app/candidate.rs",
+    "contains": "code"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

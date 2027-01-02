@@ -147,6 +147,16 @@ impl Fcx<'_, '_> {
             return;
         }
         let actual = self.tys.list(list).to_vec();
+        let before = self.diags.len();
+        for (g, &a) in data.generics.iter().zip(&actual) {
+            if g.closed {
+                let requirer = format!("`{}`", self.cx.reader.item(id).name);
+                self.closed_argument(span, &requirer, (data.file, g), a);
+            }
+        }
+        if self.diags.len() != before {
+            return;
+        }
         let goals = data
             .bounds
             .iter()
@@ -163,7 +173,7 @@ impl Fcx<'_, '_> {
         // The selection query distinguishes a missing prerequisite from
         // an application outside its fragment. Only the former establishes
         // a source error. Keep unrepresented applications for later checks.
-        let Ok(CallEvidence::Missing(failure)) = crate::queries::parameter_requirements(
+        let failure = match crate::queries::parameter_requirements(
             &self.cx.reader,
             self.cx.sigs,
             &self.tys,
@@ -171,8 +181,24 @@ impl Fcx<'_, '_> {
             (data.file, &data.generics),
             &actual,
             &goals,
-        ) else {
-            return;
+        ) {
+            Ok(CallEvidence::Missing(failure)) => failure,
+            // what the implementations that meet the bounds ask beyond them
+            // holds too: the type's methods and destructor run them
+            answer => {
+                if self.cx.impl_conditions {
+                    let picked = match answer {
+                        Ok(CallEvidence::Satisfied(_, picked)) => Some(picked),
+                        _ => self.direct_evidence(&goals, 0),
+                    };
+                    if let Some(picked) = picked
+                        && let Some(found) = self.call_impls(&goals, &picked, 0)
+                    {
+                        self.impl_conditions(span, &found);
+                    }
+                }
+                return;
+            }
         };
         let (argument, requirement) = match failure {
             Failure::Class(i, class) => (actual[i], class.name().to_owned()),

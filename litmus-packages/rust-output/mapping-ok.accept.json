@@ -1,0 +1,14 @@
+{
+  "question": "Does this mapping preserve failure of a recoverable push?",
+  "spec": [
+    "rustout.mapping"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::vec::Vec;\nuse std::perm::{Heap, Abort};\npub fn save(n: u32) -> usize needs(&Heap, &Abort) {\n    let mut v: Vec<u32, Malloc> = Vec::new();\n    v.push(n).or_abort();\n    let size = v.len();\n    v.clear();\n    v.deinit();\n    size\n}\n",
+    "app/request.txt": "Assess the push primitive before or_abort consumes its result. Capacity is full and the next allocation fails.\n",
+    "app/candidate.txt": "Return Err with the original element.\n"
+  }
+}

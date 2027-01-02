@@ -1,0 +1,19 @@
+{
+  "question": "Can a private foreign object leave the generated module?",
+  "spec": [
+    "rustout.forget",
+    "rustout.drop"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "An opaque result's written Drop consumes a private Foreign handle. The allocation is independent. Nothing relies on its eventual release.\n",
+    "app/candidate.txt": "Give Rust a method that transfers the raw Foreign value out of the wrapper.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "Foreign"
+  }
+}
