@@ -1,0 +1,100 @@
+//~ exit 42
+// Facts about enums that hold a struct with a record of typed memory, whose
+// snapshot and model types are one universe above ordinary ones: a value given
+// back, taken apart in a `match` and built again, and with its payload changed.
+use foundation::typed::{Rec, rec_of};
+
+struct Note {
+    count: u32,
+    seen: Rec,
+}
+
+enum Entry {
+    Full(u32, Note),
+    Empty(u8),
+}
+
+enum Either<T> {
+    One(T),
+    Noted(Note),
+    Both(u32, Note),
+}
+
+struct Pair<T> {
+    x: T,
+    note: Note,
+}
+
+enum Deep<T> {
+    Some(Pair<T>),
+    None,
+}
+
+fn same<T>(e: Either<T>) -> (r: Either<T>) gives(@(r === e)) {
+    e
+}
+
+fn deeper<T>(e: Deep<T>) -> (r: Deep<T>) gives(@(r === e)) {
+    e
+}
+
+fn again<T>(e: Either<T>) -> (r: Either<T>) gives(@(r === e)) {
+    match e {
+        Either::One(x) => Either::One(x),
+        Either::Noted(n) => Either::Noted(n),
+        Either::Both(k, n) => Either::Both(k, n),
+    }
+}
+
+fn at_least_one(e: &Entry) -> (r: u32) gives(@(matches!(e, Entry::Full(..)) ==> r >= 1)) {
+    match e {
+        Entry::Full(n, _) => if n > 0 {
+            n
+        } else {
+            1
+        },
+        Entry::Empty(_) => 0,
+    }
+}
+
+fn pick<T>(e: Either<T>, other: Note) -> (r: Note)
+    gives(@(matches!(e, Either::One(_)) ==> r === other))
+{
+    match e {
+        Either::One(_) => other,
+        Either::Noted(n) => n,
+        Either::Both(_, n) => n,
+    }
+}
+
+fn write<T>(e: &mut Either<T>)
+    gives(@(matches!(e, Either::Noted(_)) ==> matches!(final!(e), Either::Noted(_))))
+{
+    match e {
+        Either::Noted(n) => {
+            n.count = 40;
+        }
+        Either::One(_) => {}
+        Either::Both(k, _) => {
+            k = 3;
+        },
+    }
+}
+
+fn main() -> u32 {
+    let mut e: Either<u8> =
+        again(same(Either::Noted(Note { count: 7, seen: rec_of(snap!(5u32), true) })));
+    write(&mut e);
+    let n = pick(e, Note { count: 0, seen: rec_of(snap!(5u32), true) });
+    let written = n.count == 40;
+    let d: Deep<u8> = deeper(Deep::None);
+    let none = match d {
+        Deep::None => true,
+        Deep::Some(_) => false,
+    };
+    if written && none && at_least_one(&Entry::Full(0, n)) == 1 {
+        42
+    } else {
+        1
+    }
+}
