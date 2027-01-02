@@ -40,9 +40,32 @@ def generate(seed):
                     yield f"{kind}_{slot}_{a}_{i}", "\n".join(items[j] for j in order) + "\n", expected
 
 
+def branch_cases():
+    enum = "#[derive(Logical)]\nenum Chain { End, Link(bool, Chain) }\n"
+    for bit, other in [("true", "false"), ("false", "true")]:
+        flip = f"logic fn flag(x: bool) -> bool {{ if x {{ {bit} }} else {{ {other} }} }}\n"
+        constant = f"logic fn same(x: bool) -> bool {{ if x {{ {bit} }} else {{ {bit} }} }}\n"
+        head = enum + f"logic fn head(xs: Chain) -> bool {{ match xs {{ Chain::End => {bit}, Chain::Link(x, rest) => x, }} }}\n"
+        recur = enum + f"logic fn last(xs: Chain) -> bool {{ match xs {{ Chain::End => {bit}, Chain::Link(x, rest) => last(rest), }} }}\n"
+        nested = recur.replace("last(rest)", f"match rest {{ Chain::End => {bit}, Chain::Link(y, tail) => last(tail), }}")
+        for kind, source, expected in [
+            ("if", flip + f"logic fn test() -> @(unfold!(flag(true)) === {bit}) {{ _ }}", "accept"),
+            ("if_wrong", flip + f"logic fn test() -> @(unfold!(flag(true)) === {other}) {{ _ }}", "reject"),
+            ("unknown", constant + f"logic fn test(a: bool) -> @(unfold!(same(a)) === {bit}) {{ _ }}", "reject"),
+            ("enum", head + f"logic fn test() -> @(unfold!(head(Chain::End)) === {bit}) {{ _ }}", "accept"),
+            ("payload", head + f"logic fn test() -> @(unfold!(head(Chain::Link({other}, Chain::End))) === {other}) {{ _ }}", "accept"),
+            ("recursive", recur, "accept"),
+            ("nested_match", nested, "accept"),
+            ("nondecreasing", recur.replace("last(rest)", "last(xs)"), "reject"),
+            ("one_layer", recur + f"logic fn test() -> @(unfold!(last(Chain::Link({bit}, Chain::End))) === last(Chain::End)) {{ _ }}", "accept"),
+            ("no_extra", recur + f"logic fn test() -> @(unfold!(last(Chain::Link({bit}, Chain::End))) === {bit}) {{ _ }}", "reject"),
+        ]:
+            yield f"{kind}_{bit}", source + "\n", expected
+
+
 def compare(args, work, evaluate):
     work.mkdir()
-    generated = list(generate(args.seed))
+    generated = list(generate(args.seed)) + list(branch_cases())
     fixtures = sorted((HERE / "Reference/finish/logic-functions").glob("*.prvb"))
     cases = generated + [(p.stem, p.read_text(), "reject" if p.stem in REFUSED else "accept")
                          for p in fixtures]
@@ -57,6 +80,14 @@ def compare(args, work, evaluate):
         if (name == "leak_fact" and row["result"] == "different" and row["model"] == "reject"
                 and row["detail"] == ["logic.unfold.scope"] and row["compiler"]["verdict"] == "accept"):
             row.update(result="known-difference", reason="issues/written-unfolding-comparison.md")
+        family, _, bit = name.rpartition("_")
+        if bit in {"true", "false"} and row["result"] == "different":
+            driver = row["compiler"]["driver"]
+            code = {"nested_match": "P0300", "one_layer": "P0312"}.get(family)
+            if ((code and row["model"] == "accept" and driver["detail"] == [code])
+                    or (family == "no_extra" and row["model"] == "reject"
+                        and row["detail"] == ["logic.unfold.scope"] and driver["verdict"] == "accept")):
+                row.update(result="known-difference", reason="issues/recursive-logic-comparison.md")
         if row["result"] not in {"agree", "known-difference"} or row["model"] != expected or row["source"] != expected:
             print("Unexpected logic verdict", name, row)
             failed = True
@@ -84,12 +115,13 @@ def probe (j : Json) : Except String Json := do
     let name ← item.getObjValAs? String "name"
     let verdict ← match ((LogicFunctions.check ds).run allRules Work.done).result with
       | .accept c => do
-        let defs := c.definitions.map fun d =>
-          if d.name == "pick" then
-            {d with body := if d.body == .slot 0 then .slot 1 else .slot 0}
-          else {d with body := .slot 0}
-        let changed := {c with definitions := defs}
-        pure (if changed.validDependencies then "stale" else "accept")
+        if !c.definitions.any (·.name == "pick") then pure "accept" else do
+          let defs := c.definitions.map fun d =>
+            if d.name == "pick" then
+              {d with body := if d.body == .slot 0 then .slot 1 else .slot 0}
+            else {d with body := .slot 0}
+          let changed := {c with definitions := defs}
+          pure (if changed.validDependencies then "stale" else "accept")
       | .reject _ => pure "reject"
       | .invalidCandidate _ reason => throw reason
       | .unspecified _ _ => throw s!"unexpected gap in {name}"
@@ -109,6 +141,12 @@ def mutations(work, generated):
     reader = (HERE / "Reference/LogicImport.lean").read_text()
     source = "import Reference.FinishImport\n" + model + "\n" + reader[reader.index("namespace "):] + PROBE
     edits = {
+        "swap-arms": ("(arms[tags.idxOf k]?)", "(arms.reverse[tags.idxOf k]?)"),
+        "nondecreasing-call": ("| some (.var x) => parts.contains x",
+                               "| some (.var x) => x == root || parts.contains x"),
+        "split-unknown": ("| none => stuck", """| none => match arms with
+    | first :: rest => if rest.all (· == first) then first else stuck
+    | [] => stuck"""),
         "extra-opening": ("combinations.mapM instantiate", """combinations.mapM (fun xs => do
       let v ← instantiate xs
       if let .call f ys := v then

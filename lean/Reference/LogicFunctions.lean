@@ -6,20 +6,45 @@ the caller and callee use the same slot numbers. -/
 namespace Reference.Shared.LogicFunctions
 
 inductive Scalar where
-  | bool | nat
+  | bool | nat | named (name : String)
   deriving DecidableEq, Repr
 
 inductive Value where
   | slot (index : Nat)
   | boolean (b : Bool)
   | numeral (n : Nat)
+  | ctor (name : String) (args : List Value)
+  | field (src : Value) (variant : String) (index : Nat)
+  | cases (src : Value) (tags : List String) (arms : List Value)
   | call (name : String) (args : List Value)
   deriving BEq, Repr
+
+def Value.tag : Value → Option String
+  | .boolean b => some (toString b)
+  | .ctor k _ => some k
+  | _ => none
+
+def Value.select (src : Value) (variant : String) (index : Nat) : Value :=
+  match src with
+  | .ctor k xs => if k == variant then xs[index]?.getD (.field src k index) else .field src variant index
+  | _ => .field src variant index
+
+-- spec: logic.hole.fact
+-- A suspended match is data. Never search its alternatives for a proof.
+def Value.choose (src : Value) (tags : List String) (arms : List Value) : Value :=
+  let stuck := Value.cases src tags arms
+  match src.tag with
+  | none => stuck
+  | some k => (arms[tags.idxOf k]?).getD stuck
 
 def Value.instantiate (args : List Value) : Value → Option Value
   | .slot i => args[i]?
   | .boolean b => some (.boolean b)
   | .numeral n => some (.numeral n)
+  | .ctor k xs => do return .ctor k (← xs.mapM fun x => x.instantiate args)
+  | .field src k i => do return (← src.instantiate args).select k i
+  | .cases src tags arms => do
+    return (← src.instantiate args).choose tags (← arms.mapM fun x => x.instantiate args)
   | .call name xs => do
     return .call name (← xs.mapM fun x => x.instantiate args)
 
@@ -43,21 +68,22 @@ structure Term where
   dependencies : List Equation := []
   deriving Repr
 
+abbrev Variants := List (String × List Scalar)
+abbrev Enums := List (String × Variants)
+
 structure Context where
   owner : String
   params : List (String × Scalar)
   earlier : List Definition
-
--- spec: logic.fn.total
--- The fragment has no match, measure or inductive proof parameters.
-def checkTotal (ctx : Context) (name : String) : Build Unit :=
-  .test (.at .typing ctx.owner "logic.fn.total") (name != ctx.owner)
+  enums : Enums := []
+  locals : List (String × Scalar × Value) := []
+  recursiveResult : Option Scalar := none
 
 -- spec: logic.unfold.checked
 def resolve (ctx : Context) (name : String) (opening : Bool) : Build Definition := do
   let site := Node.at .typing ctx.owner "logic.unfold.checked"
   if opening && name == ctx.owner then return ← .reject site
-  checkTotal ctx name
+  if (ctx.locals.lookup name).isSome then return ← .reject (atType ctx.owner "logic.fn")
   let some d := ctx.earlier.find? (·.name == name)
     | -- A checked proof declaration has no scalar definition.
       return ← .reject (.at .typing ctx.owner "logic.fn")
@@ -82,13 +108,18 @@ def agrees (a b : Term) : Bool :=
 -- spec: logic.unfold.application
 def application (ctx : Context) (name : String) (args : List Term) (opening : Bool) :
     Build Term := do
-  let d ← resolve ctx name opening
   let site := Node.at .typing ctx.owner (if opening then "logic.unfold.application" else "logic.fn")
-  Build.test site (args.map Term.sort == d.params)
   let values := args.map Term.value
   let combinations ← choices ctx args
   let calls := combinations.map (Value.call name)
   let deps := args.flatMap Term.dependencies
+  -- Inside the definition a recursive call has a signature but no equation.
+  if name == ctx.owner && !opening then
+    let some result := ctx.recursiveResult | return ← .reject (atType name "logic.fn.total")
+    Build.test site ((ctx.locals.lookup name).isNone && args.map Term.sort == ctx.params.map Prod.snd)
+    return ⟨result, .call name values, calls, deps⟩
+  let d ← resolve ctx name opening
+  Build.test site (args.map Term.sort == d.params)
   unless opening do return ⟨d.result, .call name values, calls, deps⟩
   let instantiate := fun xs => match d.body.instantiate xs with
     | some v => (pure v : Build Value)
@@ -105,10 +136,35 @@ inductive Expr where
   | numeral (n : Nat)
   | call (name : String) (args : List Expr) (opening : Bool)
   | unfoldVariable (name : String)
+  | ctor (typeName variant : String) (args : List Expr)
+  | cases (isIf : Bool) (src : Expr) (patterns : List (String × List String)) (arms : List Expr)
   deriving Repr
+
+-- spec: logic.fn.total
+-- One fixed parameter must decrease at every self-call. Track only names
+-- bound directly by a pattern on that parameter or on one of its parts.
+def decreases (owner root : String) (index : Nat) (parts : List String) : Expr → Bool
+  | .call name xs opening =>
+    (name != owner || opening || (match xs[index]? with
+      | some (.var x) => parts.contains x
+      | _ => false)) && xs.all (decreases owner root index parts)
+  | .ctor _ _ xs => xs.all (decreases owner root index parts)
+  | .cases _ src pats arms =>
+    let smaller := match src with
+      | .var x => x == root || parts.contains x
+      | _ => false
+    decreases owner root index parts src && (arms.attach.zip pats).all fun (⟨arm, _⟩, _, names) =>
+      decreases owner root index (if smaller then parts ++ names else parts) arm
+  | _ => true
+
+def variants (ctx : Context) : Scalar → Option Variants
+  | .bool => some [("true", []), ("false", [])]
+  | .named x => ctx.enums.lookup x
+  | .nat => none
 
 def infer (ctx : Context) : Expr → Build Term
   | .var name => do
+    if let some (ty, v) := ctx.locals.lookup name then return ⟨ty, v, [v], []⟩
     let i := ctx.params.findIdx (·.1 == name)
     let some (_, ty) := ctx.params[i]?
       | return ← .reject (atType ctx.owner "mod.names.lookup")
@@ -122,7 +178,52 @@ def infer (ctx : Context) : Expr → Build Term
   | .call name xs opening => do
     application ctx name (← xs.attach.mapM fun ⟨x, _⟩ => infer ctx x) opening
 
+  | .ctor typeName variant xs => do
+    let some fields := (ctx.enums.lookup typeName).bind (·.lookup variant)
+      | return ← .reject (atType ctx.owner "mod.names.lookup")
+    let args ← xs.attach.mapM fun ⟨x, _⟩ => infer ctx x
+    Build.test (atType ctx.owner "logic.fn") (args.map Term.sort == fields)
+    let make := Value.ctor variant
+    return ⟨.named typeName, make (args.map Term.value), (← choices ctx args).map make,
+            args.flatMap Term.dependencies⟩
+  | .cases isIf src patterns arms => do
+    let subject ← infer ctx src
+    -- spec: logic.if
+    if isIf then Build.test (atType ctx.owner "logic.if") (subject.sort == .bool)
+    -- spec: logic.match.refine
+    let site := atType ctx.owner "logic.match.refine"
+    let some vs := variants ctx subject.sort | return ← .reject site
+    let tags := patterns.map Prod.fst
+    Build.test site (tags.length == vs.length && tags.Nodup && patterns.length == arms.length)
+    let mut results := #[]
+    for (⟨arm, _⟩, (k, names)) in arms.attach.zip patterns do
+      let some fields := vs.lookup k | return ← .reject site
+      Build.test site (fields.length == names.length && names.Nodup)
+      if names.any (fun x => (ctx.params.lookup x).isSome || (ctx.locals.lookup x).isSome) then
+        return ← .blocked site "shadowed pattern name"
+      let locals := (names.zip fields).zipIdx.map fun ((x,t),i) =>
+        (x,t,subject.value.select k i)
+      -- Within the arm, reads of a matched variable have its pattern value.
+      let refined := match src with
+        | .var x =>
+          let v := if subject.sort == .bool then Value.boolean (k == "true")
+                   else .ctor k (locals.map fun (_,_,v) => v)
+          [(x, subject.sort, v)]
+        | _ => []
+      let branch ← infer {ctx with locals := locals ++ refined ++ ctx.locals} arm
+      results := results.push branch
+    let some first := results[0]? | return ← .blocked site "empty logical match"
+    let ts := results.toList
+    Build.test site (ts.all (·.sort == first.sort))
+    let readings := (← choices ctx (subject :: ts)).filterMap fun
+      | s :: bs => some (s.choose tags bs)
+      | [] => none
+    return ⟨first.sort, subject.value.choose tags (ts.map Term.value), readings,
+      subject.dependencies ++ ts.flatMap Term.dependencies⟩
+
 inductive Body where
+  | variants (entries : Variants)
+  | measure
   | compute (result : Scalar) (body : Expr)
   | equalityHole (lhs rhs : Expr)
   | prove (lhs rhs proofLhs proofRhs : Expr)
@@ -143,15 +244,22 @@ def equalityHole (ctx : Context) (lhs rhs : Term) : Build Unit :=
   .test (.at .typing ctx.owner "logic.unfold.scope") (agrees lhs rhs)
 
 -- spec: logic.fn
-def checkDecl (prev : Checked) (d : Decl) : Build Checked := do
-  let ctx : Context := ⟨d.name, d.params, prev.definitions⟩
+def checkDecl (enums : Enums) (prev : Checked) (d : Decl) : Build Checked := do
+  let ctx : Context := {owner := d.name, params := d.params, earlier := prev.definitions, enums}
   let site := Node.at .typing d.name "logic.fn"
   match d.body with
   | .compute result body =>
-    let t ← infer ctx body
+    -- spec: logic.fn.total.nested
+    let smaller := d.params.zipIdx.any fun ((x, ty), i) =>
+      match ty with
+      | .named _ => decreases d.name x i [] body
+      | _ => false
+    let t ← infer {ctx with recursiveResult := if smaller then some result else none} body
     Build.test site (t.sort == result)
     let defn := Definition.mk d.name (d.params.map Prod.snd) result t.value
     return ⟨defn :: prev.definitions, (d.name, t.dependencies) :: prev.dependencies⟩
+  | .variants _ => return prev
+  | .measure => .blocked (atType d.name "logic.fn.total") "declared decreases measure"
   | .equalityHole lhs rhs =>
     let l ← infer ctx lhs
     let r ← infer ctx rhs
@@ -188,10 +296,13 @@ def signatures (decls : List Decl) : World :=
 
 def Expr.calls : Expr → List String
   | .call name xs _ => name :: xs.flatMap Expr.calls
+  | .ctor _ _ xs => xs.flatMap Expr.calls
+  | .cases _ src _ arms => src.calls ++ arms.flatMap Expr.calls
   | _ => []
 
 def Decl.calls (d : Decl) : List String :=
   match d.body with
+  | .variants _ | .measure => []
   | .compute _ e => e.calls
   | .equalityHole l r => l.calls ++ r.calls
   | .prove l r a b => l.calls ++ r.calls ++ a.calls ++ b.calls
@@ -203,14 +314,29 @@ def ordered (decls : List Decl) : Build Checked := do
     for name in d.calls do
       Build.test (atType d.name "mod.names.lookup") ((world.functions.lookup name).isSome)
       Build.test (atType d.name "logic.fn") ((d.params.lookup name).isNone)
+  let enums : Enums := decls.filterMap fun d => match d.body with
+    | .variants vs => some (d.name, vs)
+    | _ => none
+  for (name, vs) in enums do
+    Build.test (atType name "mod.names.collision") (vs.map Prod.fst).Nodup
+    for (_, fields) in vs do
+      unless fields.all (fun t => t == .bool || t == .nat || t == .named name) do
+        return ← .blocked (atType name "logic.fn") "other enum payload"
+  for d in decls do
+    let types := match d.body with
+      | .compute result _ => result :: d.params.map Prod.snd
+      | _ => d.params.map Prod.snd
+    for t in types do
+      if let .named x := t then
+        Build.test (atType d.name "mod.names.lookup") ((enums.lookup x).isSome)
   let mut pending := decls
   let mut checked : Checked := {}
   for _ in [:decls.length] do
-    -- Let direct self-references reach checkTotal or logic.unfold.checked.
+    -- Self-calls are checked in the body. A cycle between declarations cannot progress.
     let some next := pending.find? (fun d => d.calls.all fun name =>
         name == d.name || (checked.dependencies.lookup name).isSome)
       | return ← .reject (atType "declarations" "logic.fn.total")
-    checked ← checkDecl checked next
+    checked ← checkDecl enums checked next
     pending := pending.filter (·.name != next.name)
   return checked
 
