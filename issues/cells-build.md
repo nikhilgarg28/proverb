@@ -38,6 +38,9 @@ step that builds it: `mach.type`, `types.logical.held`, `corp.apart`, `mach.atom
   its size on 32-bit x86, pointers in an `Atomic`, `FrozenRight`, protocols of one's own, and `load` that also gives
   what lies with the value. `PrimitiveCell::new` gives the cell's id as a result of its own, because of
   [a limit of the compiler](result-parts-indexed-by-a-call.md).
+- 2026-12-31: steps under a protocol (`take`, `put`, `leave`) and `Right::share`, with a small lock as their first user.
+  Left of `cell.right.shared`: a deposit that has a `drop` without permissions is still accepted when it is the whole
+  `Deposit` (inside `Lies` it is refused), a deposit without `Send`, and the claim back into the right with what lies there.
 
 ### 2027-01-01, an enum around a cell that holds a pointer
 

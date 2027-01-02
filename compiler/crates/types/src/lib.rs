@@ -2424,7 +2424,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 19] = [
+    const PASSES: [Pass; 20] = [
         function_marks,
         growth::check,
         own_clashes,
@@ -2444,6 +2444,7 @@ fn declaration_reports(
         births::current,
         contract_permissions,
         send::check,
+        items::projected_classes,
     ];
     // One pass asks the trait solver about every implementation.
     let impls = sigs.pending_impls();
@@ -3405,7 +3406,8 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
 
 /// Whether a type has no runtime representation (`types.class.phantom`):
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
-/// such types, a logical declaration or one that derives `Phantom`.
+/// such types, a logical declaration or one that derives `Phantom`, and a
+/// parameter or an associated type with that bound.
 /// `None`: not known here.
 pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
@@ -3419,10 +3421,13 @@ pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> 
             .try_fold(true, |all, c| c.map(|c| all && c)),
         Kind::Array(e, _) => phantom(sigs, generics, e),
         Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
+        Kind::Associated(tr, member, ..) => (sigs.traits.get(&tr)?.associated.iter())
+            .find(|a| a.token == member)
+            .map(|a| a.logical || a.phantom),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
         Kind::Param(p) => generics
             .get(p as usize)
-            .map(|g| g.logical || g.kind == items::GenericKind::Logical),
+            .map(|g| g.logical || g.phantom || g.kind == items::GenericKind::Logical),
         Kind::Unknown | Kind::Error | Kind::Var(_) => None,
         _ => Some(false),
     }
@@ -4153,9 +4158,10 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     out
 }
 
-/// An implementation's associated value has the classes its trait declares
-/// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
-/// discardable unless the trait declares it `?Discard`.
+/// The types that an implementation gives have the classes that its trait
+/// declares, for its associated types (`gen.assoc.discard`) and its
+/// parameters: `Copy` where the trait asks for `Copy`, and discardable unless
+/// it declares them `?Discard`.
 fn associated_classes(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -4179,22 +4185,30 @@ fn associated_classes(
             .inherited
             .iter()
             .map(|(name, value)| (name, *value, None));
-        for (name, value, node) in written.chain(inherited) {
-            let Some(declared) = tr.associated.iter().find(|d| d.name == *name) else {
-                continue;
+        let associated = written.chain(inherited).filter_map(|(name, value, node)| {
+            let d = tr.associated.iter().find(|d| d.name == *name)?;
+            let asked = queries::Asked {
+                copy: d.copy,
+                discard: d.discard,
+                send: d.send,
+                literal: false,
+                phantom: d.phantom,
+                logical: d.logical,
             };
+            Some((name, value, node, asked, d.node))
+        });
+        let arguments = (tr.generics.iter())
+            .zip(imp.interface_args.iter().flatten())
+            .filter(|(g, _)| g.kind == GenericKind::Type)
+            .map(|(g, t)| (&g.name, *t, None, queries::asked(g), g.decl));
+        for (name, value, node, asked, declared) in associated.chain(arguments) {
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
                 &sigs.interner,
                 (imp.file, &imp.generics, &imp.bounds),
                 value,
-                queries::Asked {
-                    copy: declared.copy,
-                    discard: declared.discard,
-                    send: declared.send,
-                    literal: false,
-                },
+                asked,
             );
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
@@ -4207,6 +4221,10 @@ fn associated_classes(
                 Ok(Some(queries::Class::Send)) => Some((
                     "has to stay on one thread",
                     format!("`{name}` is not declared `?Send`"),
+                )),
+                Ok(Some(queries::Class::Phantom)) => Some((
+                    "has a runtime representation",
+                    format!("`{name}` is declared `Phantom`"),
                 )),
                 Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };
@@ -4231,7 +4249,7 @@ fn associated_classes(
                 .then(|| send::why_declared(reader, sigs, &imp.generics, value))
                 .flatten();
             let d = d.noted(lacks);
-            let at = reader.node(tr.file, declared.node).span();
+            let at = reader.node(tr.file, declared).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
             } else {

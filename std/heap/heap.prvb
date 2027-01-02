@@ -1432,7 +1432,7 @@ pub logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
 pub logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a));
 
 // and is an empty cell again when its last value is read.
-pub logic fn shared_ends<T: Typed + atomic::Atom>(a: Loc) -> @(
+pub logic fn shared_ends<T: Typed + atomic::Bits>(a: Loc) -> @(
     atomic::ends<Heap, T>(
         shared_cell<T>(a),
         a,

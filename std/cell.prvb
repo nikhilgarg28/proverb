@@ -1,8 +1,11 @@
 // A value that can change behind `&` (`cell.primitive`): the spec. The bodies
 // are in cell_impl.prvb.
-use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::corp::atomic::{Bits, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::mem::Ptr;
 use std::logical::{Nat, Snap};
 use std::marker::Phantom;
+use std::sync::atom::{Atom, Compare, Reads, Writes};
+use std::sync::lock::Guards;
 
 // Names a cell in proofs. A new cell has one that no cell had before, and it
 // stays with the cell when that is moved. It has no bytes.
@@ -69,11 +72,47 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     // The content, for whoever has the claim to themselves.
     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i));
+
+    // Where the content is, for as long as the cell stays in place.
+    pub(crate) fn address(&self) -> Ptr<T>;
 }
+
+impl<T: ?Discard> PrimitiveCell<T> {
+    // The value of a lock, for `Mutex::get_mut`. Whoever has the claim to a
+    // lock's word with `&mut` knows that nobody holds the lock, since everyone
+    // who does keeps the claim borrowed.
+    pub(crate) fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
+        &self,
+        claim: &mut AtomicRight<w, Guards<p, v, T>>,
+    ) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === v));
+}
+
+// The content of the cell `i`, for the types of std that keep a cell together
+// with its right. They say which cell it is by its type: a proof about the cell
+// would keep them out of a type that links to itself.
+#[attr(Lang { item: "cell.content" })]
+pub(crate) struct Content<i: CellId, T: ?Discard + ?Send> {
+    ..,
+}
+
+pub(crate) fn put<T: ?Discard + ?Send, i: CellId>(v: T) -> Content<i, T>;
+
+pub(crate) fn take<T: ?Discard + ?Send, i: CellId>(held: Content<i, T>) -> T;
+
+// Where the content is.
+pub(crate) fn spot<T: ?Discard + ?Send, i: CellId>(held: &Content<i, T>) -> Ptr<T>;
+
+// The content under a claim that nobody else has: nothing is known of it.
+pub(crate) fn hold_atomic<T: ?Discard + ?Send, i: CellId, j: CellId>(
+    held: &Content<i, T>,
+    right: &mut AtomicRight<j, Free>,
+) -> (place: &mut T)
+    needs(@(i === j));
 
 // What every new cell starts from.
 #[attr(Erase)]
-trusted "A new cell has an id that no cell had before, and one right goes with it"
+pub(crate) trusted "A new cell has an id that no cell had before, and one right goes with it"
 fn born<T: ?Discard + ?Send, v: Snap<T>>() -> (
     i: CellId,
     right: Right<i, T>,
@@ -83,6 +122,46 @@ fn born<T: ?Discard + ?Send, v: Snap<T>>() -> (
 // ---------------------------------------------------------------------
 // Rights that several may hold
 // ---------------------------------------------------------------------
+
+// What may be done with a cell that many use, and what lies with each value.
+// A type says it for cells of a `T`; no value of that type is needed.
+pub trait Protocol<T> {
+    // A permission that lies at the cell, or several. It goes from hand to
+    // hand between threads.
+    type Deposit: Phantom;
+
+    // Whether `d` may lie with the value `v`. Whoever takes a step has to know
+    // what it says, so its body is open.
+    open logic fn brings(v: Snap<T>, d: Self::Deposit) -> Prop;
+}
+
+// Values that may be written with nothing to go with them.
+pub trait Rests<T>: Protocol<T> {
+    open logic fn resting(v: Snap<T>) -> Prop;
+
+    // It is given nothing, so what it returns is no permission of anybody's.
+    #[attr(Erase)]
+    fn rest<v: Snap<T>>() -> (d: <Self as Protocol<T>>::Deposit)
+        needs(@(Self::resting(v)))
+        gives(@(<Self as Protocol<T>>::brings(v, d)));
+}
+
+// A permission that lies at a cell with some of its values, and is away with
+// the others.
+#[derive(Phantom)]
+pub union Lies<D: Phantom> {
+    Here(D),
+    Away,
+}
+
+pub open logic fn there<D: Phantom>(d: Lies<D>) -> Prop {
+    matches!(d, Lies::Here(_))
+}
+
+impl<D: Phantom> Lies<D> {
+    #[attr(Erase)]
+    pub fn unwrap(self) -> D needs(@(there(self)));
+}
 
 // The protocol that allows every value in a cell, and nothing beside it.
 pub struct Free {}
@@ -100,6 +179,12 @@ impl<i: CellId, T: Atom + Copy> Right<i, T> {
     #[attr(Erase)]
     pub trusted "All who use the cell from now on need this claim, and it only allows atomic steps"
     fn into_atomic(self) -> AtomicRight<i, Free>;
+
+    // The same under a protocol, with what lies with the value that is there.
+    #[attr(Erase)]
+    pub trusted "All who use the cell from now on need this claim, whose steps keep to the protocol"
+    fn share<P: Protocol<T>>(self, d: <P as Protocol<T>>::Deposit) -> AtomicRight<i, P>
+        needs(@(<P as Protocol<T>>::brings(self.value, d)));
 }
 
 impl<i: CellId> AtomicRight<i, Free> {
@@ -110,44 +195,171 @@ impl<i: CellId> AtomicRight<i, Free> {
         needs(@(PrimitiveCell::id(snap!(c)) === i));
 }
 
+#[attr(Lang { item: "atomic.swap" })]
+trusted "A backend makes one instruction of it, and nobody else gets what lay with the old value"
+fn step_take<T: Atom + Copy, O: StepOrder, i: CellId, P: Rests<T>>(
+    p: Ptr<T>,
+    v: T,
+    order: O,
+    by: &AtomicRight<i, P>,
+) -> (old: T, d: <P as Protocol<T>>::Deposit)
+    needs(@(<P as Rests<T>>::resting(snap!(v))), @(O::acquires() === true))
+    gives(@(<P as Protocol<T>>::brings(snap!(old), d)));
+
+// When it writes nothing, it takes nothing either: `d` is then what `rest`
+// makes for `v`.
+#[attr(Lang { item: "atomic.compare_exchange" })]
+trusted "A backend makes one instruction of it, and nobody else gets what lay with the old value"
+fn step_take_if<T: Bits + Copy, O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+    p: Ptr<T>,
+    expected: T,
+    v: T,
+    order: O,
+    failed: F,
+    by: &AtomicRight<i, P>,
+) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+    needs(@(<P as Rests<T>>::resting(snap!(v))), @(O::acquires() === true))
+    gives(
+        @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+        @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+    );
+
+#[attr(Lang { item: "atomic.swap" })]
+trusted "A backend makes one instruction of it, and `d` is there for whoever takes `v` out"
+fn step_put<T: Atom + Copy, O: StepOrder, i: CellId, P: Protocol<T>>(
+    p: Ptr<T>,
+    v: T,
+    order: O,
+    by: &AtomicRight<i, P>,
+    d: <P as Protocol<T>>::Deposit,
+) -> T
+    needs(@(<P as Protocol<T>>::brings(snap!(v), d)), @(O::releases() === true));
+
+#[attr(Lang { item: "atomic.store" })]
+trusted "A backend makes one instruction of it, and `d` is there for whoever takes `v` out"
+fn step_leave<T: Atom + Copy, O: StoreOrder, i: CellId, P: Protocol<T>>(
+    p: Ptr<T>,
+    v: T,
+    order: O,
+    by: &AtomicRight<i, P>,
+    d: <P as Protocol<T>>::Deposit,
+)
+    needs(@(<P as Protocol<T>>::brings(snap!(v), d)), @(O::releases() === true));
+
 impl<T: Atom + Copy> PrimitiveCell<T> {
-    pub fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
+    // Steps under a protocol. One that takes something out has an order that
+    // acquires, and one that leaves something there an order that releases.
+
+    // Writes `v`, which may rest there alone. Gives the value that was there
+    // and what lay with it.
+    pub fn take<O: StepOrder, i: CellId, P: Rests<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        v: T,
+        order: O,
+    ) -> (old: T, d: <P as Protocol<T>>::Deposit)
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Rests<T>>::resting(snap!(v))),
+            @(O::acquires() === true),
+        )
+        gives(@(<P as Protocol<T>>::brings(snap!(old), d)));
+
+    // Writes `v`, leaves `d` with it, and gives the value that was there.
+    pub fn put<O: StepOrder, i: CellId, P: Protocol<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        v: T,
+        order: O,
+        d: <P as Protocol<T>>::Deposit,
+    ) -> T
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Protocol<T>>::brings(snap!(v), d)),
+            @(O::releases() === true),
+        );
+
+    // As `put`, without looking at the value that was there.
+    pub fn leave<O: StoreOrder, i: CellId, P: Protocol<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        v: T,
+        order: O,
+        d: <P as Protocol<T>>::Deposit,
+    )
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Protocol<T>>::brings(snap!(v), d)),
+            @(O::releases() === true),
+        );
+
+    pub fn load<O: LoadOrder + Reads<<T as Atom>::Kind>, i: CellId>(
+        &self,
+        r: &AtomicRight<i, Free>,
+        order: O,
+    ) -> T
         needs(@(Self::id(snap!(self)) === i));
 
-    pub fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
+    pub fn store<O: StoreOrder + Writes<<T as Atom>::Kind>, i: CellId>(
+        &self,
+        r: &AtomicRight<i, Free>,
+        v: T,
+        order: O,
+    )
         needs(@(Self::id(snap!(self)) === i));
 
     // Writes `v` and gives the value that was there.
-    pub fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i));
-
-    // Writes `v` if `expected` is there, and otherwise gives what is there.
-    // The step then is only a load, with the order `failed`.
-    pub fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
+    pub fn swap<O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>, i: CellId>(
         &self,
         r: &AtomicRight<i, Free>,
+        v: T,
+        order: O,
+    ) -> T
+        needs(@(Self::id(snap!(self)) === i));
+}
+
+impl<T: Bits + Copy> PrimitiveCell<T> {
+    // Writes `v`, which may rest there alone, if `expected` is there. Then it
+    // gives what lay with `expected`, and otherwise nothing is known of `d`.
+    pub fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
         expected: T,
         v: T,
         order: O,
         failed: F,
-    ) -> (r2: Result<T, T>)
+    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Rests<T>>::resting(snap!(v))),
+            @(O::acquires() === true),
+        )
+        gives(
+            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+        );
+}
+
+impl<T: Compare + Copy> PrimitiveCell<T> {
+    // Writes `v` if `expected` is there, and otherwise gives what is there.
+    // The step then is only a load, with the order `failed`.
+    pub fn compare_exchange<
+        O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+        F: LoadOrder + Reads<<T as Atom>::Kind>,
+        i: CellId,
+    >(&self, r: &AtomicRight<i, Free>, expected: T, v: T, order: O, failed: F) -> (r2: Result<T, T>)
         needs(@(Self::id(snap!(self)) === i))
         gives(
             @(
                 match snap!(r2) {
                     Result::Ok(x) => x === snap!(expected),
-                    Result::Err(x) => T::word(x) !== T::word(snap!(expected)),
+                    Result::Err(x) => T::differ(x, snap!(expected)),
                 }
             ),
         );
 }
 
 // For `std::task`.
-impl PrimitiveCell<u32> {
-    // Where the content is, for as long as the cell stays in place.
-    pub(crate) fn address(&self) -> Ptr<u32>;
-}
-
 impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
     pub fn fetch_add<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
@@ -245,26 +457,31 @@ fn during_a_step<T: ?Discard + ?Send, i: CellId>(r: &LocalRight<i, Free>) -> Rig
 // lifted out before either is laid down, so that two names of one cell do no
 // harm.
 #[attr(Lang { item: "mem.take" })]
-trusted "The exchange lays a value down here before anything else can look"
+pub(crate) trusted "The exchange lays a value down here before anything else can look"
 fn lift<T: ?Discard + ?Send>(p: Ptr<T>) -> T;
 
 #[attr(Lang { item: "mem.begin" })]
-trusted "The exchange has lifted out what was here"
+pub(crate) trusted "The exchange has lifted out what was here"
 fn lay<T: ?Discard + ?Send>(p: Ptr<T>, v: T);
+
+// For the entries of those that wait for a lock.
+#[attr(Erase)]
+pub(crate) trusted "The words of the entries are only used in atomic steps"
+fn word_of() -> (i: CellId, by: AtomicRight<i, Free>);
 
 // The steps themselves. Each is given the place of a cell `i` that is lent
 // for as long as the step takes.
 #[attr(Lang { item: "atomic.load" })]
-trusted "A backend makes one instruction of it, which reads and has this order"
-fn step_load<T: Atom + Copy, O: LoadOrder, i: CellId>(
+pub(crate) trusted "A backend makes one instruction of it, which reads and has this order"
+fn step_load<T: Atom + Copy, O: LoadOrder + Reads<<T as Atom>::Kind>, i: CellId>(
     p: Ptr<T>,
     order: O,
     by: &AtomicRight<i, Free>,
 ) -> T;
 
 #[attr(Lang { item: "atomic.store" })]
-trusted "A backend makes one instruction of it, which writes `v` and has this order"
-fn step_store<T: Atom + Copy, O: StoreOrder, i: CellId>(
+pub(crate) trusted "A backend makes one instruction of it, which writes `v` and has this order"
+fn step_store<T: Atom + Copy, O: StoreOrder + Writes<<T as Atom>::Kind>, i: CellId>(
     p: Ptr<T>,
     v: T,
     order: O,
@@ -272,28 +489,30 @@ fn step_store<T: Atom + Copy, O: StoreOrder, i: CellId>(
 );
 
 #[attr(Lang { item: "atomic.swap" })]
-trusted "A backend makes one instruction of it, which writes `v` and has this order"
-fn step_swap<T: Atom + Copy, O: StepOrder, i: CellId>(
-    p: Ptr<T>,
-    v: T,
-    order: O,
-    by: &AtomicRight<i, Free>,
-) -> T;
+pub(crate) trusted "A backend makes one instruction of it, which writes `v` and has this order"
+fn step_swap<
+    T: Atom + Copy,
+    O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+    i: CellId,
+>(p: Ptr<T>, v: T, order: O, by: &AtomicRight<i, Free>) -> T;
 
 #[attr(Lang { item: "atomic.compare_exchange" })]
-trusted "A backend makes one instruction of it, which writes `v` if `expected` is there and has this order"
-fn step_exchange<T: Atom + Copy, O: StepOrder, F: LoadOrder, i: CellId>(
-    p: Ptr<T>,
-    expected: T,
-    v: T,
-    order: O,
-    failed: F,
-    by: &AtomicRight<i, Free>,
-) -> (done: bool, old: T)
-    gives(@(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))));
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which writes `v` if `expected` is there and has this order"
+fn step_exchange<
+    T: Compare + Copy,
+    O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+    F: LoadOrder + Reads<<T as Atom>::Kind>,
+    i: CellId,
+>(p: Ptr<T>, expected: T, v: T, order: O, failed: F, by: &AtomicRight<i, Free>) -> (
+    done: bool,
+    old: T,
+)
+    gives(@(!snap!(done) ==> T::differ(snap!(old), snap!(expected))));
 
 #[attr(Lang { item: "atomic.fetch_add" })]
-trusted "A backend makes one instruction of it, which adds `n` and has this order"
+pub(crate) trusted "A backend makes one instruction of it, which adds `n` and has this order"
 fn step_add<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -302,7 +521,7 @@ fn step_add<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_sub" })]
-trusted "A backend makes one instruction of it, which subtracts `n` and has this order"
+pub(crate) trusted "A backend makes one instruction of it, which subtracts `n` and has this order"
 fn step_sub<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -311,7 +530,9 @@ fn step_sub<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_and" })]
-trusted "A backend makes one instruction of it, which keeps the bits that `n` has too and has this order"
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which keeps the bits that `n` has too and has this order"
 fn step_and<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -320,7 +541,9 @@ fn step_and<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_or" })]
-trusted "A backend makes one instruction of it, which sets the bits of `n` and has this order"
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which sets the bits of `n` and has this order"
 fn step_or<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -329,7 +552,9 @@ fn step_or<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_xor" })]
-trusted "A backend makes one instruction of it, which flips the bits of `n` and has this order"
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which flips the bits of `n` and has this order"
 fn step_xor<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -338,7 +563,9 @@ fn step_xor<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_min" })]
-trusted "A backend makes one instruction of it, which leaves the smaller of the two and has this order"
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which leaves the smaller of the two and has this order"
 fn step_min<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,
@@ -347,7 +574,9 @@ fn step_min<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
 ) -> T;
 
 #[attr(Lang { item: "atomic.fetch_max" })]
-trusted "A backend makes one instruction of it, which leaves the larger of the two and has this order"
+pub(
+    crate
+) trusted "A backend makes one instruction of it, which leaves the larger of the two and has this order"
 fn step_max<T: Atom + Counter + Copy, O: StepOrder, i: CellId>(
     p: Ptr<T>,
     n: T,

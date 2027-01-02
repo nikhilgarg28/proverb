@@ -3901,10 +3901,29 @@ def dropCases : List TraitCase :=
     { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
       structs := [{ name := "Ticket", fields := [("id", u8)] }]
       impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+  -- `fn main<T: Family>(x: T::Out) -> T::Out { keep<T::Out>(x) }` for
+  -- `fn keep<U: Phantom>(x: U) -> U { x }` (`types.class.phantom`)
+  let keepOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      fns := [("pair_get", pairGetSig),
+              ("keep", { typeParams := [{ name := "U", phantom := true }], params := [("x", .val, .param "U")], ret := .owned (.param "U") })]
+      bodies := [("pair_get", pairGetBody), ("keep", .ret (.move (loc "x")) [])]
+      sig := { typeParams := [{ name := "T", bounds := ["Family"] }], params := [("x", .val, out)], ret := .owned out }
+      body := .var "r" out (.assign (loc "r") (.call { callee := .fn "keep", types := [out] } [.val (.move (loc "x"))] [] [] [])
+        (.ret (.move (loc "r")) [])) }
+  let supplyPhantom (name : String) (value : Ty) (expect : String) : TraitCase :=
+    { name, traits := [{ family false with phantomAssocs := ["Out"] }], sig := concreteSig, body := getOf pair "p", expect
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
   [ copyOut "a projected type declared Copy is copied" copying "ok",
     copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
     supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
     supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] [] []) "core.check.trait",
+    supplyPhantom "an associated value declared Phantom that is Phantom" (.tuple []) "ok",
+    supplyPhantom "an associated value declared Phantom that is not" u8 "core.check.trait",
+    keepOut "a projected type declared Phantom where Phantom is asked" { family false with phantomAssocs := ["Out"] } "ok",
+    keepOut "a projected type not declared Phantom where Phantom is asked" (family false) "types.class.phantom",
+    { copyOut "a Phantom mark for an associated type the trait lacks" copying "core.check.trait" with
+      traits := [{ copying with phantomAssocs := ["Oot"] }] },
     callOut "a member called at a projected type carrying its bound" bounded "ok",
     callOut "a member called at a projected type with no declared bound" (family false) "core.check.evidence",
     supply "an associated value meeting its bound" pair "ok",
@@ -4488,6 +4507,19 @@ def permStructCases : List TraitCase :=
   let wrap (bounded : Bool) : StructDecl :=
     { name := "Wrap", typeParams := [{ name := "T", phantom := bounded }], fields := [("v", .param "T")],
       plain := true, phantom := true }
+  let byte : Const := .int 1 8 false false
+  -- `fn main() -> Hold<T> { Hold { v: arg } }`, and the same with a union
+  let hold (name : String) (phantom : Bool) (T : Ty) (arg : Const) (expect : String) : TraitCase :=
+    let ty : Ty := .named "Hold" [T] [] []
+    { name, sig := { ret := .owned ty }, expect
+      structs := [{ name := "Hold", typeParams := [{ name := "T", phantom }], fields := [("v", .param "T")], plain := true }]
+      body := .var "r" ty (.assign (loc "r") (.struct ty [("v", .const arg)] []) (.ret (.move (loc "r")) [])) }
+  let lie (name : String) (phantom : Bool) (T : Ty) (arg : Const) (expect : String) : TraitCase :=
+    let ty : Ty := .named "Lie" [T] [] []
+    { name, sig := { ret := .owned ty }, expect
+      enums := [{ name := "Lie", typeParams := [{ name := "T", phantom }], plain := true, union := true,
+                  variants := [("Here", [.param "T"]), ("Away", [])] }]
+      body := .var "r" ty (.assign (loc "r") (.variant ty "Here" [.const arg] []) (.ret (.move (loc "r")) [])) }
   [ { name := "a struct built in its own module", sig := build (some "perm"), body := buildBody,
       expect := "ok", structs := [tok] },
     { name := "a struct built in a descendant of its module", sig := build (some "perm::inner"),
@@ -4528,11 +4560,19 @@ def permStructCases : List TraitCase :=
     { name := "an enum declared Phantom with two variants", sig := {}, body := unitBody,
       expect := "types.class.phantom", enums := [one [("A", []), ("B", [])]] },
     { name := "a union declared Phantom", sig := {}, body := unitBody,
-      expect := "types.class.phantom", enums := [one [("Only", [])] (union := true)] },
+      expect := "ok", enums := [one [("Here", [.tuple []]), ("Away", [])] (union := true)] },
+    { name := "a union declared Phantom with a runtime payload", sig := {}, body := unitBody,
+      expect := "types.class.phantom", enums := [one [("Here", [u8]), ("Away", [])] (union := true)] },
     { name := "an enum declared Phantom with a runtime payload", sig := {}, body := unitBody,
       expect := "types.class.phantom", enums := [one [("Only", [u8])]] },
     keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",
-    keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom" ]
+    keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom",
+    hold "a struct built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
+    hold "a struct built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    hold "a struct built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok",
+    lie "a union built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
+    lie "a union built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    lie "a union built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok" ]
 
 /-- Transport by proved equality (`logic.transport`): `struct Tag<; i> { b:
 bool }`, `struct Dep<; i> { b: bool, f: i = i -> Nat }`, whose snapshot's

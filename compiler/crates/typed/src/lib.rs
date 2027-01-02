@@ -197,6 +197,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// `T: Phantom`: a value of the parameter has no runtime representation
+    /// (`types.class.phantom`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phantom: bool,
     /// A function parameter requiring closed type arguments (`gen.any.closed`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
@@ -642,6 +646,9 @@ pub struct AssocDecl {
     /// (`types.logical`), as one of a parameter with that bound is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// Declared `Phantom`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phantom: bool,
     /// Its trait bounds; `Self::Name` is the receiver of each.
     pub bounds: Vec<TraitRef>,
 }

@@ -1,0 +1,13 @@
+//~ question: May an erased function have a loop?
+//~ spec: fn.erase
+
+#[derive(Phantom)]
+struct Mark {}
+
+#[attr(Erase)] //~ error[P0265]: has a loop
+fn spin(m: Mark) -> Mark {
+    loop {
+        break;
+    }
+    m
+}

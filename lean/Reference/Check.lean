@@ -10735,13 +10735,44 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
     for (code, pos) in defaultErrors w sc (s.generics.size - own) s.bounds s.traitOwner.isSome do
       out := out.modify s.file fun r => {r with errors := r.errors.push (code, w.files[s.file]!.src.line pos)}
-  -- an implementation's associated value has the classes its trait
+  -- a `where` clause asks for no class of an associated type but `Copy`:
+  -- its trait does, where it declares the type (`types.class.phantom`)
+  for (fi, sc, node) in
+      (w.fns.map fun s => (s.file, ({file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext} : TyScope), s.node)) ++
+      (w.instances.map fun i => (i.file, Founded.instanceScope i, i.node)) ++
+      (w.adts.toList.toArray.map fun (_, a) => (a.file, ({file := a.file, generics := a.generics, selfTy := none} : TyScope), a.node)) ++
+      (w.kinds.toList.toArray.filterMap fun (k, kind) =>
+        if kind != "TraitItem" then none else (Founded.traitScope w k).map fun (fi, decl, sc) => (fi, sc, decl)) do
+    let f := w.files[fi]!.src
+    for p in ((f.child node "WhereClause").map f.nodes).getD #[] do
+      let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+      let .assoc .. := readTy w sc r | continue
+      for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+        if ["Discard", "Send", "Phantom"].any (Queries.namesClass w fi #[b]) then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", f.line b)}
+  -- an implementation's associated type has the classes its trait
   -- declares for it (`gen.assoc.discard`)
   for i in w.instances do
     let some (tfi, tdecl) := w.locate i.application.key | continue
     let ttf := w.files[tfi]!
-    let some titems := ttf.src.child tdecl "ItemList" | continue
     let f := w.files[i.file]!.src
+    -- so has each type that it gives for a parameter of the trait
+    let own : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+    for (g, ty) in (genericsOf w tfi tdecl).zip i.application.arguments do
+      if g.kind != .type || hasLogicalIndices w ty then continue
+      let phantom := Queries.namesClass w tfi g.boundNodes "Phantom" &&
+        Queries.phantomType w (Queries.phantomParams w own) ty == some false
+      let asked : Queries.Asked := {
+        copy := Queries.namesClass w tfi g.boundNodes "Copy"
+        discard := !Queries.waives w tfi g.boundNodes "Discard"
+        send := !Queries.waives w tfi g.boundNodes "Send"}
+      let missing := match Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[]
+          <|> Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[] (definedClasses := false) with
+        | .ok (some (.copy _)) | .ok (some (.discard _)) | .ok (some (.send _)) => true
+        | _ => false
+      if phantom || missing then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line i.node)}
+    let some titems := ttf.src.child tdecl "ItemList" | continue
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do
       if f.kind m != "TypeItem" then continue
@@ -10763,9 +10794,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         | some (.builtin _ "Send") | some (.planned _ "Send") =>
           if ttf.src.has b "Question" then send := false
         | _ => pure ()
-      if !copy && !discard && !send then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
+      -- declared `Phantom`: its value has no runtime representation
+      if Queries.namesClass w tfi (((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[]) "Phantom" &&
+          Queries.phantomType w (Queries.phantomParams w sc) ty == some false then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
+        continue
+      if !copy && !discard && !send then continue
       -- a value with logical type indices, as `Alive(k)`, is not
       -- represented here, as a function's signature with one is not
       if hasLogicalIndices w ty then

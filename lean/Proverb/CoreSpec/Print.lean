@@ -473,6 +473,7 @@ def traitDecl (t : Kernel.TraitDecl) : String :=
       let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
         (if t.maybeLocalAssocs.contains n then ["?Send"] else []) ++
         (if t.copyAssocs.contains n then ["Copy"] else []) ++
+        (if t.phantomAssocs.contains n then ["Phantom"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>

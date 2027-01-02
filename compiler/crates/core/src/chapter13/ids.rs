@@ -332,6 +332,7 @@ impl TraitDecl {
             maybe_linear_params: _,
             maybe_local_params: _,
             copy_assocs: _,
+            phantom_assocs: _,
             lent_assocs: _,
             assoc_bounds,
             supers,

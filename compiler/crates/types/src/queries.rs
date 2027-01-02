@@ -122,6 +122,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     discard: !binder.maybe_linear,
                     send: !binder.maybe_local,
                     literal: false,
+                    phantom: false,
+                    logical: binder.logical,
                 },
             });
             let mut sub = substitute::Substitution::default();
@@ -493,7 +495,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             || closed
             || matches!(
                 std_name(def),
-                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+                Some(("Copy" | "Discard" | "Send" | "Literal" | "Phantom", _, _))
             )
         {
             if path
@@ -571,7 +573,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
-                    let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _)));
+                    let class = matches!(
+                        std_name(def),
+                        Some(("Copy" | "Discard" | "Send" | "Phantom", _, _))
+                    );
                     if !(class && of_parameter && bound.child(K::Question).is_none())
                         && !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
@@ -687,6 +692,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     discard: a.discard || a.logical,
                     send: a.send,
                     literal: false,
+                    phantom: a.phantom,
+                    logical: a.logical,
                 },
                 bounds,
             });
@@ -888,7 +895,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             if !matches!(
                 std_name(def),
-                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+                Some(("Copy" | "Discard" | "Send" | "Literal" | "Phantom", _, _))
             ) {
                 return Err("unrepresented data class requirement".into());
             }
@@ -937,6 +944,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             copy: a.copy,
             discard: !a.not_discard,
             literal: a.literal,
+            phantom: a.phantom || a.logical,
             drops: self.own_drop(id)?,
             merged: a.merged,
             union: a.kind == AdtKind::Union,
@@ -2018,12 +2026,14 @@ pub(crate) fn parameter_requirements(
 }
 
 /// The classes that a declaration's parameter asks of its argument.
-fn asked(p: &Generic) -> Asked {
+pub(crate) fn asked(p: &Generic) -> Asked {
     Asked {
         copy: p.copy,
         discard: !p.maybe_linear,
         send: !p.maybe_local,
         literal: p.literal,
+        phantom: p.phantom,
+        logical: p.logical,
     }
 }
 

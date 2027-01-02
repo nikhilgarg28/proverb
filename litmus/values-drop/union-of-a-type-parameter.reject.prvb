@@ -1,0 +1,10 @@
+//~ question: Is a union refused where it would be dropped, when a variant holds a value of a type parameter?
+//~ spec: values.drop.union
+
+#[derive(Phantom)]
+union Place<D: Phantom> {
+    Here(D),
+    Away,
+}
+
+fn lose<D: Phantom>(_p: Place<D>) {} //~ error[P0311]: a union would be dropped here

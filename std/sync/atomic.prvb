@@ -6,7 +6,8 @@
 // names; an order that such a step can't have is a compile error. What a step
 // finds is up to all threads, so the methods say nothing about it.
 
-use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::corp::atomic::{Counter, LoadOrder, StepOrder, StoreOrder};
+use std::sync::atom::{Atom, Compare, Reads, Writes};
 
 pub struct Atomic<T: Atom + Copy> {
     ..,
@@ -21,27 +22,30 @@ impl<T: Atom + Copy> Atomic<T> {
     // The value, without a step: nobody else can use it for as long.
     pub fn get_mut(&mut self) -> (place: &mut T);
 
-    pub fn load<O: LoadOrder>(&self, order: O) -> T;
+    pub fn load<O: LoadOrder + Reads<<T as Atom>::Kind>>(&self, order: O) -> T;
 
-    pub fn store<O: StoreOrder>(&self, v: T, order: O);
+    pub fn store<O: StoreOrder + Writes<<T as Atom>::Kind>>(&self, v: T, order: O);
 
     // Writes `v` and gives the value that was there.
-    pub fn swap<O: StepOrder>(&self, v: T, order: O) -> T;
-
-    // Writes `v` if `expected` is there, and otherwise gives what is there.
-    // The step then is only a load, with the order `failed`.
-    pub fn compare_exchange<O: StepOrder, F: LoadOrder>(
+    pub fn swap<O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>>(
         &self,
-        expected: T,
         v: T,
         order: O,
-        failed: F,
-    ) -> (r: Result<T, T>)
+    ) -> T;
+}
+
+impl<T: Compare + Copy> Atomic<T> {
+    // Writes `v` if `expected` is there, and otherwise gives what is there.
+    // The step then is only a load, with the order `failed`.
+    pub fn compare_exchange<
+        O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+        F: LoadOrder + Reads<<T as Atom>::Kind>,
+    >(&self, expected: T, v: T, order: O, failed: F) -> (r: Result<T, T>)
         gives(
             @(
                 match snap!(r) {
                     Result::Ok(x) => x === snap!(expected),
-                    Result::Err(x) => T::word(x) !== T::word(snap!(expected)),
+                    Result::Err(x) => T::differ(x, snap!(expected)),
                 }
             ),
         );

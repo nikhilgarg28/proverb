@@ -1201,6 +1201,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     }];
@@ -1246,6 +1247,7 @@ fn generic_opt() -> t::TypedDecl {
                 maybe_linear: false,
                 maybe_local: false,
                 copy: false,
+                phantom: false,
                 logical: false,
                 maybe_foreign: false,
             }],
@@ -1302,6 +1304,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     }];
@@ -1337,6 +1340,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     };
@@ -1437,6 +1441,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     }];
@@ -1458,6 +1463,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     }];
@@ -1589,6 +1595,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         maybe_linear: false,
         maybe_local: false,
         copy: false,
+        phantom: false,
         logical: false,
         maybe_foreign: false,
     };
@@ -1706,6 +1713,7 @@ fn generic_choice() -> t::TypedDecl {
                 maybe_linear: false,
                 maybe_local: false,
                 copy: false,
+                phantom: false,
                 logical: false,
                 maybe_foreign: false,
             }],
@@ -2034,6 +2042,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 maybe_linear: false,
                 maybe_local: false,
                 copy: false,
+                phantom: false,
                 logical: false,
                 maybe_foreign: false,
             }],
@@ -3307,6 +3316,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     maybe_linear: false,
                     maybe_local: false,
                     copy: false,
+                    phantom: false,
                     logical: false,
                     maybe_foreign: false,
                 }],
@@ -4430,6 +4440,7 @@ fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
         logical: true,
         maybe_linear: false,
         copy: true,
+        phantom: false,
         bounds: vec![],
         default: None,
     });
@@ -4489,6 +4500,7 @@ fn associated_types_inherit_logical_from_their_bounds() {
         maybe_local: false,
         name: "Stake".into(),
         copy: false,
+        phantom: false,
         maybe_linear: false,
         logical: false,
         indices: vec![],
@@ -4585,6 +4597,7 @@ fn a_parametric_logical_function_binds_its_level() {
         logical: true,
         maybe_linear: false,
         copy: true,
+        phantom: false,
         bounds: vec![],
         default: None,
     });
@@ -4631,6 +4644,7 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         logical: true,
         maybe_linear: false,
         copy: true,
+        phantom: false,
         bounds: vec![],
         default: None,
     });

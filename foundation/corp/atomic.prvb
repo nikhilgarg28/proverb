@@ -982,75 +982,74 @@ impl StoreOrder for SeqCst {}
 // What lies at a place for atomic steps
 // ---------------------------------------------------------------------
 
-// The types that atomic steps read and write. No pointers yet: a
-// `compare_exchange` compares addresses, and a pointer to a block that is gone
-// may have the address of one to a new block, so for them equal words would
-// say too much.
-pub trait Atom: Known {
+// The integer types and `bool`: a value of one is its bits and nothing else,
+// so two with equal words are the same value. A pointer isn't like that. One to
+// a block that is gone may have the address of one to a new block.
+pub trait Bits: Known {
     logic fn word(v: Snap<Self>) -> Word;
 }
 
-impl Atom for u8 {
+impl Bits for u8 {
     logic fn word(v: Snap<u8>) -> Word {
         Word::Bits(u8::number(v))
     }
 }
 
-impl Atom for u16 {
+impl Bits for u16 {
     logic fn word(v: Snap<u16>) -> Word {
         Word::Bits(u16::number(v))
     }
 }
 
-impl Atom for u32 {
+impl Bits for u32 {
     logic fn word(v: Snap<u32>) -> Word {
         Word::Bits(u32::number(v))
     }
 }
 
-impl Atom for u64 {
+impl Bits for u64 {
     logic fn word(v: Snap<u64>) -> Word {
         Word::Bits(u64::number(v))
     }
 }
 
-impl Atom for usize {
+impl Bits for usize {
     logic fn word(v: Snap<usize>) -> Word {
         Word::Bits(usize::number(v))
     }
 }
 
-impl Atom for i8 {
+impl Bits for i8 {
     logic fn word(v: Snap<i8>) -> Word {
         Word::Bits(i8::number(v))
     }
 }
 
-impl Atom for i16 {
+impl Bits for i16 {
     logic fn word(v: Snap<i16>) -> Word {
         Word::Bits(i16::number(v))
     }
 }
 
-impl Atom for i32 {
+impl Bits for i32 {
     logic fn word(v: Snap<i32>) -> Word {
         Word::Bits(i32::number(v))
     }
 }
 
-impl Atom for i64 {
+impl Bits for i64 {
     logic fn word(v: Snap<i64>) -> Word {
         Word::Bits(i64::number(v))
     }
 }
 
-impl Atom for isize {
+impl Bits for isize {
     logic fn word(v: Snap<isize>) -> Word {
         Word::Bits(isize::number(v))
     }
 }
 
-impl Atom for bool {
+impl Bits for bool {
     logic fn word(v: Snap<bool>) -> Word {
         if v {
             Word::Bits(1)
@@ -1120,7 +1119,7 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
 
 // Reading the place plainly through `x`, as nobody else can use it any more,
 // ends that. The deposit comes back, and the place is empty.
-pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
+pub logic fn ends<K: ?Send + Corp, T: Typed + Bits>(
     x: <K as Corp>::Stake,
     a: Loc,
     y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
@@ -1153,7 +1152,7 @@ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
         )
 }
 
-pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
+pub logic fn ends_of<K: ?Send + Corp, T: Typed + Bits>(
     x: <K as Corp>::Stake,
     a: Loc,
     y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
@@ -1190,7 +1189,7 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
 
 #[attr(Lang { item: "mem.begin" })]
 pub trusted "The plain write of a place that no other thread can use yet"
-fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
+fn begin<T: Bits + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
     p: Ptr<T>,
     v: T,
     d: S,
@@ -1200,7 +1199,7 @@ fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>,
 
 #[attr(Lang { item: "mem.finish" })]
 pub trusted "The plain read of a place that no other thread can use any more"
-fn finish<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
+fn finish<T: Bits + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
     p: Ptr<T>,
     h: Holding<S, K, x>,
     left: Word -> S -> S,
@@ -1362,7 +1361,7 @@ pub logic fn overwrites_of<K: ?Send + Corp>(
 
 #[attr(Lang { item: "atomic.load" })]
 pub trusted "A backend makes one instruction of it that has this order"
-fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: LoadOrder, x: S>(
+fn load<T: Bits + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: LoadOrder, x: S>(
     p: Ptr<T>,
     order: O,
     by: &Holding<S, K, x>,
@@ -1380,7 +1379,7 @@ fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, 
 #[attr(Lang { item: "atomic.store" })]
 pub trusted "A backend makes one instruction of it that has this order"
 fn store<
-    T: Atom + Copy + Typed,
+    T: Bits + Copy + Typed,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
     O: StoreOrder,
@@ -1404,7 +1403,7 @@ fn store<
 #[attr(Lang { item: "atomic.swap" })]
 pub trusted "A backend makes one instruction of it that has this order"
 fn swap<
-    T: Atom + Copy + Typed,
+    T: Bits + Copy + Typed,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
     O: StepOrder,
@@ -1439,7 +1438,7 @@ fn swap<
 #[attr(Lang { item: "atomic.compare_exchange" })]
 pub trusted "A backend makes one step of it that has these orders"
 fn compare_exchange<
-    T: Atom + Copy + Typed,
+    T: Bits + Copy + Typed,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
     O: StepOrder,

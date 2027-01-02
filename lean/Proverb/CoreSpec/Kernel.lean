@@ -1662,6 +1662,8 @@ structure TraitDecl where
   maybeLocalParams : List String := []
   /-- Associated types declared `Copy` (`gen.assoc.copy`). -/
   copyAssocs : List String := []
+  /-- Associated types declared `Phantom` (`types.class.phantom`). -/
+  phantomAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
   assocBounds : List (String × Bound) := []
   /-- The logical parameters of an associated type that takes them
@@ -3451,9 +3453,11 @@ partial def typeTermsWith (P : Program) (vars all : String → Ty → List (Stri
 
 /-- A Phantom type (`types.class.phantom`): `()`, a
 logical type or a proof, `!`, a tuple or array of Phantom types, a type
-parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
-fields or payloads, at its arguments, are Phantom (an enum with at most one
-variant, and no union). Its values have no runtime representation
+parameter bounded `Phantom`, an associated type that its trait declares
+`Phantom`, or a struct, enum or union declared `Phantom` whose fields or
+payloads, at its arguments, are Phantom (an enum with at most one variant;
+which variant a union holds is known to proofs alone, so it may have
+several). Its values have no runtime representation
 (`erase.phantom`). The budget bounds recursive declaration and projection expansion. -/
 partial def isPhantomF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
@@ -3463,12 +3467,13 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
     | .tuple ts .. => ts.all (isPhantomF P n)
     | .array e _ => isPhantomF P n e
     | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
+    | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.phantomAssocs.contains N)
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
         d.phantom && d.parts.all fun u => isPhantomF P n (P.partTyAt d.typeParams args es u)
       | none, some d =>
-        d.phantom && !d.union && d.variants.length ≤ 1 &&
+        d.phantom && (d.union || d.variants.length ≤ 1) &&
           d.variants.all fun v => v.2.all fun u => isPhantomF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
     | _ => false
@@ -6041,7 +6046,7 @@ def isSend (P : Program) (t : Ty) : Bool :=
 /-- The type has the classes the parameter `q` asks for
 (`core.check.instance`). -/
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
-  q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
+  q.const || ((!q.phantom || isPhantom P t) && (!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
@@ -8321,6 +8326,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       throw (err "core.check.trait" s!"unknown type parameter marked in {t.name}")
     unless t.copyAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
+    unless t.phantomAssocs.all (t.assocs.contains ·) do
+      throw (err "core.check.trait" s!"unknown associated type marked Phantom in {t.name}")
     for (m, f) in t.defaults do
       (do
         let some msig := t.members.lookup m
@@ -8459,6 +8466,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Send")
         unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Copy")
+        unless !t.phantomAssocs.contains N || isPhantom { P with scope := i.typeParams } value do
+          throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Phantom")
         let under := { P with scope := i.typeParams }
         let reqs := assocRequirements under t N i.ty i.args i.traitIndices
           (((i.assocBinders.lookup N).getD []).map .var)
@@ -9149,7 +9158,7 @@ def Program.check (P : Program) : Chk Unit := do
       unless d.fixedLayout && d.union &&
           accepted (Kernel.check Q [] observe (.ty (storageType (image Q U)))) do
         throw { decl := d.name, rule := "layout.repr.common", detail := "a fixed union's observation must give a byte list for a snapshot and a range" }
-    if d.phantom && (d.union || d.variants.length > 1) then
+    if d.phantom && !d.union && d.variants.length > 1 then
       throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
     if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then
       throw { decl := d.name, rule := "types.class.phantom", detail := "a payload of a type declared Phantom has a runtime representation" }

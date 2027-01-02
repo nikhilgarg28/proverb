@@ -687,6 +687,16 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 "a type here has an argument that holds typed records, which generic code can't take",
                 "Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.",
             ),
+            Rule::FnEraseBody => match erased_body(&e.detail) {
+                Some(does) => Failure::new(
+                    crate::codes::NOT_ERASABLE.0,
+                    format!(
+                        "calls of this function are removed from the program, but its body {does}"
+                    ),
+                    "Move what runs into a function without this attribute, or remove the attribute.",
+                ),
+                None => compiler_bug(e),
+            },
             Rule::CheckHold | Rule::CheckApart => Failure::new(
                 307,
                 format!("conflicting borrows: {}", e.detail),
@@ -695,6 +705,21 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             _ => compiler_bug(e),
         },
     }
+}
+
+/// What the body of an erased function does that runs (`fn.erase`), by what
+/// the core says of it. The rest is what the compiler doesn't build yet.
+fn erased_body(detail: &str) -> Option<&'static str> {
+    Some(match detail {
+        "a call of a function that is not erased" => {
+            "calls a function that runs, or drops a value that may have a `drop` of its own"
+        }
+        "a call through a pointer" => "calls through a function pointer",
+        "a loop in an erased body" => "has a loop",
+        "enter in an erased body" => "has a `using` block",
+        d if d.starts_with("the local ") => "has a local with a runtime type",
+        _ => return None,
+    })
 }
 
 /// The checker rejected what the compiler produced from an accepted

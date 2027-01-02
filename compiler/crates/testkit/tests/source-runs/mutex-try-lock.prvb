@@ -1,0 +1,27 @@
+//~ exit 42
+// `try_lock` gives the value or nothing, and never waits.
+use std::sync::Mutex;
+
+fn add(l: &Mutex<u32>, by: u32) -> bool needs(&mut Suspend) {
+    using l.try_lock() as mut x {
+        match x {
+            Option::Some(mut v) => {
+                v.* = v.*.wrapping_add(by);
+                true
+            },
+            Option::None => false,
+        }
+    }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let l = Mutex::new(1u32);
+    let a = add(&l, 20);
+    let b = add(&l, 21);
+    let v = l.into_inner();
+    if a && b {
+        v
+    } else {
+        1
+    }
+}

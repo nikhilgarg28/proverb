@@ -1,0 +1,173 @@
+// Those that wait in `lock_when` (`std.lock.when`): a ring of entries, in the
+// order in which they came. The lock leads to the last one. Each entry lies on
+// the stack of the thread that waits. All of it is only touched with the lock
+// held, but for the word that an entry's own thread sleeps at.
+
+use foundation::mem::Ptr;
+use std::cell::{lay, lift, step_store, word_of};
+use std::lifetime::{Lifetime, Ref, asked, awaited};
+use std::logical::{Model, ModelOf, subst};
+use std::sync::{Condition, Relaxed, Release};
+
+// That `c` holds of the value that a cell's right tells.
+pub open logic fn meets<T: ?Discard, C: Condition<T>>(c: ModelOf<C>, v: Snap<T>) -> Prop {
+    C::answer(c, <T as Model>::model(v))
+}
+
+// What the answer about a value `w` says of any that is the same.
+pub logic fn met<T: ?Discard, C: Condition<T>>(
+    c: ModelOf<C>,
+    v: Snap<T>,
+    w: Snap<T>,
+    same: @(w === v),
+    said: @(meets<T, C>(c, w)),
+) -> @(meets<T, C>(c, v)) {
+    subst(same, |u: Snap<T>| meets<T, C>(c, u), said)
+}
+
+// The first entry of the ring, if there is one.
+pub struct Ring<T: ?Discard> {
+    pub(crate) first: Option<Ptr<Entry<Ptr<u8>, T>>>,
+}
+
+// `H` leads to the condition. In the ring its type is forgotten: every entry
+// was made by `add`, which writes `with` and `ask` for one type. The first
+// entry's `prev` is the last one.
+pub(crate) struct Entry<H, T: ?Discard> {
+    next: Option<Ptr<Entry<Ptr<u8>, T>>>,
+    prev: Ptr<Entry<Ptr<u8>, T>>,
+    first: bool,
+    chosen: bool,
+    word: Ptr<u32>,
+    with: H,
+    ask: fn(Ptr<Entry<H, T>>, &T) -> bool,
+}
+
+// What an entry holds of its condition.
+trait Asked<T: ?Discard> {
+    fn ask(&self, v: &T) -> bool;
+}
+
+impl<k: Lifetime, C: Condition<T>, T: ?Discard> Asked<T> for Ref<k, C> {
+    // On whatever thread this is.
+    fn ask(&self, v: &T) -> bool {
+        let () # alive = awaited<k>();
+        let yes = {
+            let c = &self.deref() # (&alive);
+            c.holds(&v)
+        };
+        asked<k>() # (alive);
+        yes
+    }
+}
+
+// Asks the condition of the entry at `me`, which was made for `H`. The entry
+// is passed by its address, so that this is called the same way for every `H`.
+fn ask<H: Asked<T>, T: ?Discard>(me: Ptr<Entry<H, T>>, v: &T) -> bool {
+    let with = lift(me).with;
+    with.ask(&v)
+}
+
+// An entry that isn't in the ring yet, so that where it leads doesn't count.
+pub(crate) fn waiting<k: Lifetime, C: Condition<T>, T: ?Discard>(
+    word: Ptr<u32>,
+    with: Ref<k, C>,
+) -> Entry<Ref<k, C>, T> {
+    let nowhere = word.cast<Entry<Ptr<u8>, T>>();
+    Entry {
+        next: None,
+        prev: nowhere,
+        first: true,
+        chosen: false,
+        word: word,
+        with: with,
+        ask: ask,
+    }
+}
+
+// Adds the entry at `me` as the last one.
+pub(crate) fn add<H, T: ?Discard>(ring: &mut Ring<T>, me: Ptr<Entry<H, T>>) {
+    let mine: Ptr<Entry<Ptr<u8>, T>> = me.cast<Entry<Ptr<u8>, T>>();
+    let mut e = lift(me);
+    match ring.first {
+        None => {
+            e.prev = mine;
+            ring.first = Some(mine);
+        },
+        Some(first) => {
+            let last = lift(first).prev;
+            let mut l = lift(last);
+            l.next = Some(mine);
+            lay(last, l);
+            let mut f = lift(first);
+            f.prev = mine;
+            lay(first, f);
+            e.prev = last;
+            e.first = false;
+        },
+    }
+    lay(me, e);
+}
+
+// Takes the entry at `me` out.
+pub(crate) fn remove<H, T: ?Discard>(ring: &mut Ring<T>, me: Ptr<Entry<H, T>>) {
+    let e = lift(me);
+    let after = e.next;
+    let before = e.prev;
+    if !e.first {
+        let mut b = lift(before);
+        b.next = after;
+        lay(before, b);
+    } else {
+        ring.first = after;
+    }
+    match after {
+        Some(n) => {
+            let mut a = lift(n);
+            a.prev = before;
+            a.first = e.first;
+            lay(n, a);
+        },
+        None => {
+            if let Some(first) = ring.first {
+                let mut f = lift(first);
+                f.prev = before;
+                lay(first, f);
+            }
+        },
+    }
+}
+
+// Chooses the first entry whose condition holds of `v`, and gives the word that
+// its thread sleeps at. The mark is written while the lock is still held.
+pub(crate) fn choose<T: ?Discard>(ring: &Ring<T>, v: &T) -> Option<Ptr<u32>> {
+    let mut at = ring.first;
+    loop {
+        match at {
+            None => break None,
+            Some(p) => {
+                let mut e = lift(p);
+                let ask = e.ask;
+                if !e.chosen && ask(p, &v) {
+                    e.chosen = true;
+                    let word = e.word;
+                    lay(p, e);
+                    let (_i, by) = word_of();
+                    step_store(word, 1, Release {}, &by);
+                    break Some(word);
+                }
+                at = e.next;
+            },
+        }
+    }
+}
+
+// The entry at `me` waits again.
+pub(crate) fn again<H, T: ?Discard>(me: Ptr<Entry<H, T>>) {
+    let mut e = lift(me);
+    e.chosen = false;
+    let word = e.word;
+    lay(me, e);
+    let (_i, by) = word_of();
+    step_store(word, 0, Relaxed {}, &by);
+}

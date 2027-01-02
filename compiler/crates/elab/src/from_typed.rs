@@ -536,6 +536,9 @@ pub struct Env {
     /// its path, with its type parameters: what a projection whose evidence
     /// names it stands for ([`Env::given`]).
     pub assoc_values: LayeredMap<String, AssocValues>,
+    /// Those declared `Phantom` (`types.class.phantom`), in the same way.
+    #[serde(default)]
+    pub phantom_assocs: LayeredMap<String, Vec<String>>,
     /// The associated types each trait declares `Logical`, by the trait's
     /// path.
     #[serde(default)]
@@ -791,6 +794,7 @@ impl Env {
         self.refused_supers.freeze();
         self.copy_assocs.freeze();
         self.assoc_values.freeze();
+        self.phantom_assocs.freeze();
         self.logical_assocs.freeze();
         self.bound.freeze();
         self.snap_shapes.freeze();
@@ -1727,6 +1731,7 @@ impl Env {
             refused_supers: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
             assoc_values: LayeredMap::new(),
+            phantom_assocs: LayeredMap::new(),
             logical_assocs: LayeredMap::new(),
             snap_shapes: LayeredMap::new(),
             snaps: LayeredVec::new(),
@@ -2071,6 +2076,14 @@ impl Env {
                             .cloned()
                             .unwrap_or_else(|| path.to_string());
                         env.copy_assocs.insert(name, copy);
+                    }
+                    let phantom: Vec<String> = (tr.assoc_decls.iter())
+                        .filter(|a| a.phantom)
+                        .map(|a| a.name.clone())
+                        .collect();
+                    if !phantom.is_empty() {
+                        let name = (env.bound.get(path).cloned()).unwrap_or_else(|| path.into());
+                        env.phantom_assocs.insert(name, phantom);
                     }
                 }
                 t::DeclKind::Struct(s) => {
@@ -2909,7 +2922,10 @@ impl Env {
         ask(&c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
-            traits: &self.copy_assocs,
+            traits: &c::kernel::ClassTables {
+                copy: &self.copy_assocs,
+                phantom: &self.phantom_assocs,
+            },
             scope,
             norm: &|t: &c::Ty| self.given(at_binding(scope, t)),
             part: &|params, types, es, t| at_evidence(params, types, es, t),
@@ -4415,6 +4431,12 @@ fn elaborate_with_reads(
                     .assoc_decls
                     .iter()
                     .filter(|a| a.copy)
+                    .map(|a| (&a.name).into())
+                    .collect(),
+                phantom_assocs: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| a.phantom)
                     .map(|a| (&a.name).into())
                     .collect(),
                 // an associated type's own logical parameters (`gen.assoc`)
@@ -9838,7 +9860,7 @@ impl Types<'_> {
                     maybe_local: p.maybe_local,
                     copy: p.copy,
                     byte_extent: self.byte_view(),
-                    phantom: false,
+                    phantom: p.phantom,
                     maybe_foreign: p.maybe_foreign,
                 })
             })
@@ -14891,6 +14913,19 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The end of a union that has something to drop: nothing says which
+    /// variant it holds (`values.drop.union`).
+    fn unknown_variant(&self) -> Unsupported {
+        let mut lost = self.unconsumed_linear();
+        if let Some(d) = &mut lost.diagnostic {
+            d.message = SourceMessage::Plain(
+                "a union would be dropped here, without a word on which variant it holds",
+            );
+            d.help = "Take the value out where a fact says which variant it is, with a `match` whose other arms are `unreachable(_)`, or pass the union on.".into();
+        }
+        lost
+    }
+
     fn unconsumed_linear(&self) -> Unsupported {
         Unsupported {
                 node: self.at,
@@ -16106,6 +16141,9 @@ impl<'a> Body<'a> {
     fn consume_enum(&mut self, p: c::Place, name: &str, args: &[c::Ty]) -> R<()> {
         let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
+        if e.union {
+            return Err(self.unknown_variant());
+        }
         let sigma: Vec<(c::Name, c::Ty)> = e
             .type_params
             .iter()

@@ -161,6 +161,42 @@ fn cells_refuse_what_their_contracts_exclude() {
     each_is_refused("cells.prvb");
 }
 
+#[test]
+fn links_refuse_orders_that_carry_nothing() {
+    each_is_refused("atomic-links.prvb");
+}
+
+#[test]
+fn protocols_refuse_what_their_contracts_exclude() {
+    each_is_refused("cell-protocols.prvb");
+}
+
+#[test]
+fn a_mutex_refuses_what_its_contracts_exclude() {
+    each_is_refused("mutex.prvb");
+}
+
+/// What lies at a cell has no bytes, and it may be lost with the cell.
+#[test]
+fn a_deposit_is_a_permission_that_may_be_lost() {
+    for deposit in ["u32", "Must"] {
+        let program = format!(
+            "use std::cell::Protocol;
+use std::logical::Snap;
+#[derive(!Discard, Phantom)]
+pub struct Must {{}}
+pub struct Rule {{}}
+impl Protocol<u32> for Rule {{
+    type Deposit = {deposit}; //~ error[P0225]
+    open logic fn brings(v: Snap<u32>, d: {deposit}) -> Prop {{ v === v }}
+}}
+fn main() {{}}
+"
+        );
+        assert_eq!(wrong(&program), None, "{deposit}");
+    }
+}
+
 /// The proofs behind an atomic step go by what an order says of itself, so
 /// nobody else may declare one, with or without the trait that seals them.
 #[test]
@@ -174,6 +210,19 @@ impl StepOrder for Mine { //~ error[P0225]
 fn main() {}
 ";
     assert_eq!(wrong(order), None);
+    let weaker = "use std::sync::{Link, Reads, Relaxed};
+impl Reads<Link> for Relaxed {} //~ error[P0109]
+fn main() {}
+";
+    assert_eq!(wrong(weaker), None);
+    let word = "use std::sync::{Atom, Plain};
+struct Mine {}
+impl Atom for Mine { //~ error[P0225]
+    type Kind = Plain;
+}
+fn main() {}
+";
+    assert_eq!(wrong(word), None);
     let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
 fn main() {}
 ";

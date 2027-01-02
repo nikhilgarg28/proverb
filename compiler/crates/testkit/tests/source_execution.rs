@@ -227,6 +227,11 @@ fn atomic_steps_wrap_around_and_go_by_the_sign() {
 }
 
 #[test]
+fn an_atomic_holds_a_link_or_none() {
+    assert_source_returns_42(include_str!("source-runs/atomic-links.prvb"));
+}
+
+#[test]
 fn a_cell_changes_behind_a_shared_borrow() {
     assert_source_returns_42(include_str!("source-runs/cell-fields.prvb"));
 }
@@ -2367,4 +2372,11 @@ fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
 #[test]
 fn closed_parameters_of_implementations_and_types_take_closed_types() {
     assert_source_returns_42(include_str!("source-runs/closed-implementations.prvb"));
+}
+
+/// The model of a struct with a `Vec`, and the fields of one seen by its
+/// snapshot, since nodes that contain themselves have no model.
+#[test]
+fn conditions_on_structs_with_a_vec_or_with_nodes() {
+    assert_source_returns_42(include_str!("source-runs/model-of-struct-with-nodes.prvb"));
 }

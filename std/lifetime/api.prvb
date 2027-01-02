@@ -99,13 +99,25 @@ fn new() -> (key: Lifetime) gives(alive: Alive<key>);
 trusted "End consumes the capability, and nothing is lent for the lifetime any more"
 fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
 
+// For the conditions of those that wait for a lock.
+#[attr(Erase)]
+pub(crate) trusted "A thread takes its entry out before what the condition borrows ends"
+fn awaited<k: Lifetime>() gives(alive: Alive<k>);
+
+#[attr(Erase)]
+pub(crate) trusted "Undoes `awaited`"
+fn asked<k: Lifetime>() needs(alive: Alive<k>);
+
 // The place is held until its scope is exited, which takes `Dead(k)`.
 trusted "Lend held borrows the place for a lifetime that ends before the hold"
 fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));
 
-trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+// A lock (`std.sync`) lends its value with it for the time of a block.
+pub(
+    crate
+) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
 fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));

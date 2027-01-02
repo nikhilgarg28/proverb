@@ -14802,6 +14802,15 @@ fn using_period_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("using-period", &pending), 13);
 }
 
+/// RFC 0231: a lock taken once a condition on its value holds.
+#[test]
+fn lock_when_packages_reach_their_verdicts() {
+    // It is refused where it says, at a line whose text the JSON of the error
+    // doesn't repeat; testkit's `std-refusals/mutex.prvb` has the same.
+    let pending = ["lock-block-knows-nothing.reject.json"];
+    assert_eq!(packages_reach_their_verdicts("lock-when", &pending), 11);
+}
+
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
 #[test]
 fn whole_view_packages_reach_their_verdicts() {
@@ -19086,4 +19095,34 @@ fn chapter13_live_const_fn_mark_invalidates_the_caller() {
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// RFC 0231, with threads that fill and empty a line of bounded length, each
+/// waiting with a closure: a lost wake would leave them asleep.
+#[test]
+fn threads_wait_for_conditions_of_a_lock() {
+    returns_42_everywhere(
+        "bounded_line",
+        include_str!("../../elab/tests/lock-when-bounded-line.prvb"),
+    );
+}
+
+/// RFC 0231, with threads that wait for different conditions, so that freeing
+/// the lock passes over the first, and one that uses `try_lock`.
+#[test]
+fn freeing_a_lock_wakes_the_one_whose_condition_holds() {
+    returns_42_everywhere(
+        "turns",
+        include_str!("../../elab/tests/lock-when-turns.prvb"),
+    );
+}
+
+/// RFC 0231, with conditions on structs whose fields decide how their model
+/// is read: a `Vec`, and nodes that contain themselves.
+#[test]
+fn a_condition_reads_a_struct_with_a_vec_or_with_nodes() {
+    returns_42_everywhere(
+        "on_structs",
+        include_str!("../../elab/tests/lock-when-on-structs.prvb"),
+    );
 }
