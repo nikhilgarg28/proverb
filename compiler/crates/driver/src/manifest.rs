@@ -549,6 +549,7 @@ fn select_inner(
         &manifest,
         target,
         &configuration,
+        options.platform.triple(),
         &path,
         if dependency {
             RequirementScope::BuildLibrary
@@ -818,6 +819,7 @@ fn dependencies(
     manifest: &Table,
     target: Option<(&Table, &str, &str)>,
     cfg: &Configuration,
+    triple: &str,
     path: &Path,
     scope: RequirementScope,
     workspace: Option<&Workspace>,
@@ -918,13 +920,13 @@ fn dependencies(
                         )
                     })?;
                     scope.resolution() || matches
-                } else if scope.resolution() && !selector.starts_with("cfg(") {
-                    true
-                } else {
+                } else if selector.starts_with("cfg(") {
                     return Err(bad(
                         path,
-                        "exact target identifiers need the target toolchain configuration",
+                        format!("missing `)` in target selector `{selector}`"),
                     ));
+                } else {
+                    scope.resolution() || selector == triple
                 };
                 for key in data.keys() {
                     let development = match key.as_str() {

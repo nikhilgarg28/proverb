@@ -79,24 +79,32 @@ pub(super) fn without_std(manifest: &mut Table) {
         }
         changed
     }
-    fn strip(scope: &mut Table) {
-        remove(scope, &["dependencies", KEY]);
-        remove(scope, &["dev-dependencies", KEY]);
+    fn switches(scope: &mut Table) -> bool {
+        // Visit both even if the first one has a switch.
+        remove(scope, &["dependencies", KEY]) | remove(scope, &["dev-dependencies", KEY])
+    }
+    fn strip(scope: &mut Table) -> bool {
+        let mut changed = switches(scope);
         if let Some(targets) = scope.get_mut("target").and_then(Value::as_table_mut) {
             let before = targets.len();
             targets.retain(|_, target| {
                 !target
                     .as_table_mut()
-                    .is_some_and(|t| remove(t, &["dependencies", KEY]) && t.is_empty())
+                    .is_some_and(|t| switches(t) && t.is_empty())
             });
             if before > 0 && targets.is_empty() {
                 scope.remove("target");
+                changed = true;
             }
         }
+        changed
     }
     strip(manifest);
-    if let Some(lib) = manifest.get_mut("lib").and_then(Value::as_table_mut) {
-        strip(lib);
+    if let Some(lib) = manifest.get_mut("lib").and_then(Value::as_table_mut)
+        && strip(lib)
+        && lib.is_empty()
+    {
+        manifest.remove("lib");
     }
     for kind in ["bin", "test"] {
         if let Some(items) = manifest.get_mut(kind).and_then(Value::as_array_mut) {

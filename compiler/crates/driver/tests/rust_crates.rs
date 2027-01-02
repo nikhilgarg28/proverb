@@ -408,7 +408,13 @@ fn std_is_a_switch_and_does_not_change_the_lock() {
         "app",
         "[dependencies.rust]\nstd = true\n[lib.dependencies.rust]\nstd = true\n",
     );
-    f.accepts(&[]);
+    f.accepts(&["--frozen"]);
+    f.package(
+        "app",
+        "[target.'cfg(unix)'.dev-dependencies.rust]\nstd = true\n",
+    );
+    f.accepts(&["--frozen"]);
+    assert_eq!(f.read(LOCK), before);
     for value in [
         "false",
         "\"1\"",
@@ -472,6 +478,12 @@ fn only_an_active_std_switch_needs_rust() {
         "{}",
         said(&output)
     );
+    f.package(
+        "app",
+        "[target.thumbv7em-none-eabi.dependencies.rust]\nstd = true\n",
+    );
+    let output = without_rust();
+    assert!(output.status.success(), "{}", said(&output));
     f.refuses(
         &["--target", "thumbv7em-none-eabi"],
         "Rust has no standard library for thumbv7em-none-eabi",
