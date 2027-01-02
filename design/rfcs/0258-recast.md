@@ -251,15 +251,31 @@ mechanical and would be a PR of its own.
 
 ## What has been tried
 
-Small programs on main, 2027-01-02:
+Small programs on main (with the branch of PR 1355), 2027-01-02. They were written for the draft and are not in the
+repository.
+
+**The API over today's `reinterprets`:**
 
 | Program | Result |
 |---|---|
-| A struct `{ when, map }` with `then` over logical parameters | accepted |
-| `transmute_by` for any `A`, `B` over today's `reinterprets`, with `when`, the proof passed beside the struct | accepted |
-| `same` as a field of the struct | P0300. No logical struct can hold a proof yet, not even `{ n: Nat, ok: @(n < 2) }` |
-| `covers` over lists of `Data` and `Pad`, and that it is transitive, which is what `then` needs | accepted, the proof is 25 lines |
+| A struct `{ when, map }`, and `then` over logical parameters | accepted |
+| `transmute_by` for any `A`, `B` with that struct, the proof passed beside it | accepted |
+| The same from a struct of two `u32` to another, run | right result. The caller has to pass the map itself once, see below |
+| The same with the two fields swapped in the map | refused, P0312 |
+| `same` as a field of the struct | refused, P0300: no logical struct can hold a proof yet, not even `{ n: Nat, ok: @(n < 2) }` |
+| A call that takes a whole `Recast` and leaves the proof to `_` | refused, P0312: the proof is found only from the map written as a literal, not from a field of a struct |
+
+**The proofs over bytes**, with `bytes` written by hand for each type, since the compiler doesn't have it:
+
+| Proof | Result |
+|---|---|
+| `covers` is transitive, for `then` | accepted |
+| The bytes of `[[T; M]; N]` are those of the flat array, for any `T` whose bytes are given, for `flatten` | accepted |
+| `same` of the first example, `u8, u8, u8, u32` with padding to `u16, u8, u32` | accepted, with one lemma per byte of a field |
+| The same with the two bytes of the `u16` swapped | refused, P0312 |
 | `(a + 256 * b) % 256 === a` and `(a + 256 * b) / 256 === b` with `a < 256` | `_` proves both |
+
+`Ref`, `Cell`, `lends`, `keeps` and `aligned` were not tried. The first example can't run before the core checker has `bytes`.
 
 ## How common this is
 
