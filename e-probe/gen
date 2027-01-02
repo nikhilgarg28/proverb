@@ -1,0 +1,8 @@
+use std::partial::{Partible, Slot};
+#[derive(Partible)]
+struct Row<const N: usize> { data: [u32; N] }
+fn make<const N: usize>(a: [u32; N]) -> Row<N> {
+    let mut row = Row<N>::uninit();
+    row.data = a.open();
+    row.finish()
+}

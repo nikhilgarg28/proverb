@@ -1,0 +1,24 @@
+use std::partial::Slot;
+use foundation::mem::{map_array, map_array_at, same_array};
+use std::logical::{sym, trans};
+logic fn init_at<T: ?Discard + ?Send, const N: usize>(y: Snap<[T; N]>, i: Nat, h: @(i < N)) ->
+    @(map_array<T, Slot<T>, N>(y, |v: Snap<T>| Slot::Init(v))[i] === Slot::Init(y[i])) {
+    map_array_at<T, Slot<T>, N>(y, |v: Snap<T>| Slot::Init(v), i, h)
+}
+logic fn init_injective<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[T; N]>, y: Snap<[T; N]>,
+    eq: @(map_array<T, Slot<T>, N>(x, |v: Snap<T>| Slot::Init(v)) === map_array<T, Slot<T>, N>(y, |v: Snap<T>| Slot::Init(v))),
+) -> @(x === y) {
+    let point: @(forall |i: Nat| i < N ==> x[i] === y[i]) =
+        |i: Nat, h| {
+            let a = map_array<T, Slot<T>, N>(x, |v: Snap<T>| Slot::Init(v));
+            let b = map_array<T, Slot<T>, N>(y, |v: Snap<T>| Slot::Init(v));
+            let same: @(a === b) = eq;
+            let left: @(a[i] === Slot::Init(x[i])) = init_at<T, N>(x, i, h);
+            let right: @(b[i] === Slot::Init(y[i])) = init_at<T, N>(y, i, h);
+            let hit: @(a[i] === b[i]) = std::logical::congr(same, |q: Snap<[Slot<T>; N]>| q[i]);
+            let both: @(Slot::Init(x[i]) === Slot::Init(y[i])) = trans(sym(left), trans(hit, right));
+            _
+        };
+    same_array<T, N>(x, y, point)
+}

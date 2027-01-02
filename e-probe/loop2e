@@ -1,0 +1,70 @@
+use foundation::logical::{List, length, read_at, modify, written, kept};
+
+logic fn extended<X: Logical + Copy + ?Send>(
+    xs: List<X>, i: Nat, v: X, want: X, hit: @(v === want), hi: @(i < length(xs)),
+    prev: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| read_at(xs, j, b) === want),
+) -> @(forall |j: Nat| j < i + 1 ==> forall |b: @(j < length(modify(xs, i, |_x: X| v)))|
+        read_at(modify(xs, i, |_x: X| v), j, b) === want) {
+    |j, _h| if decide!(j < i) {
+        |b| trans(kept(xs, i, |_x: X| v, j)(_, _, b), prev(j, _, _))
+    } else {
+        let eq: @(i === j) = _;
+        let head: @(forall |b: @(i < length(modify(xs, i, |_x: X| v)))|
+            read_at(modify(xs, i, |_x: X| v), i, b) === want) =
+            |b| trans(written(xs, i, |_x: X| v)(hi, b), hit);
+        subst(eq, |k: Nat| forall |b: @(k < length(modify(xs, i, |_x: X| v)))|
+            read_at(modify(xs, i, |_x: X| v), k, b) === want, head)
+    }
+}
+pub fn internal_repeat<T: Partible, const N: usize>() -> (out: [T::Partial; N])
+    gives(@(forall |j: Nat| j < N ==> snap!(out)[j] === T::nothing()))
+{
+    let mut a: [Slot<T::Partial>; N] = [Slot::Uninit; N];
+    let mut i = 0usize;
+    let wrap: Snap<T::Partial> -> Snap<Slot<T::Partial>> = |x: Snap<T::Partial>| Slot::Init(x);
+    let v = wrap(T::nothing());
+    let mut within: @(i <= N) = _;
+    let mut prefix: @(forall |j: Nat| j < i ==> j < N ==> snap!(a)[j] === v) =
+        |_j, _h, _b| unreachable(_);
+    let mut empty: @(forall |j: Nat| i <= j ==> j < N ==> snap!(a)[j] === Slot::Uninit) = _;
+    while i < N gives(@(i === N)) {
+        let xs: List<Snap<Slot<T::Partial>>> = a.element_snapshots();
+        let size: @(length(xs) === N) = a.snapshot_size();
+        let hi: @(i < length(xs)) = _;
+        let item = T::uninit();
+        let here = wrap(snap!(item));
+        let before: @(snap!(a)[i] === Slot::Uninit) = empty(model!(i), _, _);
+        a[i] = Slot::Init(item);
+        let earlier: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| read_at(xs, j, b) === v) =
+            |j, h, b| prefix(j, h, _);
+        let _length_after = foundation::logical::modified_length(xs, model!(i), |_q: Snap<Slot<T::Partial>>| here);
+        let longer: @(forall |j: Nat| j < i + 1 ==> forall |b: @(j < length(modify(xs, model!(i), |_q: Snap<Slot<T::Partial>>| here)))| read_at(modify(xs, model!(i), |_q: Snap<Slot<T::Partial>>| here), j, b) === v) = extended(xs, model!(i), here, v, _, hi, earlier);
+        let next: @(forall |j: Nat| j < i + 1 ==> j < N ==> snap!(a)[j] === v) =
+            |j, h, k| longer(j, h, _);
+        let rest: @(forall |j: Nat| i + 1 <= j ==> j < N ==> snap!(a)[j] === Slot::Uninit) =
+            |j, h, k| {
+                let kept_at: @(snap!(a)[j] === read_at(xs, j, _)) =
+                    kept(xs, model!(i), |_q: Snap<Slot<T::Partial>>| here, j)(_, _, _);
+                trans(kept_at, empty(j, _, k))
+            };
+        i += 1;
+        within = _;
+        prefix = next;
+        empty = rest;
+    }
+    let x = snap!(a);
+    let full: @(forall |j: Nat| j < N ==> matches!(x[j], Slot::Init(_))) =
+        |j, h| {
+            let _at = prefix(j, _, h);
+            _
+        };
+    let out = a.finish();
+    let image: @(forall |j: Nat| j < N ==> x[j] === Slot::Init(snap!(out)[j])) = _;
+    let each: @(forall |j: Nat| j < N ==> snap!(out)[j] === T::nothing()) =
+        |j, h| {
+            let _at = prefix(j, _, h);
+            let _read = image(j, h);
+            _
+        };
+    out
+}

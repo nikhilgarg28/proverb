@@ -1,0 +1,7 @@
+use std::partial::Slot;
+open logic fn empty<T: ?Discard + ?Send, const N: usize>() -> Snap<[Slot<T>; N]> {
+    [Slot::Uninit; N]
+}
+fn make<T: ?Discard + ?Send, const N: usize>() -> (s: [Slot<T>; N]) gives(@(snap!(s) === empty<T, N>())) {
+    [Slot::Uninit; N]
+}

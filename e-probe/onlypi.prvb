@@ -1,0 +1,4 @@
+fn probe<T: ?Discard + ?Send, const N: usize>() {
+    let point: @(forall |y: Snap<[T; N]>| forall |i: Nat| i < N ==> y[i] === y[i]) =
+        |y, i, h| _;
+}

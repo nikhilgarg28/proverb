@@ -82,18 +82,35 @@ struct Leaves {
     library: Tokens,
     needs: Tokens,
     empty: Tokens,
+    init_steps: Tokens,
+    init_args: Tokens,
     filled: Tokens,
     proofs: Tokens,
     count: usize,
 }
 
 impl Leaves {
+    fn array(&mut self, path: &Tokens, n: &Tokens) {
+        let lib = &self.library;
+        self.needs.splice(&quote!("@(forall |i: Nat| i <" [n] "==> matches!(snap!(self)." [path] "[i]," [lib] "::partial::Slot::Init(_))),"));
+        let empty = quote!("@(forall |i: Nat| i <" [n] "==> snap!(p)." [path] "[i] ===" [lib] "::partial::Slot::Uninit)");
+        let proof = Tokens::ident(format!("empty{}", self.count));
+        self.empty.splice(&quote!([empty] ","));
+        self.init_steps
+            .splice(&quote!("let" [proof] ":" [empty] "= _;"));
+        self.init_args.splice(&quote!([proof] ","));
+        self.filled.splice(&quote!(", @(forall |i: Nat| i <" [n] "==> snap!(self)." [path] "[i] ===" [lib] "::partial::Slot::Init(snap!(v)." [path] "[i]))"));
+        self.proofs.splice(&quote!(", _"));
+        self.count += 1;
+    }
+
     fn add(&mut self, path: &Tokens) {
         let lib = &self.library;
         self.needs
             .splice(&quote!("@(matches!(self." [path] ", " [lib] "::partial::Slot::Init(_))),"));
         self.empty
             .splice(&quote!("@(p." [path] "=== " [lib] "::partial::Slot::Uninit),"));
+        self.init_args.splice(&quote!("_,"));
         // State the equality in the field's model. For example a caller
         // asking about a u32 field needs the number, not its snapshot.
         self.filled.splice(&quote!(
@@ -141,9 +158,16 @@ fn nested_empty(
         } else {
             let proof = Tokens::ident(format!("leaf{}", leaves.count));
             bindings.splice(&quote!(","[proof]));
-            leaves.add(&leaf);
-            let lib = &leaves.library;
-            quote!([lib] "::partial::Slot::Uninit")
+            if ty.kind() == K::ArrayType {
+                let n = Tokens::capture(ty.children().filter(|c| !c.is_token()).nth(1)?, &input);
+                leaves.array(&leaf, &n);
+                let lib = &leaves.library;
+                quote!("[" [lib] "::partial::Slot::Uninit;" [n] "]")
+            } else {
+                leaves.add(&leaf);
+                let lib = &leaves.library;
+                quote!([lib] "::partial::Slot::Uninit")
+            }
         };
         fields.splice(&quote!([name] ":" [init] ","));
     }
@@ -240,6 +264,10 @@ pub(super) fn expand(
     let mut value = Tokens::default();
     let mut parts = Vec::new();
     let mut equations = Tokens::default();
+    let mut opens = Tokens::default();
+    let mut originals = Vec::new();
+    let mut scalar_equalities = Tokens::default();
+    let mut has_array = false;
     let mut full_fields = Tokens::default();
     let mut close_args = Tokens::default();
     let mut finish_args = Tokens::default();
@@ -276,8 +304,10 @@ pub(super) fn expand(
         let slot;
         let image;
         let forward;
+        let returned;
         finish_args.splice(&quote!([evidence] ","));
         if let Some(child) = derived(world, id, ty) {
+            returned = quote!([lib] "::logical::sym(" [t] "::returns(v." [field] "))");
             // Name a local companion directly. An unresolved associated
             // projection can otherwise include this very struct among its
             // potential representations during the size-cycle check.
@@ -308,7 +338,38 @@ pub(super) fn expand(
             moves.splice(
                 &quote!("let" [part] "# (" [evidence] [bindings] ") = self." [field] ".finish();"),
             );
+        } else if ty.kind() == K::ArrayType {
+            let mut children = ty.children().filter(|c| !c.is_token());
+            let elem = Tokens::capture(children.next()?, input);
+            let n = Tokens::capture(children.next()?, input);
+            let params = quote!("<" [elem] "," [n] ">");
+            let partial = quote!([lib] "::partial");
+            slot = quote!("[" [partial] "::Slot<" [elem] ">;" [n] "]");
+            image = quote!([partial] "::internal_opened" [params] "(v." [field] ")");
+            leaves.array(&field, &n);
+            fields.splice(&quote!([vis] [field] ":" [slot] ","));
+            empty.splice(&quote!([field] ": [" [partial] "::Slot::Uninit;" [n] "],"));
+            nothing.splice(&quote!([field] ": snap!([" [partial] "::Slot::Uninit;" [n] "]),"));
+            full.splice(&quote!("(forall |i: Nat| i <" [n] "==> matches!(p." [field] "[i]," [partial] "::Slot::Init(_)))"));
+            opened.splice(&quote!([field] ":" [image] ","));
+            value.splice(&quote!([field] ":" [partial] "::internal_array_value" [params] "(p." [field] ", _),"));
+            opens.splice(&quote!("let" [part] "=" [partial] "::internal_array_opens" [params] "(v." [field] ");"));
+            has_array = true;
+            returned = quote!([lib] "::logical::sym(" [partial] "::internal_array_returns" [params] "(v." [field] "))");
+            close_args.splice(
+                &quote!([partial] "::internal_array_closes" [params] "(p." [field] ", _),"),
+            );
+            equations.splice(&quote!([evidence] ": @(" [image] "=== p." [field] "),"));
+            forward = quote!([lib] "::logical::sym(" [evidence] ")");
+            let point = Tokens::ident(format!("point{}", parts.len()));
+            moves.splice(&quote!("let" [part] "# (" [point] ") = self." [field] ".finish();"
+                "let" [evidence] "=" [partial] "::internal_array_image" [params] "(p." [field] ",snap!(" [part] ")," [point] ");"));
         } else {
+            // internal_apply learns its two arguments from the equation.
+            // A hole alone does not name either field.
+            returned = Tokens::ident(format!("same{}", parts.len()));
+            scalar_equalities
+                .splice(&quote!("let" [returned] ": @(p." [field] "=== q." [field] ") = _;"));
             slot = quote!([lib] "::partial::Slot<" [t] ">");
             image = quote!([lib] "::partial::Slot::Init(v." [field] ")");
             leaves.add(&field);
@@ -327,29 +388,57 @@ pub(super) fn expand(
             forward = evidence;
         }
         finish.splice(&quote!([field] ":" [part] ","));
+        originals.push((quote!([field]), t, returned));
         parts.push((field, slot, forward));
     }
     let Leaves {
         needs,
         empty: guarantees,
+        init_steps,
+        init_args,
         filled,
         proofs,
         ..
     } = leaves;
-    let restore = restore_proof(lib, &companion, &original, &args, &parts);
+    let restore = restore_proof(
+        lib,
+        &companion,
+        &quote!("let q: Snap<Self> =" [original] [args] "::opened(v);"),
+        &parts,
+    );
+    let returns = if has_array {
+        restore_proof(
+            lib,
+            &original,
+            &quote!(
+                "let p = v; let q = Self::value(Self::opened(v), Self::opens(v));"
+                    [scalar_equalities]
+            ),
+            &originals,
+        )
+    } else {
+        quote!("_")
+    };
     if full.is_empty() {
         full = quote!("true");
     }
     // The trait signature requires exactly one guarantee. Only an
     // inherent wrapper can also state the empty facts for each leaf.
     // An author's own uninit always takes precedence.
+    let init = if init_steps.is_empty() {
+        quote!([companion] "{" [empty] "}")
+    } else {
+        quote!("let p =" [companion] "{" [empty] "};"
+            "let eq: @(snap!(p) === Self::nothing()) = _;"
+            [init_steps] "p # (" [init_args] "eq)")
+    };
     let constructor = if own_uninit {
         Tokens::default()
     } else {
         quote!(
         "impl" [written] [original] [args] "{"
         [public] "fn uninit() -> (p:" [companion] [args] ") gives(" [guarantees] "@(snap!(p) === Self::nothing())) {"
-        [companion] "{" [empty] "} } }"
+        [init] "} }"
         )
     };
     Some(quote!(
@@ -363,10 +452,10 @@ pub(super) fn expand(
         "open logic fn full(p: Snap<" [companion] [args] ">) -> Prop {" [full] "}"
         "open logic fn opened(v: Snap<Self>) -> Snap<" [companion] [args] "> {" [companion] "{" [opened] "} }"
         "open logic fn value(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> Snap<Self> {" [full_fields] [original] "{" [value] "} }"
-        "logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) { _ }"
+        "logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) {" [opens] "_ }"
         "logic fn closes(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) {"
         [full_fields] [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
-        "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }"
+        "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {" [returns] " }"
         "}"
         "impl" [written] [companion] [args] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
@@ -384,8 +473,7 @@ pub(super) fn expand(
 fn restore_proof(
     lib: &Tokens,
     companion: &Tokens,
-    original: &Tokens,
-    args: &Tokens,
+    bindings: &Tokens,
     parts: &[(Tokens, Tokens, Tokens)],
 ) -> Tokens {
     if parts.is_empty() {
@@ -419,7 +507,7 @@ fn restore_proof(
     quote!(
         "let make:" [signature] "Snap<Self> =" [lambda] [companion] "{" [fields] "};"
         "let initial: @(make === make) = _;"
-        "let q: Snap<Self> =" [original] [args] "::opened(v);"
+        [bindings]
         [steps] [lib] "::logical::sym(" [proof] ")"
     )
 }
@@ -443,8 +531,7 @@ mod tests {
             restore_proof(
                 &quote!("std"),
                 &quote!("RowPartial"),
-                &quote!("Row"),
-                &Tokens::default(),
+                &quote!("let q = Row::opened(v);"),
                 &parts,
             )
             .text_len()

@@ -1,0 +1,51 @@
+use foundation::logical::{length, read_at, snapshots, List};
+use foundation::mem::{map_slice, map_slice_at, slice_of, slice_of_list, USIZE_MAX};
+
+open logic fn slice_values<T: ?Discard + ?Send>(
+    zero: bool, x: Snap<[Slot<T>]>,
+    test: @(zero <==> length(snapshots(x)) === 0),
+    full: @(forall |i: Nat| i < length(snapshots(x)) ==> matches!(x[i], Slot::Init(_))),
+) -> Snap<[T]> {
+    if zero {
+        let xs: List<Snap<T>> = List::Nil;
+        let nil_size: @(length(xs) === 0) = _;
+        slice_of<T>(xs, _)
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        map_slice<Slot<T>, T>(x, |s: Snap<Slot<T>>| payload<T>(s, seed), _)
+    }
+}
+
+logic fn slice_values_at<T: ?Discard + ?Send>(
+    zero: bool, x: Snap<[Slot<T>]>,
+    test: @(zero <==> length(snapshots(x)) === 0),
+    full: @(forall |i: Nat| i < length(snapshots(x)) ==> matches!(x[i], Slot::Init(_))),
+    y: Snap<[T]>, selected: @(y === slice_values<T>(zero, x, test, full)),
+) -> @(length(snapshots(y)) === length(snapshots(x)) &&
+    (forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === Slot::Init(y[i]))) {
+    if zero {
+        let branch: @(zero === true) = _;
+        let xs: List<Snap<T>> = List::Nil;
+        let nil_len: @(length(xs) === 0) = _;
+        let empty = slice_of_list<T>(xs, _);
+        let nil: @(snapshots(y) === List::Nil) = prove!(_) by |g: Goal| g.substitute().check();
+        let nil_size: @(length(snapshots(y)) === 0) = _;
+        _
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        let f: Snap<Slot<T>> -> Snap<T> = |s: Snap<Slot<T>>| payload<T>(s, seed);
+        let branch: @(zero === false) = _;
+        let bound: @(length(snapshots(x)) <= USIZE_MAX) = _;
+        let eq: @(y === map_slice<Slot<T>, T>(x, f, bound)) = prove!(_) by |g: Goal| g.substitute().check();
+        let mapped = map_slice_at<Slot<T>, T>(x, f, bound, y, eq);
+        let every: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> y[i] === f(x[i])) = _;
+        let point: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === Slot::Init(y[i])) =
+            |i, a, _b| {
+                let hit = recovered<T>(x[i], seed, full(i, a));
+                let at: @(y[i] === f(x[i])) = every(i, a, _b);
+                subst(sym(at), |v: Snap<T>| x[i] === Slot::Init(v), hit)
+            };
+        _
+    }
+}
+

@@ -132,3 +132,13 @@ fn fill_array_and_reborrow_after_a_write() {
 fn repeat_a_fresh_partial_at_a_parameter_length() {
     runs::runs(include_str!("slot-image/repeat.prvb"));
 }
+
+#[test]
+fn derive_keeps_array_fields_indexable() {
+    runs::runs(include_str!("slot-image/array-field.prvb"));
+}
+
+#[test]
+fn fill_slice_and_borrow() {
+    runs::runs(include_str!("slot-image/slice-loop.prvb"));
+}
