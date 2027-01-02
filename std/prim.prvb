@@ -240,7 +240,28 @@ impl i128 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 127) || n >= pow(2, 127))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 127) <= n && n < pow(2, 127)) {
+        let outside: @((n < 0 - pow(2, 127) || n >= pow(2, 127)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 127) || n >= pow(2, 127))) =
+            |h: @(n < 0 - pow(2, 127) || n >= pow(2, 127))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i128" })]
@@ -1527,7 +1548,28 @@ impl i16 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 15) || n >= pow(2, 15))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 15) <= n && n < pow(2, 15)) {
+        let outside: @((n < 0 - pow(2, 15) || n >= pow(2, 15)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 15) || n >= pow(2, 15))) =
+            |h: @(n < 0 - pow(2, 15) || n >= pow(2, 15))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i16" })]
@@ -2757,7 +2799,28 @@ impl i32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 31) || n >= pow(2, 31))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 31) <= n && n < pow(2, 31)) {
+        let outside: @((n < 0 - pow(2, 31) || n >= pow(2, 31)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 31) || n >= pow(2, 31))) =
+            |h: @(n < 0 - pow(2, 31) || n >= pow(2, 31))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i32" })]
@@ -4025,7 +4088,28 @@ impl i64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 63) || n >= pow(2, 63))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 63) <= n && n < pow(2, 63)) {
+        let outside: @((n < 0 - pow(2, 63) || n >= pow(2, 63)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 63) || n >= pow(2, 63))) =
+            |h: @(n < 0 - pow(2, 63) || n >= pow(2, 63))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i64" })]
@@ -5299,7 +5383,28 @@ impl i8 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 7) || n >= pow(2, 7))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 7) <= n && n < pow(2, 7)) {
+        let outside: @((n < 0 - pow(2, 7) || n >= pow(2, 7)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 7) || n >= pow(2, 7))) =
+            |h: @(n < 0 - pow(2, 7) || n >= pow(2, 7))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i8" })]
@@ -6522,7 +6627,28 @@ impl isize {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(
+        n: Int,
+        flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, 63) || n >= pow(2, 63))),
+        no: @(!flag),
+    ) -> @(0 - pow(2, 63) <= n && n < pow(2, 63)) {
+        let outside: @((n < 0 - pow(2, 63) || n >= pow(2, 63)) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, 63) || n >= pow(2, 63))) =
+            |h: @(n < 0 - pow(2, 63) || n >= pow(2, 63))| {
+                let impossible = outside(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.isize" })]

@@ -492,6 +492,15 @@ fn checked_capacity_products_reject_overflow() {
 }
 
 #[test]
+fn checked_signed_products_respect_both_bounds() {
+    source::compare(
+        include_str!("source-runs/checked-signed-product.prvb"),
+        "returns 42",
+        true,
+    );
+}
+
+#[test]
 fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
     assert_source_returns_42(include_str!("source-runs/reuse-vec.prvb"));
 }
