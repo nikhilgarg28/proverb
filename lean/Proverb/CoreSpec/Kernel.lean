@@ -8662,7 +8662,7 @@ def signatureParts (sig : FnSig KTm KTy) : List Part :=
 /-- The parts of a trait after its head, other than its members. A bound on an
 associated type may name the type's own logical parameters. -/
 def traitParts (t : TraitDecl) : List Part :=
-  boundParts (t.supers ++ t.superDicts) ++
+  .term t.interface :: boundParts (t.supers ++ t.superDicts) ++
   t.assocBounds.flatMap (fun (N, b) => .within (((t.assocParams.lookup N).getD []).map (·.1)) :: boundParts [b]) ++
   t.assocParams.flatMap fun (_, ps) => ps.zipIdx.flatMap fun ((_, T), i) => [.within ((ps.take i).map (·.1)), .type T]
 

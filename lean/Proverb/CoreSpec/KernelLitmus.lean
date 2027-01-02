@@ -5229,6 +5229,7 @@ def declarationScopeCases : List TraitCase :=
   let claim (x : KTm) : KTy := .ty (eq boolTy x T)
   let tag (k : KTm) : Ty := .named "Tag" [] [k] []
   let scope := "core.syntax.decls"
+  let one (x : KTm) : KTy := .ty (eq (c "Nat") x (.nat 1))
   let yes : S := .ret (.const (.bool true)) []
   let get := ("pair_get", pairGetSig)
   let getBody := ("pair_get", pairGetBody)
@@ -5311,7 +5312,24 @@ def declarationScopeCases : List TraitCase :=
     { plain "the evidence in a field's type names an undeclared type" with
       structs := [holder (.ptr (.assoc "Flag" "Out" [pair] [] [.impl "flag_wrap" [.param "U"] [] []]))] },
     { plain "a trait value type's logical binder names itself" with
-      structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] } ]
+      structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] },
+    -- `trait Loose { logic fn fact() -> Pf<Z == 1>; }`, and a function `<const Z: usize, T: Loose>`
+    { name := "a trait's interface names an index of its implementation and a const parameter of a function", expect := scope
+      structs := [{ name := "Own", indices := [("i", nat), ("h", one (v "i"))], fields := [("b", .bool)], proofIndices := ["h"] }]
+      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }]
+      impls := [flagImpl, { name := "loose_own", ty := .named "Own" [] [v "Z", v "h"] [], trait := "Loose"
+                            indices := [("Z", nat), ("h", one (v "Z"))], witness := v "h" }]
+      fns := [get, ("bad", {
+        typeParams := [{ name := "Z", const := true }, { name := "T", bounds := ["Loose"] }]
+        ret := .owned .bool, gives := [("pf", one (v "Z"))] })]
+      bodies := [getBody, ("bad", .ret (.const (.bool true)) [.term (v "T::Loose")])]
+      sig := { ret := .owned .bool, gives := [("pf", one (.nat 2))] }
+      body := .var "s" .bool (.assign (loc "s")
+        (.call { callee := .fn "bad", types := [.const (.lit 2), .named "Own" [] [.nat 1, refl (c "Nat") (.nat 1)] []]
+                 evidence := [.impl "loose_own" [] [.nat 1, refl (c "Nat") (.nat 1)] []] } [] [] ["q"] [])
+        (.ret (.const (.bool false)) [.term (v "q")])) },
+    { plain "a trait's interface names an undeclared variable" with
+      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }] } ]
 
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,

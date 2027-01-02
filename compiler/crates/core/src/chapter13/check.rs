@@ -10478,6 +10478,7 @@ fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::Tra
     };
     let bounds = t.supers.iter().chain(&t.super_dicts);
     let parts = (head_parts(lead, &t.indices))
+        .chain(std::iter::once(Part::Term(&t.interface)))
         .chain(bound_parts(bounds))
         .chain(
             (t.assoc_bounds.iter())
