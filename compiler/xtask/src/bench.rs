@@ -1000,11 +1000,11 @@ fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
 }
 
 /// Instructions executed by one check, counted by valgrind; `None` if
-/// valgrind is not installed or the program could not make the measurement.
-/// Unlike a time, the count is the same from one
+/// valgrind is not installed or the program could not make the measurement,
+/// with the reason printed. Unlike a time, the count is the same from one
 /// run to the next on one machine and one build.
 fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
-    let out = Command::new("valgrind")
+    let counted = Command::new("valgrind")
         .arg("--tool=callgrind")
         // only the total is read, and two counts can run at once
         .arg("--callgrind-out-file=/dev/null")
@@ -1019,31 +1019,56 @@ fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
         .arg(file)
         .args([which, "1", "once"])
         .output()
-        .ok()?;
-    // a program that does not know `bench-one`, or cannot read the file,
-    // fails or counts nothing: that is no measurement
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr);
-        let last: Vec<_> = said.lines().rev().take(5).collect();
-        eprintln!("counting `{which}` ended with {}:", out.status);
-        last.iter().rev().for_each(|l| eprintln!("  {l}"));
-        return None;
-    }
-    measured_instructions(which, &out.stdout, &out.stderr)
+        .map_err(|e| format!("valgrind did not start: {e}"))
+        .and_then(|out| {
+            // a program that does not know `bench-one`, or cannot read the
+            // file, fails or counts nothing: that is no measurement
+            if !out.status.success() {
+                return Err(format!("it ended with {}{}", out.status, tail(&out.stderr)));
+            }
+            measured_instructions(which, &out.stdout, &out.stderr)
+        });
+    counted
+        .map_err(|why| {
+            eprintln!(
+                "counting `{which}` of `{}` with {} failed: {why}",
+                file.display(),
+                exe.display()
+            );
+        })
+        .ok()
 }
 
-fn measured_instructions(which: &str, stdout: &[u8], stderr: &[u8]) -> Option<u64> {
-    let measurement = serde_json::from_slice::<Value>(stdout).ok()?;
+/// The last lines a program wrote, each on a line of its own.
+fn tail(written: &[u8]) -> String {
+    let said = String::from_utf8_lossy(written);
+    let last: Vec<_> = said.lines().rev().take(8).collect();
+    last.iter().rev().map(|l| format!("\n  {l}")).collect()
+}
+
+fn measured_instructions(which: &str, stdout: &[u8], stderr: &[u8]) -> Result<u64, String> {
+    let measurement = serde_json::from_slice::<Value>(stdout)
+        .map_err(|e| format!("its output is no measurement ({e}){}", tail(stdout)))?;
     if which == "chapter13" && measurement["accepted"] != true {
-        return None;
+        return Err(format!(
+            "the program was rejected: {}",
+            measurement["error"]
+        ));
     }
     let per = measurement["per"].as_u64().unwrap_or(1);
-    String::from_utf8_lossy(stderr)
+    let said = String::from_utf8_lossy(stderr);
+    let total = said
         .lines()
         .find_map(|l| l.split("Collected :").nth(1))
-        .and_then(|n| n.trim().parse::<u64>().ok())
-        .map(|n| n / per)
-        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("valgrind reported no total{}", tail(stderr)))?;
+    match total.trim().parse::<u64>() {
+        Ok(n) if n / per > 0 => Ok(n / per),
+        _ => Err(format!(
+            "valgrind counted `{}` instructions over {per}{}",
+            total.trim(),
+            tail(stderr)
+        )),
+    }
 }
 
 fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
@@ -1300,10 +1325,16 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let std_here = count_std(&exe);
     let Some(mut here): Option<Vec<u64>> = files
         .iter()
-        .map(|(_, f, which)| instructions(&exe, f, which))
+        .map(|(name, f, which)| {
+            let count = instructions(&exe, f, which);
+            if count.is_none() {
+                eprintln!("error: row `{name}` was lost");
+            }
+            count
+        })
         .collect()
     else {
-        eprintln!("error: instructions could not be counted; is valgrind installed?");
+        eprintln!("error: instructions could not be counted; the reason is above");
         return false;
     };
 
@@ -1401,8 +1432,9 @@ mod tests {
     #[test]
     fn a_rejected_core_program_is_not_a_measurement() {
         let count = |out| measured_instructions("chapter13", out, b"Collected : 1234");
-        assert_eq!(count(br#"{"accepted":false}"#), None);
-        assert_eq!(count(br#"{"accepted":true}"#), Some(1234));
+        let why = count(br#"{"accepted":false,"error":"no proof"}"#).unwrap_err();
+        assert!(why.contains("no proof"), "{why}");
+        assert_eq!(count(br#"{"accepted":true}"#), Ok(1234));
     }
 
     #[test]
