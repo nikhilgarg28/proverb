@@ -1,0 +1,7 @@
+//~ question: Can a consuming pattern discard a middle element?
+//~ spec: ops.pat.array.skip
+//~ rfc: 0208
+
+struct Job { id: u32 }
+fn ends(a: [Job; 3]) -> (Job, Job) { let [x, .., y] = a; (x, y) }
+fn main() {}

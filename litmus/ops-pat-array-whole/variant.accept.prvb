@@ -1,0 +1,9 @@
+//~ question: Can a variant supply an owned array?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+struct Job { id: u32 }
+fn take(a: Option<[Job; 2]>) -> Option<(Job, Job)> {
+    match a { Some([x, y]) => Some((x, y)), None => None }
+}
+fn main() {}

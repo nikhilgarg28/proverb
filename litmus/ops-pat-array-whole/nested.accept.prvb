@@ -1,0 +1,7 @@
+//~ question: Can a pattern consume both the outer and inner arrays?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+struct Job { id: u32 }
+fn take(a: [[Job; 2]; 2]) -> (Job, Job) { let [[x, y], _] = a; (x, y) }
+fn main() {}

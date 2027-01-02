@@ -1,0 +1,8 @@
+//~ question: Can a consuming pattern skip a linear element?
+//~ spec: ops.pat.array.skip
+//~ rfc: 0208
+
+#[derive(!Discard)]
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> Job { let [x, ..] = a; x } //~ error[P0245]: the omitted element is linear
+fn main() {}

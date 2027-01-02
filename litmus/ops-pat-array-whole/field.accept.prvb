@@ -1,0 +1,8 @@
+//~ question: Can a movable field supply the whole array?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+struct Job { id: u32 }
+struct Batch { jobs: [Job; 2], id: u32 }
+fn take(h: Batch) -> (Job, Job, u32) { let [x, y] = h.jobs; (x, y, h.id) }
+fn main() {}

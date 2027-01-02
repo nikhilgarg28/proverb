@@ -1,0 +1,11 @@
+//~ question: May the source be used after a consuming pattern?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+//~ if-run: Each job would have two owners.
+
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> (Job, Job, [Job; 2]) {
+    let [x, y] = a;
+    (x, y, a) //~ error[P0310]: the array has already been moved
+}
+fn main() {}
