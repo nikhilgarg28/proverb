@@ -4804,7 +4804,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
-    runtime_parameters_in_logic(&mut sigs);
+    runtime_parameters_in_logic(&mut sigs, resolved);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.foreign_adt = resolved.world.lang_item("foreign");
     sigs.box_adt = resolved.world.lang_item("box");
@@ -4963,12 +4963,63 @@ pub(crate) fn explicit_supers(
     }
 }
 
+const LOGIC_RECEIVER_HELP: &str =
+    "write `self: ModelOf<Self>` for the model or `self: Snap<Self>` for the snapshot";
+
+// Only the trait or impl header can authorize a bare receiver. Method
+// bounds do not establish this property for the declaring type.
+fn logical_receiver(sigs: &Sigs, f: &FnSig, ty: Ty) -> bool {
+    if f.trait_owner.is_some() {
+        return f.generics.first().is_some_and(|g| g.logical);
+    }
+    match sigs.interner.global_kind(ty) {
+        Kind::Param(i) => f.owner.is_some_and(|id| {
+            let imp = &sigs.impls[id.0 as usize];
+            imp.generics.get(i as usize).is_some_and(|g| g.logical)
+                || imp.bounds.iter().any(|b| {
+                    b.receiver == ty
+                        && sigs
+                            .traits
+                            .get(&b.interface)
+                            .and_then(|tr| tr.generics.first())
+                            .is_some_and(|g| g.logical)
+                })
+        }),
+        Kind::Tuple(xs) => sigs
+            .interner
+            .global_list(xs)
+            .iter()
+            .all(|&t| logical_receiver(sigs, f, t)),
+        k => sigs.logical_value(k),
+    }
+}
+
+// Compare the resolved forms so that aliases work. Snap<bool> reduces
+// to bool, and a static handle observes the value it leads to.
+fn written_logic_receiver(sigs: &Sigs, ty: Ty, written: Ty) -> bool {
+    let store = &sigs.interner;
+    let kind = store.global_kind(written);
+    if let Kind::Associated(tr, _, args, _) = kind {
+        return Some(tr) == sigs.model_trait && store.global_list(args) == [ty];
+    }
+    let mut target = ty;
+    while let Kind::Std(Std::Static, args) = store.global_kind(target) {
+        target = store.global_list(args)[0];
+    }
+    match kind {
+        Kind::Std(Std::Snap, args) => store.global_list(args) == [target],
+        Kind::Unknown | Kind::Error => true,
+        _ => written == target && (kind == Kind::Bool || sigs.logical_value(kind)),
+    }
+}
+
 /// A logical signature names a run-time type parameter only through its
 /// model (`types.logical.model`): a by-value parameter or result whose
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
+pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs, resolved: &Resolved) {
+    let mut receivers = Vec::new();
     let mut found = Vec::new();
     for f in sigs.pending_functions().filter(|f| f.logic) {
         let logical = |i: u32| -> bool {
@@ -4986,6 +5037,22 @@ pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
                             .is_some_and(|s| s.logical)
                 })
         };
+        // Check after inheriting the header bounds, including Logical
+        // reached through supertraits. Generated functions have no self token.
+        if let Some((Mode::Val, token)) = f.receiver
+            && let Some(ty) = f.self_ty
+            && !f
+                .written_receiver
+                .is_some_and(|r| written_logic_receiver(sigs, ty, r))
+            && !logical_receiver(sigs, f, ty)
+        {
+            let at = resolved.world.file(f.file).parsed.tree.node(token);
+            if at.kind() == K::SelfLower
+                && at.parent().is_some_and(|p| p.child(K::RefType).is_none())
+            {
+                receivers.push((f.file, at.span(), f.written_receiver.is_some()));
+            }
+        }
         let written = f
             .params
             .iter()
@@ -5002,6 +5069,22 @@ pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
                 found.push((f.file, f.generics[i as usize].name.clone(), span));
             }
         }
+    }
+    for (file, span, written) in receivers {
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::LOGIC_REFERENCE,
+                "write the receiver type of this logic fn",
+                span,
+                if written {
+                    "this receiver must be the model or snapshot of `Self`"
+                } else {
+                    "bare `self` requires a logical type"
+                },
+            )
+            .help(LOGIC_RECEIVER_HELP),
+        ));
     }
     for (file, name, span) in found {
         sigs.diags.push((
@@ -7054,9 +7137,7 @@ fn function(
                                 p.span(),
                                 "a logical receiver must be a value",
                             )
-                            .help(
-                                "write `self` for the model or `self: Snap<Self>` for the snapshot",
-                            ),
+                            .help(LOGIC_RECEIVER_HELP),
                         ));
                         continue;
                     }
