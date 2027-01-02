@@ -1290,6 +1290,48 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 
 /-! ## Programs -/
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. In a
+  shared static, also the one content of a cell. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- The address of the static `x`, declared before the static this is in. At
+  the type `static [T]`, of an array as a slice of all its elements. -/
+  | address (x : String)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  /-- Only at the root of the initializer. -/
+  | run (f : String) (x : Datum)
+  | absent | unwritten | null | empty
+  | pointer (o : Operand KTm KTy)
+  | proof (t : KTm)
+  deriving Inhabited
+
+private def staticBase : Place KTm KTy → List String
+  | .stat x => [x]
+  | .loc _ => []
+  | .field p _ | .elem p .. | .range p .. | .fixed p .. | .payload p _ | .anyPayload p => staticBase p
+
+/-- The statics whose addresses the data holds. -/
+partial def Datum.addresses : Datum → List String
+  | .pointer (.staticAddr p) => staticBase p
+  | .const _ | .absent | .unwritten | .null | .empty | .proof _ | .pointer _ => []
+  | .run _ x => x.addresses
+  | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
+  | .repeated x | .within _ x => x.addresses
+  | .address x => [x]
+
+#guard (Datum.run "make" (.fields [.pointer (.staticAddr (.field (.stat "TABLE") "x"))])).addresses == ["TABLE"]
+
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
 abbrev Bound := CoreSpec.Bound KTm KTy
@@ -1524,6 +1566,8 @@ def Condition.prop (d : Condition) (x : KTm) : Option KTm := do
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  /-- Resolved language item, like oneThread. -/
+  root : Option String := none
   /-- What its proof fields say of its numbers (`core.check.spare`). -/
   conditions : List Condition := []
   fixedLayout : Bool := false
@@ -1625,6 +1669,8 @@ structure StaticDecl where
   ty : Ty
   init : Datum
   mutable : Bool := false
+  /-- ThreadLocal<T> stores T. No term denotes its per-thread contents. -/
+  thread : Bool := false
   /-- `static X: T = c` where `T` holds a cell (`static.shared`): its value
   may change while it is lent with `&`. Only the function that gives its
   place names it (`MemOp.sharedStatic`), and no proof knows its value. -/
@@ -7510,7 +7556,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
   match d with
   | .address x => do
     let .static U := T | throw "the initializer has another type"
-    let some d := P.statics.find? fun d => d.name == x && !d.mutable && !d.shared
+    let some d := P.statics.find? fun d => d.name == x && !d.mutable && !d.shared && !d.thread
       | throw "the initializer is not the address of an immutable static"
     let V := normTy P d.ty
     match U, V with
@@ -7548,6 +7594,8 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := 
     let .array U n@(.lit _) := T | throw "the initializer has another type"
     return K.repeated U (← datumValue P U x m shared) n
   | .within m x => datumValue P T x (some m) shared
+  | .run .. | .absent | .unwritten | .null | .empty | .pointer _ | .proof _ =>
+    throw "only the data of a run can contain this form"
 
 /-- The value of the immutable static `d`, which `check` has found to have
 one. -/
@@ -7595,7 +7643,7 @@ def decls (P : Program) : Decls KTm KTy where
       let e ← P.enums.find? (fun e => e.name == n && e.union)
       e.variantsAt P (image P) (modelImage P) (modelFn P) ts es
     | _ => none
-  statics x := (P.statics.find? fun d => d.name == x && !d.shared).map fun d =>
+  statics x := (P.statics.find? fun d => d.name == x && !d.shared && !d.thread).map fun d =>
     (d.ty, if d.mutable then staticMutValue P d else staticValue P d)
   staticMut x := P.statics.any fun d => d.name == x && d.mutable
   scopeEnter := scopeMember P "enter"
@@ -9042,6 +9090,151 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
           throw { decl := name, rule := "types.tuple.dependent"
                   detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
 
+/-! ## Statics made by a checked run (RFC 0243) -/
+
+namespace Made
+
+/-- A primitive declaration has an identity in Core. A name or an ABI shape
+is never sufficient evidence that a bodyless call can run. -/
+def supplied : Intrinsic → Bool
+  | .atomic _ => false
+  | .mem op => match op with
+    | .reserveSystem | .returnSystem | .staticMark | .staticStorage | .staticUnmark
+    | .sharedStatic _ | .cellAt | .cellGet | .cellGetMut | .ptrAddress
+    | .tagSet | .tagClear | .tagBits | .sameType => false
+    | .load | .take | .store | .copy | .move | .writeBytes | .via | .viaMut
+    | .offset | .ptrCast | .freshEmpty | .enterInline | .leaveInline | .inlineBytes
+    | .inlineBlock | .sizeOf | .alignOf | .viewStride | .transmute | .common
+    | .coerce | .coerceRef | .coerceMut | .coerceCells | .recast | .grantsAligned
+    | .view | .viewMut | .zeroed | .sliceBound | .staticGet | .cellNew | .cellInto => true
+  | .arith .. | .cmp _ | .not | .neg _ | .convert _ | .drop | .bits _ | .bytes _
+  | .floatBits | .charFrom | .charCode | .abort => true
+
+def members (P : Program) (I m : String) (known : Option String) : List String :=
+  let dflt := (P.traits.find? (·.name == I)).bind (·.defaults.lookup m)
+  let choices := match known with
+    | some i => (P.implNamed i).toList
+    | none => P.impls.filter (·.trait == I)
+  choices.filterMap fun i => i.members.lookup m <|> dflt
+
+def boundMembers (P : Program) (sig : FnSig KTm KTy) : List String :=
+  sig.typeParams.flatMap fun q => q.bounds.flatMap fun b =>
+    ((P.traits.find? (·.name == b.trait)).toList.flatMap (·.members)).flatMap fun (m, _) =>
+      members P b.trait m none
+
+partial def drops (P : Program) (t : Ty) : List String :=
+  let t := normTy P t
+  match t with
+  | .tuple ts _ => ts.flatMap (drops P)
+  | .array u _ => drops P u
+  | .named .. =>
+    let parts := ((storedOf P t).getD []).map (·.2) ++ ((variantsOf P t).getD []).flatMap (·.2)
+    (if hasDropImpl P t then (declaredDrop P t).toList else []) ++ parts.flatMap (drops P)
+  | .param _ | .assoc .. | .any .. =>
+    (P.structs.filterMap (·.drop)) ++ (P.enums.filterMap (·.drop))
+  | _ => []
+
+def targets (P : Program) (t : Target KTm KTy) : List String :=
+  match t.callee with
+  | .fn g => g :: (if (P.sigs.lookup g).any (·.intrinsic == some .drop) then t.types.flatMap (drops P) else [])
+  | .member I _ m _ =>
+    let known := match t.evidence with
+      | .impl i .. :: _ => some i
+      | _ => none
+    members P I m known
+
+/-- A bound of a type introduced by open dispatches through a trait value.
+A declared type parameter instead denotes every matching implementation. -/
+def dynamic (params : List String) (f : Target KTm KTy) : Bool :=
+  match f.callee, f.evidence with
+  | .member .., .bound recv .. :: _ => (tyParamsOf recv).any (!params.contains ·)
+  | _, _ => false
+
+/-- In this Core a proof term cannot name a runtime declaration. The only
+access to a shared static is its sharedStatic primitive. A static mut place
+alone denotes its key. Function addresses carry no body dependency. -/
+partial def calls (P : Program) (params : List String) : Stmt KTm KTy → Option (List String)
+  | .assign _ (.callPtr ..) _ => none
+  | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s =>
+    if dynamic params f then none else (calls P params s).map (targets P f ++ ·)
+  | .enter _ f _ _ _ s =>
+    let exit := (scopeExitOf P f []).toList.flatMap (targets P)
+    if dynamic params f then none else (calls P params s).map ((targets P f ++ exit) ++ ·)
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .release _ _ s | .openAny _ _ _ _ s => calls P params s
+  | .case _ _ arms => (arms.mapM fun a => calls P params a.2.2).map List.flatten
+  | .casePlace _ _ _ arms => (arms.mapM fun a => calls P params a.2).map List.flatten
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => do return (← calls P params b) ++ (← calls P params s)
+  | .ret .. | .retPlaces .. | .jump .. | .continue .. | .break .. | .absurd _ => some []
+
+partial def independent (P : Program) (seen : List String) : List String → Bool
+  | [] => true
+  | g :: todo => Id.run do
+    if seen.contains g then return independent P seen todo
+    let some sig := P.sigs.lookup g | return false
+    if sig.cAbi then return false
+    let body := P.bodies.lookup g <|> ((P.erasedFns.lookup g).bind (·.2))
+    if let some b := body then
+      let some next := calls P (sig.typeParams.map (·.name)) b | return false
+      return independent P (g :: seen) (next ++ todo)
+    if !(sig.intrinsic.elim sig.erased supplied) then return false
+    return independent P (g :: seen) (boundMembers P sig ++ todo)
+
+/-- Root identities are language items, independent of spelling. Use the
+same transitive calculation as Send with each root as its seed. -/
+def rootFree (P : Program) (t : Ty) : Bool :=
+  P.structs.all fun s => s.root.isNone ||
+    isSend { P with oneThread := some s.name, sendTable := none } t
+
+def entry (P : Program) (f : String) : Option Ty := do
+  let sig ← P.fns.lookup f
+  guard (!sig.erased && !sig.cAbi && !sig.dropDef && sig.typeParams.isEmpty && sig.generic.isEmpty &&
+    sig.needs.isEmpty && sig.gives.isEmpty && sig.results == 0 && (P.bodies.lookup f).isSome)
+  match sig.params with
+  | [] => pure ()
+  | [(_, .shr, t@(.named n [] [] []))] =>
+    guard (foreignRight P t && P.structs.any fun s => s.name == n && s.root == some "root.abort")
+  | _ => none
+  let .owned t := sig.ret | none
+  let t := normTy P t
+  guard (!t.isLogical && rootFree P t && independent P [] [f])
+  return t
+
+/-- No term is built from made data. In particular an absent field cannot
+be projected to obtain a proof. Explicit proofs are checked in empty scope. -/
+partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
+  let T := normTy P T
+  let zero := isPhantom P T || (Storage.bytesOf P T).toOption.any (·.1 == 0)
+  if let .proof t := d then
+    let .logical A _ := T | return false
+    return accepted (Kernel.check P [] t A)
+  if let .absent := d then return zero
+  if zero then return false
+  let each (us : List Ty) (xs : List Datum) :=
+    us.length == xs.length && (us.zip xs).all fun (u, x) => shape P u x
+  match d with
+  | .const c => return (constTy c : Chk Ty).toOption == some T
+  | .address _ => return (datumValue P T d).toOption.isSome
+  | .pointer o =>
+    unless o matches .fnAddr .. | .staticAddr _ do return false
+    return (Kernel.checkFn P { ret := .owned T } (.ret o [])).toOption.isSome
+  | .fields xs => return (storedOf P T).any fun fs => each (fs.map (·.2)) xs
+  | .variant v xs =>
+    unless T matches .named .. do return false
+    return ((variantsOf P T).bind (·.lookup v)).any (each · xs)
+  | .array xs =>
+    let .array u (.lit n) := T | return false
+    return n == xs.length && xs.all (shape P u)
+  | .repeated x =>
+    let .array u (.lit _) := T | return false
+    return shape P u x
+  | .null | .empty => return (T matches .ptr _)
+  | .unwritten => return (slotOf P T).isSome
+  | .within .. | .run .. | .proof _ | .absent => return false
+
+end Made
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -9310,7 +9503,15 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }
     unless isDiscardF P 64 stored do
       throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
-    if let .error detail := datumValue P stored d.init (shared := d.shared) then
+    if d.thread && (d.mutable || d.shared) then
+      throw { decl := d.name, rule := "core.check.static.made", detail := "thread-local storage has another storage class" }
+    if let .run f x := d.init then
+      let some R := Made.entry P f
+        | throw { decl := d.name, rule := "core.check.run", detail := "the initializer does not stand on its own" }
+      unless (d.mutable || d.shared || d.thread) && R == normTy P stored &&
+          (!d.mutable || isSend P stored) && Made.shape P stored x do
+        throw { decl := d.name, rule := "core.check.static.made", detail := "the type or data does not match the run" }
+    else if let .error detail := datumValue P stored d.init (shared := d.shared || d.thread) then
       throw { decl := d.name, rule := "core.check.static", detail }
     unless staticAligned P ty do
       throw { decl := d.name, rule := "static.align", detail := s!"its type is aligned to more than {2 ^ staticAlignLog}" }

@@ -393,15 +393,27 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-pub fn datum(d: &Datum) -> String {
-    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+pub fn datum(st: &Store, d: &Datum) -> String {
+    let all = |xs: &[Datum]| {
+        xs.iter()
+            .map(|d| datum(st, d))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match d {
+        Datum::Run { f, x } => format!("run {f} = {}", datum(st, x)),
+        Datum::Absent => "absent".into(),
+        Datum::Unwritten => "unwritten".into(),
+        Datum::Null => "null".into(),
+        Datum::Empty => "empty".into(),
+        Datum::Pointer { o } => operand(st, o),
+        Datum::Proof { t } => format!("proof {}", term(st, t)),
         Datum::Const { c } => constant(c),
         Datum::Fields { xs } => format!("({})", all(xs)),
         Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
         Datum::Array { xs } => format!("[{}]", all(xs)),
-        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
-        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(st, x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(st, x)),
         Datum::Address { x } => format!("&static {x}"),
     }
 }
@@ -1402,13 +1414,14 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
         match (s.mutable, s.shared) {
+            _ if s.thread => "thread ",
             (true, _) => "mut ",
             (_, true) => "shared ",
             _ => "",
         },
         s.name,
         ty(st, &s.ty),
-        datum(&s.init)
+        datum(st, &s.init)
     )
 }
 

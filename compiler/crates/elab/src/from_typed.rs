@@ -3048,6 +3048,7 @@ fn takes_evidence(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
 /// The static that holds a text a function writes out.
 fn text_place(name: &str, value: &str) -> c::StaticDecl {
     c::StaticDecl {
+        thread: false,
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
@@ -4059,6 +4060,7 @@ fn elaborate_with_reads(
         } => {
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
+                thread: false,
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
@@ -4192,6 +4194,7 @@ fn elaborate_with_reads(
                 conditions.extend(reading(given).conditions(st));
             }
             let s = c::StructDecl {
+                root: None,
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 closed: closed_params(&s.type_params),
@@ -8809,10 +8812,11 @@ impl Types<'_> {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
-        value.update(c::print::datum(&init).as_bytes());
+        value.update(c::print::datum(st, &init).as_bytes());
         let name = format!("{PLACED}{}", value.finalize());
         if placed.iter().all(|d| d.name != name) {
             placed.push(c::StaticDecl {
+                thread: false,
                 name: name.clone(),
                 ty,
                 mutable: false,

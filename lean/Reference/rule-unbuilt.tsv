@@ -15,9 +15,9 @@ core.check.fn-address.lifetime	0227	The build comes in steps, and none has finis
 core.check.hold.exit	0227	The build comes in steps, and none has finished this rule.
 core.check.join	0227	The build comes in steps, and none has finished this rule.
 core.check.join.release	0227	The build comes in steps, and none has finished this rule.
-core.check.run	0243	Check that runs stand on their own, including runs in array blocks.
-core.check.static.made	0243	Check the initializer and the shape of the data of a made static.
-core.syntax.static.made	0243	Represent the run and its data in the core.
+core.check.run	0243	Runs in array blocks and their closed arguments remain.
+core.check.static.made	0243	Connect the checked declaration to source initialization and erasure.
+core.syntax.static.made	0243	The source initializer and erasure to runtime data remain.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
 fn.accessor	0227	The build comes in steps, and none has finished this rule.

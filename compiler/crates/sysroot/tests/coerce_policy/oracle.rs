@@ -241,6 +241,7 @@ mod tests {
         let mut p = Program::default();
         for name in ["Local", "Outer", "Public"] {
             p.structs.push(StructDecl {
+                root: None,
                 cell: None,
                 fixed_layout: false,
                 name: name.into(),

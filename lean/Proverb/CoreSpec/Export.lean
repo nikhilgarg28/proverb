@@ -362,7 +362,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for Datum, KTy, OwnModel
+deriving instance ToJson, FromJson for KTy, OwnModel, Datum
 
 /-- A model type whose form is `plain` is written without it. -/
 instance (priority := high) : ToJson OwnModel where
@@ -391,13 +391,17 @@ deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 /-- `shared` is written only when it holds. -/
 instance (priority := high) : ToJson StaticDecl where
   toJson s := match instToJsonStaticDecl.toJson s with
-    | .obj kvs => .obj (if s.shared then kvs else kvs.erase "shared")
+    | .obj kvs =>
+      let kvs := if s.thread then kvs else kvs.erase "thread"
+      .obj (if s.shared then kvs else kvs.erase "shared")
     | j => j
 
 instance (priority := high) : FromJson StaticDecl where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonStaticDecl.fromJson?
-        (.obj (if kvs.contains "shared" then kvs else kvs.insert "shared" (.bool false)))
+    | .obj kvs =>
+      let kvs := if kvs.contains "thread" then kvs else kvs.insert "thread" (.bool false)
+      instFromJsonStaticDecl.fromJson?
+          (.obj (if kvs.contains "shared" then kvs else kvs.insert "shared" (.bool false)))
     | _ => instFromJsonStaticDecl.fromJson? j
 
 instance (priority := high) : ToJson Impl where
@@ -454,6 +458,7 @@ JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs =>
+      let kvs := if s.root.isSome then kvs else kvs.erase "root"
       let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.conditions.isEmpty then kvs.erase "conditions" else kvs
@@ -474,6 +479,7 @@ instance (priority := high) : ToJson StructDecl where
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "root" then kvs else kvs.insert "root" .null
       let kvs := if kvs.contains "fixedLayout" then kvs else kvs.insert "fixedLayout" (.bool false)
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
