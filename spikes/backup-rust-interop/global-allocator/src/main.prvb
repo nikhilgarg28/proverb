@@ -1,0 +1,15 @@
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn, Suspend};
+
+fn check(ok: bool) needs(&Abort) { if !ok { abort() } }
+use rust::pool::{Names, made, take, word};
+fn main() needs(Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend) {
+    let mut n = Names::new();
+    n.add(word(1));
+    n.add(word(2));
+    let s = n.join();
+    check(made() > 0);
+    check(s.len() == 10);
+    check(take(s) == 9);
+}

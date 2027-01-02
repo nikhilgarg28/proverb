@@ -1,0 +1,7 @@
+manifest-version = 1
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies.rust]
+pool = { path = "pool" }

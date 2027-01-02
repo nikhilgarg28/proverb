@@ -1,0 +1,689 @@
+diff -ruN stdx/std/iter/api.prvb forstd/std/iter/api.prvb
+--- stdx/std/iter/api.prvb	2027-01-01 10:32:31
++++ forstd/std/iter/api.prvb	2027-01-01 12:06:28
+@@ -13,7 +13,7 @@
+ // both contracts by one unfolding (RFCs 0040 and 0041).
+ #[attr(Lang { item: "iterator" })]
+ pub trait Iterator: ?Send {
+-    type Item: ?Send;
++    type Item: ?Discard + ?Send;
+ 
+     type Needs: ?Discard + ?Send + Fungible;
+ 
+@@ -43,13 +43,13 @@
+         gives(@(Self::step(self, item, final!(self))));
+ 
+     fn checked_count(self) -> Option<usize>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         count_items(self)
+     }
+ 
+-    fn count(self) -> usize where Self: Discard needs(&Self::Needs, &mut Self::NeedsMut, &Abort) {
++    fn count(self) -> usize where Self: Discard, Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut, &Abort) {
+         match count_items(self) {
+             Some(n) => n,
+             None => abort(),
+@@ -60,23 +60,23 @@
+         Map<Self, F, Self::Item, F::Output>,
+         F::Output,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.map(mapper)
+     }
+ 
+-    fn take(self, n: usize) -> Iter<Take<Self, Self::Item>, Self::Item> where Self: Discard {
++    fn take(self, n: usize) -> Iter<Take<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.take(n)
+     }
+ 
+-    fn skip(self, n: usize) -> Iter<Skip<Self, Self::Item>, Self::Item> where Self: Discard {
++    fn skip(self, n: usize) -> Iter<Skip<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.skip(n)
+     }
+ 
+-    fn fuse(self) -> Iter<Fuse<Self, Self::Item>, Self::Item> where Self: Discard {
++    fn fuse(self) -> Iter<Fuse<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.fuse()
+     }
+@@ -85,14 +85,14 @@
+         Filter<Self, Self::Item, F>,
+         Self::Item,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.filter(predicate)
+     }
+ 
+     fn fold<B: ?Send = Self::Item>(self, initial: B, f: |B, Self::Item| -> B) -> B
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -103,7 +103,7 @@
+         FilterMap<Self, Self::Item, F, F::Output>,
+         F::Output,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.filter_map(f)
+@@ -113,7 +113,7 @@
+         MapWhile<Self, Self::Item, F, F::Output>,
+         F::Output,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.map_while(f)
+@@ -123,7 +123,7 @@
+         TakeWhile<Self, Self::Item, F>,
+         Self::Item,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.take_while(f)
+@@ -133,14 +133,14 @@
+         SkipWhile<Self, Self::Item, F>,
+         Self::Item,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.skip_while(f)
+     }
+ 
+     fn step_by(self, step: usize) -> Iter<StepBy<Self, Self::Item>, Self::Item>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Abort)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -148,7 +148,7 @@
+     }
+ 
+     fn last(self) -> Option<Self::Item>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -156,7 +156,7 @@
+     }
+ 
+     fn reduce(self, f: |Self::Item, Self::Item| -> Self::Item) -> Option<Self::Item>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -164,7 +164,7 @@
+     }
+ 
+     fn for_each(self, f: |Self::Item|)
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -175,7 +175,7 @@
+         Chain<Self, Self::Item, J>,
+         Self::Item,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.chain(second)
+@@ -185,7 +185,7 @@
+         Zip<Self, Self::Item, J, J::Item, (Self::Item, J::Item), TuplePair>,
+         (Self::Item, J::Item),
+     >
+-    where Self: Discard
++    where J::Item: Discard, Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.zip(second)
+@@ -195,14 +195,14 @@
+         Enumerate<Self, Self::Item, (usize, Self::Item), TuplePair>,
+         (usize, Self::Item),
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.enumerate()
+     }
+ 
+     fn collect<C: ?Send + Gather<Self::Item>>(self) -> C
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -210,7 +210,7 @@
+     }
+ 
+     fn partition<C: ?Send + Gather<Self::Item>>(self, f: |&Self::Item| -> bool) -> (C, C)
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -221,7 +221,7 @@
+         Scan<Self, Self::Item, F, S, F::Output>,
+         F::Output,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.scan(initial, f)
+@@ -231,7 +231,7 @@
+         FlatMap<Self, Self::Item, F, F::Output, <F::Output as Iterator>::Item>,
+         <F::Output as Iterator>::Item,
+     >
+-    where Self: Discard
++    where <F::Output as Iterator>::Item: Discard, Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.flat_map(f)
+@@ -241,7 +241,7 @@
+         (0usize, None)
+     }
+ 
+-    fn nth(&mut self, index: usize) -> Option<Self::Item> needs(&Self::Needs, &mut Self::NeedsMut) {
++    fn nth(&mut self, index: usize) -> Option<Self::Item> where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut) {
+         let mut n = index;
+         loop {
+             if n == 0usize {
+@@ -256,7 +256,7 @@
+     }
+ 
+     fn try_fold<R, B: ?Send = Self::Item>(&mut self, initial: B, f: |B, Self::Item| -> R) -> R
+-    where R: Fallible<B>
++    where R: Fallible<B>, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let mut acc = initial;
+@@ -275,7 +275,7 @@
+         }
+     }
+ 
+-    fn all(&mut self, f: |&Self::Item| -> bool) -> bool needs(&Self::Needs, &mut Self::NeedsMut) {
++    fn all(&mut self, f: |&Self::Item| -> bool) -> bool where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut) {
+         loop {
+             match self.next() {
+                 None => return true,
+@@ -288,7 +288,7 @@
+         }
+     }
+ 
+-    fn any(&mut self, f: |&Self::Item| -> bool) -> bool needs(&Self::Needs, &mut Self::NeedsMut) {
++    fn any(&mut self, f: |&Self::Item| -> bool) -> bool where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut) {
+         loop {
+             match self.next() {
+                 None => return false,
+@@ -302,7 +302,7 @@
+     }
+ 
+     fn find(&mut self, f: |&Self::Item| -> bool) -> Option<Self::Item>
+-        needs(&Self::Needs, &mut Self::NeedsMut)
++        where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         loop {
+             match self.next() {
+@@ -317,7 +317,7 @@
+     }
+ 
+     fn find_map<B: ?Send>(&mut self, f: |Self::Item| -> Option<B>) -> Option<B>
+-        needs(&Self::Needs, &mut Self::NeedsMut)
++        where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         loop {
+             match self.next() {
+@@ -333,7 +333,7 @@
+     }
+ 
+     fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize>
+-        needs(&Self::Needs, &mut Self::NeedsMut, &Abort)
++        where Self::Item: Discard needs(&Self::Needs, &mut Self::NeedsMut, &Abort)
+     {
+         let mut n = 0usize;
+         loop {
+@@ -353,7 +353,7 @@
+     }
+ 
+     fn try_for_each<R>(&mut self, f: |Self::Item| -> R) -> R
+-    where R: Fallible<()>
++    where R: Fallible<()>, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         loop {
+@@ -368,7 +368,7 @@
+     }
+ 
+     fn sum<S: ?Send + SumItem<Self::Item>>(self) -> S
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut, &Abort)
+     {
+         match self.checked_sum<S>() {
+@@ -378,14 +378,14 @@
+     }
+ 
+     fn checked_sum<S: ?Send + SumItem<Self::Item>>(self) -> Option<S>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         sum_items<Self, S>(self)
+     }
+ 
+     fn product<S: ?Send + ProductItem<Self::Item>>(self) -> S
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut, &Abort)
+     {
+         match self.checked_product<S>() {
+@@ -395,14 +395,14 @@
+     }
+ 
+     fn checked_product<S: ?Send + ProductItem<Self::Item>>(self) -> Option<S>
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         product_items<Self, S>(self)
+     }
+ 
+     fn min(self) -> Option<Self::Item>
+-    where Self: Discard, Self::Item: Ord
++    where Self: Discard, Self::Item: Discard, Self::Item: Ord
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -410,7 +410,7 @@
+     }
+ 
+     fn max(self) -> Option<Self::Item>
+-    where Self: Discard, Self::Item: Ord
++    where Self: Discard, Self::Item: Discard, Self::Item: Ord
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -418,7 +418,7 @@
+     }
+ 
+     fn is_sorted(self) -> bool
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -426,7 +426,7 @@
+     }
+ 
+     fn eq<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialEq
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialEq
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -434,7 +434,7 @@
+     }
+ 
+     fn cmp<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> Ordering
+-    where Self: Discard, Self::Item: Ord
++    where Self: Discard, Self::Item: Discard, Self::Item: Ord
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -442,7 +442,7 @@
+     }
+ 
+     fn partial_cmp<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> Option<Ordering>
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -450,7 +450,7 @@
+     }
+ 
+     fn ne<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialEq
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialEq
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -458,7 +458,7 @@
+     }
+ 
+     fn lt<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -466,7 +466,7 @@
+     }
+ 
+     fn gt<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -474,7 +474,7 @@
+     }
+ 
+     fn le<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -482,14 +482,14 @@
+     }
+ 
+     fn ge<J: ?Send + Iterator<Item = Self::Item>>(self, other: J) -> bool
+-    where Self: Discard, Self::Item: PartialOrd
++    where Self: Discard, Self::Item: Discard, Self::Item: PartialOrd
+         needs(&Self::Needs, &J::Needs, &mut Merged<Self::NeedsMut, J::NeedsMut>)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.ge(other)
+     }
+ 
+-    fn peekable(self) -> Iter<Peekable<Self, Self::Item>, Self::Item> where Self: Discard {
++    fn peekable(self) -> Iter<Peekable<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.peekable()
+     }
+@@ -498,14 +498,14 @@
+         Inspect<Self, Self::Item, F>,
+         Self::Item,
+     >
+-    where Self: Discard
++    where Self: Discard, Self::Item: Discard
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.inspect(f)
+     }
+ 
+     fn min_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> Option<Self::Item>
+-    where R: Comparison, Self: Discard
++    where R: Comparison, Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -513,7 +513,7 @@
+     }
+ 
+     fn max_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> Option<Self::Item>
+-    where R: Comparison, Self: Discard
++    where R: Comparison, Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -521,7 +521,7 @@
+     }
+ 
+     fn is_sorted_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> bool
+-    where R: Comparison, Self: Discard
++    where R: Comparison, Self: Discard, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -529,7 +529,7 @@
+     }
+ 
+     fn min_by_key<R>(self, f: |&Self::Item| -> R) -> Option<Self::Item>
+-    where Self: Discard, R: PartialOrd
++    where Self: Discard, Self::Item: Discard, R: PartialOrd
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -537,7 +537,7 @@
+     }
+ 
+     fn max_by_key<R>(self, f: |&Self::Item| -> R) -> Option<Self::Item>
+-    where Self: Discard, R: PartialOrd
++    where Self: Discard, Self::Item: Discard, R: PartialOrd
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+@@ -545,19 +545,19 @@
+     }
+ 
+     fn is_sorted_by_key<R>(self, f: |&Self::Item| -> R) -> bool
+-    where Self: Discard, R: PartialOrd
++    where Self: Discard, Self::Item: Discard, R: PartialOrd
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.is_sorted_by_key(f)
+     }
+ 
+-    fn cycle(self) -> Iter<Cycle<Self, Self::Item>, Self::Item> where Self: Discard, Self: Restart {
++    fn cycle(self) -> Iter<Cycle<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard, Self: Restart {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.cycle()
+     }
+ 
+-    fn rev(self) -> Iter<Rev<Self, Self::Item>, Self::Item> where Self: Discard, Self: Back {
++    fn rev(self) -> Iter<Rev<Self, Self::Item>, Self::Item> where Self: Discard, Self::Item: Discard, Self: Back {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.rev()
+     }
+@@ -566,14 +566,14 @@
+         Flatten<Self, Self::Item, <Self::Item as Iterator>::Item>,
+         <Self::Item as Iterator>::Item,
+     >
+-    where Self: Discard, Self::Item: Iterator
++    where <Self::Item as Iterator>::Item: Discard, Self: Discard, Self::Item: Discard, Self::Item: Iterator
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.flatten()
+     }
+ 
+     fn rposition(&mut self, f: |&Self::Item| -> bool) -> Option<usize>
+-    where Self: Back + ExactSize
++    where Self: Back + ExactSize, Self::Item: Discard
+         needs(&Self::Needs, &mut Self::NeedsMut)
+     {
+         loop {
+@@ -616,12 +616,14 @@
+ 
+ // Both policies stop on the first failed increment. Keep the helper
+ // private so overriding checked_count cannot change count.
+-fn count_items<I: ?Send + Iterator>(input: I) -> Option<usize> needs(&I::Needs, &mut I::NeedsMut);
++fn count_items<I: ?Send + Iterator>(input: I) -> Option<usize> where I::Item: Discard needs(&I::Needs, &mut I::NeedsMut);
+ 
+ fn product_items<I: ?Send + Iterator, S: ?Send + ProductItem<I::Item>>(input: I) -> Option<S>
++    where I::Item: Discard
+     needs(&I::Needs, &mut I::NeedsMut);
+ 
+ fn sum_items<I: ?Send + Iterator, S: ?Send + SumItem<I::Item>>(input: I) -> Option<S>
++    where I::Item: Discard
+     needs(&I::Needs, &mut I::NeedsMut);
+ 
+ #[attr(Lang { item: "consume" })]
+@@ -668,7 +670,7 @@
+ pub fn zip<A: ?Send, I: ?Send + Iterator<Item = A>, J: ?Send + Iterator>(
+     first: Iter<I, A>,
+     second: J,
+-) -> Iter<Zip<I, A, J, J::Item, (A, J::Item), TuplePair>, (A, J::Item)>;
++) -> Iter<Zip<I, A, J, J::Item, (A, J::Item), TuplePair>, (A, J::Item)> where J::Item: Discard;
+ 
+ pub trait Produce: ?Send {
+     type Output: ?Send;
+@@ -776,7 +778,7 @@
+     pub fn zip<J: ?Send + Iterator>(self, second: J) -> Iter<
+         Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
+         (A, J::Item),
+-    >;
++    > where J::Item: Discard;
+ 
+     pub fn rev(self) -> Iter<Rev<I, A>, A> where I: Back;
+ 
+@@ -787,7 +789,7 @@
+         needs(&I::Needs, &mut I::NeedsMut);
+ 
+     pub fn try_rfold<R, B: ?Send = A>(&mut self, initial: B, f: |B, A| -> R) -> R
+-    where R: Fallible<B>, I: Back
++    where R: Fallible<B>, <Self as Iterator>::Item: Discard, I: Back
+         needs(&I::Needs, &mut I::NeedsMut);
+ 
+     pub fn len(&self) -> usize where I: ExactSize;
+@@ -799,6 +801,7 @@
+         needs(&I::Needs, &mut I::NeedsMut);
+ 
+     pub fn rfind(&mut self, f: |&A| -> bool) -> Option<A>
++    where <Self as Iterator>::Item: Discard
+     where I: Back
+         needs(&I::Needs, &mut I::NeedsMut);
+ 
+@@ -873,7 +876,7 @@
+     pub fn cycle(self) -> Iter<Cycle<I, A>, A> where I: Restart;
+ 
+     pub fn flatten(self) -> Iter<Flatten<I, A, <A as Iterator>::Item>, <A as Iterator>::Item>
+-    where A: Iterator;
++    where A: Iterator, <A as Iterator>::Item: Discard;
+ 
+     pub fn by_ref(&mut self) -> &mut Self;
+ 
+@@ -884,7 +887,7 @@
+     pub fn flat_map<F: ?Send + Expand<A>>(self, f: F) -> Iter<
+         FlatMap<I, A, F, F::Output, <F::Output as Iterator>::Item>,
+         <F::Output as Iterator>::Item,
+-    >;
++    > where <F::Output as Iterator>::Item: Discard;
+ 
+ }
+ 
+@@ -1515,7 +1518,7 @@
+         initial: B,
+         f: |B, <Self as Iterator>::Item| -> R,
+     ) -> R
+-    where R: Fallible<B>
++    where R: Fallible<B>, <Self as Iterator>::Item: Discard
+         needs(&<Self as Iterator>::Needs, &mut <Self as Iterator>::NeedsMut)
+     {
+         let mut acc = initial;
+@@ -1546,6 +1549,7 @@
+     }
+ 
+     fn rfind(&mut self, f: |&<Self as Iterator>::Item| -> bool) -> Option<<Self as Iterator>::Item>
++    where <Self as Iterator>::Item: Discard
+         needs(&<Self as Iterator>::Needs, &mut <Self as Iterator>::NeedsMut)
+     {
+         loop {
+@@ -2814,7 +2818,7 @@
+     input: I,
+     initial: B,
+     f: |B, <I as Iterator>::Item| -> B,
+-) -> B
++) -> B where I::Item: Discard
+     needs(&<I as Iterator>::Needs, &mut <I as Iterator>::NeedsMut);
+ 
+ fn whole_steps(n: usize, step: usize) -> usize;
+diff -ruN stdx/std/iter/body.prvb forstd/std/iter/body.prvb
+--- stdx/std/iter/body.prvb	2027-01-01 10:32:31
++++ forstd/std/iter/body.prvb	2027-01-01 12:06:34
+@@ -36,7 +36,7 @@
+ fn zip<A: ?Send, I: ?Send + Iterator<Item = A>, J: ?Send + Iterator>(
+     first: Iter<I, A>,
+     second: J,
+-) -> Iter<Zip<I, A, J, J::Item, (A, J::Item), TuplePair>, (A, J::Item)> {
++) -> Iter<Zip<I, A, J, J::Item, (A, J::Item), TuplePair>, (A, J::Item)> where J::Item: Discard {
+     first.zip(second)
+ }
+ 
+@@ -356,7 +356,7 @@
+     fn zip<J: ?Send + Iterator>(self, second: J) -> Iter<
+         Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
+         (A, J::Item),
+-    > {
++    > where J::Item: Discard {
+         Iter { source: Zip { source: self.source, second, pairing: TuplePair {} } }
+     }
+ 
+@@ -386,7 +386,7 @@
+     }
+ 
+     fn try_rfold<R, B: ?Send = A>(&mut self, initial: B, f: |B, A| -> R) -> R
+-    where R: Fallible<B>, I: Back
++    where R: Fallible<B>, <Self as Iterator>::Item: Discard, I: Back
+         needs(&I::Needs, &mut I::NeedsMut)
+     {
+         let mut acc = initial;
+@@ -769,7 +769,7 @@
+     }
+ 
+     fn flatten(self) -> Iter<Flatten<I, A, <A as Iterator>::Item>, <A as Iterator>::Item>
+-    where A: Iterator
++    where A: Iterator, <A as Iterator>::Item: Discard
+     {
+         Iter { source: Flatten { source: self.source, inner: None } }
+     }
+@@ -797,7 +797,7 @@
+     fn flat_map<F: ?Send + Expand<A>>(self, f: F) -> Iter<
+         FlatMap<I, A, F, F::Output, <F::Output as Iterator>::Item>,
+         <F::Output as Iterator>::Item,
+-    > {
++    > where <F::Output as Iterator>::Item: Discard {
+         Iter { source: FlatMap { source: self.source, f, inner: None } }
+     }
+ 
+@@ -1530,7 +1530,7 @@
+     }
+ }
+ 
+-fn count_items<I: ?Send + Iterator>(input: I) -> Option<usize> needs(&I::Needs, &mut I::NeedsMut) {
++fn count_items<I: ?Send + Iterator>(input: I) -> Option<usize> where I::Item: Discard needs(&I::Needs, &mut I::NeedsMut) {
+     let mut it = input;
+     let mut n = 0usize;
+     loop {
+@@ -1552,6 +1552,7 @@
+ }
+ 
+ fn sum_items<I: ?Send + Iterator, S: ?Send + SumItem<I::Item>>(input: I) -> Option<S>
++    where I::Item: Discard
+     needs(&I::Needs, &mut I::NeedsMut)
+ {
+     let mut n = <S as SumItem<I::Item>>::zero();
+@@ -1570,6 +1571,7 @@
+ }
+ 
+ fn product_items<I: ?Send + Iterator, S: ?Send + ProductItem<I::Item>>(input: I) -> Option<S>
++    where I::Item: Discard
+     needs(&I::Needs, &mut I::NeedsMut)
+ {
+     let mut n = <S as ProductItem<I::Item>>::one();
+@@ -2274,7 +2276,7 @@
+     input: I,
+     initial: B,
+     f: |B, <I as Iterator>::Item| -> B,
+-) -> B
++) -> B where I::Item: Discard
+     needs(&<I as Iterator>::Needs, &mut <I as Iterator>::NeedsMut)
+ {
+     let mut it = input;

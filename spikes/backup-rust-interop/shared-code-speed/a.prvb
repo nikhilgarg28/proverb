@@ -1,0 +1,19 @@
+use foundation::mem::{size_of};
+use std::alloc::Malloc;
+use std::boxed::Box;
+struct Two<T, U> { a: T, b: u32, c: U, d: bool }
+fn sum<T: Copy, U: Copy>(p: &Two<T, U>) -> (U, T, u32, bool) { (p.c, p.a, p.b, p.d) }
+fn mk<T, U>(a: T, c: U) -> Two<T, U> { Two { a, b: 7, c, d: true } }
+fn opt<T, U>(a: T, c: U, x: bool) -> Option<Two<T, U>> { if x { Option::Some(mk(a, c)) } else { Option::None } }
+fn size<T, U>() -> usize { size_of<Two<T, U>>() }
+fn main() -> u32 {
+  let t = mk<u8, u16>(3, 500);
+  let (c, a, b, d) = sum(&t);
+  if c != 500 || a != 3 || b != 7 || !d { return 1; }
+  if t.a != 3 || t.b != 7 || t.c != 500 || !t.d { return 2; }
+  match opt<u64, char>(9, 'x', true) { Option::Some(q) => { if q.a != 9 || q.b != 7 || q.c != 'x' || !q.d { return 3; } }, Option::None => { return 4; } }
+  if let Option::Some(_) = opt<u64, char>(9, 'x', false) { return 5; }
+  if size<u8, u16>() != 8 { return 6; }
+  if size<u64, u8>() != 16 { return 7; }
+  0
+}

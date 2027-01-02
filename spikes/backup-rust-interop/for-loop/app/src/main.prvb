@@ -1,0 +1,6 @@
+use std::iter::Iterator;
+use std::ops::Drop;
+use std::logical::ModelOf;
+
+static mut DROPPED: u32 = 0;
+

@@ -1,0 +1,14 @@
+struct Pair<K, V> { k: K, v: V }
+struct Four<K, V> { a: K, b: V, c: u32, d: bool }
+fn swap<K, V>(p: Pair<K, V>) -> Pair<V, K> { Pair { k: p.v, v: p.k } }
+fn some<K, V>(p: (K, V)) -> Option<(K, V)> { Option::Some(p) }
+fn four<K: Copy, V: Copy>(f: &Four<K, V>) -> K { f.a }
+fn main() -> u32 {
+    let mut i = 0u32;
+    let mut n = 0u32;
+    while i < 3000000 {
+        if let Option::Some((a, _)) = some((i, 7u64)) { n = n.wrapping_add(a); }
+        i += 1;
+    }
+    if n == 1 { 1 } else { 0 }
+}
