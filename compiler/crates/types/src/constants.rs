@@ -320,9 +320,11 @@ pub(crate) fn reads<'r>(cx: ConstCx<'_, 'r>, (file, e): (FileId, Node<'r>)) -> R
                 (Shape::Array(..), [_, (at, _)]) => indices.push(*at),
                 _ => return Err(NoValue::Unsupported),
             },
-            // the dot follows one `Static`, and `.*` before it another
+            // the dot follows one `Static`, and a written `*` another
             K::MethodCall => {
-                let steps = u32::from(e.child(K::DerefExpr).is_some());
+                let before = e.children().find(|c| !c.is_token());
+                let steps =
+                    u32::from(before.is_some_and(|n| unparenthesized(n).kind() == K::DerefExpr));
                 if !(steps..=steps + 1).contains(&eval.handles(&of)) {
                     return Err(NoValue::Unsupported);
                 }
@@ -1132,9 +1134,9 @@ impl<'e, 'r> Eval<'e, 'r> {
             }
             K::MethodCall => {
                 let mut of = nodes().next().ok_or(NoValue::Unsupported)?;
-                // `NAME.*.len()` and `NAME.len()` are the same
-                if of.kind() == K::DerefExpr {
-                    of = of
+                // `(*NAME).len()` and `NAME.len()` are the same
+                if unparenthesized(of).kind() == K::DerefExpr {
+                    of = unparenthesized(of)
                         .children()
                         .find(|c| !c.is_token())
                         .ok_or(NoValue::Unsupported)?;

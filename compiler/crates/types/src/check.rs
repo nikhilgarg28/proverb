@@ -371,7 +371,7 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
         }
         // the entries of `&x # (p)` and `*x # (p)` belong to the exit
         K::RefExpr | K::DerefExpr => match first_expr(e) {
-            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            Some(v) if is_entries_after_value(v) => found(v),
             _ => found(e),
         },
         _ => found(e),
@@ -602,6 +602,10 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
+    /// The names, calls and borrows of run-time code that are checked as
+    /// logical code, such as the arguments of a logic function, sorted: a
+    /// borrowed name is the value there (`refs.value`).
+    pub in_logic: Vec<u32>,
     /// The constant expressions and names of statics that stand where a
     /// `Static` is expected, and form a handle to their value
     /// (`types.static.form`), sorted.
@@ -1090,6 +1094,8 @@ struct Fcx<'c, 'r> {
     /// the results `v # (p)` that pass the function's own `gives`: its
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
+    /// As in [`Body`], not sorted yet.
+    in_logic: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
@@ -1442,7 +1448,12 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let ret = fcx.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
-    fcx.finish()
+    let mut result = fcx.finish();
+    if let Some(body) = &result.body {
+        let found = crate::readings::of_body(cx.reader.unrecorded(), sigs, f, body);
+        crate::readings::refuse(f, found, &mut result.diags);
+    }
+    result
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -1522,6 +1533,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             reference_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
+            in_logic: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
@@ -6178,6 +6190,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_int.dedup();
                     to_int
                 },
+                in_logic: {
+                    let mut in_logic = self.in_logic;
+                    in_logic.sort_unstable();
+                    in_logic.dedup();
+                    in_logic
+                },
                 handles: {
                     let mut handles = self.handles;
                     handles.sort_unstable();
@@ -7808,6 +7826,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // does (`ops.pat.modes`); a plain name still takes the value
             let mode = match pat {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
+                // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
+                Some(_) if !self.logic => {
+                    let held = init.filter(|e| {
+                        let file = self.cx.reader.unrecorded().world.file(self.file);
+                        let root = self.root(*e).map(|(decl, _)| decl);
+                        !root.is_some_and(|decl| crate::readings::names_place(file, decl))
+                    });
+                    (held.and_then(|e| self.borrowed(e))).unwrap_or(Mode::Val)
+                }
                 _ => Mode::Val,
             };
             (ty, mode, diverges)
@@ -8992,6 +9019,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.logic
+            && !self.f.logic
+            && matches!(
+                n.kind(),
+                K::PathExpr | K::CallExpr | K::MethodCall | K::RefExpr | K::StructExpr
+            )
+        {
+            self.in_logic.push(n.index());
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -17831,22 +17867,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// How a scrutinee's value is held: a place reached through a local
-    /// held by `&` or `&mut` is matched in that mode, so a pattern drops
-    /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
+    /// How a scrutinee's value is held. A borrow is matched as one, so a
+    /// pattern binds its parts by borrows and drops nothing of it. Any other
+    /// place, also one behind a borrow, is taken apart by its value
+    /// (`ops.pat.modes`, `ops.pat.linear`).
     fn held_mode(&self, scrut: Option<Node<'r>>, mode: Mode) -> Mode {
-        match scrut {
-            // the place that a step yields is no part of the local's
-            Some(s) if mode == Mode::Val && self.is_place(s) && self.steps_to(s).is_empty() => {
-                match self.root(s) {
-                    Some((decl, l)) if self.dropped_enum(decl, l.ty) && self.whole_local(s) => {
-                        Mode::Val
-                    }
-                    root => root.map_or(Mode::Val, |(_, l)| l.mode),
-                }
-            }
-            _ => mode,
+        let Some(s) = scrut.filter(|_| mode == Mode::Val) else {
+            return mode;
+        };
+        // the places of a tuple of borrows, which a pattern names
+        // (`values.alias.tuple`)
+        if let Some(mode) = self.returned_borrows(s) {
+            return mode;
         }
+        let dropped = (self.root(s))
+            .is_some_and(|(decl, l)| self.dropped_enum(decl, l.ty) && self.whole_local(s));
+        match self.borrowed(s) {
+            Some(mode) if !dropped => mode,
+            _ => Mode::Val,
+        }
+    }
+
+    /// The strongest mode of the borrows that `e` is a tuple of, if it is a
+    /// checked call that returns one.
+    fn returned_borrows(&self, e: Node<'r>) -> Option<Mode> {
+        if matches!(e.kind(), K::ParenExpr | K::WithPerms) {
+            return self.returned_borrows(first_expr(e)?);
+        }
+        if !matches!(e.kind(), K::CallExpr | K::MethodCall) {
+            return None;
+        }
+        let call = self.calls.iter().rev().find(|c| c.0 == e.index())?;
+        let places = &self.cx.sigs.fns[call.1.0 as usize].ret_places;
+        let strongest = |a, b| if a == Mode::Mut { a } else { b };
+        places.iter().copied().reduce(strongest)
     }
 
     /// Whether the local declared at `decl`, of type `ty`, is the `self` of
