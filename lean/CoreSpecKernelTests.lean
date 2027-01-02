@@ -1345,7 +1345,7 @@ def main (args : List String) : IO UInt32 := do
   let pairS := KTm.shapeTy pair
   let grid := Shape.named "Grid" .nil
   let gridM := KTm.const "Grid.model" []
-  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
+  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy 1 pairS, arrayRange 1 pairS (.nat 1),
     apps (c "List.Cons" [1]) [pairS, pairV, .app (c "List.Nil" [1]) pairS], reflAt nat (.nat 1)]
   let gridV := KTm.record grid (.cons rowsV .nil)
   let gridWant := KTm.app (.const "Grid.model.mk" [])
