@@ -1,0 +1,13 @@
+//~ question: Is a range inside another unrolled too?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+logic fn cells(
+    p: Nat -> Nat -> Prop,
+    a: @(p(0, 0)),
+    b: @(p(0, 1)),
+    c: @(p(1, 0)),
+    d: @(p(1, 1)),
+) -> @(forall |i: Nat| i < 2 ==> forall |j: Nat| j < 2 ==> p(i, j)) {
+    prove!(_) by unroll //~ error[P0312]: the inner range is not unrolled
+}

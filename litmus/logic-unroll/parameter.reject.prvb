@@ -1,0 +1,9 @@
+//~ question: Is a length that is a parameter a known number?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+fn small<const N: usize>(t: [u32; N], n: @(N === 3))
+    needs(@(forall |i: Nat| i < 3 ==> i < N ==> t[i] < 100))
+{
+    let each: @(forall |i: Nat| i < N ==> t[i] < 100) = prove!(_) by unroll; //~ error[P0312]: `N` is not a known number
+}
