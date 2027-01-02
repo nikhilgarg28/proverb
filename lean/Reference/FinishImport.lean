@@ -930,7 +930,7 @@ def convert (f : File) : Except String (List Input) := do
   return rest.reverse.map fun (_,h,b) =>
     ⟨w,h,b.fold resolve "body" h.bindings⟩
 
-private def isolatedFile (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String File := do
+def isolatedFile (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String File := do
   let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"
   let files ← (← pkg.getObjVal? "files").getArr?
   unless files.size == 1 do throw "multiple source files or no source"
