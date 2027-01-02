@@ -1,0 +1,12 @@
+{
+  "question": "Can an explicitly relaxed implementation serve a linear type?",
+  "spec": [
+    "gen.impl.no-blanket"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Count: ?Send { fn count(&self) -> u32; }\nimpl<T: ?Discard + ?Send> Count for T { fn count(&self) -> u32 { 43u32 } }\n#[derive(!Discard)]\nstruct Lin { a: u32 }\nfn test(x: &Lin) -> u32 { x.count() }\n"
+  }
+}

@@ -259,6 +259,7 @@ mod tests {
                     maybe_local: false,
                 }],
                 indices: vec![],
+                conditions: vec![],
                 proof_indices: vec![],
                 fields: vec![
                     (
@@ -284,6 +285,7 @@ mod tests {
                 foreign: false,
                 merged: false,
                 order: None,
+                closed: vec![],
             });
         }
         p

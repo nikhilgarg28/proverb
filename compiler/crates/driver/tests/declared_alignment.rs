@@ -25,7 +25,7 @@ fn each_instance_has_its_own_alignment() {
     let main = r#"
 logic fn none() -> @(layout_size<Empty<16>>() === 0 && layout_align<Empty<16>>() === 1) { _ }
 logic fn null_is_none() -> @(layout_size<Option<Held<8>>>() === 8) { _ }
-logic fn tagged() -> @(layout_size<Option<Held<16>>>() === 32) { _ }
+logic fn null_is_none_beside_padding() -> @(layout_size<Option<Held<16>>>() === 16) { _ }
 logic fn no_power() -> @(layout_align<At<u8, 100>>() === 1) { _ }
 
 fn shared<T, const A: usize>() -> (usize, usize, usize, usize) {
@@ -40,7 +40,7 @@ fn optional<const A: usize>() -> usize { size_of<Option<Held<A>>>() }
 
 fn main() -> u32 {
     if size_of<Empty<16>>() != 0 || align_of<Empty<16>>() != 1 { return 1; }
-    if optional<8>() != 8 || optional<16>() != 32 { return 2; }
+    if optional<8>() != 8 || optional<16>() != 16 { return 2; }
     let (one, row, beside, align) = shared<u8, 32>();
     if one != 32 || row != 96 || beside != 64 || align != 32 { return 3; }
     let (one, row, beside, align) = shared<u8, 1>();

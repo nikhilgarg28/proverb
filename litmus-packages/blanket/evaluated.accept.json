@@ -1,0 +1,13 @@
+{
+  "question": "Can the evaluator call a blanket method through a bound supplied by a generic caller?",
+  "spec": [
+    "core.check.evidence",
+    "core.check.trait"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A { fn a(&self) -> u32; }\ntrait B { fn b(&self) -> u32; }\nimpl A for u8 { fn a(&self) -> u32 { 41u32 } }\nimpl<T: A> B for T { fn b(&self) -> u32 { self.a().wrapping_add(1u32) } }\nfn read<T: B>(x: &T) -> u32 { x.b() }\nfn forward<T: A>(x: &T) -> u32 { read(x) }\nfn main() -> u32 { let x = 1u8; forward(&x) }\n"
+  }
+}

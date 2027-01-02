@@ -58,6 +58,7 @@ mod fuel;
 mod holes;
 mod index_bound;
 mod laws;
+mod layouts;
 
 mod linear;
 mod live;
@@ -73,6 +74,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -194,6 +196,12 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+}
+
+/// The parameters a declaration bounds `Closed` (`gen.any.closed`).
+fn closed_params(params: &[t::TyParam]) -> Vec<String> {
+    let closed = params.iter().filter(|p| p.closed);
+    closed.map(|p| p.name.clone()).collect()
 }
 
 /// Whether the logical results of `f` are its whole result
@@ -4166,9 +4174,22 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let reading = |given| number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
+            }
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
+                closed: closed_params(&s.type_params),
                 c_abi: s.c_abi,
                 merged: s.merged,
                 model,
@@ -4184,6 +4205,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
@@ -4224,6 +4246,7 @@ fn elaborate_with_reads(
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             Ok(Elaborated::Enum(c::EnumDecl {
                 fixed_layout: e.fixed_layout,
+                closed: closed_params(&e.type_params),
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
@@ -4685,6 +4708,7 @@ fn elaborate_with_reads(
                 }
             }
             Ok(Elaborated::Impl(c::Impl {
+                closed: closed_params(&i.type_params),
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -10196,12 +10220,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
-            closed: f
-                .type_params
-                .iter()
-                .filter(|p| p.closed)
-                .map(|p| p.name.clone())
-                .collect(),
+            closed: closed_params(&f.type_params),
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
@@ -15047,6 +15066,32 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        // Only here is it known whether this path still owns the value.
+        // A plain value has already been discharged by drop_value.
+        if let t::DeclKind::Fn(f) = &self.tys.d.kind
+            && f.attrs.const_fn
+        {
+            let node = match &p {
+                c::Place::Loc { x } => self
+                    .names
+                    .iter()
+                    .zip(&f.locals)
+                    .find_map(|(name, local)| (name == x).then_some(local.node)),
+                _ => None,
+            };
+            return Err(Unsupported {
+                node: node.unwrap_or(self.at),
+                construct: "a drop in a constant function".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::CONST_DROP.0,
+                    message: SourceMessage::Plain("dropping this value may run code in a `const fn`"),
+                    help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
+                }),
+                internal: false,
+                file: None,
+            });
+        }
         if let Some(drop) = self.drop_of(ty)? {
             return self.drop_with(p, &drop, ty);
         }

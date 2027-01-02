@@ -278,7 +278,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
       D.sig f.callee f.evidence = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
-      ClosedArgs K S fs f →
+      ClosedArgs K D S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
@@ -369,6 +369,23 @@ to the jump, even if it was marked Closed. -/
 def jumpNames (S : State Tm LT) : List String :=
   S.openParams ++ S.opened.map Prod.fst ++ S.logic.map Prod.fst
 
+/-- No type of a logical parameter mentions a name of `out`, other than as
+an earlier parameter. -/
+def paramsAvoid : List String → List (String × LT) → Bool
+  | _, [] => true
+  | out, (y, A) :: ps =>
+    out.all (fun x => !K.occurs x A) && paramsAvoid (out.filter (· != y)) ps
+
+/-- A name bound on the way to the jump means nothing at the join point,
+where the same name may be bound to something else: a fresh variable of
+a partly moved local, or a binding of the body. So no type that the jump is
+compared with may mention one, be it a parameter's (a listed variable and
+an earlier parameter are the join point's own) or a local's. -/
+def jumpScoped (S : State Tm LT) (sig : JoinSig Tm LT) : Bool :=
+  let out := (jumpNames S).filter fun x => !(jumpNames sig.base).contains x
+  paramsAvoid K (out.filter fun x => !(sig.listed.map (·.var)).contains x) sig.params &&
+    sig.base.locals.all fun e => out.all fun x => !e.2.ty.mentions x (K.occursTm x) (K.occurs x)
+
 mutual
 /-- Each jump justifies the types used by the continuation. Only a
 logical value may be forgotten when the shapes differ. -/
@@ -406,7 +423,8 @@ end
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
-`core.check.hold.exit`). -/
+`core.check.hold.exit`). The types they are compared with name nothing that
+only this way to the join point binds. -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ, ListedWhole K D S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
     ListedAgree K D S sig.listed sig.base ∧
@@ -414,7 +432,7 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ JoinContent K D S sig.base l.ty l.content e.2) ∧
-    S.holds = sig.base.holds
+    S.holds = sig.base.holds ∧ jumpScoped K S sig = true
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/
@@ -658,6 +676,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
       D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module → ¬ D.lentOnly ty →
+      MarkedClosed K S (D.markedArgs ty) →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
@@ -669,6 +688,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.struct ty rf lf) ty (K.struct ty ((rf.map Prod.fst).zip ts ++ lf)) S1
   | variant {S S1 ty vs v Us os lts Ts ts} :
       (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some Us →
+      MarkedClosed K S (D.markedArgs ty) →
       OperandsOk K D S os Ts ts S1 →
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
       Forall₂ (fun t U => ∃ A F, U = .logical A F ∧ K.hasType S.logic t A)
@@ -718,6 +738,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
         D.proves S.logic p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
+      (∀ e ∈ evs, MarkedClosed K S (D.markedEvidence e)) →
       (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
@@ -1168,6 +1189,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → optParam (Tran
   its declared type at the fields' values, given the proofs. -/
   | pack {out J S S1 p rp T cs ob fs ts proofs s} :
       PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
+      MarkedClosed K S (D.markedArgs T) →
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →

@@ -80,7 +80,7 @@ vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
 use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;`
 import      = `import` name string `{` (item | `..`)* `}`   -- either mode
 
-function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generics?
+function    = (`trusted` string)? (`open`? `logic` | `extern` | `const`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
@@ -382,6 +382,10 @@ import c "list.h" {
 ### Data and signatures
 
 ```proverb
+pub const fn first(n: u32) -> u32 {
+    n
+}
+
 #[derive(Clone, Model(derive(Eq)))]
 pub struct Pair<T>(pub T, T);
 

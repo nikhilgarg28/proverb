@@ -1,0 +1,17 @@
+{
+  "question": "Can the header supply a missing premise?",
+  "spec": [
+    "core.check.evidence",
+    "core.check.trait"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A { fn a(&self) -> u32; }\ntrait B { fn b(&self) -> u32; }\nimpl<T: A> B for T { fn b(&self) -> u32 { self.a() } }\nfn read<X: B>(x: &X) -> u32 { x.b() }\nfn f<U>(x: &U) -> u32 { read<U>(x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "A"
+  }
+}

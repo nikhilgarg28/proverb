@@ -1,0 +1,125 @@
+use foundation::mem::Coerce;
+
+#[repr(C)]
+struct Local {
+    a: u32,
+    b: u8,
+}
+
+#[repr(C)]
+struct Wire {
+    x: u32,
+    y: u8,
+}
+
+#[repr(C)]
+struct Page {
+    rows: [Local; 2],
+    n: u16,
+}
+
+#[repr(C)]
+struct Sent {
+    rows: [Wire; 2],
+    n: u16,
+}
+
+fn items(xs: &mut [Local]) -> (ys: &mut [Wire])
+    gives(@(xs.len() === ys.len()), @(final!(xs).len() === final!(ys).len()))
+{
+    xs.coerce_mut()
+}
+
+fn pages(xs: &mut [Page]) -> (ys: &mut [Sent]) gives(@(xs.len() === ys.len())) {
+    xs.coerce_mut()
+}
+
+fn rows(xs: &[[Local; 2]]) -> (ys: &[[Wire; 2]]) gives(@(xs.len() === ys.len())) {
+    xs.coerce_ref()
+}
+
+fn grid(xs: [[Local; 2]; 3]) -> [[Wire; 2]; 3] {
+    xs.coerce()
+}
+
+fn back(xs: [[Wire; 2]; 3]) -> [[Local; 2]; 3] {
+    xs.coerce()
+}
+
+fn edit(xs: &mut [[Local; 2]; 3]) -> &mut [[Wire; 2]; 3] {
+    xs.coerce_mut()
+}
+
+fn cube(xs: &[[[Local; 1]; 2]; 2]) -> &[[[Wire; 1]; 2]; 2] {
+    xs.coerce_ref()
+}
+
+fn set_last(ys: &mut [Wire], y: u8) needs(@(0 < ys.len())) {
+    ys[ys.len() - 1].y = y;
+}
+
+fn main() -> u32 {
+    let mut list = [Local { a: 1, b: 2 }, Local { a: 3, b: 4 }];
+    {
+        let ys = items(&mut list[..]);
+        if ys.len() != 2 || ys[1].x != 3 {
+            return 1;
+        }
+        ys[0].x = 30;
+        set_last(ys, 12);
+    }
+    if list[0].a != 30 || list[0].b != 2 || list[1].a != 3 || list[1].b != 12 {
+        return 2;
+    }
+    {
+        let none = items(&mut list[..0]);
+        if none.len() != 0 {
+            return 3;
+        }
+    }
+
+    let mut book = [
+        Page { rows: [Local { a: 1, b: 1 }, Local { a: 2, b: 2 }], n: 7 },
+        Page { rows: [Local { a: 3, b: 3 }, Local { a: 4, b: 4 }], n: 8 },
+    ];
+    {
+        let ys = pages(&mut book[..]);
+        if ys.len() != 2 || ys[1].rows[1].x != 4 || ys[1].n != 8 {
+            return 4;
+        }
+        ys[1].rows[0].y = 9;
+    }
+    if book[1].rows[0].b != 9 || book[1].rows[0].a != 3 || book[0].rows[0].b != 1 {
+        return 5;
+    }
+
+    let mut g = [
+        [Local { a: 1, b: 1 }, Local { a: 2, b: 2 }],
+        [Local { a: 3, b: 3 }, Local { a: 4, b: 4 }],
+        [Local { a: 5, b: 5 }, Local { a: 6, b: 6 }],
+    ];
+    {
+        let view = rows(&g[..]);
+        if view.len() != 3 || view[2][1].x != 6 {
+            return 6;
+        }
+    }
+    {
+        let ys = edit(&mut g);
+        ys[1][0].x = 33;
+        ys[2][1].y = 66;
+    }
+    let sent = grid(g);
+    if sent[1][0].x != 33 || sent[1][0].y != 3 || sent[2][1].y != 66 {
+        return 7;
+    }
+    let g = back(sent);
+    if g[1][0].a != 33 || g[2][1].b != 66 || g[0][1].a != 2 {
+        return 8;
+    }
+    let c = [
+        [[Local { a: 1, b: 1 }], [Local { a: 2, b: 2 }]],
+        [[Local { a: 3, b: 3 }], [Local { a: 42, b: 4 }]],
+    ];
+    cube(&c)[1][1][0].x
+}

@@ -3653,7 +3653,7 @@ impl Types<'_> {
             s: Arc::new(shape.clone()),
             t: Arc::new(at),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
-            u: 1.into(),
+            u: self.scoped_level(&model),
             arms,
         })
     }
@@ -9752,8 +9752,12 @@ impl Types<'_> {
 
     /// A loan supplies the actual element types. Retain the caller's
     /// model, layout and exact type parameters in both dictionaries.
-    pub(super) fn slice_mapper(&self, node: t::NodeId, args: [t::TyId; 2]) -> Option<c::TmTree> {
-        let path = "foundation::mem::map_slice";
+    pub(super) fn slice_mapper(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        args: [t::TyId; 2],
+    ) -> Option<c::TmTree> {
         let params = self.env.logic_generics.get(path)?;
         let used = self.env.used_params.get(path);
         let mut prefix = Vec::new();

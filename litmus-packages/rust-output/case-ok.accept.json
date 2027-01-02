@@ -1,0 +1,15 @@
+{
+  "question": "Does the qualifier name a supported language?",
+  "spec": [
+    "rustout.case"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern \"rust\" fn id(n: u32) -> u32 { n }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

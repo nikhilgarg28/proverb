@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::sync::Atomic;\n\nstruct Stats { hits: Atomic<u64>, limit: u32 }\nconst fn stats() -> (s: Stats) gives(@(s.limit === 3)) { Stats { hits: Atomic::new(0), limit: 3 } }\nstatic STATS: Stats = stats();\nfn limit() -> (r: u32) needs(&Globals) gives(@(r === 3)) { STATS.limit }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "r === 3"

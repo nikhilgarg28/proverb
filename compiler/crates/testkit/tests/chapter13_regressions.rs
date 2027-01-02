@@ -620,11 +620,11 @@ logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
         litmus::report(&wrong).all().any(|e| e.code == "P0312"),
         "{wrong}"
     );
-    // A bare logical receiver observes the model.
+    // A bare receiver requires a logical type.
     for accepted in [
         "logic fn f<T: Logical + Copy>(x: T) -> T { x }",
         "logic fn f<T>(_x: &T) -> Nat { 0 }",
-        "trait Tr { logic fn g(self) -> Nat; }",
+        "trait Tr: Logical { logic fn g(self) -> Nat; }",
         "trait Tr: Logical { logic fn f(x: Self) -> Nat; }",
     ] {
         if let Some(error) = litmus::report(accepted).all().next() {
@@ -3902,5 +3902,90 @@ fn a_tuple_does_not_read_a_struct_past_its_own_model() {
              }}"
         ),
         "P0312",
+    );
+}
+
+// RFC 0246. Test the captured value through elaboration and proof checking,
+// including the exit state of a place that changes in the body.
+#[test]
+fn logic_dot_supplies_the_declared_snapshot() {
+    let source = r#"
+        struct Meter { n: u32 }
+        trait Read { logic fn read(self: Snap<Self>) -> Nat; }
+        impl Read for Meter { logic fn read(self: Snap<Self>) -> Nat { self.n.as_nat() } }
+        fn generic<T: Read>(x: &T)
+            gives(@(x.read() === snap!(x).read()))
+        {}
+        fn change(x: &mut Meter)
+            gives(@(final!(x).read() === snap!(final!(x)).read()))
+        { x.n = 3; }
+    "#;
+    expect_accepted(source);
+    let wrong = source.replace("snap!(final!(x))", "snap!(x)");
+    let report = litmus::report(&wrong);
+    assert!(
+        report.all().any(|error| error.code == "P0312"),
+        "{}",
+        report
+            .all()
+            .map(|e| e.rendered.as_str())
+            .collect::<String>()
+    );
+}
+
+#[test]
+fn equal_model_and_snapshot_accept_either_capture() {
+    for receiver in ["ModelOf", "Snap"] {
+        for capture in ["model", "snap"] {
+            expect_accepted(&format!(
+                r#"
+                use std::logical::ModelOf;
+                trait Read {{ logic fn read(self: {receiver}<Self>) -> Nat; }}
+                impl Read for bool {{ logic fn read(self: {receiver}<Self>) -> Nat {{ 1 }} }}
+                fn flag(b: &bool) needs(@({capture}!(b).read() === 1)) {{}}
+
+                #[derive(Logical)]
+                struct View {{ v: Nat }}
+                impl View {{ logic fn read(self: {receiver}<Self>) -> Nat {{ self.v }} }}
+                logic fn concrete(b: View) -> Nat {{ {capture}!(b).read() }}
+                logic fn generic<T: Logical + Copy + Read>(b: T) -> Nat {{ {capture}!(b).read() }}
+                fn bounded<T: Logical + Read>(b: &T) needs(@({capture}!(b).read() === 1)) {{}}
+            "#
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_pointer_model_can_supply_a_snapshot_receiver() {
+    expect_accepted(
+        r#"
+        use std::logical::ModelOf;
+        use std::mem::Ptr;
+        impl Ptr<u8> {
+            logic fn read(self: Snap<Self>) -> Snap<Self> { self }
+            logic fn inspect(self: ModelOf<Self>) -> Snap<Self> { self.read() }
+            logic fn chained(self: ModelOf<Self>) -> Snap<Self> { identity(self).read() }
+        }
+        logic fn identity(p: ModelOf<Ptr<u8>>) -> ModelOf<Ptr<u8>> { p }
+        logic fn other(p: ModelOf<Ptr<u8>>) -> Snap<Ptr<u8>> { p.read() }
+    "#,
+    );
+}
+
+#[test]
+fn logic_uses_box_value_without_runtime_dereferencing() {
+    let source = r#"
+        use std::boxed::Box;
+        struct Meter { v: u32 }
+        impl Meter { logic fn read(self: Snap<Self>) -> Nat { self.v.as_nat() } }
+        fn inspect(x: &Box<Meter, Malloc>) needs(@(Box::value(snap!(x)).read() === 1)) {}
+    "#;
+    expect_accepted(source);
+    let implicit = source.replace("Box::value(snap!(x))", "x");
+    let errors = litmus::front_end(&implicit);
+    assert_eq!(
+        errors.iter().map(|e| e.code.as_str()).collect::<Vec<_>>(),
+        ["P0203"]
     );
 }

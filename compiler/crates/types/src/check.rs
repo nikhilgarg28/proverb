@@ -15,6 +15,7 @@ use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
+mod const_fn;
 mod decided;
 pub(crate) mod deref;
 mod handles;
@@ -941,7 +942,7 @@ pub(crate) struct Cx<'r> {
     pub locals: bool,
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
-    pub impl_equalities: bool,
+    pub impl_conditions: bool,
     /// `Ref` and `RefMut`, which a `using` head sees through
     pub shared_reference: Option<ItemId>,
     pub mutable_reference: Option<ItemId>,
@@ -1723,6 +1724,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_places: Vec::new(),
         ret_span: None,
         logic: true,
+        const_fn: false,
         erase: false,
         open: false,
         owner: Some(id),
@@ -1849,6 +1851,7 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_places: Vec::new(),
         ret_span: None,
         logic: false,
+        const_fn: false,
         erase: false,
         open: false,
         owner: None,
@@ -5486,6 +5489,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            if self.f.const_fn {
+                let actual = self.final_type(ty);
+                match self.kind(actual) {
+                    Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => {
+                        self.non_const(span, "a comparison of addresses")
+                    }
+                    Kind::Adt(..)
+                    | Kind::Tuple(_)
+                    | Kind::Param(_)
+                    | Kind::Associated(..)
+                    | Kind::Array(..)
+                    | Kind::Slice(_)
+                    | Kind::Str => self.non_const(span, "a comparison through a trait"),
+                    _ => {}
+                }
+            }
             // the member an operator calls on a type with its own
             // implementation (`ops.trait.compare`)
             let (interface, name) = comparison_member(op);
@@ -5783,7 +5802,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
-                    if keep_evidence || self.cx.impl_equalities =>
+                    if keep_evidence || self.cx.impl_conditions =>
                 {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
@@ -5795,9 +5814,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.missing_requirement(span, callee, arguments, &required, missing);
                     }
                     if let Some(found) = &found
-                        && self.cx.impl_equalities
+                        && self.cx.impl_conditions
                     {
-                        self.impl_equalities(span, found);
+                        self.impl_conditions(span, found);
                     }
                     if keep_evidence {
                         retain_implementations(&mut implementations, selected);
@@ -5831,6 +5850,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             let missing = crate::queries::RequirementFailure::Bound(i);
                             self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
+                        if let Some(found) = &found
+                            && self.cx.impl_conditions
+                        {
+                            self.impl_conditions(span, found);
                         }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
@@ -5939,6 +5963,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         calls.extend(comparison_calls);
         for d in self.decided() {
+            if self.f.const_fn {
+                self.non_const(
+                    self.cx.reader.node(self.file, d.node).span(),
+                    "a comparison through a trait",
+                );
+            }
             let mut selected = Vec::new();
             d.by.collect_impls(&mut selected);
             retain_implementations(&mut implementations, selected);
@@ -5947,6 +5977,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         for (node, proof, arguments) in self.decided_calls(&calls) {
+            if self.f.const_fn {
+                let callee = &self.cx.sigs.fns[proof.0 as usize];
+                if !callee.const_fn && !callee.logic && !callee.erase {
+                    self.const_call(self.cx.reader.node(self.file, node), proof, callee);
+                }
+            }
             if let Some(impls) = self.member_impls(proof, &arguments) {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
@@ -6808,20 +6844,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// What the bounds of each implementation a call uses fix,
-    /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
-    fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
+    /// What each implementation a call uses asks beyond its bounds holds at
+    /// the arguments it is used at: what its bounds fix,
+    /// `impl<I: Tr<N = U>> ..`, and that a `Closed` parameter's is closed.
+    fn impl_conditions(&mut self, span: Span, found: &[CallImpl]) {
         for c in found {
             let (id, args, nested) = match c {
                 CallImpl::Bound(_) => continue,
                 CallImpl::Builtin { nested, .. } => {
-                    self.impl_equalities(span, nested);
+                    self.impl_conditions(span, nested);
                     continue;
                 }
                 CallImpl::Impl { id, args, nested } => (id, args, nested),
             };
-            self.impl_equalities(span, nested);
+            self.impl_conditions(span, nested);
             let imp = &self.cx.sigs.impls[id.0 as usize];
+            for (g, &a) in imp.generics.iter().zip(args) {
+                if g.closed {
+                    let implemented = self.tys.subst(imp.self_ty, args);
+                    let requirer = format!("the implementation for `{}`", self.show(implemented));
+                    self.closed_argument(span, &requirer, (imp.file, g), a);
+                }
+            }
             for e in &imp.equalities {
                 let written_projection = self.tys.subst(e.projection, args);
                 let projection = self.resolved_type(written_projection);
@@ -6945,7 +6989,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         callee.name
                     ),
                     format!("missing `{ty}: {bound}`"),
-                    format!("the signature requires `{ty}: {bound}`"),
+                    match crate::founded::missing_premise(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        &self.f,
+                        b,
+                    ) {
+                        Some(p) => format!("the implementation of `{bound}` requires `{p}`"),
+                        None => format!("the signature requires `{ty}: {bound}`"),
+                    },
                     help.into(),
                     declaration,
                 )
@@ -7983,7 +8036,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
             .collect::<Vec<_>>();
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
-            let Some(slots) = self.entry_labels(named, &labels, "function", codes::NO_ENTRY) else {
+            let Some(slots) =
+                self.entry_labels(named, &labels, "function", "gives", codes::NO_ENTRY)
+            else {
                 return;
             };
             slots
@@ -8073,7 +8128,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let labels: Vec<_> = entries.iter().map(|e| e.label).collect();
         let names: Vec<Option<Node<'r>>> = match list.child(K::NamedPerms) {
             Some(named) => {
-                let Some(slots) = self.entry_labels(named, &labels, owner, codes::NO_ENTRY) else {
+                let Some(slots) =
+                    self.entry_labels(named, &labels, owner, "gives", codes::NO_ENTRY)
+                else {
                     return;
                 };
                 slots
@@ -9027,6 +9084,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             )
         {
             self.in_logic.push(n.index());
+        } else if self.f.const_fn && !self.logic {
+            self.const_expression(n);
         }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
@@ -9895,15 +9954,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
+                        let types = types.clone();
+                        let values = self.call_values.get(&e.index()).cloned();
+                        self.check_contract_arguments(
+                            n,
+                            *target,
+                            &types,
+                            values.as_deref().unwrap_or_default(),
+                        );
                         if !signature.needs.is_empty() {
-                            let types = types.clone();
-                            let values = self.call_values.get(&e.index()).cloned();
-                            self.check_contract_arguments(
-                                n,
-                                *target,
-                                &types,
-                                values.as_deref().unwrap_or_default(),
-                            );
                             self.record_input_indices(e, signature, &types);
                         }
                     } else if let Some(needs) = self.needs_of_pointer(e) {
@@ -10281,7 +10340,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .iter()
                 .map(|e| e.child(K::Ident).map(|l| l.text(declaration_text)))
                 .collect();
-            match self.entry_labels(list, &labels, "function", codes::WRONG_COUNT) {
+            match self.entry_labels(list, &labels, "function", "gives", codes::WRONG_COUNT) {
                 Some(slots) => slots.into_iter().map(|s| s.and_then(first_expr)).collect(),
                 None => return,
             }
@@ -10380,7 +10439,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|c| c.kind() == K::ContractItem)
             .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
             .collect();
-        self.entry_labels(list, &labels, "loop", codes::WRONG_COUNT)
+        self.entry_labels(list, &labels, "loop", "gives", codes::WRONG_COUNT)
     }
 
     /// The entries of `# {h: p, ..}` in the order of `labels`, the names of
@@ -10391,6 +10450,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         list: Node<'r>,
         labels: &[Option<&str>],
         owner: &str,
+        clause: &str,
         code: proverb_syntax::Code,
     ) -> Option<Vec<Option<Node<'r>>>> {
         use crate::items::ContractLabelError as E;
@@ -10405,7 +10465,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "no name here",
                     )
                     .help(format!(
-                        "write the name the {owner}'s `gives` gives it: `h: p`"
+                        "write the name the {owner}'s `{clause}` gives it: `h: p`"
                     )),
                     E::Unknown(label) => {
                         let names: Vec<String> =
@@ -10413,16 +10473,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Diagnostic::new(
                             code,
                             format!(
-                                "this {owner} gives no entry named `{}`",
+                                "this {owner} {clause} no entry named `{}`",
                                 label.text(self.text)
                             ),
                             label.span(),
-                            format!("not a name in the {owner}'s `gives`"),
+                            format!("not a name in the {owner}'s `{clause}`"),
                         )
                         .help(if names.is_empty() {
-                            "name the entry in the `gives` block: `gives(h: @P)`".to_owned()
+                            format!("name the entry in the `{clause}` block: `{clause}(h: @P)`")
                         } else {
-                            format!("the {owner}'s `gives` names {}", names.join(", "))
+                            format!("the {owner}'s `{clause}` names {}", names.join(", "))
                         })
                     }
                     E::Repeated(label) => Diagnostic::new(
@@ -11447,6 +11507,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     let candidates = self.bound_methods(receiver, &name);
+                    if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                        match self.find_primitive_method(receiver, &shown, &name, last, true) {
+                            Method::Fn(fid, selected) => {
+                                self.spec_closed_member(last, fid, selected);
+                                return self.call_selected_on(
+                                    n,
+                                    fid,
+                                    selected,
+                                    last,
+                                    &args,
+                                    None,
+                                    Some(receiver),
+                                );
+                            }
+                            Method::Missing => {
+                                self.unchecked_args(&args);
+                                return self.error_ty();
+                            }
+                            _ => {}
+                        }
+                    }
                     if let [(fid, bound)] = candidates.as_slice() {
                         let f = &self.cx.sigs.fns[fid.0 as usize];
                         if !self.visible(f.vis, f.visibility_file) {
@@ -12368,6 +12449,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
+        if self.f.const_fn && !self.logic {
+            self.non_const(at.span(), "a call through a function pointer or closure");
+        }
         if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
             return self.call_pointer(n, at, args, (params, ret));
         }
@@ -12590,6 +12674,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // Brackets on arrays and slices are supplied, even when the
+            // ordinary check uses the Index or IndexMut signature.
+            && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
+                matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_))))
+        {
+            self.const_call(at, fid, f);
+        }
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic
@@ -13454,7 +13546,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let f = &self.cx.sigs.fns[target.0 as usize];
         let Ok(arguments) = contract_inputs(call, self.text, f) else {
-            // The common contract elaborator reports invalid labels.
+            if let Some(list) = call.child(K::NamedPerms) {
+                let labels: Vec<_> = f.needs.iter().map(|e| e.label.as_deref()).collect();
+                self.entry_labels(list, &labels, "function", "needs", codes::NO_ENTRY);
+            }
             return;
         };
         if let Some(list) = call.child(K::Args) {
@@ -13933,7 +14028,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
             })
         };
-        let candidates: Vec<_> = sigs
+        let mut candidates: Vec<_> = sigs
             .adt_methods
             .get(&adt)
             .and_then(|methods| methods.get(name))
@@ -13942,6 +14037,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
             .map(|&(_, method)| method)
             .collect();
+        let blankets = sigs.blanket_methods(name);
+        candidates.extend(blankets.into_iter().flatten().copied());
         // a trait to import is found again below, past the other sources
         let mut found = self
             .methods_in_scope(&candidates, at, receiver)
@@ -13956,6 +14053,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             found.retain(|(f, _)| self.reaches(*f));
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some()
+            && found.len() > 1
+            && let Some(r) = receiver
+        {
+            found.retain(|&m| self.method_holds(r, m));
+        }
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // the size of the type's values and its equations
@@ -13974,8 +14077,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let Some((Def::Item(trait_id), _)) = &implementation.interface else {
                             return None;
                         };
-                        (receiver_matches(implementation)
-                            && self.trait_hidden(*trait_id, at, receiver)
+                        (receiver.is_none_or(|r| {
+                            crate::coherence::receiver_may_match(
+                                sigs,
+                                &self.tys,
+                                implementation.self_ty,
+                                r,
+                            )
+                        }) && self.trait_hidden(*trait_id, at, receiver)
                             && sigs.traits.get(trait_id).is_some_and(|tr| {
                                 tr.methods
                                     .iter()
@@ -14149,6 +14258,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name))
             .cloned()
             .unwrap_or_default();
+        let blankets = sigs.blanket_methods(name);
+        if !matches!(self.kind(receiver), Kind::Param(_)) {
+            candidates.extend(blankets.into_iter().flatten().copied());
+        }
         // The key of a sequence, a tuple or a library type leaves out the
         // types in it, so a name can have methods of `[u8]` and of `[u16]`
         // here (`mod.method.clash`).
@@ -14198,6 +14311,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Method::Missing;
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some() && found.len() > 1 {
+            found.retain(|&m| self.method_holds(receiver, m));
+        }
         let methods = &found;
         if methods.len() > 1
             && let Some(member) = self.one_trait_member(methods, name)
@@ -14850,8 +14966,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(self.tys.kind(root), Kind::Var(_)) && !self.call_defaults.is_empty() {
             self.take_call_defaults(Some(root));
         }
-        // `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`):
-        // on the type of `x`, not on the model that `model!(x)` reads
+        // An explicit model capture also starts lookup on the declared type.
+        // It filters out snapshot receivers before applying precedence.
         let rty = self.model_operand_of(recv).unwrap_or(rty);
         let rty = self.resolved_type(rty);
         let Some(name_tok) = name_tok else {
@@ -14874,6 +14990,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return self.error_ty();
             }
         };
+        if self.logic
+            && let Some(result) = self.logic_dot(n, recv, rty, name_tok, &args)
+        {
+            return result;
+        }
         // A floating snapshot is the full IEEE word. Keep its bound so
         // a codec may return Snap<u32> or Snap<u64> without a new proof.
         if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
@@ -14899,75 +15020,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Nat
             });
         }
-        // A snapshot may call a logical method explicitly declared on
-        // Snap<Self>. Use the underlying nominal type only for lookup.
-        // Check the actual receiver as a snapshot, never as the owner.
-        if self.logic
-            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
-            && let target = self.tys.at(args_of_snap, 0)
-            && let Some(found) = self.method_of_snapshot(target, &name, name_tok)
-        {
-            match found {
-                Method::Fn(fid, owner)
-                    if {
-                        let sig = &self.cx.sigs.fns[fid.0 as usize];
-                        sig.logic
-                            && sig.receiver.is_some()
-                            && sig.written_receiver.is_some_and(|t| {
-                                matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
-                            })
-                    } =>
-                {
-                    self.spec_closed_member(name_tok, fid, owner);
-                    return self.call_selected_on(
-                        n,
-                        fid,
-                        owner,
-                        name_tok,
-                        &args,
-                        Some((rty, recv)),
-                        Some(target),
-                    );
-                }
-                Method::Missing => {
-                    self.unchecked_args(&args);
-                    return self.error_ty();
-                }
-                _ => {}
-            }
-        }
-        // `snap!(x).m()` on a type parameter finds the method of a bound
-        // that takes a snapshot (`logic.method.lookup`)
-        if self.logic
-            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
-            && let target = self.tys.at(args_of_snap, 0)
-            && matches!(self.kind(target), Kind::Param(_) | Kind::Associated(..))
-        {
-            let candidates = self.bound_methods(target, &name);
-            if let [(fid, bound)] = candidates.as_slice() {
-                let f = &self.cx.sigs.fns[fid.0 as usize];
-                let takes_snapshot = f.logic
-                    && f.receiver.is_some()
-                    && f.written_receiver
-                        .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)));
-                if takes_snapshot && self.visible(f.vis, f.visibility_file) {
-                    let application = std::iter::once(bound.receiver)
-                        .chain(bound.arguments.iter().copied())
-                        .collect::<Vec<_>>();
-                    return self.call_signature(
-                        n,
-                        *fid,
-                        name_tok,
-                        &args,
-                        Some((rty, recv)),
-                        Some(&application),
-                    );
-                }
-            }
-        }
-        // the model's method, where the value's type has no logic method
-        // that takes what is written (`logic.method.lookup`)
-        let rty = self.model_with_method(rty, &name).unwrap_or(rty);
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -15158,6 +15210,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             },
             Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let candidates = self.bound_methods(rty, &name);
+                if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                    let shown = self.show(rty);
+                    match self.find_primitive_method(rty, &shown, &name, name_tok, false) {
+                        Method::Fn(fid, owner) => {
+                            return self.call_selected(
+                                n,
+                                fid,
+                                owner,
+                                name_tok,
+                                &args,
+                                Some((rty, recv)),
+                            );
+                        }
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        }
+                        _ => {}
+                    }
+                }
                 if let [(fid, bound)] = candidates.as_slice() {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
                     if f.receiver.is_none() {
@@ -15574,80 +15646,218 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The model of `ty` where a call in logical code finds `name` there
-    /// and not on `ty` itself (`logic.method.lookup`): a logic method that
-    /// takes a plain name. A run-time method is no candidate.
-    fn model_with_method(&mut self, ty: Ty, name: &str) -> Option<Ty> {
-        // what the compiler gives a sequence or a float stays theirs
-        let builtin = match self.kind(ty) {
-            Kind::Array(..) | Kind::Slice(_) | Kind::Str => {
-                matches!(name, "len" | "update" | "splice")
-            }
-            Kind::Float(_) => name == "to_bits",
-            _ => false,
-        };
-        if !self.logic || builtin || self.has_plain_logic_method(ty, name) {
-            return None;
-        }
-        let model = self
-            .model_projection(ty)
-            .or_else(|| self.scalar_model(ty, false))?;
-        (model != ty && self.has_plain_logic_method(model, name)).then_some(model)
+    fn takes_snapshot(&self, id: FnId) -> bool {
+        let sig = &self.cx.sigs.fns[id.0 as usize];
+        sig.written_receiver
+            .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _) | Kind::Bool))
     }
 
-    /// Whether `ty` declares a logic method `name` whose receiver takes a
-    /// plain name: `self` or `self: ModelOf<Self>`.
-    fn has_plain_logic_method(&mut self, ty: Ty, name: &str) -> bool {
+    /// One column of logic.method.lookup. Even an empty read of the
+    /// method index records the receiver's implementation set for replay.
+    fn logic_methods(
+        &mut self,
+        of: Ty,
+        at: Node<'r>,
+        snapshot: Option<bool>,
+    ) -> Vec<deref::Written> {
+        let name = at.text(self.text);
         let sigs = self.cx.sigs;
-        let plain = |f: &FnId| {
-            let f = &sigs.fns[f.0 as usize];
-            f.name == name
-                && f.logic
+        let of = self.zonk(of);
+        let eligible = |this: &Self, id: FnId| {
+            let f = &sigs.fns[id.0 as usize];
+            f.logic
                 && f.receiver.is_some()
-                && !f
-                    .written_receiver
-                    .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)))
+                && snapshot.is_none_or(|snap| snap == this.takes_snapshot(id))
+                && this.reaches(id)
         };
-        match self.kind(ty) {
+        let mut candidates: Vec<_> = match self.kind(of) {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
+                let bounds = self.bound_methods(of, name);
+                return bounds
+                    .into_iter()
+                    .filter(|(id, _)| eligible(self, *id))
+                    .map(|(method, b)| deref::Written {
+                        method,
+                        of,
+                        owner: None,
+                        application: Some(std::iter::once(b.receiver).chain(b.arguments).collect()),
+                    })
+                    .collect();
+            }
             Kind::Adt(id, _) => sigs
-                .impls_of
+                .adt_methods
                 .get(&id)
-                .into_iter()
-                .flatten()
-                .any(|i| sigs.impls[i.0 as usize].methods.iter().any(plain)),
-            k => sigs
-                .primitive_methods
-                .get(&k)
                 .and_then(|m| m.get(name))
                 .into_iter()
                 .flatten()
-                .any(|(f, _)| plain(f)),
+                .map(|&(_, method)| method)
+                .collect(),
+            k => sigs
+                .primitive_methods
+                .get(&k.method_key())
+                .and_then(|m| m.get(name))
+                .cloned()
+                .unwrap_or_default(),
+        };
+        candidates.retain(|&(id, owner)| {
+            eligible(self, id)
+                && owner.or(sigs.fns[id.0 as usize].owner).is_none_or(|imp| {
+                    crate::coherence::receiver_may_match(
+                        sigs,
+                        &self.tys,
+                        sigs.impls[imp.0 as usize].self_ty,
+                        of,
+                    )
+                })
+        });
+        if candidates.is_empty() {
+            return vec![];
         }
+        let mut found = self
+            .methods_in_scope(&candidates, at, Some(of))
+            .unwrap_or_default();
+        self.prefer_inherent(&mut found, false);
+        if found.len() > 1
+            && let Some(id) = self.one_trait_member(&found, name)
+        {
+            found = vec![(id, None)];
+        }
+        found
+            .into_iter()
+            .map(|(method, owner)| deref::Written {
+                method,
+                of,
+                owner,
+                application: None,
+            })
+            .collect()
     }
 
-    /// The method `name` of `target`, for a call on its snapshot: of a
-    /// nominal or a primitive type that has a method by that name.
-    fn method_of_snapshot(&mut self, target: Ty, name: &str, at: Node<'r>) -> Option<Method> {
-        match self.kind(target) {
-            Kind::Adt(id, _) if self.find_method_quiet(id, name) => {
-                Some(self.find_method(id, name, at, false, Some(target)))
+    fn logic_dot(
+        &mut self,
+        n: Node<'r>,
+        recv: Node<'r>,
+        ty: Ty,
+        at: Node<'r>,
+        args: &[Node<'r>],
+    ) -> Option<Ty> {
+        let name = at.text(self.text);
+        let source = unparen(recv);
+        let (of, form) = match self.kind(ty) {
+            Kind::Std(Std::Snap, l) => (self.tys.at(l, 0), Some(true)),
+            // For bool and logical types both captures supply the same value.
+            _ if source.kind() == K::ModelExpr && self.snap(ty) != ty => (ty, Some(false)),
+            _ => (ty, None),
+        };
+        let mut choices = self.logic_methods(of, at, form);
+        if choices.is_empty() && form != Some(true) {
+            // Built-in sequence and float operations keep their original receiver.
+            match self.kind(of) {
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
+                    if matches!(name, "len" | "update" | "splice") =>
+                {
+                    return None;
+                }
+                Kind::Float(_) if name == "to_bits" => return None,
+                _ => {}
             }
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Tuple(_)
-                if self.has_plain_or_snapshot_method(target, name) =>
+            if let Some(model) = self
+                .model_projection(of)
+                .or_else(|| self.scalar_model(of, false))
+                && model != of
             {
-                let shown = self.show(target);
-                Some(self.find_primitive_method(target, &shown, name, at, false))
+                choices = self.logic_methods(model, at, Some(false));
             }
-            _ => None,
         }
-    }
-
-    fn has_plain_or_snapshot_method(&self, ty: Ty, name: &str) -> bool {
-        self.cx
-            .sigs
-            .primitive_methods
-            .get(&self.tys.kind(ty).method_key())
-            .is_some_and(|m| m.contains_key(name))
+        if choices.is_empty() {
+            if self.f.logic
+                && source.text(self.text) == "self"
+                && self.f.written_receiver.is_some()
+                && let Some(owner) = self.f.self_ty
+                && owner != ty
+                && form.is_none()
+                && self.logic_methods(owner, at, Some(false)).len() == 1
+            {
+                let path = match self.kind(owner) {
+                    Kind::Adt(id, _) => &self.cx.sigs.adts[&id].name,
+                    _ => "Self",
+                };
+                let shown = self.show(ty);
+                let rest = if args.is_empty() { "" } else { ", .." };
+                self.report(
+                    Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("`{shown}` has no method `{name}`"),
+                        at.span(),
+                        "`self` has the model type here",
+                    )
+                    .help(format!("call the sibling as `{path}::{name}(self{rest})`")),
+                );
+            } else if let Some(snap) = form
+                && matches!(source.kind(), K::ModelExpr | K::SnapExpr)
+                && (self.logic_methods(of, at, Some(!snap)).len() == 1
+                    || (snap
+                        && self.model_projection(of).is_some_and(|model| {
+                            model != of && self.logic_methods(model, at, Some(false)).len() == 1
+                        })))
+                && let Some(place) = first_expr(source)
+            {
+                let capture = if snap { "model" } else { "snap" };
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("`{shown}` has no method `{name}` for this receiver"),
+                        at.span(),
+                        "this method takes the other receiver form",
+                    )
+                    .help(format!(
+                        "write `{capture}!({})` as the receiver",
+                        place.text(self.text)
+                    )),
+                );
+            } else {
+                return None;
+            }
+        } else if choices.len() == 1 {
+            let deref::Written {
+                method,
+                owner,
+                application,
+                of,
+            } = choices.pop()?;
+            let actual = if self.takes_snapshot(method) {
+                self.snap(of)
+            } else {
+                of
+            };
+            let receiver = Some((actual, recv));
+            if let Some(app) = application {
+                return Some(self.call_signature(n, method, at, args, receiver, Some(&app)));
+            }
+            self.spec_closed_member(at, method, owner);
+            return Some(self.call_selected_on(n, method, owner, at, args, receiver, Some(of)));
+        } else {
+            let message = if choices[0].application.is_some() {
+                format!("more than one declared bound supplies the method `{name}`")
+            } else {
+                format!("more than one trait supplies the method `{name}`")
+            };
+            let mixed = choices
+                .iter()
+                .any(|c| self.takes_snapshot(c.method) != self.takes_snapshot(choices[0].method));
+            self.report(
+                Diagnostic::new(codes::METHOD_CLASH, message, at.span(), "ambiguous method").help(
+                    if mixed {
+                        "write `model!(...)` or `snap!(...)` to select the receiver form"
+                    } else {
+                        "write a fully qualified call naming the intended trait application"
+                    },
+                ),
+            );
+        }
+        self.unchecked_args(args);
+        Some(self.error_ty())
     }
 
     fn find_method_quiet(&self, adt: ItemId, name: &str) -> bool {
@@ -17365,48 +17575,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// compiled for each choice (`foreign.callback.generic`).
     fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed && !address {
-                continue;
+            if g.closed || address {
+                let of = if g.closed { "" } else { "the address of " };
+                let requirer = format!("{of}`{}`", callee.name);
+                self.closed_argument(span, &requirer, (callee.file, g), a);
             }
-            let mut open = Vec::new();
-            self.open_names(a, &mut open);
-            let Some(&(p, _)) = open.first() else {
-                continue;
-            };
-            let shown = if open.len() == 1 && p == self.final_type(a) {
-                self.show(p)
-            } else {
-                self.show(a)
-            };
-            let param = self.show(p);
-            let d = Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                format!(
-                    "`{shown}` is not `Closed`, and {}`{}` requires it",
-                    if g.closed { "" } else { "the address of " },
-                    callee.name
-                ),
-                span,
-                format!("`{shown}` is given for `{}`", g.name),
-            )
-            .note(format!(
-                "`{shown}` mentions `{param}`, which names something of this context"
-            ));
-            let d = if g.decl == u32::MAX || !g.closed {
-                d
-            } else {
-                let at = self.cx.reader.node(callee.file, g.decl).span();
-                self.point(
-                    d,
-                    callee.file,
-                    at,
-                    format!("`{}` is bounded `Closed` here", g.name),
-                )
-            };
-            self.report(
-                d.help("give an argument that mentions no parameter or key of this context"),
-            );
         }
+    }
+
+    /// `a`, given for the parameter `g` that `requirer` asks to be closed,
+    /// mentions no open name.
+    pub(super) fn closed_argument(
+        &mut self,
+        span: Span,
+        requirer: &str,
+        (file, g): (FileId, &Generic),
+        a: Ty,
+    ) {
+        let mut open = Vec::new();
+        self.open_names(a, &mut open);
+        let Some(&(p, _)) = open.first() else {
+            return;
+        };
+        let shown = if open.len() == 1 && p == self.final_type(a) {
+            self.show(p)
+        } else {
+            self.show(a)
+        };
+        let param = self.show(p);
+        let d = Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("`{shown}` is not `Closed`, and {requirer} requires it"),
+            span,
+            format!("`{shown}` is given for `{}`", g.name),
+        )
+        .note(format!(
+            "`{shown}` mentions `{param}`, which names something of this context"
+        ));
+        let d = if g.decl == u32::MAX || !g.closed {
+            d
+        } else {
+            let at = self.cx.reader.node(file, g.decl).span();
+            self.point(
+                d,
+                file,
+                at,
+                format!("`{}` is bounded `Closed` here", g.name),
+            )
+        };
+        self.report(d.help("give an argument that mentions no parameter or key of this context"));
     }
 
     /// A witness that does not satisfy its binder's bound.

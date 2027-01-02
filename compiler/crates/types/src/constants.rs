@@ -520,8 +520,10 @@ enum Shape<'r> {
     Pointer,
     /// a pointer to a function
     Function,
-    /// a logical type, a proof or `!`, whose values take no bytes
+    /// a logical type or a proof, whose values take no bytes
     Empty,
+    /// `!`, which has no values
+    Never,
     /// another type of the language, by its name
     Named(&'static str),
     Other,
@@ -538,7 +540,9 @@ impl Shape<'_> {
             Shape::Array(..) => "an array".to_string(),
             Shape::Tuple(_) => "a tuple".to_string(),
             Shape::Static(_) => "a `Static`".to_string(),
-            Shape::Pointer | Shape::Function | Shape::Empty | Shape::Other => return None,
+            Shape::Pointer | Shape::Function | Shape::Empty | Shape::Never | Shape::Other => {
+                return None;
+            }
         })
     }
 }
@@ -706,7 +710,7 @@ impl<'e, 'r> Eval<'e, 'r> {
             // `fn.pointer.extern`: an `Option` of one is a nullable pointer
             K::FnType if n.child(K::Extern).is_some() => return Ok(Shape::Pointer),
             K::FnType => return Ok(Shape::Function),
-            K::NeverType => return Ok(Shape::Empty),
+            K::NeverType => return Ok(Shape::Never),
             _ if logical_type_node(self.reader, file, n) => return Ok(Shape::Empty),
             K::PathType | K::PathExpr => {}
             _ => return Ok(Shape::Other),

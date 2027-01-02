@@ -1,0 +1,18 @@
+{
+  "question": "Which output path corresponds to the selected module?",
+  "spec": [
+    "rustout.files"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod table;\n",
+    "app/src/table.prvb": "pub fn value() -> u32 { 42 }\n",
+    "app/candidate.txt": "demo/src/renamed.rs\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "table.rs"
+  }
+}

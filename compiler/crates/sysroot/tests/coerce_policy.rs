@@ -39,10 +39,12 @@ fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
         cell: None,
         fixed_layout: true,
         coerce_field: Some(0),
+        closed: vec![],
         c_abi: false,
         name: name.into(),
         type_params: vec![],
         indices: vec![],
+        conditions: vec![],
         proof_indices: vec![],
         fields: vec![("field".into(), payload)],
         proofs: vec![],
@@ -85,6 +87,7 @@ fn foundation_matches_the_original_table() {
     for name in ["Local", "Wire"] {
         program.structs.push(StructDecl {
             coerce_field: None,
+            closed: vec![],
             ..wrapper(name, Ty::Bool, false)
         });
     }

@@ -1,0 +1,43 @@
+//~ exit 42
+// The order of a type parameter's bounds is free, so an implementation's
+// method may write its trait's in another one. A call finds each bound's
+// methods, whether it knows the implementation or only the trait.
+trait Tens {
+    fn digit(&self) -> u32;
+}
+
+trait Ones {
+    fn digit(&self) -> u32;
+}
+
+struct Pair { tens: u32, ones: u32 }
+
+impl Tens for Pair {
+    fn digit(&self) -> u32 { self.tens }
+}
+
+impl Ones for Pair {
+    fn digit(&self) -> u32 { self.ones }
+}
+
+trait Reader {
+    fn read<D: Tens + Ones>(&self, d: &D) -> u32;
+}
+
+struct Decimal {}
+
+impl Reader for Decimal {
+    fn read<E: Ones + Tens>(&self, d: &E) -> u32 {
+        <E as Tens>::digit(d).wrapping_mul(10).wrapping_add(<E as Ones>::digit(d))
+    }
+}
+
+fn read_with<R: Reader>(r: &R, p: &Pair) -> u32 {
+    r.read(p)
+}
+
+fn main() -> u32 {
+    let r = Decimal {};
+    let p = Pair { tens: 4, ones: 2 };
+    if r.read(&p) == 42 { read_with(&r, &p) } else { 1 }
+}

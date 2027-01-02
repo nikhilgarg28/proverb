@@ -221,11 +221,11 @@ fn-contract/result-index-not-from-scope.reject.prvb:17 P0201: reported
 fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-contract/shared-payload-guarantee.reject.prvb:12 P0312: reported
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:56 P0224: reported
-fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:56 P0224: not yet: `#` entries with wrong labels
-fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:56 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:56 P0224: reported
+fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:56 P0224: reported
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:84 P0224: reported
-fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
-fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: reported
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: reported
 fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: reported
 fn-contract/two-mutable-outputs-order-variant-2.reject.prvb:14 P0312: reported
 fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: not yet: `final!` outside the signature that borrows the place
@@ -487,9 +487,8 @@ logic-capture/logical-receiver.reject.prvb:9 P0269: reported
 logic-capture/model-method-hidden.reject.prvb:6 P0203: reported
 logic-capture/model-self-over-model.reject.prvb:21 P0203: reported
 logic-capture/receiver-and-argument.reject.prvb:10 P0200: reported
-logic-capture/receiver-not-switched.reject.prvb:12 P0200: reported
-logic-capture/runtime-receiver.reject.prvb:8 P0269: wrong: accepted
-logic-capture/trait-receiver.reject.prvb:6 P0269: wrong: accepted
+logic-capture/runtime-receiver.reject.prvb:8 P0269: reported
+logic-capture/trait-receiver.reject.prvb:6 P0269: reported
 logic-capture/two-forms.reject.prvb:11 P0219: reported
 logic-decide/a-named-decision.reject.prvb:4 P0312: reported
 logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
@@ -673,6 +672,7 @@ logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
 logic-hole/match-value-case-fails.reject.prvb:9 P0312: reported
 logic-hole/matched-twice.reject.prvb:11 P0312: reported
+logic-hole/or-left.reject.prvb:6 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-2.reject.prvb:13 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-3.reject.prvb:13 P0312: reported
 logic-hole/proofs-after-calls.reject.prvb:6 P0312: reported
@@ -770,6 +770,7 @@ logic-prop/recursive-props-positive.reject.prvb:4 P0239: reported
 logic-prop/std-propositions.reject.prvb:4 P0103: reported
 logic-prop/visible-proposition-arms-variant-2.reject.prvb:8 P0102: reported
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: reported
+logic-recursion/loop1.reject.prvb:16 P0312: not yet: a recursive call that is not structural
 logic-rewrite/different-value.reject.prvb:11 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
