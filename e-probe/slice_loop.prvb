@@ -1,0 +1,36 @@
+use std::partial::Slot;
+use std::logical::{modified_at, List, length, read_at, snapshots};
+use std::proof::Goal;
+
+fn filled(a: &mut [Slot<u32>]) {
+    let n = a.len();
+    let mut size_ok: @(a.len() === n) = _;
+    let mut i = 0usize;
+    let mut bound: @(i <= n) = _;
+    let mut full: @(forall |j: Nat| j < i ==> j < a.len() ==> matches!(snap!(a)[j], Slot::Init(_))) =
+        |_j, _h, _k| unreachable(_);
+    while i < n gives(@(i === n)) {
+        let xs: List<Snap<Slot<u32>>> = snapshots(snap!(a));
+        let size: @(length(xs) === n) = _;
+        let s = Slot::Init(42u32);
+        let v = snap!(s);
+        a[i] = s;
+        size_ok = _;
+        let more: @(forall |j: Nat| j < i + 1 ==> j < a.len() ==> matches!(snap!(a)[j], Slot::Init(_))) =
+            |j, h, k| {
+                let here = modified_at(xs, model!(i), v, j, _, _);
+                if decide!(j === i) {
+                    prove!(_) by |g: Goal| g.search(names!())
+                } else {
+                    let before = full(j, _, k);
+                    prove!(_) by |g: Goal| g.search(names!())
+                }
+            };
+        i += 1;
+        bound = _;
+        full = more;
+    }
+    let all: @(forall |j: Nat| j < a.len() ==> matches!(snap!(a)[j], Slot::Init(_))) =
+        |j, h| full(j, _, h);
+    let _done = all;
+}

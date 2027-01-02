@@ -1,0 +1,16 @@
+fn mapped_loan<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    s: &mut A, start: Snap<B>, write: Snap<B> -> Snap<A>,
+    post: Snap<A> -> Snap<B> -> Prop,
+) -> (r: &mut B)
+    needs(
+        aligned: @(foundation::mem::layout_align<B>() === foundation::mem::layout_align<A>()),
+        first: @(write(start) === snap!(s)),
+        one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
+        back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+        front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+        law: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) ==> post(x)(y)),
+    )
+    gives(@(post(snap!(s))(snap!(r))), @(post(snap!(final!(s)))(snap!(final!(r)))))
+{
+    view_mut_from<A, B>(&mut s, start, write) # (aligned, first, one, back, front)
+}

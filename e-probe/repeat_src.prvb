@@ -1,0 +1,2 @@
+use std::partial::{Partible, Partial};
+fn make<T: Partible, const N: usize>() -> [Partial<T>; N] { [T::uninit(); N] }

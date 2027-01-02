@@ -70,6 +70,12 @@ fn back<T: ?Discard + ?Send, const N: usize>(a: [T; N]) -> [T; N] {
     a.open().finish()
 }
 
+pub extern fn array_loan(seed: u32) -> u32 {
+    let mut a = [0u32].open();
+    a.finish_mut()[0] = seed;
+    a.finish_ref()[0]
+}
+
 pub extern fn round_trip(seed: u32) -> u32 {
     let a = back<u32, 3>([3u32, 4u32, seed]);
     a[2]
@@ -91,14 +97,16 @@ pub extern fn round_trip(seed: u32) -> u32 {
         String::from_utf8_lossy(&out.stderr)
     );
     let ir = std::fs::read_to_string(w.0.join("array.ll")).unwrap();
-    let (_, rest) = ir.split_once("@round_trip(").unwrap();
-    let (body, _) = rest.split_once("\n}").unwrap();
-    let mut ops = body.lines().filter(|line| line.starts_with("  "));
-    assert!(
-        ops.next().unwrap().trim().starts_with("ret i32 %"),
-        "{body}"
-    );
-    assert!(ops.next().is_none(), "{body}");
+    for name in ["@round_trip(", "@array_loan("] {
+        let (_, rest) = ir.split_once(name).unwrap();
+        let (body, _) = rest.split_once("\n}").unwrap();
+        let mut ops = body.lines().filter(|line| line.starts_with("  "));
+        assert!(
+            ops.next().unwrap().trim().starts_with("ret i32 %"),
+            "{body}"
+        );
+        assert!(ops.next().is_none(), "{body}");
+    }
 }
 
 #[test]
