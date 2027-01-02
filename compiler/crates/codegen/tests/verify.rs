@@ -21,6 +21,7 @@ fn program() -> Program {
             foreign: false,
             align: None,
             shared_writes: false,
+            numbers: vec![],
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),

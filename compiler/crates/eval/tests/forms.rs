@@ -791,6 +791,7 @@ fn admission_follows_addresses_to_writable_statics() {
         foreign: false,
         align: None,
         shared_writes: true,
+        numbers: vec![],
         fields: vec![],
     });
     p.statics.push(Static {
@@ -941,6 +942,7 @@ fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![],
     });
     assert_eq!(
@@ -1072,6 +1074,7 @@ fn offset_uses_the_target_layout_even_in_a_static() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![
             Field {
                 name: "flag".into(),

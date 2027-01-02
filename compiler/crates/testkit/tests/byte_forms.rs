@@ -39,6 +39,7 @@ fn program() -> Program {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![
             Field {
                 name: "a".into(),
@@ -222,6 +223,7 @@ fn a_static_table_of_function_addresses() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![
             Field {
                 name: "f".into(),

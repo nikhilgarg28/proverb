@@ -636,7 +636,14 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
         },
         Type::Struct(s) => {
             let s = &p.structs[s];
-            let (_, parts, at) = fields(s.fields.iter().map(|f| f.ty), p, out)?;
+            let (mut all, mut parts, at) = fields(s.fields.iter().map(|f| f.ty), p, out)?;
+            if !s.numbers.is_empty() {
+                for &(i, values) in &s.numbers {
+                    let bytes = all[i].size() as u32;
+                    all[i].spare = values.and_then(|(a, b)| rule::Spare::new(bytes, a, b));
+                }
+                parts = (all.iter().copied()).fold(rule::Parts::NONE, rule::Parts::field);
+            }
             let mut l = rule.whole(parts);
             if let Some(declared) = s.align {
                 l = rule.aligned(l, declared);
@@ -728,6 +735,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields: vec![
                     Field {
                         name: "flag".into(),
@@ -788,6 +796,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields: [0, 2, 1, 3]
                     .into_iter()
                     .enumerate()
@@ -820,6 +829,7 @@ mod tests {
             align: None,
             foreign: false,
             shared_writes: false,
+            numbers: vec![],
             fields: fields
                 .iter()
                 .map(|&t| Field {
@@ -973,6 +983,7 @@ mod tests {
             align: None,
             foreign: false,
             shared_writes: false,
+            numbers: vec![],
             fields: fields
                 .iter()
                 .map(|&ty| Field {

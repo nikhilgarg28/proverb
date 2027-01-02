@@ -1026,11 +1026,23 @@ impl Fx<'_, '_> {
                 self.spares_of(byte_ptr())
             }
             Ty::Array { elem, len } if number(len)? > 0 => self.spares(elem)?,
-            Ty::Tuple { elems, .. } => self.product_spares(elems)?,
+            Ty::Tuple { elems, .. } => self.product_spares(elems, &[])?,
             Ty::Named { name, .. } if let Some(d) = declared(&self.cx.p.structs, name) => {
                 let fields = self.cx.struct_fields(t)?;
+                let bounded = self.cx.bounded_numbers(t)?;
+                // a proof of the struct bounds the number (`layout.spare.read`)
+                let numbers: Vec<_> = (fields.iter())
+                    .map(|(f, _)| {
+                        let (_, s) = bounded.iter().find(|(g, _)| g == f)?;
+                        Some(s.map_or(NO_SPARES, |s| {
+                            let words = [s.at as u64, s.bytes.into(), s.first as u64];
+                            let [at, bytes, first] = words.map(u64_const);
+                            [at, bytes, first, u64_const(s.last as u64), u64_const(0)]
+                        }))
+                    })
+                    .collect();
                 let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
-                let all = self.product_spares(&fields)?;
+                let all = self.product_spares(&fields, &numbers)?;
                 match (&d.cell, all) {
                     (None, all) => all,
                     // what lies in a cell gives no spare values (`cell.bytes`)
@@ -1054,31 +1066,39 @@ impl Fx<'_, '_> {
         Spare::ALL.map(|part| Operand::SpareOf(id, part))
     }
 
-    /// The same for a struct or a tuple of these fields.
-    fn product_spares(&mut self, ts: &[Ty]) -> Result<[Operand; 5]> {
-        let mut some = vec![];
-        for t in ts {
+    /// The same for a struct or a tuple of these fields, where `known` has what
+    /// is known of a field beside its type.
+    fn product_spares(
+        &mut self,
+        ts: &[Ty],
+        known: &[Option<[Operand; 5]>],
+    ) -> Result<[Operand; 5]> {
+        let (mut some, mut given) = (vec![], vec![]);
+        for (i, t) in ts.iter().enumerate() {
             if self.has_form(t)? {
                 some.push(t.clone());
+                given.push(known.get(i).cloned().flatten());
             }
         }
-        Ok(match &some[..] {
-            [] => NO_SPARES,
-            [t] => self.spares(t)?,
-            _ => self.computed(&[some])?.spares,
+        Ok(match (&some[..], &given[..]) {
+            ([], _) => NO_SPARES,
+            ([_], [Some(s)]) => s.clone(),
+            ([t], _) => self.spares(t)?,
+            _ => self.computed(&[some], &given)?.spares,
         })
     }
 
     /// The layout of an enum with these variants, by the one function that
-    /// computes them ([`super::enum_layout`]).
-    fn computed(&mut self, variants: &[Vec<Ty>]) -> Result<Layout> {
+    /// computes them ([`super::enum_layout`]). `known` has the spare values of the
+    /// fields of the first one, where their types don't say them.
+    fn computed(&mut self, variants: &[Vec<Ty>], known: &[Option<[Operand; 5]>]) -> Result<Layout> {
         use super::enum_layout::{HEADER, PART, result as r};
         let (zero, one) = (u64_const(0), u64_const(1));
         let mut words = vec![zero.clone(); r::WORDS];
-        for ts in variants {
+        for (v, ts) in variants.iter().enumerate() {
             let h = words.len();
             words.extend(vec![zero.clone(); HEADER]);
-            for t in ts {
+            for (i, t) in ts.iter().enumerate() {
                 if !self.has_form(t)? {
                     // as large as a field without bytes, in its own place
                     words.extend([zero.clone(), one.clone()]);
@@ -1087,7 +1107,10 @@ impl Fx<'_, '_> {
                 }
                 let (size, align) = self.witness(t)?;
                 words.extend([self.wide(size), self.wide(align)]);
-                words.extend(self.spares(t)?);
+                words.extend(match known.get(i).filter(|_| v == 0) {
+                    Some(Some(s)) => s.clone(),
+                    _ => self.spares(t)?,
+                });
             }
             words[h] = u64_const(((words.len() - h - HEADER) / PART) as u64);
             words[h + 2] = one.clone();
@@ -1428,7 +1451,7 @@ impl Fx<'_, '_> {
                     let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
                     match given.iter().find(|(u, _)| u == t) {
                         Some((_, l)) => self.told(Place::local(*l).deref(), &types)?,
-                        None => self.computed(&types)?,
+                        None => self.computed(&types, &[])?,
                     }
                 }
             }

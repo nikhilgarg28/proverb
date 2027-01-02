@@ -2164,6 +2164,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2366,6 +2367,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

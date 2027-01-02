@@ -334,6 +334,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
+                            numbers: vec![],
                             foreign: false,
                             fields: erased,
                         });

@@ -132,6 +132,12 @@ pub struct Struct {
     /// (`static.mut.handle`), which is written through its address, and the
     /// content of a cell (`cell.holds`).
     pub shared_writes: bool,
+    /// The fields whose numbers a proof field of the struct bounds
+    /// (`layout.spare.read`), by position, with the first and the last
+    /// number that a value has there, where 0 follows the largest. None where no
+    /// number is left over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<(usize, Option<(u128, u128)>)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Variant {

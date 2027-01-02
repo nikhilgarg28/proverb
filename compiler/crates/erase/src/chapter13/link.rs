@@ -1286,6 +1286,7 @@ impl Linker<'_, '_> {
             fields: vec![],
             align: None,
             shared_writes: false,
+            numbers: vec![],
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -1405,6 +1406,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -1452,6 +1454,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     foreign: false,
                     shared_writes: false,
+                    numbers: vec![],
                     fields: vec![],
                     align: None,
                 });
@@ -1504,6 +1507,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1592,6 +1596,7 @@ impl Linker<'_, '_> {
                         fields: vec![],
                         align,
                         shared_writes,
+                        numbers: vec![],
                     });
                     if foreign {
                         let byte = self.id(&RTy::int(8, false))?;
@@ -1640,10 +1645,14 @@ impl Linker<'_, '_> {
                         return Ok(Some(id));
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;
-                    let mut fields = vec![];
+                    let bounded = self.cx.bounded_numbers(&ty)?;
+                    let (mut fields, mut numbers) = (vec![], vec![]);
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
                         if let Some(ty) = self.id(&rt)? {
+                            if let Some((_, s)) = bounded.iter().find(|(g, _)| g == f) {
+                                numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                            }
                             fields.push(Field {
                                 name: f.to_string(),
                                 ty,
@@ -1653,6 +1662,7 @@ impl Linker<'_, '_> {
                     let d = &mut self.image().structs[s];
                     d.has_erased_fields = fields.len() != decl_fields.len();
                     d.fields = fields;
+                    d.numbers = numbers;
                     return Ok(Some(id));
                 }
                 let e = self.program.enums.len();
