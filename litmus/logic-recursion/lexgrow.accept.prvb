@@ -1,0 +1,19 @@
+//~ question: May a later argument grow when the first one shrinks?
+//~ spec: logic.fn.total, logic.fn.total.nested
+//~ rfc: 0257
+
+#[derive(Logical)]
+enum Chain {
+    End,
+    Link(bool, Chain),
+}
+
+logic fn f(x: Chain, y: Chain) -> bool {
+    match x {
+        Chain::End => match y {
+            Chain::End => true,
+            Chain::Link(a2, b2) => f(x, b2),
+        },
+        Chain::Link(a1, b1) => f(b1, Chain::Link(a1, y)),
+    }
+}

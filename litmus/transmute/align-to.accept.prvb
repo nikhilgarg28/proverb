@@ -1,0 +1,18 @@
+//~ question: Can a reference to an unaligned run of bytes yield an aligned middle and both ends?
+//~ spec: transmute.view.try
+
+use std::lifetime::{Alive, Lifetime, Ref, cut_model};
+
+fn words<k: Lifetime>(b: Ref<k, [u8]>) -> (
+    first: Ref<k, [u8]>,
+    body: Ref<k, [u32]>,
+    last: Ref<k, [u8]>,
+)
+    needs(&Alive<k>)
+    gives(@(cut_model<u8, u32>(b, first, body, last)))
+{
+    let (x, y, z) = b.align_to<u32>();
+    (x, y, z)
+}
+
+fn main() {}

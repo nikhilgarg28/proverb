@@ -81,18 +81,21 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(size_of)]
 fn query<T: ?Discard>() -> (result: val usize);
 
-fn main() -> (result: val usize; pf: @837a7ede) {
+fn main() -> (result: val usize; pf: @316ec7c6) {
     var n: usize;
     n := query<Tagged<At<Ptr<u8>, 64>>>();
-    return (copy n; Eq.refl.{1} Nat 128)
+    return (copy n; Eq.refl.{1} Nat 64)
 }
 
-@80fbd43b := Layout.whole 9223372036854775807 (Layout.placed 0 0 Bool.false)
-@12f3faed := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) (Layout.pointer 9223372036854775807 3)
-@0e8ffe7a := Layout.whole 9223372036854775807 @12f3faed
-@2fe7ed9d := Layout.aligned 9223372036854775807 64 @0e8ffe7a
-@8edbcaba := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) @2fe7ed9d
-@29885e1e := Layout.whole 9223372036854775807 @8edbcaba
-@b955617a := Layout.either 9223372036854775807 @80fbd43b @29885e1e
-@b08c4cd4 := Layout.size 9223372036854775807 @b955617a
-@837a7ede := Eq.{1} Nat @b08c4cd4 128
+@2d4a1ef6 := Layout.scan 9223372036854775807 (Layout.scanned 9223372036854775807) (Layout.placed 0 0 0 Layout.nothing) 0
+@ccfa3830 := Layout.aligned 9223372036854775807 64 (Layout.pointer 9223372036854775807 3)
+@3b6e09ad := Layout.field 9223372036854775807 (Layout.placed 0 0 0 Layout.nothing) @ccfa3830
+@108b18a8 := Layout.scan 9223372036854775807 @2d4a1ef6 @3b6e09ad 1
+@c75ba024 := Layout.beside 9223372036854775807 @108b18a8 Layout.beside_none (Layout.placed 0 0 0 Layout.nothing) 0
+@26d7c919 := Layout.beside 9223372036854775807 @108b18a8 @c75ba024 @3b6e09ad 1
+@3e1e63d7 := Layout.after 9223372036854775807 (Layout.tag 0) (Layout.placed 0 0 0 Layout.nothing) (Layout.placed 1 0 0 Layout.nothing)
+@63389e9a := Layout.field 9223372036854775807 (Layout.placed 1 0 0 Layout.nothing) @ccfa3830
+@994bf10d := Layout.after 9223372036854775807 @3e1e63d7 @3b6e09ad @63389e9a
+@2003fa33 := Layout.enum 9223372036854775807 Bool.true Bool.true @108b18a8 @26d7c919 @994bf10d 0
+@950aa20a := Layout.size 9223372036854775807 @2003fa33
+@316ec7c6 := Eq.{1} Nat @950aa20a 64

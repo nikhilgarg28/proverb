@@ -69,7 +69,7 @@ impl<T: ?Discard + ?Send> Model for Foreign<T> {
 
 impl<T: ?Discard + ?Send> Foreign<T> {
     // The object as it is now.
-    pub logic fn value(self) -> ModelOf<T> {
+    pub logic fn value(self: ModelOf<Self>) -> ModelOf<T> {
         self
     }
 

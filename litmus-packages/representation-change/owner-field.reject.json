@@ -1,0 +1,17 @@
+{
+  "question": "May a struct change its name around a field with a destructor?",
+  "spec": [
+    "reprchange.parts"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "do not match",
+    "code": "P0312"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::Coerce;\n\n#[repr(transparent)]\nstruct Handle { id: u32 }\nimpl Drop for Handle {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}\n}\n\n#[repr(C)]\nstruct Local { file: Handle, id: u32 }\n#[repr(C)]\nstruct Wire { file: u32, id: u32 }\n\nfn lend(x: &Local) -> &Wire { x.coerce_ref() }\nfn edit(x: &mut Local) -> &mut Wire { x.coerce_mut() }\nfn send(x: Local) -> Wire { x.coerce() }\n\nfn main() {}\n"
+  }
+}

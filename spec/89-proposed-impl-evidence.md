@@ -20,8 +20,9 @@ each of its `where` bounds on other types in order); or
 `bound a I <B..; t..> via p`, a bound of the type parameter `a` (or of an
 associated type of one) in scope and a path `p` of supertraits from its
 trait to `I`. Under the declarations in scope, `impl m <T..; u..> (e..)`
-proves `X: I<B..; t..>` with bindings `N = U..` when `X` is not a type
-parameter or an associated type of one, `m` implements `I`, its receiver
+proves `X: I<B..; t..>` with bindings `N = U..` when `m` implements `I`,
+its declared receiver is a bare parameter if `X` is a type parameter
+or an associated type of one, its receiver
 and arguments with its parameters at `T..` and its indices at `u..` are
 `X, B..`, its trait indices are `t..`, its index constraints hold, each
 of `e..` proves the requirement of `m` it stands for at that
@@ -50,8 +51,8 @@ type's fields, variants, classes, shapes and models, a type's
 dictionaries and associated types) takes its evidence from where it
 comes from.
 
-An associated type at a receiver other than a type parameter or an
-associated type of one is written `<X as I<B..>>::N[e]`. With `e` naming
+An associated type with explicit evidence, including at an abstract
+receiver, is written `<X as I<B..>>::N[e]`. With `e` naming
 an implementation it normalizes to that implementation's definition of
 `N` at `e`'s arguments; Core normalizes associated types this way only.
 Type equality ignores evidence.
@@ -68,8 +69,8 @@ its trait requires of an associated type it gives (`core.check.impl`),
 and is checked with `Self: I` met by itself, its parameters standing for
 themselves and its requirements met by its own bounds. A type instance
 `S<T..>` of a struct or enum whose type parameters have trait bounds
-carries evidence for them (`core.check.instance`). A projection at a
-concrete receiver carries its receiver's (`core.ty.assoc`).
+carries evidence for them (`core.check.instance`). A projection justified by a named implementation carries
+that evidence even at an abstract receiver (`core.ty.assoc`).
 
 The overlap test of `core.check.impl` is unchanged.
 

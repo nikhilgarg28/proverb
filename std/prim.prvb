@@ -14,8 +14,10 @@ use std::num::{
     above,
     outside,
 };
+use foundation::mem::{self, IntoBytes, TryFromBytes};
 use std::proof::Goal;
 use std::logical::{
+    List,
     TotalOrder,
     pow,
     pow_int,
@@ -27,6 +29,9 @@ use std::logical::{
     integer_bits,
     remainder_is,
     ModelOf,
+    sym,
+    trans,
+    congr,
     subst,
 };
 use std::ops::{
@@ -61,6 +66,57 @@ impl i128 {
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
 
     pub const MAX: i128 = 170141183460469231731687303715884105727i128;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 16]>,
+        x: Snap<i128>,
+        r: @(<i128 as TryFromBytes>::reads(<[u8; 16] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_int()
+            === mem::signed_bits(
+                170141183460469231731687303715884105728,
+                b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                    + 16777216 * b[3].as_nat()
+                    + 4294967296 * b[4].as_nat()
+                    + 1099511627776 * b[5].as_nat()
+                    + 281474976710656 * b[6].as_nat()
+                    + 72057594037927936 * b[7].as_nat()
+                    + 18446744073709551616 * b[8].as_nat()
+                    + 4722366482869645213696 * b[9].as_nat()
+                    + 1208925819614629174706176 * b[10].as_nat()
+                    + 309485009821345068724781056 * b[11].as_nat()
+                    + 79228162514264337593543950336 * b[12].as_nat()
+                    + 20282409603651670423947251286016 * b[13].as_nat()
+                    + 5192296858534827628530496329220096 * b[14].as_nat()
+                    + 1329227995784915872903807060280344576 * b[15].as_nat(),
+            )
+    ) {
+        let _read = prove!(
+            <i128 as TryFromBytes>::reads(<[u8; 16] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 16] as IntoBytes>::bytes(b) === <i128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i128 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code128(xs));
+        let _sum = trans(_bytes, mem::array_sum128(b));
+        let _bounds =
+            mem::signed_bytes(170141183460469231731687303715884105728, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(340282366920938463463374607431768211456, x.as_int());
+        let _n = mem::decode128(v, _);
+        let _code = prove!(v === mem::code128(<i128 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<i128 as IntoBytes>::bytes)).check();
+        let _value: @(
+            mem::signed_bits(170141183460469231731687303715884105728, v) === x.as_int()
+        ) = _;
+        trans(
+            sym(_value),
+            congr(
+                trans(_code, _sum),
+                |u: Nat| mem::signed_bits(170141183460469231731687303715884105728, u),
+            ),
+        )
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i128" })]
@@ -1342,6 +1398,29 @@ impl i16 {
 
     pub const MAX: i16 = 32767i16;
 
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 2]>,
+        x: Snap<i16>,
+        r: @(<i16 as TryFromBytes>::reads(<[u8; 2] as IntoBytes>::bytes(b), x)),
+    ) -> @(x.as_int() === mem::signed_bits(32768, b[0].as_nat() + 256 * b[1].as_nat())) {
+        let _read = prove!(
+            <i16 as TryFromBytes>::reads(<[u8; 2] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 2] as IntoBytes>::bytes(b) === <i16 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i16 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code16(xs));
+        let _sum = trans(_bytes, mem::array_sum16(b));
+        let _bounds = mem::signed_bytes(32768, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(65536, x.as_int());
+        let _n = mem::decode16(v, _);
+        let _code = prove!(v === mem::code16(<i16 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<i16 as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits(32768, v) === x.as_int()) = _;
+        trans(sym(_value), congr(trans(_code, _sum), |u: Nat| mem::signed_bits(32768, u)))
+    }
+
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i16" })]
     pub fn wrapping_add(self, b: i16) -> (r: i16)
@@ -2541,6 +2620,36 @@ impl i32 {
     pub const MIN: i32 = -2147483648i32;
 
     pub const MAX: i32 = 2147483647i32;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 4]>,
+        x: Snap<i32>,
+        r: @(<i32 as TryFromBytes>::reads(<[u8; 4] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_int()
+            === mem::signed_bits(
+                2147483648,
+                b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                    + 16777216 * b[3].as_nat(),
+            )
+    ) {
+        let _read = prove!(
+            <i32 as TryFromBytes>::reads(<[u8; 4] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 4] as IntoBytes>::bytes(b) === <i32 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i32 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code32(xs));
+        let _sum = trans(_bytes, mem::array_sum32(b));
+        let _bounds = mem::signed_bytes(2147483648, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(4294967296, x.as_int());
+        let _n = mem::decode32(v, _);
+        let _code = prove!(v === mem::code32(<i32 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<i32 as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits(2147483648, v) === x.as_int()) = _;
+        trans(sym(_value), congr(trans(_code, _sum), |u: Nat| mem::signed_bits(2147483648, u)))
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
@@ -3772,6 +3881,43 @@ impl i64 {
     pub const MIN: i64 = -9223372036854775808i64;
 
     pub const MAX: i64 = 9223372036854775807i64;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 8]>,
+        x: Snap<i64>,
+        r: @(<i64 as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_int()
+            === mem::signed_bits(
+                9223372036854775808,
+                b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                    + 16777216 * b[3].as_nat()
+                    + 4294967296 * b[4].as_nat()
+                    + 1099511627776 * b[5].as_nat()
+                    + 281474976710656 * b[6].as_nat()
+                    + 72057594037927936 * b[7].as_nat(),
+            )
+    ) {
+        let _read = prove!(
+            <i64 as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 8] as IntoBytes>::bytes(b) === <i64 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i64 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code64(xs));
+        let _sum = trans(_bytes, mem::array_sum64(b));
+        let _bounds = mem::signed_bytes(9223372036854775808, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(18446744073709551616, x.as_int());
+        let _n = mem::decode64(v, _);
+        let _code = prove!(v === mem::code64(<i64 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<i64 as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits(9223372036854775808, v) === x.as_int()) = _;
+        trans(
+            sym(_value),
+            congr(trans(_code, _sum), |u: Nat| mem::signed_bits(9223372036854775808, u)),
+        )
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i64" })]
@@ -5032,6 +5178,29 @@ impl i8 {
 
     pub const MAX: i8 = 127i8;
 
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 1]>,
+        x: Snap<i8>,
+        r: @(<i8 as TryFromBytes>::reads(<[u8; 1] as IntoBytes>::bytes(b), x)),
+    ) -> @(x.as_int() === mem::signed_bits(128, b[0].as_nat())) {
+        let _read = prove!(
+            <i8 as TryFromBytes>::reads(<[u8; 1] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 1] as IntoBytes>::bytes(b) === <i8 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<i8 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code8(xs));
+        let _sum = trans(_bytes, mem::array_sum8(b));
+        let _bounds = mem::signed_bytes(128, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(256, x.as_int());
+        let _n = mem::decode8(v, _);
+        let _code = prove!(v === mem::code8(<i8 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<i8 as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits(128, v) === x.as_int()) = _;
+        trans(sym(_value), congr(trans(_code, _sum), |u: Nat| mem::signed_bits(128, u)))
+    }
+
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i8" })]
     pub fn wrapping_add(self, b: i8) -> (r: i8)
@@ -6209,6 +6378,43 @@ impl isize {
     pub const MIN: isize = -9223372036854775808isize;
 
     pub const MAX: isize = 9223372036854775807isize;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 8]>,
+        x: Snap<isize>,
+        r: @(<isize as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_int()
+            === mem::signed_bits(
+                9223372036854775808,
+                b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                    + 16777216 * b[3].as_nat()
+                    + 4294967296 * b[4].as_nat()
+                    + 1099511627776 * b[5].as_nat()
+                    + 281474976710656 * b[6].as_nat()
+                    + 72057594037927936 * b[7].as_nat(),
+            )
+    ) {
+        let _read = prove!(
+            <isize as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 8] as IntoBytes>::bytes(b) === <isize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<isize as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code64(xs));
+        let _sum = trans(_bytes, mem::array_sum64(b));
+        let _bounds = mem::signed_bytes(9223372036854775808, x.as_int(), _, _, _);
+        let v: Nat = integer_bits(18446744073709551616, x.as_int());
+        let _n = mem::decode64(v, _);
+        let _code = prove!(v === mem::code64(<isize as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<isize as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits(9223372036854775808, v) === x.as_int()) = _;
+        trans(
+            sym(_value),
+            congr(trans(_code, _sum), |u: Nat| mem::signed_bits(9223372036854775808, u)),
+        )
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.isize" })]
@@ -7475,6 +7681,42 @@ impl u128 {
 
     pub const MAX: u128 = 340282366920938463463374607431768211455u128;
 
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 16]>,
+        x: Snap<u128>,
+        r: @(<u128 as TryFromBytes>::reads(<[u8; 16] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_nat()
+            === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                + 16777216 * b[3].as_nat()
+                + 4294967296 * b[4].as_nat()
+                + 1099511627776 * b[5].as_nat()
+                + 281474976710656 * b[6].as_nat()
+                + 72057594037927936 * b[7].as_nat()
+                + 18446744073709551616 * b[8].as_nat()
+                + 4722366482869645213696 * b[9].as_nat()
+                + 1208925819614629174706176 * b[10].as_nat()
+                + 309485009821345068724781056 * b[11].as_nat()
+                + 79228162514264337593543950336 * b[12].as_nat()
+                + 20282409603651670423947251286016 * b[13].as_nat()
+                + 5192296858534827628530496329220096 * b[14].as_nat()
+                + 1329227995784915872903807060280344576 * b[15].as_nat()
+    ) {
+        let _read = prove!(
+            <u128 as TryFromBytes>::reads(<[u8; 16] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 16] as IntoBytes>::bytes(b) === <u128 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u128 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code128(xs));
+        let _sum = trans(_bytes, mem::array_sum128(b));
+        let _number = mem::decode128(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code128(<u128 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<u128 as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
+
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u128" })]
     pub fn wrapping_add(self, b: u128) -> (r: u128) gives(@(r === (self + b) % pow(2, 128)));
@@ -8664,6 +8906,26 @@ impl u16 {
 
     pub const MAX: u16 = 65535u16;
 
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 2]>,
+        x: Snap<u16>,
+        r: @(<u16 as TryFromBytes>::reads(<[u8; 2] as IntoBytes>::bytes(b), x)),
+    ) -> @(x.as_nat() === b[0].as_nat() + 256 * b[1].as_nat()) {
+        let _read = prove!(
+            <u16 as TryFromBytes>::reads(<[u8; 2] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 2] as IntoBytes>::bytes(b) === <u16 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u16 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code16(xs));
+        let _sum = trans(_bytes, mem::array_sum16(b));
+        let _number = mem::decode16(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code16(<u16 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<u16 as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
+
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
     pub fn wrapping_add(self, b: u16) -> (r: u16) gives(@(r === (self + b) % pow(2, 16)));
@@ -9724,6 +9986,30 @@ impl u32 {
     pub const MIN: u32 = 0u32;
 
     pub const MAX: u32 = 4294967295u32;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 4]>,
+        x: Snap<u32>,
+        r: @(<u32 as TryFromBytes>::reads(<[u8; 4] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_nat()
+            === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                + 16777216 * b[3].as_nat()
+    ) {
+        let _read = prove!(
+            <u32 as TryFromBytes>::reads(<[u8; 4] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 4] as IntoBytes>::bytes(b) === <u32 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u32 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code32(xs));
+        let _sum = trans(_bytes, mem::array_sum32(b));
+        let _number = mem::decode32(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code32(<u32 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<u32 as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u32" })]
@@ -10787,6 +11073,34 @@ impl u64 {
     pub const MIN: u64 = 0u64;
 
     pub const MAX: u64 = 18446744073709551615u64;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 8]>,
+        x: Snap<u64>,
+        r: @(<u64 as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_nat()
+            === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                + 16777216 * b[3].as_nat()
+                + 4294967296 * b[4].as_nat()
+                + 1099511627776 * b[5].as_nat()
+                + 281474976710656 * b[6].as_nat()
+                + 72057594037927936 * b[7].as_nat()
+    ) {
+        let _read = prove!(
+            <u64 as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 8] as IntoBytes>::bytes(b) === <u64 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u64 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code64(xs));
+        let _sum = trans(_bytes, mem::array_sum64(b));
+        let _number = mem::decode64(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code64(<u64 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<u64 as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u64" })]
@@ -11920,6 +12234,26 @@ impl u8 {
 
     pub const MAX: u8 = 255u8;
 
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 1]>,
+        x: Snap<u8>,
+        r: @(<u8 as TryFromBytes>::reads(<[u8; 1] as IntoBytes>::bytes(b), x)),
+    ) -> @(x.as_nat() === b[0].as_nat()) {
+        let _read = prove!(
+            <u8 as TryFromBytes>::reads(<[u8; 1] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 1] as IntoBytes>::bytes(b) === <u8 as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<u8 as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code8(xs));
+        let _sum = trans(_bytes, mem::array_sum8(b));
+        let _number = mem::decode8(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code8(<u8 as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<u8 as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
+
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
     pub fn wrapping_add(self, b: u8) -> (r: u8) gives(@(r === (self + b) % pow(2, 8)));
@@ -12961,6 +13295,34 @@ impl usize {
     pub const MIN: usize = 0usize;
 
     pub const MAX: usize = 18446744073709551615usize;
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; 8]>,
+        x: Snap<usize>,
+        r: @(<usize as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)),
+    ) -> @(
+        x.as_nat()
+            === b[0].as_nat() + 256 * b[1].as_nat() + 65536 * b[2].as_nat()
+                + 16777216 * b[3].as_nat()
+                + 4294967296 * b[4].as_nat()
+                + 1099511627776 * b[5].as_nat()
+                + 281474976710656 * b[6].as_nat()
+                + 72057594037927936 * b[7].as_nat()
+    ) {
+        let _read = prove!(
+            <usize as TryFromBytes>::reads(<[u8; 8] as IntoBytes>::bytes(b), x)
+                ==> <[u8; 8] as IntoBytes>::bytes(b) === <usize as IntoBytes>::bytes(x)
+        )
+            by |g: Goal| g.open(names!(<usize as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code64(xs));
+        let _sum = trans(_bytes, mem::array_sum64(b));
+        let _number = mem::decode64(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code64(<usize as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<usize as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.usize" })]

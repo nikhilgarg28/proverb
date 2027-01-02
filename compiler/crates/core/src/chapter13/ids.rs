@@ -232,6 +232,9 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            fixed_layout: _,
+            coerce_field: _,
+            closed: _,
             c_abi: _,
             name: _,
             merged: _,
@@ -240,6 +243,7 @@ impl StructDecl {
             indices,
             fields,
             proofs: _,
+            conditions,
             proof_indices: _,
             plain: _,
             linear: _,
@@ -257,6 +261,7 @@ impl StructDecl {
         ty_params(type_params, m);
         logical(indices, m);
         named(fields, m, Ty::ids);
+        conditions.iter_mut().for_each(|k| k.proof = m.tm(k.proof));
         if let Some(t) = cell {
             t.ids(m);
         }
@@ -281,6 +286,7 @@ impl super::snaps::SnapDecl {
 impl EnumDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let EnumDecl {
+            closed: _,
             linear: _,
             name: _,
             derived_drop: _,
@@ -290,12 +296,18 @@ impl EnumDecl {
             copy: _,
             drop: _,
             model,
+            storage,
             union: _,
-            phantom: _,
             // an integer type, which has no ids
             tag: _,
+            tag_values: _,
+            fixed_layout: _,
+            phantom: _,
         } = self;
         ty_params(type_params, m);
+        if let Some(t) = storage {
+            *t = m.tm(*t);
+        }
         named(variants, m, |ts, m| types(ts, m));
         if let Some(t) = model {
             *t = m.tm(*t);
@@ -342,6 +354,7 @@ impl TraitDecl {
 impl Impl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let Impl {
+            closed: _,
             name: _,
             type_params,
             indices,

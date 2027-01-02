@@ -13,7 +13,7 @@ impl Read for () {
 
 impl Read for u32 {
     fn read(&self) -> u32 {
-        self
+        *self
     }
 }
 
@@ -28,8 +28,8 @@ fn read<T: Read>(x: &T) -> u32 {
 }
 
 fn put<T: Copy>(x: &mut T, y: T) -> T {
-    let old = x;
-    x = y;
+    let old = *x;
+    *x = y;
     old
 }
 
@@ -40,11 +40,11 @@ fn known<T: Copy>(x: &(T, @(1 < 2))) -> T {
 
 /// Each part of `b` comes with an address of its own.
 fn read_all(a: &u32, b: &(u32, u32)) -> u32 {
-    read((&a, &b))
+    read((&*a, &*b))
 }
 
 fn put_all(a: &mut u32, b: &mut (u32, u32), y: (u32, (u32, u32))) -> (u32, (u32, u32)) {
-    put((&mut a, &mut b), y)
+    put((&mut *a, &mut *b), y)
 }
 
 fn same<T>(x: T) -> T {

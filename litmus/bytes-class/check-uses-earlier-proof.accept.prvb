@@ -1,0 +1,26 @@
+//~ question: May the test of a proof field use the proof field before it?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+//~ run: ok([4, 0, 0, 0, 0]) => false
+//~ run: ok([3, 0, 0, 0, 0]) => true
+//~ run: ok([3, 0, 0, 0, 1]) => false
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Entry {
+    n: u8,
+    a: [u8; 4],
+    #[check(n < 4)]
+    h: @(n < 4),
+    #[check(a[n as usize] == 0)]
+    z: @(a[n as usize] === 0),
+}
+
+// With `n` at 4, the second test would read past the end of `a`, so it must not run.
+fn ok(b: [u8; 5]) -> bool {
+    Entry::check(&b.view<[u8]>())
+}
+
+fn main() {}

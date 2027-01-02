@@ -1,0 +1,16 @@
+{
+  "question": "Do both headers admit u8?",
+  "spec": [
+    "gen.impl.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait From<X> {}\nimpl<T> From<T> for T {}\nimpl From<u8> for u8 {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlapping implementations"
+  }
+}

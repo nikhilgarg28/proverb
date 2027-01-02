@@ -69,8 +69,8 @@ pub struct Generic {
     /// declaring file.
     #[serde(default)]
     pub default: Option<u32>,
-    /// A function's parameter that a `needs` or `gives` entry mentions: a
-    /// call's inference does not fix it (`gen.param.default.call`).
+    /// A function parameter named in `needs` or `gives`. Its argument must
+    /// be known before looking up an entry (`fn.contract.determined`).
     #[serde(default)]
     pub in_contract: bool,
     /// `T: Closed`: its argument mentions no open name (`gen.any.closed`)
@@ -140,9 +140,13 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
-    /// The type of the tag of an `extern enum` (`layout.repr.tag`).
+    /// Fixed representation, with the site of the attribute in the spec
+    /// when a declaration has a separate implementation.
     #[serde(default)]
+    pub fixed_repr: Option<(FileId, Span, bool)>,
     pub tag: Option<IntTy>,
+    pub tag_values: Vec<u64>,
+    pub c_payload: bool,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -394,6 +398,9 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
+    /// A promise to callers, checked locally (const.fn).
+    #[serde(default)]
+    pub const_fn: bool,
     /// `#[attr(Erase)]`: the function's calls are removed from the
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
@@ -912,6 +919,8 @@ pub struct Sigs {
     #[serde(skip)]
     pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, TraitImpls>,
     #[serde(skip)]
+    pub(crate) blanket_by_name: FastMap<u32, Vec<ImplId>>,
+    #[serde(skip)]
     pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
     /// The methods of the derived traits, which every type has, by name:
     /// the one implementation's function of each (`gen.impl.no-blanket`),
@@ -1376,7 +1385,11 @@ impl<'r> Reader<'r> {
         // the block imports around `at` are in the body's own text
         crate::record::record(crate::record::Dep::Imports(file));
         crate::record::record(crate::record::Dep::Item(id));
-        self.resolved.trait_in_scope(file, at, id)
+        // life.lend provides the two place operations in every module.
+        // This affects lookup only. Their bounds still require evidence.
+        self.is_lang(id, "lend")
+            || self.is_lang(id, "lend_mut")
+            || self.resolved.trait_in_scope(file, at, id)
     }
 
     /// Whether a file's module is laid out as an organized package.
@@ -1394,42 +1407,6 @@ impl<'r> Reader<'r> {
         // the visibility is read with its declaration's header, and the
         // modules of both files are in their identities
         self.resolved.world.visibility_permits(vis, file, here)
-    }
-
-    /// Whether every type implements a trait of the standard library: its
-    /// one implementation is a `derive impl<T> Tr for T` that asks nothing
-    /// of `T` (`gen.impl.no-blanket`), as `Lend`'s is.
-    pub fn universal(&self, interface: ItemId) -> bool {
-        let file = self.item(interface).file;
-        let world = self.std();
-        if !world.in_std(world.file(file).module) || !self.text(file).contains("derive impl") {
-            return false;
-        }
-        let text = self.text(file);
-        self.tree(file)
-            .root()
-            .children()
-            .filter(|n| n.kind() == K::ImplItem)
-            .filter(|n| {
-                n.children()
-                    .any(|c| c.kind() == K::Ident && c.text(text) == "derive")
-            })
-            .any(|n| {
-                let of = n
-                    .child(K::PathType)
-                    .and_then(last_segment)
-                    .and_then(|last| self.def(file, last.index()));
-                of == Some(Def::Item(interface))
-                    && n.child(K::WhereClause).is_none()
-                    && n.child(K::Generics).is_none_or(|generics| {
-                        generics
-                            .children()
-                            .filter_map(|p| p.child(K::Bounds))
-                            .flat_map(|bounds| bounds.children())
-                            .filter(|b| b.kind() == K::Bound)
-                            .all(|b| b.child(K::Question).is_some())
-                    })
-            })
     }
 
     /// A file's text, for the text of its nodes: reading a node records
@@ -2611,7 +2588,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The alignment `n` that the struct `name` is declared with
     /// (`layout.repr.align`). `foreign` is an `extern struct`, and `bytes`
     /// says that some field has bytes, as far as its declaration tells.
-    fn declared_align(&mut self, name: &str, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+    fn declared_align(&mut self, owner: ItemId, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+        let name = &self.reader.item(owner).name;
         let wrong =
             |message: String, label: &str| Diagnostic::new(codes::REPR, message, n.span(), label);
         if foreign {
@@ -2632,6 +2610,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .help("remove the attribute"),
             );
         }
+        if crate::count::self_alignment(self.reader, owner, self.file, n) {
+            return self.error(
+                wrong(
+                    format!("the alignment of `{name}` depends on its own layout"),
+                    "this constant needs the layout before the alignment is known",
+                )
+                .help("use an alignment independent of this struct's size, alignment and offsets"),
+            );
+        }
         let align = self.const_argument(n);
         if let Kind::Numeral(value) = self.interner.kind(align)
             && proverb_target::alignment(value).is_none()
@@ -2646,62 +2633,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
         }
         align
-    }
-
-    /// The type of the tag of the enum `name` (`layout.repr.tag`). `foreign`
-    /// is an `extern enum`, `variants` their number, and `bytes` says that some
-    /// payload has bytes, as far as its declaration tells.
-    fn declared_tag(
-        &mut self,
-        name: &str,
-        foreign: bool,
-        variants: usize,
-        bytes: bool,
-        tag: proverb_syntax::DeclaredTag<'r>,
-    ) -> Option<IntTy> {
-        let written = tag.ty.text(self.reader.text(self.file));
-        let span = tag.ty.span();
-        let wrong =
-            |message: String, label: &str| Diagnostic::new(codes::REPR, message, span, label);
-        let ty = IntTy::from_name(written)?;
-        let bits = ty.bits(self.target);
-        let most = bits - u32::from(ty.signed());
-        let diag = if !foreign {
-            wrong(
-                format!("`{name}` is not an `extern enum`"),
-                "only an `extern enum` can choose the type of its tag so far",
-            )
-            .help("remove the attribute, or declare the enum with `extern`")
-        } else if bits > 64 {
-            wrong(format!("a tag cannot be a `{written}`"), "over 64 bits")
-        } else if variants == 0 {
-            wrong(
-                format!("`{name}` has no variant"),
-                "there is no value to store a tag of",
-            )
-            .help("remove the attribute")
-        } else if most < usize::BITS && (variants - 1) >> most != 0 {
-            wrong(
-                format!("`{name}` has more variants than `{written}` has tags"),
-                "too small",
-            )
-            .help("name a larger type")
-        } else if bytes && !tag.c {
-            wrong(
-                format!("a variant of `{name}` has a payload"),
-                "says where the tag is, and not where the payloads are",
-            )
-            .fix(
-                "lay the payloads out as C does",
-                Span::new(span.start, span.start),
-                "C, ",
-            )
-        } else {
-            return Some(ty);
-        };
-        self.diags.push((self.file, diag));
-        // the declaration has a tag, so nothing else reports that it has none
-        foreign.then_some(ty)
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -2803,10 +2734,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             };
             if self.reader.item(interface).kind != ItemKind::Interface {
-                continue;
-            }
-            // every type meets the bound, so it asks nothing
-            if self.reader.universal(interface) {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
@@ -4617,10 +4544,10 @@ pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) 
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
-pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
+pub(crate) fn collect(resolved: &Resolved, threads: usize, target: proverb_target::Target) -> Sigs {
     let identities =
         std::sync::Arc::new(crate::identity::Identities::new(&resolved.world, threads));
-    collect_with_cache(resolved, identities, threads, None, false, None, None).0
+    collect_with_cache(resolved, identities, threads, target, None, None, None).0
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -4631,13 +4558,13 @@ pub(crate) fn collect_with_cache(
     resolved: &Resolved,
     identities: std::sync::Arc<crate::identity::Identities>,
     threads: usize,
-    cache: Option<(&dyn SourceCache, &Revisions)>,
-    verify: bool,
+    target: proverb_target::Target,
+    cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
     let (mut sigs, reuse, differs) =
-        collect_merged(resolved, threads, cache, verify, prefix, resident);
+        collect_merged(resolved, threads, target, cache, prefix, resident);
     sigs.identities = identities;
     // Only the merged table knows the final FnIds. Resolution already
     // associates top-level and foreign declarations with items. Methods
@@ -4680,8 +4607,8 @@ impl Merged {
 fn collect_merged(
     resolved: &Resolved,
     threads: usize,
-    cache: Option<(&dyn SourceCache, &Revisions)>,
-    verify: bool,
+    target: proverb_target::Target,
+    cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     mut resident: Option<&mut crate::replay::ResidentBodies>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
@@ -4719,8 +4646,11 @@ fn collect_merged(
         todo.div_ceil(runs).max(1)
     };
     // what collecting a file may record reads no signatures
-    let empty = Sigs::default();
-    let current = cache.map(|(_, revisions)| {
+    let empty = Sigs {
+        target,
+        ..Default::default()
+    };
+    let current = cache.map(|(_, revisions, _)| {
         crate::keys::Current::new(
             resolved,
             revisions,
@@ -4730,11 +4660,15 @@ fn collect_merged(
             Default::default(),
         )
     });
-    let cache = cache.map(|(cache, _)| cache);
+    let verify = cache.is_some_and(|(_, _, verify)| verify);
+    let cache = cache.map(|(cache, _, _)| cache);
     let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {
         let start = done + r * per;
         let end = (start + per).min(world.files.len());
+        // Array lengths and pointer-sized discriminants are checked while
+        // collecting individual files, before their signatures are merged.
         let mut sigs = Sigs {
+            target,
             short_heads: heads.clone(),
             ..Default::default()
         };
@@ -4744,6 +4678,7 @@ fn collect_merged(
             let file = FileId(start as u32);
             let shard = crate::replay::Shard::new(current, file);
             if let Some((mut previous, saved)) = shard.lookup(cache)
+                && previous.target == target
                 && previous.interner.standalone()
             {
                 let mut differs = false;
@@ -4807,6 +4742,7 @@ fn collect_merged(
         |id| world.item(id).file,
     );
     let mut sigs = sigs;
+    sigs.target = target;
     sigs.short_heads = heads;
     (sigs, reuse, differs)
 }
@@ -4871,7 +4807,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
-    runtime_parameters_in_logic(&mut sigs);
+    runtime_parameters_in_logic(&mut sigs, resolved);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.foreign_adt = resolved.world.lang_item("foreign");
     sigs.box_adt = resolved.world.lang_item("box");
@@ -4992,8 +4928,8 @@ pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
 /// `bounds` with, after each bound on a type parameter or an associated
 /// type, the supertraits of its trait at that type and the bound's
 /// arguments, transitively, each once.
-fn explicit_supers(
-    interner: &mut crate::ty::Interner,
+pub(crate) fn explicit_supers(
+    interner: &mut impl Store,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
@@ -5004,7 +4940,7 @@ fn explicit_supers(
         i += 1;
         let receiver = b.receiver;
         if !matches!(
-            interner.global_kind(receiver),
+            interner.kind(receiver),
             Kind::Param(_) | Kind::Associated(..)
         ) {
             continue;
@@ -5017,7 +4953,7 @@ fn explicit_supers(
             .chain(b.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            if !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+            if !matches!(interner.kind(parent.receiver), Kind::Param(0))
                 || Some(parent.interface) == model
             {
                 continue;
@@ -5030,12 +4966,63 @@ fn explicit_supers(
     }
 }
 
+const LOGIC_RECEIVER_HELP: &str =
+    "write `self: ModelOf<Self>` for the model or `self: Snap<Self>` for the snapshot";
+
+// Only the trait or impl header can authorize a bare receiver. Method
+// bounds do not establish this property for the declaring type.
+fn logical_receiver(sigs: &Sigs, f: &FnSig, ty: Ty) -> bool {
+    if f.trait_owner.is_some() {
+        return f.generics.first().is_some_and(|g| g.logical);
+    }
+    match sigs.interner.global_kind(ty) {
+        Kind::Param(i) => f.owner.is_some_and(|id| {
+            let imp = &sigs.impls[id.0 as usize];
+            imp.generics.get(i as usize).is_some_and(|g| g.logical)
+                || imp.bounds.iter().any(|b| {
+                    b.receiver == ty
+                        && sigs
+                            .traits
+                            .get(&b.interface)
+                            .and_then(|tr| tr.generics.first())
+                            .is_some_and(|g| g.logical)
+                })
+        }),
+        Kind::Tuple(xs) => sigs
+            .interner
+            .global_list(xs)
+            .iter()
+            .all(|&t| logical_receiver(sigs, f, t)),
+        k => sigs.logical_value(k),
+    }
+}
+
+// Compare the resolved forms so that aliases work. Snap<bool> reduces
+// to bool, and a static handle observes the value it leads to.
+fn written_logic_receiver(sigs: &Sigs, ty: Ty, written: Ty) -> bool {
+    let store = &sigs.interner;
+    let kind = store.global_kind(written);
+    if let Kind::Associated(tr, _, args, _) = kind {
+        return Some(tr) == sigs.model_trait && store.global_list(args) == [ty];
+    }
+    let mut target = ty;
+    while let Kind::Std(Std::Static, args) = store.global_kind(target) {
+        target = store.global_list(args)[0];
+    }
+    match kind {
+        Kind::Std(Std::Snap, args) => store.global_list(args) == [target],
+        Kind::Unknown | Kind::Error => true,
+        _ => written == target && (kind == Kind::Bool || sigs.logical_value(kind)),
+    }
+}
+
 /// A logical signature names a run-time type parameter only through its
 /// model (`types.logical.model`): a by-value parameter or result whose
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
+pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs, resolved: &Resolved) {
+    let mut receivers = Vec::new();
     let mut found = Vec::new();
     for f in sigs.pending_functions().filter(|f| f.logic) {
         let logical = |i: u32| -> bool {
@@ -5053,6 +5040,22 @@ pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
                             .is_some_and(|s| s.logical)
                 })
         };
+        // Check after inheriting the header bounds, including Logical
+        // reached through supertraits. Generated functions have no self token.
+        if let Some((Mode::Val, token)) = f.receiver
+            && let Some(ty) = f.self_ty
+            && !f
+                .written_receiver
+                .is_some_and(|r| written_logic_receiver(sigs, ty, r))
+            && !logical_receiver(sigs, f, ty)
+        {
+            let at = resolved.world.file(f.file).parsed.tree.node(token);
+            if at.kind() == K::SelfLower
+                && at.parent().is_some_and(|p| p.child(K::RefType).is_none())
+            {
+                receivers.push((f.file, at.span(), f.written_receiver.is_some()));
+            }
+        }
         let written = f
             .params
             .iter()
@@ -5069,6 +5072,22 @@ pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
                 found.push((f.file, f.generics[i as usize].name.clone(), span));
             }
         }
+    }
+    for (file, span, written) in receivers {
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::LOGIC_REFERENCE,
+                "write the receiver type of this logic fn",
+                span,
+                if written {
+                    "this receiver must be the model or snapshot of `Self`"
+                } else {
+                    "bare `self` requires a logical type"
+                },
+            )
+            .help(LOGIC_RECEIVER_HELP),
+        ));
     }
     for (file, name, span) in found {
         sigs.diags.push((
@@ -5362,6 +5381,105 @@ fn collect_file(
     }
 }
 
+/// Assign the next tag in the mathematical integers before converting to
+/// bits. In particular, the successor of the largest value does not wrap.
+fn variant_tags(
+    decl: Node<'_>,
+    text: &str,
+    tag: Option<IntTy>,
+    target: proverb_target::Target,
+) -> Result<Vec<u64>, Box<Diagnostic>> {
+    let mut values = Vec::new();
+    let mut used = FastMap::default();
+    let mut next = 0i128;
+    for variant in decl
+        .child(K::VariantList)
+        .into_iter()
+        .flat_map(|vs| vs.children())
+        .filter(|v| v.kind() == K::Variant)
+    {
+        let written = variant.child(K::Int);
+        if decl.kind() == K::UnionItem
+            && let Some(n) = written
+        {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    "a union stores no tag",
+                    n.span(),
+                    "a tag on a union variant",
+                )
+                .help("leave out the tag or use an enum with an integer representation"),
+            ));
+        }
+        let Some(tag) = tag else {
+            if let Some(n) = written {
+                return Err(Box::new(
+                    Diagnostic::new(
+                        codes::VARIANT_TAG,
+                        "a tag needs an enum with an integer `repr`",
+                        n.span(),
+                        "no integer tag here",
+                    )
+                    .help("leave out the tag or give the enum an integer representation"),
+                ));
+            }
+            continue;
+        };
+        let bits = tag.bits(target);
+        let limit = 1i128 << (bits - u32::from(tag.signed()));
+        let min = if tag.signed() { -limit } else { 0 };
+        let at = written.unwrap_or(variant).span();
+        let value = match written {
+            None => Some(next),
+            Some(n) => crate::check::int_value(n.text(text)).and_then(|(n, suffix)| {
+                if suffix.is_some_and(|s| s != crate::check::Suffix::Int(tag)) {
+                    return None;
+                }
+                let n = i128::try_from(n).ok()?;
+                Some(if variant.child(K::Minus).is_some() {
+                    -n
+                } else {
+                    n
+                })
+            }),
+        };
+        let Some(value) = value.filter(|n| (min..limit).contains(n)) else {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    format!("this tag does not fit `{}`", tag.name()),
+                    at,
+                    value.map_or_else(
+                        || "outside the tag type".to_owned(),
+                        |n| {
+                            let article = if tag.signed() { "an" } else { "a" };
+                            format!("{n} is not {article} `{}`", tag.name())
+                        },
+                    ),
+                )
+                .help(format!("choose a tag from {min} to {}", limit - 1)),
+            ));
+        };
+        let name = variant.child(K::Ident).map_or("?", |n| n.text(text));
+        if let Some((earlier, first)) = used.insert(value, (at, name)) {
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::VARIANT_TAG,
+                    format!("two variants have the tag {value}"),
+                    at,
+                    format!("`{name}` has the tag {value}, as `{first}` has"),
+                )
+                .also(earlier, "the first variant with this tag")
+                .help("give the second variant a different tag"),
+            ));
+        }
+        next = value + 1;
+        values.push(value.rem_euclid(1i128 << bits) as u64);
+    }
+    Ok(values)
+}
+
 /// A struct, enum or union.
 fn data(
     reader: &Reader<'_>,
@@ -5396,7 +5514,25 @@ fn data(
     let class_decl = reader.node(class_file, class_node);
     derive_entries(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
-    let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
+    let class_text = reader.text(class_file);
+    let declared_tag = proverb_syntax::declared_tag(class_decl, class_text);
+    let tag = declared_tag.and_then(|(t, _)| IntTy::from_name(t.text(class_text)));
+    let c_payload = declared_tag.is_some_and(|(_, c)| c);
+    let tag_values = if kind == AdtKind::Struct {
+        Vec::new()
+    } else {
+        variant_tags(decl, text, tag, sigs.target).unwrap_or_else(|d| {
+            sigs.diags.push((file, *d));
+            vec![]
+        })
+    };
+    let fixed_repr = proverb_syntax::fixed_repr(class_decl, class_text).map(|name| {
+        (
+            class_file,
+            name.span(),
+            name.text(class_text) == "transparent",
+        )
+    });
     let spec_generics = (align.is_some() && class_file != file)
         .then(|| read_generics(reader, class_file, class_decl, &[]));
     let args: Vec<Ty> = (0..generics.len() as u32)
@@ -5549,12 +5685,7 @@ fn data(
     let align = align.map(|n| {
         let foreign = decl.child(K::Extern).is_some();
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
-        lower.declared_align(&item.name, foreign, bytes, n)
-    });
-    let tag = tag.and_then(|tag| {
-        let foreign = decl.child(K::Extern).is_some();
-        lower.file = class_file;
-        lower.declared_tag(&item.name, foreign, variants.len(), payload_bytes, tag)
+        lower.declared_align(id, foreign, bytes, n)
     });
     let foreign_object = crate::objects::imported(decl)
         && (fields.is_empty()
@@ -5579,7 +5710,10 @@ fn data(
             fields,
             variants,
             align,
+            fixed_repr,
             tag,
+            tag_values,
+            c_payload,
             copy,
             not_discard,
             logical,
@@ -6245,6 +6379,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.impls_of = Default::default();
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
+    out.blanket_by_name.clear();
     out.derived_methods = Default::default();
     index_impls_from(out, 0);
 }
@@ -6266,6 +6401,32 @@ struct GivenMethods {
 }
 
 impl Sigs {
+    // The hash only partitions dependencies. Collisions include both
+    // headers in the revision and can only cause extra invalidations.
+    fn method_bucket(name: &str) -> u32 {
+        name.bytes()
+            .fold(2166136261, |n, b| (n ^ u32::from(b)).wrapping_mul(16777619))
+    }
+
+    pub(crate) fn blanket_methods(&self, name: &str) -> Option<&Vec<SelectedMethod>> {
+        crate::record::record(crate::record::Dep::Blanket(Self::method_bucket(name)));
+        self.primitive_methods
+            .get(&Kind::Param(0))
+            .and_then(|m| m.get(name))
+    }
+
+    pub(crate) fn blanket_sets(&self, i: usize) -> Vec<crate::record::Dep> {
+        let imp = &self.impls.unrecorded()[i];
+        if !matches!(self.interner.global_kind(imp.self_ty), Kind::Param(_)) {
+            return vec![];
+        }
+        self.given_methods(i)
+            .into_iter()
+            .flat_map(|g| g.methods)
+            .map(|(name, _)| crate::record::Dep::Blanket(Self::method_bucket(&name)))
+            .collect()
+    }
+
     fn given_methods(&self, i: usize) -> Option<GivenMethods> {
         let imp = &self.impls.unrecorded()[i];
         let head = match self.interner.global_kind(imp.self_ty) {
@@ -6273,21 +6434,23 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known = match head {
-            Kind::Int(_)
-            | Kind::Nat
-            | Kind::LogicInt
-            | Kind::Bool
-            | Kind::Char
-            | Kind::Float(_)
-            | Kind::Str
-            | Kind::Never
-            | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
-            Kind::Adt(..) => true,
-            _ => false,
-        };
+        let known =
+            matches!(
+                head,
+                Kind::Int(_)
+                    | Kind::Nat
+                    | Kind::LogicInt
+                    | Kind::Bool
+                    | Kind::Char
+                    | Kind::Float(_)
+                    | Kind::Str
+                    | Kind::Never
+                    | Kind::Tuple(_)
+                    | Kind::Array(..)
+                    | Kind::Slice(_)
+                    | Kind::Std(..)
+                    | Kind::Adt(..)
+            ) || (matches!(head, Kind::Param(_)) && imp.interface.is_some() && !imp.derived);
         if !known {
             return None;
         }
@@ -6334,6 +6497,14 @@ impl Sigs {
                 named.insert(at, (of, method));
             } else {
                 let named = self.primitive_methods.entry(head.method_key()).or_default();
+                if matches!(head, Kind::Param(_)) {
+                    insert_impl(
+                        self.blanket_by_name
+                            .entry(Self::method_bucket(&name))
+                            .or_default(),
+                        id,
+                    );
+                }
                 let named = std::sync::Arc::make_mut(named).entry(name).or_default();
                 let before = |(_, owner): &SelectedMethod| owner.is_none_or(|o| o.0 <= of.0);
                 let at = match method.1 {
@@ -6373,6 +6544,11 @@ impl Sigs {
                 }
             } else {
                 let named = self.primitive_methods.entry(head.method_key()).or_default();
+                if matches!(head, Kind::Param(_))
+                    && let Some(all) = self.blanket_by_name.get_mut(&Self::method_bucket(&name))
+                {
+                    all.retain(|other| *other != id);
+                }
                 let named = std::sync::Arc::make_mut(named);
                 if let Some(all) = named.get_mut(&name) {
                     all.retain(|other| *other != method);
@@ -6410,6 +6586,101 @@ pub(crate) fn collect_declaration(
         _ => {}
     }
     class_arguments(sigs, reader, file, decl);
+}
+
+/// When a method exposes a private name, its impl header is still
+/// enough to reject a handwritten class. Do not check any bodies in a
+/// program that failed resolution, or report errors in unrelated items.
+pub fn exposed_class_impls(resolved: &Resolved) -> Vec<(FileId, Diagnostic)> {
+    let reader = Reader::new(resolved);
+    let mut errors = Vec::new();
+    for (i, names) in resolved.files.iter().enumerate() {
+        let exposed = || {
+            names
+                .diags
+                .iter()
+                .filter(|d| d.code == proverb_resolve::codes::SIGNATURE_EXPOSES)
+        };
+        if exposed().next().is_none() {
+            continue;
+        }
+        let file = FileId(i as u32);
+        for n in resolved.world.file(file).parsed.tree.root().children() {
+            if n.kind() == K::ImplItem
+                && n.child(K::For).is_some()
+                && exposed().any(|d| (n.span().start..n.span().end).contains(&d.primary.span.start))
+                && let Some(site) = n.children().find(|c| is_type_node(c.kind()))
+                && let Some(last) = last_segment(site)
+                && let Some(def) = reader.def(file, last.index())
+                && let Some(error) = class_impl_error(&reader, file, site, def)
+            {
+                errors.push((file, error));
+            }
+        }
+    }
+    errors
+}
+
+fn class_impl_error(
+    reader: &Reader<'_>,
+    file: FileId,
+    site: Node<'_>,
+    def: Def,
+) -> Option<Diagnostic> {
+    // The byte classes have ordinary trait heads for resolution and
+    // dispatch. Their implementations come only from the library or a
+    // compiler-generated derive, even inside the declaring type's module.
+    if let Def::Item(id) = def
+        && let Some(class) = crate::bytes::Class::of(reader, id)
+        && !reader.unrecorded().world.in_std(reader.module(file))
+        && !reader
+            .unrecorded()
+            .world
+            .file(file)
+            .expansion
+            .as_ref()
+            .is_some_and(|e| e.origin(site.span().start).is_some())
+    {
+        let name = class.name();
+        return Some(
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{name}` is derived, not implemented"),
+                site.span(),
+                "a byte class",
+            )
+            .help(format!(
+                "write `#[derive({name})]` on the type's declaration"
+            )),
+        );
+    }
+    // A class is derived by the compiler, never implemented
+    // (`types.class.derive.compiler`).
+    if let Some((class, _, _)) = std_name(Some(def)).filter(|(name, _, _)| {
+        matches!(
+            *name,
+            "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal"
+        )
+    }) {
+        let help = if class == "Discard" {
+            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
+        } else if class == "Send" {
+            "a type has `Send` unless one of its parts has to stay on one thread".to_string()
+        } else {
+            format!("write `#[derive({class})]` on the type's declaration")
+        };
+        return Some(
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{class}` is derived, not implemented"),
+                site.span(),
+                "a class",
+            )
+            .help(help)
+            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
+        );
+    }
+    None
 }
 
 fn implementation(
@@ -6474,6 +6745,20 @@ fn implementation(
         let last = last_segment(i)?;
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
+    // Do not let an illegal blanket displace structural evidence while
+    // the other declarations (including std itself) are being checked.
+    if let Some((Def::Item(id), name)) = &interface
+        && matches!(lower.interner.kind(self_ty), Kind::Param(_))
+        && ["typed", "model", "scope", "scope_mut", "drop", "fungible"]
+            .iter()
+            .any(|k| reader.is_lang(*id, k))
+    {
+        lower.diags.push((file,Diagnostic::new(codes::BLANKET_IMPL,
+            format!("a blanket implementation of `{name}` would replace compiler-supplied implementations"),
+            crate::founded::header(reader,file,n.index()),"this implementation covers a type parameter")
+            .help("implement the trait for a specific declared type")));
+        return;
+    }
     let mut interface_indices = Vec::new();
     let mut const_trait_arguments = Box::default();
     let interface_args: Option<Vec<Ty>> = match (iface, interface.as_ref()) {
@@ -6504,7 +6789,7 @@ fn implementation(
                     .collect();
             }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
-            if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
+            if args.len() != parameters.len() {
                 None
             } else {
                 Some(
@@ -6548,37 +6833,10 @@ fn implementation(
             })
         })
         .collect();
-    // A class is derived by the compiler, never implemented
-    // (`types.class.derive.compiler`).
-    if let Some(i) = iface
-        && let Some((class, _, _)) = interface
-            .as_ref()
-            .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| {
-                matches!(
-                    *name,
-                    "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal"
-                )
-            })
+    if let (Some(site), Some((def, _))) = (iface, &interface)
+        && let Some(error) = class_impl_error(reader, file, site, *def)
     {
-        let help = if class == "Discard" {
-            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
-        } else if class == "Send" {
-            "a type has `Send` unless one of its parts has to stay on one thread".to_string()
-        } else {
-            format!("write `#[derive({class})]` on the type's declaration")
-        };
-        sigs.diags.push((
-            file,
-            Diagnostic::new(
-                codes::CLASS_IMPLEMENTED,
-                format!("`{class}` is derived, not implemented"),
-                i.span(),
-                "a class",
-            )
-            .help(help)
-            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
-        ));
+        sigs.diags.push((file, error));
     }
     let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
@@ -6683,6 +6941,7 @@ fn constant_fn(
             .find(|c| is_type_node(c.kind()))
             .map(|t| t.span()),
         logic,
+        const_fn: false,
         erase: false,
         open: false,
         owner: owner.map(|(id, _)| id),
@@ -6882,9 +7141,7 @@ fn function(
                                 p.span(),
                                 "a logical receiver must be a value",
                             )
-                            .help(
-                                "write `self` for the model or `self: Snap<Self>` for the snapshot",
-                            ),
+                            .help(LOGIC_RECEIVER_HELP),
                         ));
                         continue;
                     }
@@ -7228,6 +7485,7 @@ fn function(
         ret_places,
         ret_span,
         logic,
+        const_fn: n.child(K::Const).is_some(),
         erase: proverb_resolve::erase_attr(n, text),
         open: n.child(K::OpenMark).is_some(),
         owner,

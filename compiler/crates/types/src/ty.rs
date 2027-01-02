@@ -340,6 +340,7 @@ impl Kind {
     // implementation's receiver.
     pub(crate) fn method_key(self) -> Self {
         match self {
+            Self::Param(_) => Self::Param(0),
             Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
             Self::Tuple(_) => Self::Tuple(List::ANY),
@@ -506,6 +507,19 @@ impl Interner {
 
     pub fn mk_list(&mut self, tys: &[Ty]) -> List {
         self.add_list(tys, 0)
+    }
+
+    pub(crate) fn mentions_parameter(&self, t: Ty) -> bool {
+        let kind = self.global_kind(t);
+        matches!(kind, Kind::Param(_))
+            || !kind.parts_all(
+                |l| {
+                    self.global_list(l)
+                        .iter()
+                        .all(|&t| !self.mentions_parameter(t))
+                },
+                |t| !self.mentions_parameter(t),
+            )
     }
 
     pub fn global_kind(&self, t: Ty) -> Kind {

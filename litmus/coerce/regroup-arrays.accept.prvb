@@ -1,0 +1,17 @@
+//~ question: Is a slice regrouped when its elements are arrays themselves?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn pixels(rows: &[[[u8; 3]; 2]]) -> &[[u8; 3]] {
+    rows.coerce_ref()
+}
+
+fn rows(pixels: &[[u8; 3]]) -> &[[[u8; 3]; 2]]
+    needs(@(pixels.len() % 2 === 0))
+{
+    pixels.coerce_ref()
+}
+
+fn main() {}

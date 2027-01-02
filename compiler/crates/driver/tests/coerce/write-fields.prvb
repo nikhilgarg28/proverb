@@ -1,0 +1,50 @@
+use foundation::mem::Coerce;
+
+#[repr(C)]
+struct Source {
+    tag: u8,
+    n: Inner,
+}
+
+#[repr(C)]
+struct Inner {
+    v: u32,
+}
+
+#[repr(C)]
+struct Id {
+    bits: u32,
+}
+
+#[repr(C)]
+struct Dest {
+    kind: u8,
+    value: Id,
+}
+
+fn cast(x: Source) -> (y: Dest) gives(@(snap!(x).n.v === snap!(y).value.bits)) {
+    x.coerce()
+}
+
+fn borrow(x: &Dest) -> (y: &Source) gives(@(snap!(x).value.bits === snap!(y).n.v)) {
+    x.coerce_ref()
+}
+
+fn edit(x: &mut Source) -> (y: &mut Dest)
+    gives(
+        @(snap!(x).n.v === snap!(y).value.bits),
+        @(snap!(final!(x)).n.v === snap!(final!(y)).value.bits),
+    )
+{
+    x.coerce_mut()
+}
+
+fn main() -> u32 {
+    let mut x = Source { tag: 3, n: Inner { v: 2 } };
+    {
+        let y = &mut edit(&mut x);
+        y.value.bits = 42;
+    }
+    let z = cast(x);
+    borrow(&z).n.v
+}

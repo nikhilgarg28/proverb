@@ -1,0 +1,13 @@
+//~ question: May a runtime type declare a logic method on its model?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+use std::logical::ModelOf;
+
+struct Meter { v: u32 }
+
+impl Meter {
+    logic fn read(self: ModelOf<Self>) -> Nat { 1 }
+}
+
+fn main() {}

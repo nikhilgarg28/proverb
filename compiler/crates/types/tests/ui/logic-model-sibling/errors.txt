@@ -1,0 +1,37 @@
+error[P0203]: `View` has no method `read`
+  --> app/main.prvb:17:14
+   |
+17 |         self.read()
+   |              ^^^^ `self` has the model type here
+help: call the sibling as `Meter::read(self)`
+
+error[P0203]: `<Self as Model>::M` has no method `other`
+  --> app/main.prvb:24:57
+   |
+24 |     logic fn summary(self: ModelOf<Self>) -> Nat { self.other() }
+   |                                                         ^^^^^ `self` has the model type here
+help: call the sibling as `Self::other(self)`
+
+error[P0203]: `Meter` has no method `detail` for this receiver
+  --> app/main.prvb:37:23
+   |
+37 |     needs(@(model!(x).detail() === 1), @(snap!(x).read() === 1), @(x.extra() === 2))
+   |                       ^^^^^^ this method takes the other receiver form
+help: write `snap!(x)` as the receiver
+
+error[P0203]: `Snap<Meter>` has no method `read` for this receiver
+  --> app/main.prvb:37:51
+   |
+37 |     needs(@(model!(x).detail() === 1), @(snap!(x).read() === 1), @(x.extra() === 2))
+   |                                                   ^^^^ this method takes the other receiver form
+help: write `model!(x)` as the receiver
+
+error[P0201]: `extra` takes 1 argument, and 0 are given
+  --> app/main.prvb:37:75
+   |
+30 |     logic fn extra(self: Snap<Self>, amount: Nat) -> Nat { amount }
+   |              ----- declared here
+...
+37 |     needs(@(model!(x).detail() === 1), @(snap!(x).read() === 1), @(x.extra() === 2))
+   |                                                                           ^^ 0 given
+

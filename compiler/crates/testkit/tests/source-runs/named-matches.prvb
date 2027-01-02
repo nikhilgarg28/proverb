@@ -7,7 +7,7 @@ use std::option::Option;
 struct Point { x: u32, y: u32 }
 
 fn small(o: Option<u32>, bound: u32) -> u32 {
-    if h: matches!(o, Option::Some(k) if k < bound) {
+    if h: matches!(o, Option::Some(k) if *k < bound) {
         let same: @(matches!(o, Option::Some(n) if n < bound)) = h;
         match o {
             Option::Some(n) => { prove!(n < bound); n }
@@ -36,28 +36,28 @@ fn parts(o: Option<Point>) -> bool {
 
 // The guard names a binding and an outer local of the same name differently.
 fn shadowed(o: Option<u32>, k: u32) -> bool {
-    if h: matches!(o, Option::Some(k) if k != 5) {
+    if h: matches!(o, Option::Some(k) if *k != 5) {
         let same: @(matches!(o, Option::Some(n) if n != 5)) = h;
         k == 5
     } else { false }
 }
 
 fn within(o: Option<u32>) -> bool {
-    if h: matches!(o, Option::Some(k @ 1..=9) if k != 5) {
+    if h: matches!(o, Option::Some(k @ 1..=9) if *k != 5) {
         let same: @(matches!(o, Option::Some(n @ 1..=9) if n != 5)) = h;
         true
     } else { false }
 }
 
 fn flag(o: Option<bool>) -> bool {
-    if h: matches!(o, Option::Some(b) if b) {
+    if h: matches!(o, Option::Some(b) if *b) {
         let same: @(matches!(o, Option::Some(b) if b === true)) = h;
         true
     } else { false }
 }
 
 fn letter(o: Option<char>) -> bool {
-    if h: matches!(o, Option::Some(c) if c != 'a') { true } else { false }
+    if h: matches!(o, Option::Some(c) if *c != 'a') { true } else { false }
 }
 
 fn main() -> u32 {

@@ -1,0 +1,17 @@
+{
+  "question": "May a value be coerced to a newtype by code that cannot see its field?",
+  "spec": [
+    "coerce.match"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/raw.prvb": "use foundation::mem::Coerce;\n\n#[repr(transparent)]\npub struct Checked { n: u32 }\n\nimpl Checked {\n    pub fn new(n: &u32) -> Option<u32> {\n        let c = &n.coerce_ref<Checked>();\n        if c.n < 10 { Some(c.n) } else { None }\n    }\n}\n",
+    "app/src/main.prvb": "use crate::raw::Checked;\nuse foundation::mem::Coerce;\n\nmod raw;\n\nfn any(n: &u32) -> &Checked {\n    n.coerce_ref()\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`n`"
+  }
+}

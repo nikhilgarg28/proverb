@@ -83,15 +83,19 @@ impl Fixture {
         fs::write(path, text).unwrap();
     }
 
-    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        command
             .args(arguments)
             .current_dir(self.0.path())
             .env("CARGO_NET_OFFLINE", "true")
             .env("PROVERB_RUST", rustc().1)
-            .env("PROVERB_RUST_BRIDGE", bridge())
-            .output()
-            .unwrap();
+            .env("PROVERB_RUST_BRIDGE", bridge());
+        command
+    }
+
+    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
+        let output = self.command(arguments).output().unwrap();
         let said = [&output.stdout, &output.stderr].map(|b| String::from_utf8_lossy(b));
         let said = said.concat();
         (output, said)
@@ -435,10 +439,12 @@ fn a_program_in_memory_calls_rust() {
 #[test]
 #[ignore = "needs rustc-dev"]
 fn one_form_that_cannot_cross_leaves_the_others() {
-    // With text the result would keep what it was given.
+    // Bytes give a function pointer, which can't cross. Text is kept by the result,
+    // so it comes after the forms that are only lent.
     let f = Fixture::new(
         "pub trait Keeps { type Kept; fn keep(self) -> Self::Kept; }
          impl<'a> Keeps for &'a str { type Kept = Vec<&'a str>; fn keep(self) -> Self::Kept { vec![self] } }
+         impl<'a> Keeps for &'a [u8] { type Kept = fn(&'a u8); fn keep(self) -> Self::Kept { |_| () } }
          impl Keeps for u32 { type Kept = u32; fn keep(self) -> u32 { self + 1 } }
          impl Keeps for u64 { type Kept = u64; fn keep(self) -> u64 { self + 2 } }
          pub fn keep<K: Keeps>(k: K) -> K::Kept { k.keep() }",
@@ -446,6 +452,15 @@ fn one_form_that_cannot_cross_leaves_the_others() {
         "    check(keep(1u32) == 2u32);\n    check(keep_u64(1u64) == 3u64);",
     );
     f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::{keep, keep_str};",
+        "    let s = &\"two\";
+    using s.lend() as r { let _kept = keep_str(r); };
+    check(keep(1u32) == 2u32);",
+    );
+    f.succeeds(&["run"]);
+    f.main("use rust::helpers::{keep, keep_bytes};", "");
+    f.fails(&["check"], "keep_bytes");
 }
 
 #[test]
@@ -1427,6 +1442,154 @@ struct Bad { at: u8 }";
 /// (`fn.closure.move.class`).
 #[test]
 #[ignore = "needs rustc-dev"]
+fn a_closure_is_given_tuples() {
+    let f = Fixture::new(
+        "pub struct Day { pub year: u16, pub month: u8 }
+         #[derive(Clone, Copy)]
+         pub struct Date { pub year: u16, pub month: u8 }
+         pub struct Stamp { pub date: Option<Date> }
+         pub fn dated(s: Stamp) -> u32 { s.date.map_or(0, |d| d.year as u32) }
+         pub fn each(text: &str, mut f: impl FnMut((usize, char)) -> u32) -> u32 { text.char_indices().map(|x| f(x)).sum() }
+         pub fn count(text: &str, f: impl Fn(&(usize, char)) -> bool) -> u32 { text.char_indices().filter(|x| f(x)).count() as u32 }
+         pub fn pairs<K, V, R>(k: K, v: V, f: impl FnOnce((K, V)) -> R) -> R { f((k, v)) }
+         pub fn maybe<T, R>(x: T, f: impl FnOnce(Option<T>) -> R) -> R { f(Some(x)) }
+         pub fn day(f: impl FnOnce(Day) -> u32) -> u32 { f(Day { year: 2027, month: 1 }) }",
+        // Its `map` makes the bridge print every `map` that it knows. `Option` has one.
+        "use rust::helpers::{Date, Stamp, count, dated, day, each, maybe, pairs};
+struct Own {}
+impl Own { fn map(&self) -> u32 { 1 } }",
+        "    let n = each(\"abc\", |x: (usize, char)| -> u32 { let (at, c) = x; if c == 'b' { u32::truncate(at).wrapping_add(10) } else { 1 } });
+    check(n == 13);
+    check(count(\"abab\", |x| -> bool { x.1 == 'a' && x.0 > 0 }) == 1);
+    check(pairs(7u8, 300u32, |x: (u8, u32)| -> u32 { let (k, v) = x; if k == 7 { v } else { 0 } }) == 300);
+    check(maybe(4u32, |x: Option<u32>| -> u32 { match x { Some(n) => n, None => 0 } }) == 4);
+    check(day(|d| -> u32 { if d.month == 1 { 2027 } else { 0 } }) == 2027);
+    check(dated(Stamp { date: Some(Date { year: 1999, month: 2 }) }) == 1999);
+    check(Own {}.map() == 1);",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        f.succeeds(&["run", "--backend", backend]);
+    }
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn open_type_parameters_get_usual_types() {
+    let f = Fixture::new(
+        "use std::collections::HashMap;
+         use std::hash::{BuildHasher, Hash};
+         pub struct Table<K, V, S = std::hash::RandomState>(HashMap<K, V, S>);
+         impl<K: Hash + Eq, V> Table<K, V> { pub fn new() -> Self { Table(HashMap::new()) } }
+         impl<K: Hash + Eq, V, S: BuildHasher> Table<K, V, S> {
+             pub fn add(&mut self, k: K, v: V) { self.0.insert(k, v); }
+             pub fn len(&self) -> usize { self.0.len() }
+             pub fn append<S2: BuildHasher>(&mut self, other: &mut Table<K, V, S2>) { self.0.extend(other.0.drain()) }
+         }
+         pub trait Number: Copy { fn up(self) -> Self; }
+         impl Number for u32 { fn up(self) -> Self { self + 1 } }
+         impl Number for u64 { fn up(self) -> Self { self + 2 } }
+         pub trait Span<T> { fn low(self) -> T; }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::Range<T> { fn low(self) -> T { self.start.up() } }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::RangeInclusive<T> { fn low(self) -> T { self.start().up() } }
+         pub fn low<T: Number, R: Span<T>>(r: R) -> T { r.low() }
+         pub struct Name(String);
+         impl From<String> for Name { fn from(s: String) -> Self { Name(s) } }
+         impl From<&str> for Name { fn from(s: &str) -> Self { Name(s.into()) } }
+         pub fn both(a: impl Into<Name>, b: impl Into<Name>) -> u32 { (a.into().0.len() * 10 + b.into().0.len()) as u32 }
+         pub struct Words(&'static str);
+         impl Iterator for Words { type Item = &'static str; fn next(&mut self) -> Option<&'static str> { Some(self.0) } }
+         pub trait Copies: Iterator { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T>; }
+         impl<I: Iterator> Copies for I { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T> { 0 } }",
+        "use rust::helpers::{Table, both, low, low_u64};",
+        "    let (mut a, mut b) = (Table<u8, u32>::new(), Table<u8, u32>::new());
+    a.add(1, 10); b.add(2, 20); b.add(3, 30);
+    a.append(&mut b);
+    check(a.len() == 3 && b.len() == 0);
+    check(low(4u32..9) == 5);
+    check(low_u64(4..9) == 6);
+    check(both(\"ab\", \"c\") == 21);",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::{Copies, Words};",
+        "    Words::same(Words::next());",
+    );
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("next: `'static` in a value"), "{said}");
+    assert!(said.contains("str: Sized`, which isn't true"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn text_is_kept_and_lent_twice() {
+    // `T` is `&'k [u8]` or `&'k str` where the result keeps it
+    let helpers = "pub trait Feed { fn poll(self: std::pin::Pin<&mut Self>) -> u32; }
+         impl Feed for &[u8] { fn poll(self: std::pin::Pin<&mut Self>) -> u32 { self.iter().map(|b| *b as u32).sum() } }
+         pub struct Both<A, B>(A, B);
+         pub struct Head(u8);
+         impl Head {
+             pub fn new(n: u8) -> Self { Head(n) }
+             pub fn then<R: Feed>(self, rest: R) -> Both<Head, R> { Both(self, rest) }
+         }
+         pub fn sum(x: Both<Head, &[u8]>) -> u32 { x.0.0 as u32 + std::pin::pin!(x.1).poll() }
+         pub fn forever<R: Feed + 'static>(rest: R) -> Both<Head, R> { Both(Head(0), rest) }
+         pub fn longest(text: &str, by: impl Fn(&&str) -> u32) -> u32 { text.lines().map(|l| by(&l)).max().unwrap_or(0) }";
+    let f = Fixture::new(
+        helpers,
+        "use rust::helpers::{Head, longest, sum};",
+        "    let bytes = [1u8, 2u8, 3u8];
+    let s = &bytes[..];
+    let n = using s.lend() as r { sum(Head::new(4).then(r)) };
+    check(n == 10);
+    check(longest(\"ab\\nabcd\\nc\", |l| -> u32 { u32::truncate(l.len()) }) == 4);",
+    );
+    f.succeeds(&["run"]);
+    // The result can't outlive the bytes, and `'static` is not any lifetime.
+    f.main(
+        "use rust::helpers::{Head, sum};",
+        "    let bytes = [1u8, 2u8, 3u8];
+    let s = &bytes[..];
+    let both = using s.lend() as r { Head::new(4).then(r) };
+    check(sum(both) == 10);",
+    );
+    f.fails(&["check"], "P0234");
+    let (_, said) = f.proverb(&["bridge", "show", "helpers::forever"]);
+    assert!(said.contains("Closed + rust_Feed"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_generic_value_that_borrows_is_read() {
+    // that `'a` outlives `'b` in `&'b Entry<'a, K, V>` is shown by the value
+    let f = Fixture::new(
+        "pub struct Table<K, V>(Vec<(K, V)>);
+         pub struct Entry<'a, K, V> { of: &'a mut Table<K, V>, at: usize }
+         impl<K, V> Table<K, V> {
+             pub fn new() -> Self { Table(vec![]) }
+             pub fn add(&mut self, k: K, v: V) { self.0.push((k, v)) }
+             pub fn entry(&mut self, at: usize) -> Entry<'_, K, V> { Entry { of: self, at } }
+         }
+         impl<'a, K, V> Entry<'a, K, V> {
+             pub fn key(&self) -> &K { &self.of.0[self.at].0 }
+             pub fn get_mut(&mut self) -> &mut V { &mut self.of.0[self.at].1 }
+         }",
+        "use rust::helpers::{Entry, Table};",
+        "    let mut t = Table<u8, u32>::new();
+    t.add(3, 30); t.add(4, 40);
+    let n = using t.lend_mut() as r {
+        let mut e = Table::entry(r, 1);
+        let k = using e.lend() as b { let k = Entry::key(b); k.* };
+        using e.lend_mut() as b { let mut v = Entry::get_mut(b); v.* = (v.*).wrapping_add(2); };
+        let v = using e.lend_mut() as b { let v = Entry::get_mut(b); v.* };
+        if k == 4 { v } else { 0 }
+    };
+    check(n == 42);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
 fn a_closure_owns_a_rust_value() {
     let uses = "use rust::helpers::{Jobs, Token, alive, lose, once};
 struct Busy { n: u32 }
@@ -2099,4 +2262,321 @@ struct C { a: u32 }",
         "    let _ = twice(P { a: 1 });",
     );
     f.fails(&["check"], "`P` does not satisfy `Copy`");
+}
+
+/// Iterators as rayon has them: each method gives a type around the last one, and
+/// says what it asks by the `Item` of that one.
+const ROWS: &str = "pub trait Row: Sized {
+    type Item;
+    fn step(&mut self) -> Option<Self::Item>;
+    fn map<F: Fn(Self::Item) -> R, R>(self, f: F) -> Map<Self, F> { Map { of: self, f } }
+    fn filter<F: Fn(&Self::Item) -> bool>(self, f: F) -> Filter<Self, F> { Filter { of: self, f } }
+    fn chain<C: IntoRow<Item = Self::Item>>(self, other: C) -> Chain<Self, C::Row> {
+        Chain { a: self, b: other.into_row() }
+    }
+    fn zip<Z: IntoRow>(self, other: Z) -> Zip<Self, Z::Row> { Zip { a: self, b: other.into_row() } }
+    fn skip(self) -> Skip<Self> { Skip { of: self } }
+    fn total<S: Total<Self::Item>>(self) -> S { S::total(self) }
+    fn count(mut self) -> usize { let mut n = 0; while self.step().is_some() { n += 1; } n }
+}
+pub trait IntoRow { type Row: Row<Item = Self::Item>; type Item; fn into_row(self) -> Self::Row; }
+impl<R: Row> IntoRow for R { type Row = R; type Item = R::Item; fn into_row(self) -> R { self } }
+pub trait Total<A = Self>: Sized { fn total<R: Row<Item = A>>(row: R) -> Self; }
+impl Total<u32> for u32 {
+    fn total<R: Row<Item = u32>>(mut row: R) -> u32 { let mut n = 0; while let Some(x) = row.step() { n += x; } n }
+}
+pub struct Few<T> { all: Vec<T> }
+impl<T> Few<T> {
+    pub fn two(a: T, b: T) -> Self { Few { all: vec![b, a] } }
+}
+impl<T> Row for Few<T> { type Item = T; fn step(&mut self) -> Option<T> { self.all.pop() } }
+pub struct Map<I, F> { of: I, f: F }
+impl<I: Row, F: Fn(I::Item) -> R, R> Row for Map<I, F> {
+    type Item = R;
+    fn step(&mut self) -> Option<R> { self.of.step().map(&self.f) }
+}
+pub struct Filter<I, F> { of: I, f: F }
+impl<I: Row, F: Fn(&I::Item) -> bool> Row for Filter<I, F> {
+    type Item = I::Item;
+    fn step(&mut self) -> Option<I::Item> { loop { let x = self.of.step()?; if (self.f)(&x) { return Some(x) } } }
+}
+pub struct Skip<I> { of: I }
+impl<I: Row> Row for Skip<I> {
+    type Item = I::Item;
+    fn step(&mut self) -> Option<I::Item> { self.of.step()?; self.of.step() }
+}
+pub struct Chain<A, B> { a: A, b: B }
+impl<A: Row, B: Row<Item = A::Item>> Row for Chain<A, B> {
+    type Item = A::Item;
+    fn step(&mut self) -> Option<A::Item> { self.a.step().or_else(|| self.b.step()) }
+}
+pub struct Zip<A, B> { a: A, b: B }
+impl<A: Row, B: Row> Row for Zip<A, B> {
+    type Item = (A::Item, B::Item);
+    fn step(&mut self) -> Option<(A::Item, B::Item)> { Some((self.a.step()?, self.b.step()?)) }
+}";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn chains_of_iterators_cross() {
+    let uses = "use rust::helpers::{Few, Row};\nstruct Point { x: u32, y: u32 }";
+    let f = Fixture::new(
+        ROWS,
+        uses,
+        "    let n: u32 = Few::two(3u32, 4u32).map([] |x: u32| -> u32 { x.wrapping_mul(2) }).total();
+    check(n == 14);
+    let n: u32 = Few::two(3u32, 4u32).map([] |x: u32| -> Point { Point { x: x, y: 1 } })
+        .map([] |p: Point| -> u32 { p.x.wrapping_mul(10).wrapping_add(p.y) }).total();
+    check(n == 72);
+    let n: u32 = Few::two(3u32, 4u32).filter([] |x| -> bool { *x > 3 }).total();
+    check(n == 4);
+    let n: u32 = Few::two(3u32, 4u32).chain(Few::two(5u32, 6u32)).total();
+    check(n == 18);
+    let n: u32 = Few::two(3u32, 4u32).skip().map([] |x: u32| -> u32 { x }).total();
+    check(n == 4);
+    check(Few::two(3u32, 4u32).zip(Few::two(5u32, 6u32)).count() == 2);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    // nothing adds up `Point`s
+    f.main(
+        uses,
+        "    let _n: u32 = Few::two(Point { x: 1, y: 2 }, Point { x: 3, y: 4 }).total();",
+    );
+    f.fails(&["check"], "does not satisfy `rust_Total_of");
+    f.main(
+        uses,
+        "    let _n: u32 = Few::two(3u32, 4u32).map([] |p: Point| -> u32 { p.x }).total();",
+    );
+    f.fails(&["check"], "Point");
+}
+
+/// A `for` loop, methods of a trait on a generic type, and the usual ways to make a
+/// value from a literal.
+const USUAL: &str = "use std::io::Write;
+pub struct Down { n: u32 }
+impl Down { pub fn from_top(n: u32) -> Self { Down { n } } }
+impl Iterator for Down {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { self.n = self.n.checked_sub(1)?; Some(self.n + 1) }
+}
+pub struct Packer<W: Write> { to: W, n: usize }
+impl<W: Write> Packer<W> {
+    pub fn new(to: W) -> Self { Packer { to, n: 0 } }
+    pub fn finish(self) -> (W, usize) { (self.to, self.n) }
+}
+impl<W: Write> Write for Packer<W> {
+    fn write(&mut self, all: &[u8]) -> std::io::Result<usize> { self.n += 1; self.to.write(all) }
+    fn flush(&mut self) -> std::io::Result<()> { self.to.flush() }
+}
+pub struct Word(&'static str);
+impl From<&'static str> for Word { fn from(x: &'static str) -> Self { Word(x) } }
+pub struct Tool { name: Word }
+impl Tool {
+    pub fn new(name: impl Into<Word>) -> Self { Tool { name: name.into() } }
+    pub fn len(&self, default: &str) -> usize { default.len() + self.name.0.len() }
+}
+pub struct Big(u128);
+impl From<u32> for Big { fn from(x: u32) -> Self { Big(x as u128 * 100) } }
+impl From<u64> for Big { fn from(x: u64) -> Self { Big(x as u128) } }
+impl Big { pub fn small(&self) -> u32 { self.0 as u32 } }
+pub struct Pair<T> { a: T }
+impl<T> Pair<T> {
+    pub fn new(a: T) -> Self { Pair { a } }
+}
+pub trait Other<T> { fn swap<U>(self, by: U) -> (T, U); }
+pub trait Same { fn with<T>(self, x: T) -> (Self, T) where Self: Sized; }
+impl<T> Same for Pair<T> { fn with<U>(self, x: U) -> (Self, U) { (self, x) } }
+impl<T> Pair<T> { pub fn give(self) -> T { self.a } }";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn usual_first_examples_cross() {
+    let f = Fixture::new(
+        USUAL,
+        "use rust::helpers::{Big, Down, Packer, Pair, Same, Tool};
+use rust::rust_std::io::Write;
+use rust::rust_std::vec::Vec;
+struct Point { x: u32 }",
+        "    let mut all = 0u32;
+    for n in Down::from_top(3) { all = all.wrapping_mul(10).wrapping_add(n); }
+    check(all == 321);
+    let mut p = Packer::new(Vec<u8>::new());
+    let bytes = [7u8; 5];
+    match p.write_all(&bytes[..]) { Ok(_) => {} Err(_) => abort() }
+    let (to, n) = p.finish();
+    check(to.len() == 5 && n == 1);
+    check(Tool::new(\"greet\").len(\"x\") == 6);
+    check(Big::from(3u32).small() == 300);
+    check(Big::from(3u64).small() == 3);
+    let (pair, x) = Pair::new(Point { x: 4 }).with(5u32);
+    check(pair.give().x == 4 && x == 5);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    f.main(
+        "use rust::helpers::Packer;\nstruct Point { x: u32 }",
+        "    let _ = Packer::new(Point { x: 4 });",
+    );
+    f.fails(&["check"], "does not satisfy `rust_Write`");
+}
+
+/// The crate `typenum` has numbers as types, and a bound may compare two of them.
+#[test]
+#[ignore = "needs rustc-dev"]
+fn arithmetic_in_types_is_said_of_the_types_that_need_it() {
+    let f = Fixture::new("", "", "");
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\ntypenum = { path = \"typenum\" }\n",
+    );
+    f.rust(
+        "typenum",
+        "#[derive(Clone, Copy)] pub struct End;
+         #[derive(Clone, Copy)] pub struct One;
+         #[derive(Clone, Copy)] pub struct Zero;
+         #[derive(Clone, Copy)] pub struct Digit<U, B>(std::marker::PhantomData<(U, B)>);
+         pub type Two = Digit<Digit<End, One>, Zero>;
+         pub type Four = Digit<Two, Zero>;
+         pub type Eight = Digit<Four, Zero>;
+         pub type Sixteen = Digit<Eight, Zero>;
+         pub trait Number: Copy { const N: usize; }
+         impl Number for End { const N: usize = 0; }
+         impl<U: Number> Number for Digit<U, Zero> { const N: usize = 2 * U::N; }
+         impl<U: Number> Number for Digit<U, One> { const N: usize = 2 * U::N + 1; }
+         pub trait Yes {}
+         impl Yes for One {}
+         pub trait Less<T> { type Output; }
+         pub trait Under<U, V> { type Is; }
+         impl<U, B, V, C> Less<Digit<V, C>> for Digit<U, B> where (U, V): Under<B, C> {
+             type Output = <(U, V) as Under<B, C>>::Is;
+         }
+         impl<U, V, B, C> Under<B, C> for (Digit<U, B>, Digit<V, C>) { type Is = One; }
+         impl<V, B, C> Under<B, C> for (End, Digit<V, C>) { type Is = One; }
+         pub trait Long<T>: Number {}
+         impl<T> Long<T> for End {}
+         impl<T, U: Long<T>> Long<T> for Digit<U, Zero> {}
+         impl<T, U: Long<T>> Long<T> for Digit<U, One> {}
+         pub struct Buffer<N: Long<u8> + Less<Sixteen, Output: Yes>>(std::marker::PhantomData<N>);
+         pub struct Plain<N: Long<u8>>(std::marker::PhantomData<N>);
+         pub fn plain<N: Long<u8>>() -> Plain<N> { Plain(std::marker::PhantomData) }
+         impl<N: Long<u8>> Plain<N> { pub fn size(&self) -> usize { N::N } }
+         pub struct Hash;
+         impl Hash {
+             pub fn new() -> Self { Hash }
+             pub fn buffer(&self) -> Buffer<Eight> { Buffer(std::marker::PhantomData) }
+         }
+         impl<N: Long<u8> + Less<Sixteen, Output: Yes>> Buffer<N> { pub fn room(&self) -> usize { N::N } }",
+    );
+    f.main(
+        "use rust::typenum::{plain, Buffer, Digit, End, Hash, One, Zero};
+fn room(x: &Buffer<Digit<Digit<Digit<Digit<End, One>, Zero>, Zero>, Zero>>) -> usize needs(&rust::Rust) { x.room() }",
+        "    let b = Hash::new().buffer();\n    check(room(&b) == 8);
+    let p = plain<Digit<Digit<End, One>, One>>();
+    check(p.size() == 3);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn two_libraries_in_one_c_program_call_their_own_rust() {
+    let side = |name: &str, n: u32| {
+        let f = Fixture::new(
+            &format!(
+                "pub fn answer() -> u32 {{ {n} }}
+pub fn twice<T: Clone>(x: T) -> (T, u32) {{ (x.clone(), {n}) }}
+pub struct Count(u32);
+impl Count {{
+    pub fn new() -> Count {{ Count({n}) }}
+    pub fn get(&self) -> u32 {{ self.0 }}
+}}
+impl Drop for Count {{ fn drop(&mut self) {{}} }}"
+            ),
+            "",
+            "",
+        );
+        fs::remove_file(f.0.path().join("src/main.prvb")).unwrap();
+        f.write(
+            "src/lib.prvb",
+            &format!(
+                "use std::perm::{{Abort, Globals, Heap}};
+use std::thread::{{Deadlock, Spawn}};
+use rust::helpers::{{Count, answer, twice}};
+
+pub extern fn value_{name}() -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {{
+    let count = Count::new();
+    let (_, n) = twice(7u32);
+    if n == answer() && count.get() == n {{ n }} else {{ 0 }}
+}}
+"
+            ),
+        );
+        f
+    };
+    let (left, right) = (side("left", 11), side("right", 22));
+    let c = left.0.path();
+    let mut command = Command::new("cc");
+    for f in [&left, &right] {
+        f.succeeds(&[
+            "build",
+            "--backend",
+            "c",
+            "--emit",
+            "obj",
+            "-o",
+            "program.o",
+        ]);
+        f.succeeds(&["build", "--backend", "c", "--emit", "header", "-o", "api.h"]);
+        command.arg(f.0.path().join("program.o"));
+    }
+    let made = |f: &Fixture, file| {
+        f.0.path()
+            .join("target/proverb-cache/rust/bridge")
+            .join(file)
+    };
+    let native = fs::read_to_string(made(&left, "native.txt")).unwrap();
+    fs::write(
+        c.join("host.c"),
+        format!(
+            "#include <stdio.h>\n#include \"api.h\"\n#include \"{}\"
+int main(void) {{ printf(\"%u %u\", value_left(), value_right()); return 0; }}",
+            right.0.path().join("api.h").display()
+        ),
+    )
+    .unwrap();
+    for f in [&left, &right] {
+        command.arg(made(f, "target/release/libproverb_rust_shim.a"));
+    }
+    let output = command
+        .arg(c.join("host.c"))
+        .args(native.split_whitespace())
+        .arg("-o")
+        .arg(c.join("host"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    let output = Command::new(c.join("host")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "11 22");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn nothing_outside_turns_off_the_abort() {
+    let f = Fixture::new(
+        "pub fn lose() -> u32 { let _ = std::thread::spawn(|| panic!(\"lost\")).join(); 7 }",
+        "",
+        "check(rust::helpers::lose() == 7u32);",
+    );
+    let aborts = |name: &str, value: &str| {
+        let output = f.command(&["run"]).env(name, value).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "the panic was ignored");
+        said
+    };
+    let said = aborts("CARGO_PROFILE_RELEASE_PANIC", "unwind");
+    assert!(said.contains("lost"), "{said}");
+    let said = aborts("RUSTFLAGS", "-Cpanic=unwind");
+    assert!(said.contains("has to end a Proverb program"), "{said}");
 }

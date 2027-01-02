@@ -4,7 +4,7 @@
 fn first(o: &Option<u32>) -> u32
     needs(@(matches!(o, Some(_))))
 {
-    o.get()
+    *o.get()
 }
 
 fn main() -> u32 {

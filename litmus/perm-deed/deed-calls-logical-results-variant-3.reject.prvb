@@ -45,10 +45,10 @@ use std::perm::{Asset, Share as Permission};
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(
     asset: Asset<R>, value: R, share: &Permission<R, asset, value>, valid: @(R::valid(value))
 ) -> @(R::valid(value)) {
-    let proof = read_proof<R>(asset, value, &share, valid);
-    let n = read_value<R>(asset, value, &share);
-    check_fixed<R>(asset, value, &share, 7, seven());
-    let same_proof = read_proof<R>(asset, value, &share, proof);
+    let proof = read_proof<R>(asset, value, share, valid);
+    let n = read_value<R>(asset, value, share);
+    check_fixed<R>(asset, value, share, 7, seven());
+    let same_proof = read_proof<R>(asset, value, share, proof);
     n //~ error[P0200]: expected `@(..)`, found `Nat`
 }
 
@@ -68,12 +68,12 @@ logic fn seven() -> @(7 === 7) { _ }
 
 #[attr(Erase)] fn concrete_proof<e: Piece>(asset: Asset<Piece>, share: &Permission<Piece, asset, e>)
     -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-    let proof = relay<Piece>(asset, Piece::empty(), &share, concrete());
+    let proof = relay<Piece>(asset, Piece::empty(), share, concrete());
     proof
 }
 
 #[attr(Erase)] fn plain_proof<e: Piece>(asset: Asset<Piece>, share: &Permission<Piece, asset, e>)
     -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-    let proof = concrete_proof(asset, &share);
+    let proof = concrete_proof(asset, share);
     proof
 }

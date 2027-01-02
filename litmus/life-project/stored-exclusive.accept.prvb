@@ -11,10 +11,10 @@ struct Slot<k: Lifetime> {
 fn main() -> u32 {
     let mut v = 1u32;
     {
-        using v.lend_mut() as r {
+        using *v.lend_mut() as r {
             let s = Slot { r: r, n: 42 };
             let mut item = s.r;
-            item.deref_mut() = s.n;
+            *item.deref_mut() = s.n;
         }
     }
     v

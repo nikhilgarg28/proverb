@@ -1,6 +1,8 @@
 //! `size_of<T>()` and `align_of<T>()` in constants (`const.eval.supplied`):
 //! the layout of a type, read from the declarations that it leads to.
 
+mod spare;
+
 use std::rc::Rc;
 
 use proverb_resolve::{FileId, ItemId, ItemKind};
@@ -113,13 +115,14 @@ impl<'r> Eval<'_, 'r> {
         let rule = self.rule();
         Ok(match shape {
             Shape::Empty => Layout::ZERO,
-            Shape::Int(IntTy::Usize | IntTy::Isize) | Shape::Function => rule.word(),
+            Shape::Never => Layout::NEVER,
+            Shape::Int(IntTy::Usize | IntTy::Isize) => rule.word(),
             Shape::Int(int) => rule.int(int.bits(self.cx.target)),
             Shape::Named("bool") => rule.bool(),
             Shape::Named("char") => rule.char(),
             Shape::Named("f32") => rule.float(32),
             Shape::Named("f64") => rule.float(64),
-            Shape::Pointer => rule.pointer(),
+            Shape::Pointer | Shape::Function => rule.pointer(),
             Shape::Static(target) => match self.shape(&target) {
                 Shape::Slice(_) | Shape::Named("str") => rule.slice(),
                 Shape::Other => return Err(NoValue::Unsupported),
@@ -148,11 +151,18 @@ impl<'r> Eval<'_, 'r> {
 
     /// A struct or a tuple of these fields.
     fn product(&mut self, fields: Vec<Want<'r>>) -> R<Layout> {
+        let fields = self.fitting(&fields)?;
+        Ok(self.rule().product(fields))
+    }
+
+    /// The layouts of these fields, which are in range together.
+    fn fitting(&mut self, fields: &[Want<'r>]) -> R<Vec<Layout>> {
         let fields = (fields.iter())
             .map(|ty| self.layout(ty))
             .collect::<R<Vec<_>>>()?;
         let bytes = fields.iter().any(|l| l.count > 0);
-        fits(bytes, self.rule().product(fields))
+        fits(bytes, self.rule().product(fields.iter().copied()))?;
+        Ok(fields)
     }
 
     /// The layout of the struct, enum or union `id` at these arguments.
@@ -188,7 +198,13 @@ impl<'r> Eval<'_, 'r> {
         }
         let kind = self.reader.item(id).kind;
         if kind == ItemKind::Struct {
-            let layout = self.product(self.fields(id, args))?;
+            let mut fields = self.fitting(&self.fields(id, args))?;
+            self.bounded(id, args, &mut fields)?;
+            let mut layout = self.rule().product(fields);
+            // what lies in a cell gives no spare values (`cell.bytes`)
+            if self.reader.unrecorded().world.lang_item("cell.content") == Some(id) {
+                layout = layout.bare();
+            }
             return match self.declared_align(id, args) {
                 None => Ok(layout),
                 Some(align) => {
@@ -203,21 +219,30 @@ impl<'r> Eval<'_, 'r> {
         if class.phantom && !union && self.phantom(&Want::Data(id, args.clone()), DEPTH) {
             return Ok(Layout::ZERO);
         }
+        let rule = self.rule();
+        let declared = self.declared_tag(id).filter(|_| !union);
+        if !union && declared.is_none() {
+            let variants = (variants.iter())
+                .map(|payload| self.fitting(payload))
+                .collect::<R<Vec<_>>>()?;
+            let layout = rule.r#enum(&variants).layout;
+            let bytes = layout.count > 0 || variants.iter().flatten().any(|l| l.count > 0);
+            return fits(bytes, layout);
+        }
         let variants = (variants.into_iter())
             .map(|payload| self.product(payload))
             .collect::<R<Vec<_>>>()?;
         let bytes = variants.iter().any(|l| l.count > 0);
-        let rule = self.rule();
+        let payloads = fits(bytes, rule.union(&variants))?;
         // a struct of C: the tag, then the union of the payloads
         // (`layout.repr.tag`)
-        if let Some(tag) = self.declared_tag(id)
-            && !union
-        {
-            let payloads = fits(bytes, rule.sum(&variants, true))?;
-            let tag = rule.int(tag.bits(self.cx.target));
-            return fits(true, rule.product([tag, payloads]));
+        match declared {
+            Some(tag) => {
+                let tag = rule.int(tag.bits(self.cx.target));
+                fits(true, rule.product([tag, payloads]))
+            }
+            None => Ok(payloads),
         }
-        fits(bytes, rule.sum(&variants, union))
     }
 
     /// The type of the tag that an enum is declared with.
@@ -225,8 +250,8 @@ impl<'r> Eval<'_, 'r> {
         // an open enum of a spec has it there
         let (file, node) = self.reader.unrecorded().world.attributed(id);
         let text = self.reader.text(file);
-        let tag = proverb_syntax::declared_tag(self.reader.node(file, node), text)?;
-        IntTy::from_name(tag.ty.text(text))
+        let (tag, _) = proverb_syntax::declared_tag(self.reader.node(file, node), text)?;
+        IntTy::from_name(tag.text(text))
     }
 
     /// Whether a value of the type `ty` does not exist when the program runs
@@ -237,7 +262,7 @@ impl<'r> Eval<'_, 'r> {
         };
         let all = |parts: Vec<Want<'r>>| parts.iter().all(|p| self.phantom(p, depth));
         match self.shape(ty) {
-            Shape::Empty => true,
+            Shape::Empty | Shape::Never => true,
             Shape::Tuple(parts) => all(parts),
             Shape::Array(elem, _) => self.phantom(&elem, depth),
             Shape::Data(id, args) => {

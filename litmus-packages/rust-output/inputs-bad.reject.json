@@ -1,0 +1,17 @@
+{
+  "question": "An untracked demo/build.rs would run automatically on a repeat build. Can it join?",
+  "spec": [
+    "rustout.inputs"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/candidate.txt": "Let Cargo run the unmanaged script.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "build.rs"
+  }
+}

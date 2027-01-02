@@ -108,6 +108,9 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
+        /// its type holds a cell (`static.shared`)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
         init: Expr,
     },
     Struct(StructDecl),
@@ -299,6 +302,9 @@ pub struct FnAttrs {
     /// body is runtime code, checked as erasable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub erase: bool,
+    /// Source cleanup must check implicit calls too (const.fn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub const_fn: bool,
     pub trusted: bool,
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
@@ -315,10 +321,14 @@ pub struct FnAttrs {
 /// The language items of the only functions that build a `Ref` or a `RefMut`
 /// from its fields (`mod.std.trusted.checked`). Type checking holds every
 /// other function to that.
-pub const PROJECTIONS: [&str; 3] = [
+pub const PROJECTIONS: [&str; 7] = [
     "lifetime.project_ref",
     "lifetime.project_mut",
     "lifetime.split_mut",
+    "lifetime.view_shared",
+    "lifetime.view_exclusive",
+    "lifetime.cut_shared",
+    "lifetime.cut_exclusive",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -457,6 +467,13 @@ pub fn lent_assoc(name: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layout: bool,
+    /// The field of a transparent declaration that can be projected
+    /// by coerce.match, before checking visibility at the call site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coerce_field: Option<usize>,
     /// A checked, public empty constructor for missing contract entries.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambient: bool,
@@ -479,6 +496,11 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
+    /// The struct itself at each integer type that meets the bounds of a type
+    /// parameter, for each that is the type of a field beside a proof field
+    /// (`core.check.spare`), with the position of that parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at_integers: Vec<(usize, TyId)>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
     /// One local per index, in order, then, where a field's type names
@@ -519,11 +541,26 @@ pub struct StructDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnumDecl {
+    /// Calls to IntoBytes::bytes for payloads of a fixed union.
+    /// The receiver identifies the field type. The witnesses use
+    /// the same trait selection as an explicit call in this scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub byte_writers: Vec<Callee>,
+    /// The visible, instantiated data fields of a fixed payload with
+    /// no writer of its own. Arrays refer to the element type once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub byte_fields: Vec<(TyId, Vec<FieldDecl>)>,
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layout: bool,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
-    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    /// The type of a declared tag (`layout.repr.tag`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<IntTy>,
+    /// The tag bit patterns in variant order. Empty for a compiler-chosen tag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_values: Vec<u64>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
@@ -677,6 +714,11 @@ pub struct ImplDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub member_impls: Vec<(String, Vec<(u32, ImplRef)>)>,
     pub r#trait: Option<TraitRef>,
+    /// For the byte classes, the instantiated unsized field of a
+    /// transparent wrapper. It determines the receiver's byte count
+    /// predicate, including through the trait's abstract Self.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_tail: Option<TyId>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
@@ -723,6 +765,12 @@ impl Expr {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
+    /// A layout constant. Keep the original type, since its snapshot need
+    /// not occupy the same bytes.
+    Offset {
+        record: TyId,
+        field: String,
+    },
     /// Decimal digits, so a literal of any width round-trips.
     Int(String),
     Float(String),
@@ -950,6 +998,9 @@ pub enum PrimProof {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Strategy {
+    /// A generated reader's proof that a field fits its record. Never
+    /// selected by a written hole or a source strategy.
+    ReaderField,
     /// `std::proof::compute`, by itself.
     Compute,
     /// `std::proof::linear`, by itself.

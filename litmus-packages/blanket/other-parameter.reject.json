@@ -1,0 +1,16 @@
+{
+  "question": "Can a blanket implementation also require a bound on its trait argument?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A {}\ntrait B<X> {}\nimpl<T: A, X: A> B<X> for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "bounds only on `T`"
+  }
+}

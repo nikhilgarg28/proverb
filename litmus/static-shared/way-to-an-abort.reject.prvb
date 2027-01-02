@@ -1,0 +1,8 @@
+//~ question: may a shared static hold the permission to abort?
+//~ spec: static.shared.class
+use std::perm::Abort;
+use std::sync::Atomic;
+
+struct State { hits: Atomic<u64>, way: Option<Abort> }
+
+static STATE: State = State { hits: Atomic::new(0), way: None }; //~ error[P0225]: a function that lists only `&Globals` would find it
