@@ -22,17 +22,106 @@ const BITS: u32 = 1024;
 /// and for any `n`, which the kernel's evaluation needs as numerals.
 fn repeated_element(st: &mut Store, t: Tm) -> Option<Along> {
     let (_, levels, args) = spine(st, t)?;
-    let (&[u], &[ty, mut list, i, bound]) = (&levels[..], &args[..]) else {
+    let (&[u], &[ty, list, i, bound]) = (&levels[..], &args[..]) else {
         return None;
     };
-    while let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
-        && let Some([_, _, of, _]) = args_of(st, pair, "PSigma.mk")
-    {
-        list = of;
-    }
+    let list = elements(st, list);
     let [_, n, v] = args_of(st, list, "List.replicate")?;
     let h = tm!(st, ["List.get_replicate" @[u] ty n v i bound]);
     Some(At { ty, level: u }.along(t, v, h))
+}
+
+/// An element of a list with a write at an index: `List.get(List.modify(old,
+/// i, f), j)`.
+struct Written {
+    /// The type of the elements, and its level.
+    at: At,
+    old: Tm,
+    i: Tm,
+    f: Tm,
+    j: Tm,
+    bound: Tm,
+}
+
+impl Written {
+    fn of(st: &Store, t: Tm) -> Option<Written> {
+        let (_, levels, args) = spine(st, t)?;
+        let (&[level], &[ty, list, j, bound]) = (&levels[..], &args[..]) else {
+            return None;
+        };
+        let [_, old, i, f] = args_of(st, elements(st, list), "List.modify")?;
+        let at = At { ty, level };
+        Some(Written {
+            at,
+            old,
+            i,
+            f,
+            j,
+            bound,
+        })
+    }
+
+    /// The element of the list before the write, at the same index.
+    fn before(&self, st: &mut Store) -> (Tm, Tm) {
+        let &Written {
+            at: At { ty, level: u },
+            old,
+            i,
+            f,
+            j,
+            bound,
+        } = self;
+        let length = tm!(st, ["List.length_modify" @[u] ty old i f]);
+        let [new, len] = [tm!(st, ["List.modify" @[u] ty old i f]), old]
+            .map(|l| tm!(st, ["List.length" @[u] ty l]));
+        let body = tm!(st, ["Nat.le" ["Nat.succ" j] {1}]);
+        let nat = konst(st, "Nat");
+        let below = Along::new(nat, new, len, length).forward(st, body, bound);
+        (tm!(st, ["List.get" @[u] ty old j below]), below)
+    }
+
+    /// `t` is what the write left, from `e : i = j`.
+    fn same(self, st: &mut Store, t: Tm, e: Tm) -> Along {
+        let (before, below) = self.before(st);
+        let Written {
+            at,
+            old,
+            i,
+            f,
+            j,
+            bound,
+        } = self;
+        let At { ty, level: u } = at;
+        let h = tm!(st, ["List.get_modify_same" @[u] ty old f i j e bound below]);
+        let value = mk::app(st, f, before);
+        at.along(t, value, h)
+    }
+
+    /// `t` is what was there before, from `apart : i = j -> False`.
+    fn other(self, st: &mut Store, t: Tm, apart: Tm) -> Along {
+        let (before, below) = self.before(st);
+        let Written {
+            at,
+            old,
+            i,
+            f,
+            j,
+            bound,
+        } = self;
+        let At { ty, level: u } = at;
+        let h = tm!(st, ["List.get_modify_other" @[u] ty old f i j apart bound below]);
+        at.along(t, before, h)
+    }
+}
+
+/// The list that `t` is, or that is the first part of the snapshot `t`.
+fn elements(st: &Store, mut t: Tm) -> Tm {
+    while let Some([_, _, pair]) = args_of(st, t, "PSigma.fst")
+        && let Some([_, _, of, _]) = args_of(st, pair, "PSigma.mk")
+    {
+        t = of;
+    }
+    t
 }
 
 impl Table {
@@ -298,6 +387,12 @@ impl Table {
         if let Some(value) = repeated_element(st, term) {
             return self.computes(cx, st, n, value);
         }
+        // at two numerals the kernel finds the element
+        if let Some(write) = Written::of(st, term)
+            && !(is_literal(st, write.i) && is_literal(st, write.j))
+        {
+            return self.after_write(cx, st, n, write);
+        }
         let Some(value) = cx.k.whnf(st, cx.l, &term) else {
             return;
         };
@@ -315,6 +410,48 @@ impl Table {
             self.joins.push(Link { from, to, why });
             self.nodes[n as usize].reduct = Some(to);
             self.undo.push(Undo::Reduct(n));
+        }
+    }
+
+    /// Joins `n`, an element after a write at an index, with what the write
+    /// left or with what was there before, once it is known whether the two
+    /// indices are equal. Until then what would tell it leads back here.
+    fn after_write(&mut self, cx: Cx, st: &mut Store, n: NodeId, write: Written) {
+        let term = self.term(n);
+        let (i, j) = (write.i, write.j);
+        let [at, index] = [i, j].map(|t| {
+            let t = self.plain(st, t);
+            self.node(cx, st, t)
+        });
+        if self.same(at, index) {
+            let e = self.name(st, Later::Equal(at, index));
+            let mut value = write.same(st, term, e);
+            value.v = self.plain(st, value.v);
+            return self.computes(cx, st, n, value);
+        }
+        let (i, j) = (self.term(at), self.term(index));
+        let equal = tm!(st, ["Eq" @[1] ["Nat"] i j]);
+        let below = tm!(st, ["Nat.le" ["Nat.succ" i] j]);
+        let above = tm!(st, ["Nat.le" ["Nat.succ" j] i]);
+        let [equal, below, above] = [equal, below, above].map(|t| self.node(cx, st, t));
+        let apart = if let Some(no) = self.fails(st, equal) {
+            Some(no)
+        } else if let Some(h) = self.holds(st, below) {
+            Some(tm!(st, ["Nat.ne_of_lt" i j h]))
+        } else {
+            self.holds(st, above)
+                .map(|h| tm!(st, ["Nat.ne_of_gt" i j h]))
+        };
+        if let Some(apart) = apart {
+            let value = write.other(st, term, apart);
+            return self.computes(cx, st, n, value);
+        }
+        for on in [equal, below, above] {
+            let class = self.class(on);
+            if !self.of(class).uses.contains(&n) {
+                self.nodes[class as usize].uses.push(n);
+                self.undo.push(Undo::Use(class));
+            }
         }
     }
 

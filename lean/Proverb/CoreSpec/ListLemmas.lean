@@ -117,6 +117,46 @@ theorem get_replicate (T : Type u) (n : Nat) (v : T) : (i : Nat) → (h : i < le
     | zero => exact fun _ => Eq.refl _
     | succ j => exact fun h => ih j (le_of_succ_le_succ' (Nat.succ j) (length (replicate k v)) h)
 
+/-- What a write at `i` leaves at an index equal to `i`. -/
+theorem get_modify_same (T : Type u) (l : PList T) (f : T → T) (i j : Nat) (e : i = j) :
+    (h : j < length (modify l i f)) → (h' : j < length l) → get (modify l i f) j h = f (get l j h') :=
+  Eq.rec (motive := fun j _ => (h : j < length (modify l i f)) → (h' : j < length l) →
+      get (modify l i f) j h = f (get l j h'))
+    ((by
+      induction l with
+      | Nil => exact fun i _ h' => False.elim (not_succ_le_zero' i h')
+      | Cons x r ih =>
+        intro i
+        cases i with
+        | zero => exact fun _ _ => Eq.refl _
+        | succ k =>
+          exact fun h h' => ih k (le_of_succ_le_succ' (Nat.succ k) (length (modify r k f)) h)
+            (le_of_succ_le_succ' (Nat.succ k) (length r) h') :
+      (i : Nat) → (h : i < length (modify l i f)) → (h' : i < length l) →
+        get (modify l i f) i h = f (get l i h')) i)
+    e
+
+/-- A write at `i` leaves the element at any other index as it was. -/
+theorem get_modify_other (T : Type u) (l : PList T) (f : T → T) :
+    (i j : Nat) → (ne : i = j → False) → (h : j < length (modify l i f)) → (h' : j < length l) →
+      get (modify l i f) j h = get l j h' := by
+  induction l with
+  | Nil => exact fun _ j _ _ h' => False.elim (not_succ_le_zero' j h')
+  | Cons x r ih =>
+    intro i j
+    cases i with
+    | zero =>
+      cases j with
+      | zero => exact fun ne _ _ => False.elim (ne (Eq.refl _))
+      | succ k => exact fun _ _ _ => Eq.refl _
+    | succ m =>
+      cases j with
+      | zero => exact fun _ _ _ => Eq.refl _
+      | succ k =>
+        exact fun ne h h' => ih m k (fun e => ne (congrArg Nat.succ e))
+          (le_of_succ_le_succ' (Nat.succ k) (length (modify r m f)) h)
+          (le_of_succ_le_succ' (Nat.succ k) (length r) h')
+
 theorem take_le {T : Type u} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
   induction l with
   | Nil => intro n; exact zero_le' n
@@ -184,6 +224,7 @@ theorem index_lt (T : Type u) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i)
 #export_definitions exported [
   "List.length", length; "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate; "List.get_replicate", get_replicate;
+  "List.get_modify_same", get_modify_same; "List.get_modify_other", get_modify_other;
   "List.overwrite", overwrite; "List.length_overwrite", length_overwrite;
   "List.splice", splice; "List.splice_keeps", splice_keeps;
   "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le;

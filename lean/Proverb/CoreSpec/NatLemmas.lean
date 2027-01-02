@@ -123,6 +123,14 @@ theorem not_succ_le_self' (n : Nat) (h : Nat.le (Nat.succ n) n) : False := by
   | zero => exact not_succ_le_zero' 0 h
   | succ k ih => exact ih (le_of_succ_le_succ' _ _ h)
 
+/-- A number is none that is larger. -/
+theorem ne_of_lt (i j : Nat) (h : Nat.le (Nat.succ i) j) (e : i = j) : False :=
+  not_succ_le_self' j (Eq.rec (motive := fun k _ => Nat.le (Nat.succ k) j) h e)
+
+/-- A number is none that is smaller. -/
+theorem ne_of_gt (i j : Nat) (h : Nat.le (Nat.succ j) i) (e : i = j) : False :=
+  not_succ_le_self' j (Eq.rec (motive := fun k _ => Nat.le (Nat.succ j) k) h e)
+
 /-- `a <= b -> b <= a -> a = b`. -/
 theorem le_antisymm' (a b : Nat) (h : Nat.le a b) (k : Nat.le b a) : a = b :=
   Nat.le.rec (motive := fun m _ => Nat.le m a → a = m) (fun _ => Eq.refl a)
@@ -1208,6 +1216,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
   "Nat.le_chain", le_chain; "Nat.le_shift", le_shift; "Nat.le_of_eq'", le_of_eq'; "Nat.ge_of_eq'", ge_of_eq';
   "Nat.le_antisymm'", le_antisymm'; "Int.toNat_subNatNat_add", toNat_subNatNat_add;
   "Nat.pos_of_ne_zero'", pos_of_ne_zero'; "Nat.succ_le_succ'", succ_le_succ'; "Nat.le_of_not_lt", le_of_not_lt;
+  "Nat.ne_of_lt", ne_of_lt; "Nat.ne_of_gt", ne_of_gt;
   "Nat.not_succ_le_zero'", not_succ_le_zero'; "Nat.le_of_succ_le_succ'", le_of_succ_le_succ';
   "Eq.congrArg'", congrArg'; "Eq.congrFun'", congrFun'; "Eq.congrFunP'", congrFunP'; "Eq.congr'", congr']
 
