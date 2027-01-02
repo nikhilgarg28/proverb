@@ -69,6 +69,13 @@ fn standard_clone_for_a_primitive_is_in_the_prelude() {
 }
 
 #[test]
+fn text_equality_compares_utf8_bytes() {
+    assert_source_returns_42(include_str!(
+        "../../../../litmus/text-lit/str-equality.accept.prvb"
+    ));
+}
+
+#[test]
 fn an_array_of_length_zero_can_be_written_as_a_repetition() {
     assert_source_returns_42(include_str!("source-runs/repeat-zero-times.prvb"));
 }

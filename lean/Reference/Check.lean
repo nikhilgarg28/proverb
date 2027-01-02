@@ -505,6 +505,10 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
   | .char => some .nat
   | .bool => some .bool
   | .tuple ts => (parts ts).map .tuple
+  -- The model of text is its byte values.
+  | .str => do
+    let list ← w.lang.get? "list"
+    some (.adt list [.nat])
   -- array and slice contents: std's `List` of the elements' models
   | .array e _ | .slice e => do
     let list ← w.lang.get? "list"
@@ -4741,7 +4745,7 @@ partial def logicCompare (site : Nat) (op : String) (lt : Ty) (r : Nat) : B Ty :
   let cx ← read
   let project : Bool := match left with
     | .adt k _ => (cx.w.adts[k]?).any fun a => !hasClass cx.w a.file a.node "Logical"
-    | .array .. | .slice _ | .tuple _ => !cx.sig.logic
+    | .array .. | .slice _ | .str | .tuple _ => !cx.sig.logic
     | _ => false
   let mut carrier := left
   if project then

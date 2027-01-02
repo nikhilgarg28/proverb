@@ -426,6 +426,12 @@ fn structural_model(
             let l = models(store, l)?;
             Some(store.mk(Kind::Tuple(l)))
         }
+        Kind::Str => {
+            let list = sigs.list_adt?;
+            let byte = store.mk(Kind::Nat);
+            let args = store.mk_list(&[byte]);
+            Some(store.mk(Kind::Adt(list, args)))
+        }
         Kind::Array(e, _) | Kind::Slice(e) => {
             let list = sigs.list_adt?;
             let e = model_of(sigs, store, own, depth, member, e)?;

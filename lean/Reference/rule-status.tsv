@@ -1257,7 +1257,7 @@ text.mut	outside the fragment
 text.search	outside the fragment
 text.slice	outside the fragment
 text.static	outside the fragment
-text.str	outside the fragment
+text.str	partly	Reference.Check.structuralModel	The type checker uses the list of byte values as the model.
 text.str.valid	outside the fragment
 thread.current	outside the fragment
 thread.join	outside the fragment

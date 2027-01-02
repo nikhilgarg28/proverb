@@ -7236,6 +7236,108 @@ foundation/mem/mod.prvb:
   10993:5 _size: @(..)
   10994:5 _range: @(..)
   10995:5 _checked: @(..)
+  11002:5 s: Snap<str>
+  11003:5 b: Snap<[u8]>
+  11004:5 view: @(..)
+  11006:9 _viewed: @(..)
+  11007:9 _actual: @(..)
+  11008:9 _original: @(..)
+  11009:13 g: Goal
+  11010:19 g: Goal
+  11013:27 xs: List<Snap<u8>>
+  11014:18 x: Snap<u8>
+  11018:21 xs: List<Nat>
+  11018:36 i: Nat
+  11022:24 xs: List<Nat>
+  11022:39 i: Nat
+  11022:47 h: @(..)
+  11025:9 _len: @(..)
+  11026:9 bound: @(..)
+  11027:9 _suffix: @(..)
+  11028:9 _head: @(..)
+  11029:9 _read: @(..)
+  11030:19 g: Goal
+  11034:5 b: Snap<[u8]>
+  11035:5 i: Nat
+  11036:5 bound: @(..)
+  11038:9 xs: List<Snap<u8>>
+  11039:9 byte: Snap<u8> -> Nat
+  11039:34 x: Snap<u8>
+  11040:9 _size: @(..)
+  11041:9 model_bound: @(..)
+  11042:9 _read: @(..)
+  11043:9 _index: @(..)
+  11044:19 g: Goal
+  11048:12 self: str, held by `&`
+  11048:18 other: str, held by `&`
+  11048:36 r: bool
+  11049:13 a: [u8], held by `&`
+  11050:13 b: [u8], held by `&`
+  11051:13 _a_octets: @(..)
+  11052:13 _b_octets: @(..)
+  11053:13 xs: List<Nat>
+  11054:13 ys: List<Nat>
+  11055:13 _left_model: @(..)
+  11056:27 g: Goal
+  11057:13 _right_model: @(..)
+  11058:27 g: Goal
+  11059:13 _equivalence: @(..)
+  11060:27 g: Goal
+  11061:13 byte: Snap<u8> -> Nat
+  11061:38 x: Snap<u8>
+  11062:13 _size_a: @(..)
+  11063:13 _size_b: @(..)
+  11065:17 _different: @(..)
+  11065:47 h: @(..)
+  11066:21 _same: @(..)
+  11067:21 _size: @(..)
+  11068:35 g: Goal
+  11071:17 _not_equal: @(..)
+  11071:52 _h: _
+  11074:13 _same_size: @(..)
+  11075:17 i: usize
+  11076:17 fits: @(..)
+  11077:17 prefix: @(..)
+  11077:35 j: Nat
+  11078:14 _j: _
+  11078:18 _less: _
+  11080:17 left: u8
+  11081:17 right: u8
+  11082:17 at: Nat
+  11083:17 _left: @(..)
+  11084:17 _right: @(..)
+  11085:17 _left_at: @(..)
+  11086:17 _right_at: @(..)
+  11088:21 _different: @(..)
+  11088:51 h: @(..)
+  11089:25 _same: @(..)
+  11090:25 _byte: @(..)
+  11091:39 g: Goal
+  11094:21 _not_equal: @(..)
+  11094:56 _h: _
+  11097:17 same: @(..)
+  11098:17 next: @(..)
+  11098:33 j: Nat
+  11099:18 j: Nat
+  11099:21 _less: _
+  11102:25 equal: @(..)
+  11105:26 k: Nat
+  11113:13 pointwise: @(..)
+  11114:21 j: Nat
+  11115:25 p: @(..)
+  11116:29 q: @(..)
+  11117:14 j: Nat
+  11117:17 p: @(..)
+  11117:20 q: @(..)
+  11118:17 _left: @(..)
+  11119:17 _right: @(..)
+  11120:17 _same: @(..)
+  11121:27 g: Goal
+  11123:13 same: @(..)
+  11124:13 refl: @(..)
+  11125:13 _equal: @(..)
+  11125:48 bytes: List<Nat>
+  11126:13 _strings_equal: @(..)
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
