@@ -790,15 +790,9 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 self.terms(indices);
             }
             Ty::Tuple(ts) | Ty::Dependent { parts: ts, .. } => self.tys(ts),
-            Ty::Array { elem, .. } | Ty::Slice(elem) => {
-                // The sequence representation uses the prelude length
-                // witness, whose element binder is ordinary.
-                if !self.checking {
-                    self.require_ordinary(*elem);
-                }
+            Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::Ptr(elem) | Ty::Snap(elem) => {
                 self.ty(*elem)
             }
-            Ty::Ptr(elem) | Ty::Snap(elem) => self.ty(*elem),
             Ty::Arrow { param, ret } => self.tys(&[*param, *ret]),
             Ty::FnPtr {
                 params,

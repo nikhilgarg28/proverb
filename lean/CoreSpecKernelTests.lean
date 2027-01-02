@@ -94,11 +94,11 @@ private def bitsOK (a b : Ty) : Bool :=
 -- with that field replaced is the new value.
 private def payloadShape : Shape := .named "Slot" .nil
 
-#guard withPayload u32Snaps payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
+#guard withPayload u32Snaps 1 payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
   .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.var "n"]))])
-#guard withPayload u32Snaps payloadShape (.var "p") "Empty" id ==
+#guard withPayload u32Snaps 1 payloadShape (.var "p") "Empty" id ==
   .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
@@ -912,7 +912,7 @@ def main (args : List String) : IO UInt32 := do
   let pairS := KTm.shapeTy pair
   let grid := Shape.named "Grid" .nil
   let gridM := KTm.const "Grid.model" []
-  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
+  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy 1 pairS, arrayRange 1 pairS (.nat 1),
     apps (c "List.Cons" [1]) [pairS, pairV, .app (c "List.Nil" [1]) pairS], reflAt nat (.nat 1)]
   let gridV := KTm.record grid (.cons rowsV .nil)
   let gridWant := KTm.app (.const "Grid.model.mk" [])

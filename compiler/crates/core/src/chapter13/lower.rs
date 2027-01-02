@@ -603,7 +603,7 @@ impl<'a> Lo<'a> {
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
             View::App { .. }
-                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[1])
+                if let Some((_, [of, _, _, _])) = self.args_of(t, "List.get")
                     && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
@@ -1186,6 +1186,15 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 // ---------------------------------------------------------------------------
 // Models of snapshots
 
+/// The type of a tuple's models, taken apart.
+struct TupleModel {
+    /// The components' types, each with its level.
+    parts: Vec<(Tm, u32)>,
+    /// The marker's type and its value.
+    marker: Tm,
+    unit: Tm,
+}
+
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
@@ -1219,13 +1228,16 @@ impl Lo<'_> {
         }
     }
 
-    /// The arguments of `t` where it is `name` at `levels` applied to `N`.
-    fn args_of<const N: usize>(&self, t: Tm, name: &str, levels: &[u32]) -> Option<[Tm; N]> {
+    /// The levels and the arguments of `name` applied in `t`.
+    fn args_of<const N: usize>(&self, t: Tm, name: &str) -> Option<(Vec<u32>, [Tm; N])> {
         let (head, args) = mk::spine(self.st, t);
-        if !self.is_const(head, name, levels) {
+        let View::Const { name: of, levels } = self.st.tm_view(head) else {
+            return None;
+        };
+        if self.st.name(of) != name {
             return None;
         }
-        args[..].try_into().ok()
+        Some((self.st.items(levels).to_vec(), args[..].try_into().ok()?))
     }
 
     /// The constructors of the inductive type that `r` names.
@@ -1283,23 +1295,26 @@ impl Lo<'_> {
 
     /// The components of `r` where it is the type of a tuple's models, pairs
     /// ending in the tuple's marker (`runtime_model::product_type`), when no
-    /// component's type depends on those before it; and the marker's type
-    /// and value.
-    fn tuple_parts(&mut self, r: Tm) -> Option<(Vec<Tm>, Tm, Tm)> {
+    /// component's type depends on those before it.
+    fn tuple_parts(&mut self, r: Tm) -> Option<TupleModel> {
         let mut parts = vec![];
         let mut at = r;
-        while let Some([first, family]) = self.args_of(at, "PSigma", &[1, 1]) {
+        while let Some((us, [first, family])) = self.args_of(at, "PSigma") {
             let View::Lam { body, .. } = self.st.tm_view(family) else {
                 return None;
             };
-            parts.push(first);
+            parts.push((first, *us.first()?));
             at = unshift(self.st, body, 1)?;
         }
         if parts.is_empty() {
             return None;
         }
         let unit = self.marker_value(at)?;
-        Some((parts, at, unit))
+        Some(TupleModel {
+            parts,
+            marker: at,
+            unit,
+        })
     }
 
     /// The one value of a marker type (`runtime_model::marker`), functions
@@ -1330,8 +1345,8 @@ impl Lo<'_> {
     /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`), as a
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
-        let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
-        let [e] = self.args_of(list, "List", &[1])?;
+        let (_, [list, _]) = self.args_of(t, "PSigma")?;
+        let (_, [e]) = self.args_of(list, "List")?;
         Some(match self.st.tm_view(e) {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
@@ -1432,9 +1447,20 @@ impl Lo<'_> {
                 let p = self.struct_at(ctx, k, s)?;
                 // a tuple of models (`Kernel::model_of_ty`): the product of
                 // its components' models
-                if let Some((rs, tail, unit)) = self.tuple_parts(r) {
-                    let parts = self.field_models(ctx, k, &p, &fields, value, &rs)?;
-                    return runtime_model::product_value(self.st, &rs, tail, &parts, unit);
+                if let Some(tuple) = self.tuple_parts(r) {
+                    let types: Vec<Tm> = tuple.parts.iter().map(|r| r.0).collect();
+                    let parts = self.field_models(ctx, k, &p, &fields, value, &types)?;
+                    // each component's type under the binders of those before it
+                    let types: Vec<_> = (tuple.parts.into_iter().enumerate())
+                        .map(|(i, (t, u))| (shift(self.st, t, i as u32), u))
+                        .collect();
+                    return runtime_model::telescope_value(
+                        self.st,
+                        &types,
+                        tuple.marker,
+                        &parts,
+                        tuple.unit,
+                    );
                 }
                 let ctors = self.ctors_at(r)?;
                 let (ctor, rs) = ctors.only()?;
@@ -1568,10 +1594,13 @@ impl Lo<'_> {
         value: Tm,
         r: Tm,
     ) -> Result<Tm, String> {
-        let Some([carrier, fits]) = self.args_of(ty, "PSigma", &[1, 0]) else {
+        let Some((us, [carrier, fits])) = self.args_of(ty, "PSigma") else {
             return Ok(value);
         };
-        let fst = mk::c(self.st, "PSigma.fst", &[1, 0]);
+        if us.last() != Some(&0) {
+            return Ok(value);
+        }
+        let fst = mk::c(self.st, "PSigma.fst", &us);
         let list = mk::apps(self.st, fst, [carrier, fits, value]);
         if carrier == r {
             return Ok(list);
@@ -1579,10 +1608,10 @@ impl Lo<'_> {
         // an array's or a slice's list of its elements' models
         // (`types.logical.model.structural`): each element mapped to its
         // model by the list's recursor
-        let (Some(elem), Some([e]), Some([m])) = (
+        let (Some(elem), Some((from, [e])), Some((to, [m]))) = (
             self.seq_elem(written),
-            self.args_of(carrier, "List", &[1]),
-            self.args_of(r, "List", &[1]),
+            self.args_of(carrier, "List"),
+            self.args_of(r, "List"),
         ) else {
             return Ok(value);
         };
@@ -1594,24 +1623,23 @@ impl Lo<'_> {
         );
         let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
-        let list_of = |st: &mut Store, t: Tm, by: u32| {
-            let (list, t) = (mk::c(st, "List", &[1]), shift(st, t, by));
+        let list_of = |st: &mut Store, us: &[u32], t: Tm, by: u32| {
+            let (list, t) = (mk::c(st, "List", us), shift(st, t, by));
             mk::app(st, list, t)
         };
-        let from = list_of(st, e, 0);
         let motive = {
-            let to = list_of(st, m, 1);
+            let (from, to) = (list_of(st, &from, e, 0), list_of(st, &to, m, 1));
             mk::lam(st, from, to)
         };
-        let nil = mk::c(st, "List.Nil", &[1]);
+        let nil = mk::c(st, "List.Nil", &to);
         let nil = mk::app(st, nil, m);
-        let cons = mk::c(st, "List.Cons", &[1]);
+        let cons = mk::c(st, "List.Cons", &to);
         let mut step = mk::apps(st, cons, [m3, mapped, near]);
-        let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
+        let (rest, done) = (list_of(st, &from, e, 1), list_of(st, &to, m, 2));
         for domain in [done, rest, e] {
             step = mk::lam(st, domain, step);
         }
-        let rec = mk::c(st, "List.rec", &[1, 1]);
+        let rec = mk::c(st, "List.rec", &[from, to].concat());
         Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }

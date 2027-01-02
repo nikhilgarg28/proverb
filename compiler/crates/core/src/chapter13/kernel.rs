@@ -770,23 +770,45 @@ pub fn int_model_of(st: &mut Store, width: u32, signed: bool, t: Tm) -> Tm {
 
 // Array and slice contents (RFC 0031, `Kernel.listTy` ..).
 
+/// The elements of a list, an array or a slice: their snapshot type `E`, in
+/// `Sort level`. The list is at that level too ([`Kernel::elems`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Elems {
+    pub ty: Tm,
+    pub level: u32,
+}
+
+impl Elems {
+    /// Elements of a type in `Type`, as all but those that hold a record of
+    /// typed memory are.
+    pub fn ordinary(ty: Tm) -> Elems {
+        Elems { ty, level: 1 }
+    }
+
+    /// The elements one binder further in.
+    fn under(self, st: &mut Store) -> Elems {
+        let ty = super::terms::shift(st, self.ty, 1);
+        Elems { ty, ..self }
+    }
+}
+
 /// `List E`.
-pub fn list_ty(st: &mut Store, e: Tm) -> Tm {
-    let l = c(st, "List", &[1]);
-    app(st, l, e)
+pub fn list_ty(st: &mut Store, e: Elems) -> Tm {
+    let l = c(st, "List", &[e.level]);
+    app(st, l, e.ty)
 }
 
 /// `len E xs`.
-pub fn list_len(st: &mut Store, e: Tm, xs: Tm) -> Tm {
-    let f = c(st, "List.length", &[1]);
-    apps(st, f, [e, xs])
+pub fn list_len(st: &mut Store, e: Elems, xs: Tm) -> Tm {
+    let f = c(st, "List.length", &[e.level]);
+    apps(st, f, [e.ty, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
-pub fn array_range(st: &mut Store, e: Tm, n: Tm) -> Tm {
+pub fn array_range(st: &mut Store, e: Elems, n: Tm) -> Tm {
     let domain = list_ty(st, e);
     let (nat, b0) = (c(st, "Nat", &[]), mk::bound(st, 0));
-    let (e, n) = (super::terms::shift(st, e, 1), super::terms::shift(st, n, 1));
+    let (e, n) = (e.under(st), super::terms::shift(st, n, 1));
     let len = list_len(st, e, b0);
     let body = eq(st, nat, len, n);
     mk::lam(st, domain, body)
@@ -795,8 +817,8 @@ pub fn array_range(st: &mut Store, e: Tm, n: Tm) -> Tm {
 /// A sequence's snapshot type: its list of elements of snapshot type `E`
 /// with the proof that `R` holds of it, as an integer's snapshot is its
 /// value with the proof of its range (`Kernel.seqTy`).
-pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
-    let f = c(st, "PSigma", &[1, 0]);
+pub fn seq_ty(st: &mut Store, e: Elems, r: Tm) -> Tm {
+    let f = c(st, "PSigma", &[e.level, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r])
 }
@@ -810,52 +832,52 @@ fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
 /// The list of a sequence's snapshot `x`: of a pair its first part, so that
 /// the content of a place written over and over holds each earlier one once
 /// and not once for every projection of it.
-pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+pub fn seq_list(st: &mut Store, e: Elems, r: Tm, x: Tm) -> Tm {
     if let Some((l, _)) = seq_pair(st, x) {
         return l;
     }
-    let f = c(st, "PSigma.fst", &[1, 0]);
+    let f = c(st, "PSigma.fst", &[e.level, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
 }
 
 /// The proof a sequence's snapshot `x` carries, of `R` at its list.
-pub fn seq_proof(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+pub fn seq_proof(st: &mut Store, e: Elems, r: Tm, x: Tm) -> Tm {
     if let Some((_, h)) = seq_pair(st, x) {
         return h;
     }
-    let f = c(st, "PSigma.snd", &[1, 0]);
+    let f = c(st, "PSigma.snd", &[e.level, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
 }
 
 /// A sequence's snapshot from its list `l` and a proof `h` of `R l`.
-pub fn seq_mk(st: &mut Store, e: Tm, r: Tm, l: Tm, h: Tm) -> Tm {
-    let f = c(st, "PSigma.mk", &[1, 0]);
+pub fn seq_mk(st: &mut Store, e: Elems, r: Tm, l: Tm, h: Tm) -> Tm {
+    let f = c(st, "PSigma.mk", &[e.level, 0]);
     let lt = list_ty(st, e);
     apps(st, f, [lt, r, l, h])
 }
 
 /// The snapshot type of an array of `n` elements of snapshot type `E`: its
 /// list with the proof of its length.
-pub fn array_ty(st: &mut Store, e: Tm, n: Tm) -> Tm {
+pub fn array_ty(st: &mut Store, e: Elems, n: Tm) -> Tm {
     let r = array_range(st, e, n);
     seq_ty(st, e, r)
 }
 
 /// The list of an array's snapshot `x`.
-pub fn array_list(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
+pub fn array_list(st: &mut Store, e: Elems, n: Tm, x: Tm) -> Tm {
     let r = array_range(st, e, n);
     seq_list(st, e, r, x)
 }
 
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// (`core.check.len`), so that `len(&p)` has a `usize` content.
-pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
+pub fn slice_range(st: &mut Store, width: u32, e: Elems) -> Tm {
     let domain = list_ty(st, e);
     let fits = c(st, &fits_name(width, false), &[]);
     let b0 = mk::bound(st, 0);
-    let e = super::terms::shift(st, e, 1);
+    let e = e.under(st);
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)
@@ -878,7 +900,7 @@ pub fn covers(st: &mut Store, lo: Tm, hi: Tm, n: Tm) -> bool {
 
 /// `fits (len xs)` from `had : len xs = n` and `f : fits n`, by the
 /// prelude's lemmas, so that the proof holds `xs` only in its length.
-fn whole_fits(st: &mut Store, max: Tm, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
+fn whole_fits(st: &mut Store, max: Tm, e: Elems, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
     let len = list_len(st, e, xs);
     let of_eq = c(st, "Nat.le_of_eq'", &[]);
     let le = apps(st, of_eq, [len, n, had]);
@@ -887,15 +909,15 @@ fn whole_fits(st: &mut Store, max: Tm, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> 
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
+pub fn slice_ty(st: &mut Store, width: u32, e: Elems) -> Tm {
     let r = slice_range(st, width, e);
     seq_ty(st, e, r)
 }
 
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
 /// recursor. `E`, `M` and `f` are closed under the binders it adds.
-pub fn list_map(st: &mut Store, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
-    list_map_at(st, [1, 1], e, m, f, xs)
+pub fn list_map(st: &mut Store, e: Elems, m: Elems, f: Tm, xs: Tm) -> Tm {
+    list_map_at(st, [e.level, m.level], e.ty, m.ty, f, xs)
 }
 
 /// Map from `List.{u} E` to `List.{v} M`, with independent element levels.
@@ -7070,7 +7092,7 @@ impl<'p> Kernel<'p> {
             // array's that list with the proof of its length
             Ty::Str if at.fuel > 0 => {
                 let byte = int_ty(st, 8, false);
-                let text = slice_ty(st, self.usize(), byte);
+                let text = slice_ty(st, self.usize(), Elems::ordinary(byte));
                 scalar(st, text)
             }
             // the address is no part of it (`types.static`)
@@ -7078,12 +7100,14 @@ impl<'p> Kernel<'p> {
             Ty::Slice { elem } if at.fuel > 0 => {
                 let e = self.shape_within(st, next, elem)?;
                 let e = e.as_type(st);
+                let e = self.elems(st, e);
                 let l = slice_ty(st, self.usize(), e);
                 scalar(st, l)
             }
             Ty::Array { elem, len } if at.fuel > 0 => {
                 let e = self.shape_within(st, next, elem)?;
                 let e = e.as_type(st);
+                let e = self.elems(st, e);
                 let n = self.len_of(st, len);
                 let a = array_ty(st, e, n);
                 scalar(st, a)
@@ -7169,6 +7193,10 @@ impl<'p> Kernel<'p> {
             },
             View::Const { name, levels } => {
                 let name = st.name(name);
+                if name == "PSigma" {
+                    let us = st.items(levels).to_vec();
+                    return us.into_iter().try_fold(1, |u, v| st.level_max(u, v).ok());
+                }
                 let ty = declared(&self.program.inductives, name)
                     .map(|i| &i.r#type)
                     .or_else(|| {
@@ -7198,6 +7226,13 @@ impl<'p> Kernel<'p> {
             View::Sort { u } => st.level_succ(u).ok(),
             _ => Some(1),
         }
+    }
+
+    /// The elements of a list, whose type is `ty`. A level past the largest
+    /// one is given as an ordinary one, which the proof kernel refuses.
+    pub fn elems(&self, st: &mut Store, ty: Tm) -> Elems {
+        let level = self.type_level(st, ty).unwrap_or(1);
+        Elems { ty, level }
     }
 
     /// The structural model type `model` of a declaration at its arguments
@@ -7355,7 +7390,7 @@ impl<'p> Kernel<'p> {
             // (`types.logical.model.structural`)
             Ty::Str if at.fuel > 0 => {
                 let byte = c(st, "Nat", &[]);
-                Some(list_ty(st, byte))
+                Some(list_ty(st, Elems::ordinary(byte)))
             }
             Ty::Static { target } if at.fuel > 0 => self.model_within(st, next, target),
             Ty::Array { elem, .. } | Ty::Slice { elem } if at.fuel > 0 => {
@@ -7366,6 +7401,7 @@ impl<'p> Kernel<'p> {
                         s.as_type(st)
                     }
                 };
+                let m = self.elems(st, m);
                 Some(list_ty(st, m))
             }
             _ => None,
@@ -7591,6 +7627,7 @@ impl<'p> Kernel<'p> {
                 Some(m) if walk.fuel > 0 => {
                     let e = self.image_within(st, at, u);
                     let f = self.model_fn_within(st, &walk.deeper(), at, u);
+                    let (e, m) = (self.elems(st, e), self.elems(st, m));
                     list_map(st, e, m, f, xs)
                 }
                 _ => xs,
@@ -7609,6 +7646,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Array { elem, len } => {
                 let e = self.image_within(st, at, &elem);
+                let e = self.elems(st, e);
                 let n = self.len_of(st, &len);
                 let b0 = mk::bound(st, 0);
                 let xs = array_list(st, e, n, b0);
@@ -7620,7 +7658,7 @@ impl<'p> Kernel<'p> {
                     signed: false,
                     size: false,
                 };
-                let e = int_ty(st, 8, false);
+                let e = Elems::ordinary(int_ty(st, 8, false));
                 let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
@@ -7628,6 +7666,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { elem } => {
                 let e = self.image_within(st, at, &elem);
+                let e = self.elems(st, e);
                 let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
@@ -9081,7 +9120,8 @@ impl<'p> Kernel<'p> {
                 // The snapshot is indexed by byte length, independent of
                 // how many Unicode scalar values the spelling contains.
                 let e = int_ty(st, 8, false);
-                let range = slice_range(st, self.usize(), e);
+                let bytes = Elems::ordinary(e);
+                let range = slice_range(st, self.usize(), bytes);
                 let nil = c(st, "List.Nil", &[1]);
                 let mut xs = app(st, nil, e);
                 let cons = c(st, "List.Cons", &[1]);
@@ -9095,7 +9135,7 @@ impl<'p> Kernel<'p> {
                     xs = apps(st, cons, [e, x, xs]);
                 }
                 let fits = embed(st, &numeral_le(value.len() as u128, self.usize_max()));
-                seq_mk(st, e, range, xs, fits)
+                seq_mk(st, bytes, range, xs, fits)
             }
         }
     }
@@ -9154,12 +9194,13 @@ impl<'p> Kernel<'p> {
     }
 
     /// An array's or a slice's snapshot parts: the elements' snapshot type
-    /// `E`, what its proof states of its list `R`, the same as a predicate
+    /// `E` and its level, what its proof states of its list `R`, the same as a predicate
     /// of the list's length, and an array's length (`Kernel.seqParts`).
-    fn seq_parts(&self, st: &mut Store, t: &Ty) -> Option<(Tm, Tm, Tm, Option<Tm>)> {
+    fn seq_parts(&self, st: &mut Store, t: &Ty) -> Option<(Elems, Tm, Tm, Option<Tm>)> {
         match t {
             Ty::Array { elem, len } => {
                 let e = self.image(st, elem);
+                let e = self.elems(st, e);
                 let n = self.len_of(st, len);
                 let r = array_range(st, e, n);
                 let nat = c(st, "Nat", &[]);
@@ -9170,9 +9211,10 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { .. } | Ty::Str => {
                 let e = if let Ty::Slice { elem } = t {
-                    self.image(st, elem)
+                    let e = self.image(st, elem);
+                    self.elems(st, e)
                 } else {
-                    int_ty(st, 8, false)
+                    Elems::ordinary(int_ty(st, 8, false))
                 };
                 let r = slice_range(st, self.usize(), e);
                 let l = c(st, &fits_name(self.usize(), false), &[]);
@@ -9198,13 +9240,13 @@ impl<'p> Kernel<'p> {
                 // writes have a well-typed old subview.
                 let l = seq_list(st, e, r, *t);
                 let top = mk::nat(st, self.usize_max());
-                let take = c(st, "List.take", &[1]);
-                let prefix = apps(st, take, [e, *hi, l]);
-                let capped = apps(st, take, [e, top, prefix]);
-                let drop = c(st, "List.drop", &[1]);
-                let sub = apps(st, drop, [e, *lo, capped]);
-                let bound = c(st, "List.range_le", &[1]);
-                let h = apps(st, bound, [e, *lo, top, prefix]);
+                let take = c(st, "List.take", &[e.level]);
+                let prefix = apps(st, take, [e.ty, *hi, l]);
+                let capped = apps(st, take, [e.ty, top, prefix]);
+                let drop = c(st, "List.drop", &[e.level]);
+                let sub = apps(st, drop, [e.ty, *lo, capped]);
+                let bound = c(st, "List.range_le", &[e.level]);
+                let h = apps(st, bound, [e.ty, *lo, top, prefix]);
                 let sr = slice_range(st, self.usize(), e);
                 seq_mk(st, e, sr, sub, h)
             }
@@ -9241,12 +9283,12 @@ impl<'p> Kernel<'p> {
             RProj::Elem(i) => match self.seq_parts(st, ty) {
                 Some((e, r, l, _)) => {
                     let xs = seq_list(st, e, r, *t);
-                    let f = mk::lam(st, e, inner);
-                    let modify = c(st, "List.modify", &[1]);
-                    let ys = apps(st, modify, [e, xs, *i, f]);
-                    let keeps = c(st, "List.modify_keeps", &[1]);
+                    let f = mk::lam(st, e.ty, inner);
+                    let modify = c(st, "List.modify", &[e.level]);
+                    let ys = apps(st, modify, [e.ty, xs, *i, f]);
+                    let keeps = c(st, "List.modify_keeps", &[e.level]);
                     let h = seq_proof(st, e, r, *t);
-                    let h = apps(st, keeps, [e, l, xs, *i, f, h]);
+                    let h = apps(st, keeps, [e.ty, l, xs, *i, f, h]);
                     seq_mk(st, e, r, ys, h)
                 }
                 None => {
@@ -9291,11 +9333,11 @@ impl<'p> Kernel<'p> {
                     let parent = seq_list(st, e, r, *t);
                     let sr = slice_range(st, self.usize(), e);
                     let xs = seq_list(st, e, sr, inner);
-                    let splice = c(st, "List.splice", &[1]);
-                    let ys = apps(st, splice, [e, parent, *lo, *hi, xs]);
-                    let keeps = c(st, "List.splice_keeps", &[1]);
+                    let splice = c(st, "List.splice", &[e.level]);
+                    let ys = apps(st, splice, [e.ty, parent, *lo, *hi, xs]);
+                    let keeps = c(st, "List.splice_keeps", &[e.level]);
                     let h = seq_proof(st, e, r, *t);
-                    let h = apps(st, keeps, [e, l, parent, *lo, *hi, xs, h]);
+                    let h = apps(st, keeps, [e.ty, l, parent, *lo, *hi, xs, h]);
                     seq_mk(st, e, r, ys, h)
                 }
                 None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
@@ -9360,14 +9402,14 @@ impl<'p> Kernel<'p> {
                 // equates with its list's
                 let h = match n {
                     Some(n) => {
-                        let lt = c(st, "List.index_lt", &[1]);
+                        let lt = c(st, "List.index_lt", &[e.level]);
                         let pf = seq_proof(st, e, r, *t);
-                        apps(st, lt, [e, xs, *i, n, h, pf])
+                        apps(st, lt, [e.ty, xs, *i, n, h, pf])
                     }
                     None => h,
                 };
-                let get = c(st, "List.get", &[1]);
-                apps(st, get, [e, xs, *i, h])
+                let get = c(st, "List.get", &[e.level]);
+                apps(st, get, [e.ty, xs, *i, h])
             }
             None => mk::unrepresented(st, "an element of a value that is not an array or a slice"),
         }
@@ -9387,14 +9429,17 @@ impl<'p> Kernel<'p> {
                     let sr = slice_range(st, self.usize(), e);
                     return seq_mk(st, e, sr, xs, h);
                 }
-                let (take, drop) = (c(st, "List.take", &[1]), c(st, "List.drop", &[1]));
-                let taken = apps(st, take, [e, *hi, xs]);
-                let sub = apps(st, drop, [e, *lo, taken]);
+                let (take, drop) = (
+                    c(st, "List.take", &[e.level]),
+                    c(st, "List.drop", &[e.level]),
+                );
+                let taken = apps(st, take, [e.ty, *hi, xs]);
+                let sub = apps(st, drop, [e.ty, *lo, taken]);
                 // the range is at most `hi` long, and `hi` fits `usize`
                 let len = list_len(st, e, sub);
                 let max = mk::nat(st, self.usize_max());
-                let range_le = c(st, "List.range_le", &[1]);
-                let le = apps(st, range_le, [e, *lo, *hi, xs]);
+                let range_le = c(st, "List.range_le", &[e.level]);
+                let le = apps(st, range_le, [e.ty, *lo, *hi, xs]);
                 let trans = c(st, "Nat.le_trans", &[]);
                 let h = apps(st, trans, [len, *hi, max, le, f]);
                 let sr = slice_range(st, self.usize(), e);
@@ -9541,13 +9586,14 @@ impl<'p> Kernel<'p> {
     /// kernel computes the length of the list it is given.
     pub fn array(&self, st: &mut Store, u: &Ty, ts: &[Tm]) -> Tm {
         let e = self.image(st, u);
+        let e = self.elems(st, e);
         let n = mk::nat(st, ts.len());
         let r = array_range(st, e, n);
-        let nil = c(st, "List.Nil", &[1]);
-        let mut xs = app(st, nil, e);
+        let nil = c(st, "List.Nil", &[e.level]);
+        let mut xs = app(st, nil, e.ty);
         for x in ts.iter().rev() {
-            let cons = c(st, "List.Cons", &[1]);
-            xs = apps(st, cons, [e, *x, xs]);
+            let cons = c(st, "List.Cons", &[e.level]);
+            xs = apps(st, cons, [e.ty, *x, xs]);
         }
         let nat = c(st, "Nat", &[]);
         let h = refl(st, nat, n);
@@ -9604,12 +9650,13 @@ impl<'p> Kernel<'p> {
     /// `[t; n]`, of the element type `u`.
     pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: &Len) -> Tm {
         let e = self.image(st, u);
+        let e = self.elems(st, e);
         let n = len_term(st, n);
         let r = array_range(st, e, n);
-        let rep = c(st, "List.replicate", &[1]);
-        let xs = apps(st, rep, [e, n, *t]);
-        let len = c(st, "List.length_replicate", &[1]);
-        let h = apps(st, len, [e, n, *t]);
+        let rep = c(st, "List.replicate", &[e.level]);
+        let xs = apps(st, rep, [e.ty, n, *t]);
+        let len = c(st, "List.length_replicate", &[e.level]);
+        let h = apps(st, len, [e.ty, n, *t]);
         seq_mk(st, e, r, xs, h)
     }
 
