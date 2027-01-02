@@ -1430,9 +1430,95 @@ structure OwnModel where
   (`core.type.logical`). -/
   form : Form KTm KTy := .plain
 
+/-- An operator in a bound (`layout.spare.read`), on `Int`. -/
+inductive BoundOp where
+  | add | sub | mul | div | rem | shl
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- A bound of a number in a struct (`core.check.spare`), as it was written.
+A constant stands in it as its value. -/
+inductive NumBound where
+  | lit (n : Int)
+  | param (name : String)
+  | neg (a : NumBound)
+  | op (o : BoundOp) (a b : NumBound)
+  deriving Repr, BEq, Inhabited
+
+/-- The bound as a `Nat`, where nothing in it can be below 0. -/
+def NumBound.natTerm : NumBound → Option KTm
+  | .lit (.ofNat n) => some (.nat n)
+  | .lit _ | .neg _ => none
+  | .param a => some (.var a)
+  | .op o a b => do
+    let f ← match o with
+      | .add => some "Nat.add"
+      | .mul => some "Nat.mul"
+      | .div => some "Nat.div"
+      | .rem => some "Nat.mod"
+      | .shl => some "shl"
+      | .sub => none
+    return apps (c f) [← a.natTerm, ← b.natTerm]
+
+/-- The bound as an `Int`. The count of a shift is a `Nat`. -/
+def NumBound.term : NumBound → Option KTm
+  | .lit n => some (intLit n)
+  | .param a => some (.app (c "Int.ofNat") (.var a))
+  | .neg a => return .app (c "Int.neg") (← a.term)
+  | .op .shl a b => return apps (c "Int.mul") [← a.term, .app (c "Int.ofNat") (.app (c "pow2") (← b.natTerm))]
+  | .op o a b => do
+    let f := match o with
+      | .add => "Int.add"
+      | .sub => "Int.sub"
+      | .mul => "Int.mul"
+      | .div => "Int.tdiv"
+      | _ => "Int.tmod"
+    return apps (c f) [← a.term, ← b.term]
+
+/-- What the bound comes to, with the const parameters `σ`: `none` where one
+is not known, and `some none` where a part is over the limit of
+`layout.spare.read`, so that the condition is ignored. -/
+def NumBound.value (σ : String → Option Nat) : NumBound → Option (Option Int)
+  | .lit n => some (within n)
+  | .param a => return within (← σ a)
+  | .neg a => return (← a.value σ).map (- ·)
+  | .op o a b => do
+    let (a, b) := (← a.value σ, ← b.value σ)
+    return do
+      let (a, b) := (← a, ← b)
+      match o with
+      | .add => within (a + b)
+      | .sub => within (a - b)
+      | .mul => within (a * b)
+      | .div => within (a.tdiv b)
+      | .rem => within (a.tmod b)
+      | .shl => if b < 0 || b > 128 then none else within (a * 2 ^ b.toNat)
+where
+  within (n : Int) : Option Int := if n.natAbs ≤ 2 ^ 128 then some n else none
+
+/-- A condition that a field meets in every value of its struct
+(`core.check.spare`): the field's number compared with the bound. `proof`
+proves it over the struct's parameters and its snapshot `s`. -/
+structure Condition where
+  field : String
+  compare : SpareValues.Compare
+  bound : NumBound
+  proof : KTm
+
+def Condition.prop (d : Condition) (x : KTm) : Option KTm := do
+  let b ← d.bound.term
+  return match d.compare with
+  | .lt => apps (c "Int.lt") [x, b]
+  | .le => apps (c "Int.le") [x, b]
+  | .gt => apps (c "Int.lt") [b, x]
+  | .ge => apps (c "Int.le") [b, x]
+  | .eq => eq (c "Int") x b
+  | .ne => notProp (eq (c "Int") x b)
+
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  /-- What its proof fields say of its numbers (`core.check.spare`). -/
+  conditions : List Condition := []
   fixedLayout : Bool := false
   cAbi : Bool := false
   name : String
@@ -3366,6 +3452,23 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
       | none, none => false
     | _ => false
 
+/-- The bytes of an integer type and the spare values that the conditions on the field
+`f` of `d` leave it at the arguments `args` (`core.check.spare`): `none`
+where it has no conditions, and `some none` where a const parameter in one is not known. -/
+partial def conditionedField (P : Program) (d : StructDecl) (args : List Ty) (f : String) (t : Ty) :
+    Option (Option (Nat × Option SpareValues.Spare)) := do
+  let conditions := d.conditions.filter (·.field == f)
+  guard !conditions.isEmpty
+  let .int w signed size := normTy P t | none
+  let bytes := (if w == 0 || size then P.usize else w) / 8
+  let known (a : String) : Option Nat :=
+    match (d.typeParams.zip args).find? (·.1.name == a) with
+    | some (_, .const (.lit n)) => some n
+    | _ => none
+  return do
+    let values ← conditions.mapM fun k => return (k.compare, ← k.bound.value known)
+    return (bytes, SpareValues.conditioned bytes signed (values.filterMap fun (o, b) => b.map (o, ·)))
+
 /-- The layout of a runtime type (`mach.value`), computed by the
 prelude's `Layout` definitions from the layouts of its parts, by the rule
 the backends place values with (`Proverb.CoreSpec.Layout`). It is the
@@ -3444,10 +3547,17 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         -- fields have an array's stride, size limit and empty layout.
         -- A trait binding must keep the same shape after substitution.
         let declared := runtime (d.parts)
-        let parts := declared.map fun t => go (depth - 1) (P.partTyAt d.typeParams args es t)
+        let stored := (d.fields.map fun (f, t) => (f, t)) ++ (d.cell.toList.map ("", ·))
+        let parts := (stored.filter fun (_, t) => !(t matches .logical ..)).map fun (f, t) =>
+          let t := P.partTyAt d.typeParams args es t
+          let l := go (depth - 1) t
+          match conditionedField P d args f t with
+          | none | some (some (_, none)) => l
+          | some none => unknownOf "the layout" T
+          | some (some (bytes, some s)) => spared bytes s.count l
         let fields := match parts with
           | [x] => x
-          | x :: _ => if declared.all (fun t => some t == declared.head?) then
+          | x :: _ => if d.conditions.isEmpty && declared.all (fun t => some t == declared.head?) then
               apps (c "Layout.array") [max, x, .nat parts.length]
             else struct parts
           | [] => zero
@@ -5989,7 +6099,7 @@ partial def layoutOf (P : Program) : Ty → Except String SpareValues.Layout
   | .tuple Ts .. => tupleOf P Ts
   | .never => pure SpareValues.never
   | .logical .. => pure {}
-  | T@(.named n _ _ _) => do
+  | T@(.named n args _ _) => do
     if let some vs := variantsOf P T then
       let declared := (P.enums.find? (·.name == n)).bind (·.tag)
       let union := P.enums.any fun d => d.name == n && d.union
@@ -6001,7 +6111,14 @@ partial def layoutOf (P : Program) : Ty → Except String SpareValues.Layout
       | none => pure payloads
     else match storedOf P T with
     | some fs =>
-      let l ← tupleOf P (fs.map (·.2))
+      let d? := P.structs.find? (·.name == n)
+      let parts ← fs.mapM fun (f, t) => do
+        let l ← layoutOf P t
+        match d?.bind (conditionedField P · args f t) with
+        | none => pure l
+        | some none => throw s!"a bound in {n} is not known"
+        | some (some (_, spare)) => pure { l with spare }
+      let l := SpareValues.product parts
       let l := if (cellOf P T).isSome then l.bare else l
       pure (l.aligned ((P.declaredAlign T).getD 1))
     | none => throw (s!"no layout for {n}")
@@ -8936,6 +9053,24 @@ def Program.check (P : Program) : Chk Unit := do
           (exactNames a.name).map .var
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ o.bounds.map .var ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
+  -- `core.check.spare`: each condition on a number is proved of every
+  -- snapshot of the struct
+  for d in P.structs do
+    let P' := { P with scope := d.typeParams }
+    for k in d.conditions do
+      let fail := fun (detail : String) =>
+        throw { decl := d.name, rule := "core.check.spare", detail := s!"{k.field}: {detail}" }
+      let some (.int w signed _) := (d.fields.lookup k.field).map (normTy P')
+        | fail "a condition is on a field that is no integer"
+      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (·.arg))
+          (d.indices.map (.var ·.1)) (boundsEv d.typeParams))
+        | fail "the struct has no snapshot type"
+      let (domain, range) := intParts w signed
+      let number := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .field (.var "s") k.field]
+      let some goal := k.prop (if signed then number else .app (c "Int.ofNat") number)
+        | fail "the count of a shift in a bound may be negative"
+      unless accepted (Kernel.check P' [("s", .snap s)] k.proof (.ty goal)) do
+        fail "the proof does not show that the field meets the condition"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
