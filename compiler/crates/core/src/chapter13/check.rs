@@ -2785,6 +2785,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             {
                                 err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
                             }
+                            if let Some(Why::Unroll(hint)) = err.why.as_deref_mut() {
+                                hint.before = at;
+                                hint.after = qs.len();
+                            }
                             proof_argument_error(fs, err)
                         } else {
                             err
@@ -4910,7 +4914,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             gs,
             &sig.gives,
         )
-        .map_err(|e| {
+        .map_err(|mut e| {
+            if let (Some(Why::Unroll(hint)), Some(Cause::Hole(id))) =
+                (e.why.as_deref_mut(), &e.cause)
+                && let Some(at) = gs
+                    .iter()
+                    .position(|LArg::Term { t }| super::terms::hole(self.st, *t) == Some(*id))
+            {
+                hint.before = at;
+                hint.after = gs.len() - at - 1;
+            }
             // A raw hole ID identifies the failed search. At a return the
             // guarantee gives the diagnostic its more specific context.
             if e.rule == Rule::ElabHole && matches!(e.cause, None | Some(Cause::Hole(_))) {

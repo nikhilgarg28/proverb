@@ -1,6 +1,6 @@
 //~ question: Can an array of slots filled out of order become an array?
-//~ spec: partial.slot.convert, partial.finish
-//~ rfc: 0216
+//~ spec: partial.slot.convert, partial.finish, logic.strategy.unroll
+//~ rfc: 0256
 
 use std::partial::Slot;
 
@@ -9,5 +9,5 @@ fn f() -> [u32; 3] {
     a[2].write(7);
     a[0].write(5);
     a[1].write(6);
-    a.finish()
+    a.finish() # (prove!(_) by unroll)
 }

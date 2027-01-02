@@ -1,0 +1,13 @@
+//~ question: Does a proof that a length is 3 make it a known number?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+fn small<const N: usize>(
+    n: @(N === 3),
+    p: Nat -> Prop,
+    a: @(p(0)),
+    b: @(p(1)),
+    c: @(p(2)),
+) {
+    let each: @(forall |i: Nat| i < N ==> p(i)) = prove!(_) by unroll; //~ error[P0312]: `N` is not a known number
+}

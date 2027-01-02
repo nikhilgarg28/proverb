@@ -381,10 +381,21 @@ pub struct CoreError {
 pub enum Why {
     /// In the program's words (`logic.hole.linear.fail`).
     Note(Box<str>),
+    /// An automatic proof failed on this known numeric range.
+    Unroll(Box<UnrollHint>),
     /// What a strategy was left with, or why it stopped.
     Strategy(Box<Unfound>),
     /// The compiler broke a rule of its own.
     Broken(Box<str>),
+}
+
+/// A failed automatic proof. A positional contract list must include
+/// the entries on both sides of the missing proof.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UnrollHint {
+    pub range: String,
+    pub before: usize,
+    pub after: usize,
 }
 
 /// The diagnostic of a strategy that found no proof

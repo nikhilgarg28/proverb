@@ -1,0 +1,11 @@
+//~ question: Is a range inside another left to the facts?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+logic fn rows(
+    p: Nat -> Nat -> Prop,
+    first: @(forall |j: Nat| j < 2 ==> p(0, j)),
+    second: @(forall |j: Nat| j < 2 ==> p(1, j)),
+) -> @(forall |i: Nat| i < 2 ==> forall |j: Nat| j < 2 ==> p(i, j)) {
+    prove!(_) by unroll
+}

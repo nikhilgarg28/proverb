@@ -31,7 +31,7 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::error::Why;
+use proverb_core::chapter13::error::{UnrollHint, Why};
 use proverb_core::chapter13::snaps::{SnapDecl, field_names};
 use proverb_core::chapter13::terms::{
     self, ShapeView, Terms, TmIds, View, instantiate, mk, shift, unshift,
@@ -278,6 +278,12 @@ impl FactSearch {
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
+        if let Some(range) = prop_of(a).and_then(|p| super::strategy::unroll_hint(k, st, p)) {
+            return Some(Why::Unroll(Box::new(UnrollHint {
+                range,
+                ..Default::default()
+            })));
+        }
         if let Some(reason) = self.impossible(k, st, l, a, names) {
             return Some(reason);
         }
@@ -320,10 +326,20 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        if let Some((l, a)) = &open_bodies::opened(kernel, st, l, a) {
-            return self.unasked_as_is(kernel, st, l, a);
-        }
-        self.unasked_as_is(kernel, st, l, a)
+        let opened = open_bodies::opened(kernel, st, l, a);
+        let (scope, target) = opened.as_ref().map_or((l, a), |(l, a)| (&l[..], a));
+        self.unasked_as_is(kernel, st, scope, target)
+            .map_err(|why| {
+                prop_of(a)
+                    .and_then(|p| super::strategy::unroll_hint(kernel, st, p))
+                    .map(|range| {
+                        Why::Unroll(Box::new(UnrollHint {
+                            range,
+                            ..Default::default()
+                        }))
+                    })
+                    .or(why)
+            })
     }
 
     /// [`Self::unasked`] in a scope whose `open` fns are opened.

@@ -789,6 +789,10 @@ logic-unreachable/runtime-empty-match-variant-2.reject.prvb:8 P0312: reported
 logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: reported
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: reported
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
+logic-unroll/facts.reject.prvb:8 P0312: reported
+logic-unroll/hole.reject.prvb:8 P0312: reported
+logic-unroll/nested.reject.prvb:12 P0312: reported
+logic-unroll/parameter.reject.prvb:12 P0312: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: reported
 machine/birth-wrapped-grant.reject.prvb:11 P0290: reported
 machine/borrow-mut-without-proof.reject.prvb:23 P0312: reported

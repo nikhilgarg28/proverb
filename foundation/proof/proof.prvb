@@ -100,6 +100,11 @@ pub logic fn linear(g: Goal) -> Option<Proof> {
     g.linear()
 }
 
+// Checks each number in a known range (`logic.strategy.unroll`).
+pub logic fn unroll(g: Goal) -> Option<Proof> {
+    g.unroll()
+}
+
 // Searches with the facts in scope, and with no definition or lemma
 // (`logic.strategy.search`).
 pub logic fn search(g: Goal) -> Option<Proof> {
@@ -126,6 +131,9 @@ impl Goal {
 
     #[attr(Lang { item: "proof.step.linear" })]
     pub logic fn linear(self) -> Option<Proof>;
+
+    #[attr(Lang { item: "proof.step.unroll" })]
+    pub logic fn unroll(self) -> Option<Proof>;
 
     // Searches with these equations and lemmas, `linear`, and the cases of an
     // `if` and of a fact `p || q` (`logic.strategy.search`).

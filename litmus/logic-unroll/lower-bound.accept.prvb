@@ -1,0 +1,10 @@
+//~ question: Can the range start above zero?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+fn tail(t: [u32; 4])
+    needs(@(t[2] < 100), @(t[3] < 100))
+{
+    let both: @(forall |i: Nat| 2 <= i && i < 4 ==> t[i] < 100) = prove!(_) by unroll;
+    let apart: @(forall |i: Nat| 2 <= i ==> i < 4 ==> t[i] < 100) = prove!(_) by unroll;
+}

@@ -632,6 +632,8 @@ logic.strategy.run	outside the fragment
 logic.strategy.search	outside the fragment
 logic.strategy.steps	outside the fragment
 logic.strategy.term	outside the fragment
+logic.strategy.unroll	outside the fragment		The shared model checks no strategy runs. The core kernel checks the resulting proof.
+logic.strategy.unroll.hint	outside the fragment		The shared model does not suggest strategies for failed proofs.
 logic.theory	applies, not modelled		Needs create proof obligations. The fast fragment's sample logic is not the language proof kernel.
 logic.transport	outside the fragment
 logic.unfold.application	outside the fragment

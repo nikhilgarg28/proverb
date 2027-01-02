@@ -22,6 +22,8 @@ mod opening;
 mod run;
 mod show;
 mod term;
+mod unroll;
+pub(super) use unroll::hint as unroll_hint;
 
 use std::rc::Rc;
 
@@ -57,6 +59,7 @@ pub(super) const STEPS: &[(&str, &str, usize)] = &[
     ("proof.step.check", "Goal::check", 1),
     ("proof.step.compute", "Goal::compute", 1),
     ("proof.step.linear", "Goal::linear", 1),
+    ("proof.step.unroll", "Goal::unroll", 1),
     ("proof.step.search", "Goal::search", 2),
     ("proof.step.open", "Goal::open", 2),
     ("proof.step.simplify", "Goal::simplify", 2),
@@ -1736,7 +1739,7 @@ impl Host<'_, '_> {
     fn goal_step(&mut self, m: &mut Machine, step: &str, goal: GoalId, args: &[Thunk]) -> R<Value> {
         let l = self.goals[goal.0].l.clone();
         let next = match (step, args) {
-            ("check" | "compute" | "linear" | "search", _) => {
+            ("check" | "compute" | "linear" | "unroll" | "search", _) => {
                 let proof = self.finishing(m, step, goal, args)?;
                 let proof = match proof {
                     Some(proof) => Some(self.proof_value(m, goal, proof)?),
@@ -1840,6 +1843,7 @@ impl Host<'_, '_> {
         let l = self.goals[goal.0].l.clone();
         let want = self.goals[goal.0].want;
         let (step, proof) = match step {
+            "unroll" => return self.unroll(m, goal),
             "check" => ("check", self.check(&l, want)),
             "compute" => {
                 let proof = by_compute(self.logic.k, self.logic.st, want);
