@@ -1134,7 +1134,7 @@ impl<'p> Cx<'p> {
     /// Whether the layout of the struct or enum `name` asks which
     /// implementations met its bounds: a field or a payload as declared has a
     /// projection, or passes one of the bounds on.
-    fn names_bound_types(&self, name: &str) -> bool {
+    pub(super) fn names_bound_types(&self, name: &str) -> bool {
         let asks = |t: &Ty| {
             any_component(t, &|u| match u {
                 Ty::Assoc { .. } => true,

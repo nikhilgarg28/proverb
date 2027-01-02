@@ -964,8 +964,10 @@ private def stopAt (body : IStmt) : IProgram := {
     name := "main", cAbi := false, params := [], result := .u32, locals := [("p", .u32)],
     body := some body }] }
 
-#guard render (run { stopAt (.ret (.offsetOf (.struct "S") 1)) with
-  structs := [("S", [("b", .bool), ("x", .u32)])] }) == "returns 4"
+private def offsetIn (fixed : List String) : IProgram := { stopAt (.ret (.offsetOf (.struct "S") 1)) with
+  structs := [("S", [("b", .bool), ("x", .u32)])], fixed }
+#guard render (run (offsetIn ["S"])) == "returns 4"
+#guard render (run (offsetIn [])) == "returns 0"
 
 #guard render (run (stopAt .abort)) == "aborts"
 #guard render (run (stopAt .abort) { steps := 0 }) == "over the bound on steps"

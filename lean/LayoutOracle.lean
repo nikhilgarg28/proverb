@@ -12,10 +12,14 @@ open Proverb.CoreSpec.Erase Proverb.CoreSpec.Layout
 requested field is first. A genuine empty array remains admissible. -/
 private def checkLimit (p : IProgram) : IO Unit := do
   let byte := IType.int 8 false
+  let tuple (ts : List IType) (fixed : Bool) : Except String Proverb.CoreSpec.Layout.Layout := do
+    let parts ← ts.mapM fun t => do pure (← layout p t).parts
+    Proverb.CoreSpec.Layout.tuple parts fixed
   for ts in [[.array byte maxObject, .u32], [.u32, .array byte maxObject],
              [.array byte (maxObject + 1), .u32]] do
-    if let .ok _ := tuple p ts then throw (IO.userError "oversized record accepted")
-  let .ok empty := tuple p [.array byte 0, .u32] | throw (IO.userError "empty array rejected")
+    for fixed in [true, false] do
+      if let .ok _ := tuple ts fixed then throw (IO.userError "oversized record accepted")
+  let .ok empty := tuple [.array byte 0, .u32] true | throw (IO.userError "empty array rejected")
   unless empty.size == 4 && empty.fields == [0, 0] do
     throw (IO.userError "empty array occupied storage")
 
@@ -52,7 +56,8 @@ def main : IO Unit := do
         | 5 => [("a", t), ("b", t), ("c", t)]
         | 6 => [("a", t), ("empty", .unit), ("b", types[b]!)]
         | _ => [("a", t), ("b", types[b]!)]
-      p := { p with structs := (n, fields) :: p.structs }
+      -- as C lays it out
+      p := { p with structs := (n, fields) :: p.structs, fixed := n :: p.fixed }
       if op == 2 then p := { p with aligned := (n,extra) :: p.aligned }
     | _ =>
       ty := .enum n

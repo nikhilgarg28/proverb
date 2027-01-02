@@ -1230,6 +1230,12 @@ impl Fx<'_, '_> {
 
     /// The spare values of the fields of a struct or a tuple.
     fn product_spares(&mut self, t: &Ty) -> Result<[Operand; 5]> {
+        if let Some(form) = self.form(t)? {
+            return Ok(match form.is_runtime() {
+                true => self.spares_of(form),
+                false => NO_SPARES,
+            });
+        }
         let product = self.product(t)?;
         Ok(match product.some[..] {
             [] => NO_SPARES,
@@ -1468,9 +1474,102 @@ impl Fx<'_, '_> {
         Ok((table, at))
     }
 
+    /// A runtime type laid out as `t` is, where that is the same for every type
+    /// that its parameters stand for: none of them lies in it, other than behind a
+    /// pointer.
+    fn form(&self, t: &Ty) -> Result<Option<RTy>> {
+        if !self.is_dyn(t) {
+            return self.rty(t).map(Some);
+        }
+        let byte = RTy::int(8, false);
+        Ok(match t {
+            Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
+                Some(RTyKind::Static(RTyKind::Slice(byte).into()).into())
+            }
+            Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => Some(byte_ptr()),
+            Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } => self.form(elem)?.map(|e| RTy::array(e, *n)),
+            Ty::Tuple { elems, .. } => {
+                let parts = elems.iter().map(|t| self.form(t));
+                let parts: Option<Vec<_>> = parts.collect::<Result<_>>()?;
+                parts.map(|ts| RTyKind::Tuple(ts).into())
+            }
+            Ty::Named { name, args, .. } => {
+                let (phantom, parts) = match declared(&self.cx.p.structs, name) {
+                    Some(d) => {
+                        let fields = self.cx.struct_fields(t)?;
+                        (d.phantom, fields.into_iter().map(|f| f.1).collect())
+                    }
+                    None => {
+                        let variants = self.cx.enum_variants(t)?;
+                        let parts: Vec<_> = variants.into_iter().flat_map(|v| v.1).collect();
+                        let d = declared(&self.cx.p.enums, name);
+                        (d.is_some_and(|d| d.phantom), parts)
+                    }
+                };
+                if phantom {
+                    return Ok(Some(RTyKind::Erased.into()));
+                }
+                if self.cx.names_bound_types(name) {
+                    return Ok(None);
+                }
+                for t in &parts {
+                    if self.form(t)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+                let args = args.iter().map(|a| match mentions_param(a) {
+                    true => Ok(byte.clone()),
+                    false => self.rty(a),
+                });
+                let named = RTyKind::Named {
+                    name: name.as_str().into(),
+                    args: args.collect::<Result<_>>()?,
+                    impls: vec![],
+                };
+                Some(named.into())
+            }
+            _ => None,
+        })
+    }
+
+    /// The layout of a struct or a tuple that has a [`Self::form`].
+    fn formed(&mut self, t: &Ty, form: RTy) -> Result<Layout> {
+        let p = self.product(t)?;
+        let zero = self.cx.usize_const(0);
+        if !form.is_runtime() {
+            return Ok(Layout {
+                fields: (0..p.fields.len())
+                    .map(|i| p.some.contains(&i).then(|| zero.clone()))
+                    .collect(),
+                ..Layout::of(zero.clone(), self.cx.usize_const(1))
+            });
+        }
+        let id = self.type_id(form);
+        let (mut fields, mut next) = (vec![], 0);
+        for (i, t) in p.fields.iter().enumerate() {
+            let lies = self.form(t)?.is_some_and(|f| f.is_runtime());
+            fields.push(match lies {
+                true => Some(Operand::OffsetOf(id, next)),
+                false => p.some.contains(&i).then(|| zero.clone()),
+            });
+            next += usize::from(lies);
+        }
+        Ok(Layout {
+            fields,
+            spares: Spare::ALL.map(|part| Operand::SpareOf(id, part)),
+            ..Layout::of(Operand::SizeOf(id), Operand::AlignOf(id))
+        })
+    }
+
     /// The layout of a struct or a tuple. Only the one function knows the order
     /// of several fields.
     fn product_layout(&mut self, t: &Ty) -> Result<Layout> {
+        if let Some(form) = self.form(t)? {
+            return self.formed(t, form);
+        }
         let p = self.product(t)?;
         if p.some.len() > 1 && !p.fixed {
             let known = self.known(t)?;
