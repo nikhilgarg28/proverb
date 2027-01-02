@@ -546,3 +546,42 @@ fn the_examples_of_spare_values_check() {
         );
     }
 }
+
+/// Two consecutive tags starting at 2^100 have the same low words as 0 and 1.
+/// Shared layout must agree with the layout at the concrete type.
+#[test]
+fn wide_bounds_distinguish_tags_from_ordinary_payloads() {
+    runs(
+        r#"use foundation::mem::size_of;
+struct Below { n: u128, ok: @(n < 1 << 100) }
+// Consecutive tags on opposite sides of a low-word carry.
+struct Across { n: u128, ok: @(n < (1 << 100) - 1) }
+enum Three<T> { A(T), B, C }
+fn direct(x: Three<Below>) -> u32 {
+    match x { Three::A(_) => 1, Three::B => 2, Three::C => 3 }
+}
+fn shared<T>(x: Three<T>) -> u32 {
+    match x { Three::A(_) => 1, Three::B => 2, Three::C => 3 }
+}
+fn size<T>() -> usize { size_of<Three<T>>() }
+fn optional<T>() -> usize { size_of<Option<T>>() }
+fn main() -> u32 {
+    if direct(Three::A(Below { n: 0, ok: _ })) != 1 { return 1; }
+    if direct(Three::A(Below { n: 1, ok: _ })) != 1 { return 2; }
+    if direct(Three::B) != 2 { return 3; }
+    if direct(Three::C) != 3 { return 4; }
+    if size<Below>() != size_of<Three<Below>>() { return 5; }
+    if optional<Below>() != size_of<Option<Below>>() { return 6; }
+    if shared(Three::A(Below { n: 0, ok: _ })) != 1 { return 7; }
+    if shared(Three::A(Below { n: 1, ok: _ })) != 1 { return 8; }
+    if shared<Below>(Three::B) != 2 { return 9; }
+    if shared<Below>(Three::C) != 3 { return 10; }
+    if size<Across>() != size_of<Three<Across>>() { return 11; }
+    if shared(Three::A(Across { n: 0, ok: _ })) != 1 { return 12; }
+    if shared<Across>(Three::B) != 2 { return 13; }
+    if shared<Across>(Three::C) != 3 { return 14; }
+    42
+}
+"#,
+    );
+}

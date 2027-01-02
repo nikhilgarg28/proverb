@@ -95,7 +95,10 @@ impl Layout {
             Spare::At => s.at,
             Spare::Bytes => s.bytes.into(),
             Spare::First => s.first,
-            _ => s.last,
+            Spare::Last => s.last,
+            Spare::FirstHigh => s.first >> 64,
+            Spare::LastHigh => s.last >> 64,
+            Spare::Never => unreachable!(),
         }) as u64
     }
 
@@ -110,7 +113,7 @@ impl Layout {
                 Some(from) if tag.bytes > 0 => {
                     let last = tag.values.iter().rposition(Option::is_some);
                     let count = last.expect("a number") - from + 1;
-                    (from, tag.value(from).expect("a number"), count)
+                    (from, tag.values[from].expect("a number"), count)
                 }
                 _ => (0, 0, 0),
             };
@@ -118,20 +121,21 @@ impl Layout {
             return match i {
                 0 => self.size.into(),
                 1 => self.align.into(),
-                2..7 => spare(Spare::ALL[i - 2]),
+                2..9 => spare(Spare::ALL[i - 2]),
                 // where the whole number starts
-                7 => match tag.high() {
+                9 => match tag.high() {
                     Some(high) => tag.at.min(high).into(),
                     None => tag.at.into(),
                 },
-                8 => tag.bytes.into(),
-                9 => match tag.bytes {
+                10 => tag.bytes.into(),
+                11 => match tag.bytes {
                     bytes @ ..8 => (1 << (8 * bytes)) - 1,
                     _ => u64::MAX,
                 },
-                10 => number,
-                11 => from as u64,
-                12 => count as u64,
+                12 => number as u64,
+                13 => (number >> 64) as u64,
+                14 => from as u64,
+                15 => count as u64,
                 _ => tag.held.unwrap_or(tag.values.len()) as u64,
             };
         }
