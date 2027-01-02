@@ -39,6 +39,18 @@ Each body reads the field's type with its own `Z`, so the program proves
 `false == true`. Both checkers accepted it. A signature, an enum's payload and
 an implementation's associated type have the same problem.
 
+A body could also take a name that already means something:
+
+```rust
+fn close<T: Flag>(x: Pf<true>) -> Pf<T::Flag> {
+    let T::Flag = true;     // now `Pf<true>` passes as `Pf<T::Flag>`
+    x
+}
+```
+
+`T::Flag` stands for what `T`'s implementation of `Flag` gives to proofs. Called
+with a type whose implementation gives `false`, `close` proves `false == true`.
+
 ## Design
 
 A declaration introduces its names in order, and each type may name those
@@ -49,13 +61,16 @@ These stay accepted:
 
 - a result's type or a `gives` entry that names a parameter or `final x`;
 - a later field's type that names an earlier field;
-- an associated type that names the logical parameters it binds itself.
+- an associated type that names the logical parameters it binds itself, and a
+  bound on it that names them.
 
 These are refused, at the declaration and whether or not anything uses it:
 
 - any name that nothing declares, also of a type;
 - a parameter's type that names a later parameter;
-- `final x` of a parameter that isn't passed by `&mut`.
+- `final x` of a parameter that isn't passed by `&mut`;
+- a body or a declaration that binds a name such as `T::Flag`;
+- a body that gives a value the name of its type parameter.
 
 ## Rules
 

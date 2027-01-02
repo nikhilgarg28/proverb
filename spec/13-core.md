@@ -273,6 +273,11 @@ Any other name is an error at the signature, whether or not anything calls the
 function. Otherwise the name could mean one thing in the body and another at a
 call.
 
+A name that belongs to a type parameter is never bound again. No signature or
+other declaration binds a name such as `T::Flag`, and neither does a body. A
+body also gives no value the name of a type in scope: a type or const parameter
+of its function, or a type that it opens.
+
 A function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
@@ -329,10 +334,12 @@ declaration's type parameters and its logical indices. Beyond those, a struct
 field's type may name the fields before it, and an associated type's
 definition the logical parameters that it binds itself. In a trait, the type
 of an associated type's logical parameter may name the ones before it of the
-same associated type. The payloads of an enum or a union, the supertraits and
-bounds of a trait, and the receiver, arguments and indices of an
-implementation name nothing more, and a static's type names no variable at
-all.
+same associated type, and a bound on an associated type may name all of them:
+`type At<n: Nat>: Tagged<n>`. The payloads of an enum or a union, the
+supertraits and other bounds of a trait, and the receiver, arguments, indices
+and evidence of an implementation name nothing more. The evidence for a bound
+on an associated type may name what that type's definition may. A static's type
+names no variable at all.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
