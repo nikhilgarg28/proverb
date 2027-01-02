@@ -559,18 +559,13 @@ pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
         printed.contains("#[cfg(feature = \"c-api\")]\nmod proverb_c_api;"),
         "{printed}"
     );
-    let instrumented = printed.replace("    depth\n", "    inspect(depth)\n");
-    assert_ne!(printed, instrumented, "{printed}");
-    let probe = format!(
-        "{instrumented}\n{}",
-        include_str!("rust-output/controls.rs")
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(
+        report.contains("\"library\": \"core\"")
+            && report.contains("\"c_archive_library\": \"std\""),
+        "{report}"
     );
-    write(root.join("host.c"), include_str!("rust-output/controls.c"));
-    write(&source, probe);
-    let entry = package.join("src/proverb_c_api.rs");
-    let original = fs::read_to_string(&entry).unwrap();
-    let check = |text: &str, ok| {
-        write(&entry, text);
+    let archive = || {
         cargo(
             &out,
             &[
@@ -587,6 +582,22 @@ pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
             ],
             true,
         );
+    };
+    // Test the shipped archive before adding any instrumentation.
+    archive();
+    let instrumented = printed.replace("    depth\n", "    inspect(depth)\n");
+    assert_ne!(printed, instrumented, "{printed}");
+    let probe = format!(
+        "{instrumented}\n{}",
+        include_str!("rust-output/controls.rs")
+    );
+    write(root.join("host.c"), include_str!("rust-output/controls.c"));
+    write(&source, probe);
+    let entry = package.join("src/proverb_c_api.rs");
+    let original = fs::read_to_string(&entry).unwrap();
+    let check = |text: &str, ok| {
+        write(&entry, text);
+        archive();
         run(
             Command::new("cc").current_dir(root).args([
                 "-std=c11",
@@ -615,4 +626,28 @@ pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
     let damaged = original.replace(restore, "nop");
     assert_ne!(original, damaged);
     check(&damaged, false);
+
+    fixture(
+        root,
+        "alias",
+        &[(
+            "lib.prvb",
+            r#"
+mod proverb_c_api { pub fn same(x: u32) -> u32 { x } }
+pub extern fn answer(x: u32) -> u32 { proverb_c_api::same(x) }
+"#,
+        )],
+    );
+    run(&mut command(root, "alias"), true);
+    let other = root.join("alias-out");
+    cargo(
+        &other,
+        &["check", "--workspace", "--locked", "--all-features"],
+        true,
+    );
+    let rust = fs::read_to_string(other.join("alias/src/lib.rs")).unwrap();
+    assert!(
+        rust.contains("mod proverb_c_api {") && rust.contains("mod proverb_c_api_;"),
+        "{rust}"
+    );
 }

@@ -1,6 +1,5 @@
 // Test instrumentation inserted into the printed body behind the real
 // entry. Read registers here so that a C helper cannot hide a wrong mode.
-extern crate std;
 
 unsafe extern "C" {
     fn nested(seen: u64, depth: u64) -> u64;

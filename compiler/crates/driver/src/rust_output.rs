@@ -184,9 +184,14 @@ impl Source {
             trees,
             verified.exported_functions().map(|(_, name)| name),
         );
+        let adapter = proverb_backend_rust::helper_name(&self.resolved, "proverb_c_api");
+        let archive_library = adapters.is_ok().then_some("std");
         let features = if adapters.is_ok() {
             let root_text = printed.files.get_mut(&lib).unwrap();
-            root_text.push_str("\n#[cfg(feature = \"c-api\")]\nmod proverb_c_api;\n");
+            // A final staticlib needs a panic handler. The ordinary Rust
+            // library must still be usable without the standard library.
+            root_text.push_str("\n#[cfg(feature = \"c-api\")]\nextern crate std;\n");
+            root_text.push_str(&format!("\n#[cfg(feature = \"c-api\")]\nmod {adapter};\n"));
             "[features]\nc-api = []\n"
         } else {
             ""
@@ -240,11 +245,11 @@ path = {path}
         }
         let c_api = match adapters {
             Ok(code) => {
-                let path = member.join(root.with_file_name("proverb_c_api.rs"));
+                let path = member.join(root.with_file_name(format!("{adapter}.rs")));
                 if files.contains(&path) {
-                    return Err(unsupported(
-                        "a module already uses the name `proverb_c_api`",
-                    ));
+                    return Err(unsupported(format!(
+                        "a file already uses the adapter name `{adapter}`"
+                    )));
                 }
                 write(&stage, &path, code, &mut files)?;
                 let header = proverb_backend_c::header_prepared(verified.interface())
@@ -254,7 +259,7 @@ path = {path}
             }
             Err(why) => format!("c-api unavailable: {why}"),
         };
-        let report = serde_json::json!({"package":name,"library":"core","notes":printed.notes,"c_api":c_api});
+        let report = serde_json::json!({"package":name,"library":"core","notes":printed.notes,"c_api":c_api,"c_archive_library":archive_library});
         write(
             &stage,
             Path::new("report.json"),
