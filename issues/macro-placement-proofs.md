@@ -56,3 +56,24 @@ projections of the conjunction for the field lemmas and reconstruction of
 the record equality. Enum arms also need to transport the equality through
 the two branch identities. Keep the existing source-run controls while
 making those proofs explicit, then turn on the placement restriction.
+
+### 2027-01-02, PR #1281
+
+The module-output path now requires exact evidence for explicit strategies
+as well as implicit holes. Logic methods use the exact request for
+`prove!(P)`, including inside a generated match arm. A regression test puts
+`a === b` in scope and checks that `a === b || a === b` still fails. It
+then restores the exact request in the same project.
+
+Structural projects the field conjunction with two checked logic functions.
+Clone for records names each clone's output evidence and joins those facts
+after constructing the result. The test with a custom model changes the
+display field when cloning, while keeping the modeled id. These changes
+remove the implicit field arguments and the search for the conjunction.
+
+Still open are the record and variant identity proofs, the distinct-variant
+case of PartialEq, and the reuse of subject-independent proofs at their
+definition. The exact check on logic `prove!` does not cover a bare `_`
+inside a logic body. The twelve source programs run during this change
+include snapshot-arms, snapshot-payload, snapshot-proof, structural-combined
+and structural-options. They all returned 43 with the driver.

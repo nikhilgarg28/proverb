@@ -141,6 +141,14 @@ impl<T: ?Discard + ?Send + Clone, E: ?Discard + ?Send + Clone> Clone for Result<
 
 use std::macros::{Arms, Decl, Elems, Expr, FieldOf, Generics, Impl, Inits, Stmts, Var};
 
+logic fn no_fields() -> @(true) {
+    _
+}
+
+logic fn add_field(p: Prop, q: Prop, prior: @(p), field: @(q)) -> @(p && q) {
+    _
+}
+
 derive Clone using clone_record;
 
 macro fn clone_record<S: DerivedModel>(subject: Decl<S>) -> Impl<S: Clone> {
@@ -156,23 +164,40 @@ macro fn clone_record<S: DerivedModel>(subject: Decl<S>) -> Impl<S: Clone> {
             let b: Var<S> = Var::new("b");
             let mut inits: Inits = ``;
             let mut premise: Expr<Prop> = `true`;
-            let mut facts: Expr<Prop> = `true`;
+            let mut claim: Expr<Prop> = `true`;
+            let facts: Var<Any> = Var::new("facts");
+            let prefix: Var<Prop> = Var::new("prefix");
+            let mut copies: Stmts = ``;
+            let mut steps: Stmts = `let $facts = no_fields(); let $prefix: Prop = true;`;
             for field in s.fields {
                 let f: Some<|T: Clone| -> FieldOf<S, T>> = field.require();
-                inits += `$field: $me.$f.clone(),`;
+                let copy: Var<Any> = Var::new("copy");
+                let field_law: Var<Any> = Var::new("law");
+                copies += `let $copy # h = $me.$f.clone(); let $field_law = h;`;
+                steps += `let $facts =
+                    add_field(
+                        $prefix,
+                        $result.$f === $me.$f,
+                        $facts,
+                        $field_law,
+                    ); let $prefix: Prop = $prefix && $result.$f === $me.$f;`;
+                inits += `$field: $copy,`;
+                claim = `$claim && $result.$f === $me.$f`;
                 premise = `$premise && $a.$f === $b.$f`;
-                facts = `$facts && $result.$f === $me.$f`;
             }
             `impl<$gens> Clone for S {
                 fn clone(&$me) -> (r: Self) gives(@(r === $me)) {
+                    $copies;
                     let $result = S { $inits };
+                    $steps;
                     let ext: @(forall |$a: S, $b: S| $premise ==> $a === $b) =
                         |$a: S, $b: S| match $a {
                             S { .. } => match $b {
                                 S { .. } => |_h| prove!($a === $b),
                             },
                         };
-                    let law = ext($result, $me, prove!($facts));
+                    let all: @($claim) = $facts;
+                    let law = ext($result, $me, all);
                     $result # (law)
                 }
             }`

@@ -14007,6 +14007,10 @@ std/clone.prvb:
   134:25 r: Result<T, E>
   136:16 value: T, held by `&`
   137:17 error: E, held by `&`
+  148:20 p: Prop
+  148:29 q: Prop
+  148:38 prior: @(..)
+  148:51 field: @(..)
 std/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`
@@ -14134,45 +14138,47 @@ std/cmp.prvb:
   493:22 y: Snap<T>
   494:25 e: @(..)
   495:25 p: @(..)
-  506:5 a: Snap<T>
-  507:5 b: Snap<T>
-  508:5 h: @(..)
-  513:41 a: Snap<T>
-  513:53 b: Snap<T>
-  517:33 a: Snap<T>
-  517:45 b: Snap<T>
-  517:57 h: @(..)
-  518:9 g: @(..)
-  652:5 xs: List<Snap<T>>
-  653:5 ys: List<Snap<T>>
-  654:5 h: @(..)
-  655:22 v: Snap<T>
-  656:29 v: Snap<T>
-  663:21 f: @(..)
-  664:21 g: @(..)
-  668:20 x: Snap<T>
-  668:23 a: List<Snap<T>>
-  670:21 f: @(..)
-  671:21 g: @(..)
-  674:24 y: Snap<T>
-  674:27 b: List<Snap<T>>
-  675:21 both: @(..)
-  677:40 v: Snap<T>
-  678:44 v: Snap<T>
-  680:21 first: @(..)
-  681:21 rest: @(..)
-  690:9 a: Snap<[T; N]>
-  691:9 b: Snap<[T; N]>
-  692:9 h: @(..)
-  694:13 xs: List<Snap<T>>
-  695:13 ys: List<Snap<T>>
-  696:13 same: @(..)
-  703:9 a: Snap<str>
-  704:9 b: Snap<str>
-  705:9 h: @(..)
-  707:13 xs: List<Snap<u8>>
-  708:13 ys: List<Snap<u8>>
-  709:13 same: @(..)
+  507:45 h: @(..)
+  511:40 h: @(..)
+  516:5 a: Snap<T>
+  517:5 b: Snap<T>
+  518:5 h: @(..)
+  523:41 a: Snap<T>
+  523:53 b: Snap<T>
+  527:33 a: Snap<T>
+  527:45 b: Snap<T>
+  527:57 h: @(..)
+  528:9 g: @(..)
+  669:5 xs: List<Snap<T>>
+  670:5 ys: List<Snap<T>>
+  671:5 h: @(..)
+  672:22 v: Snap<T>
+  673:29 v: Snap<T>
+  680:21 f: @(..)
+  681:21 g: @(..)
+  685:20 x: Snap<T>
+  685:23 a: List<Snap<T>>
+  687:21 f: @(..)
+  688:21 g: @(..)
+  691:24 y: Snap<T>
+  691:27 b: List<Snap<T>>
+  692:21 both: @(..)
+  694:40 v: Snap<T>
+  695:44 v: Snap<T>
+  697:21 first: @(..)
+  698:21 rest: @(..)
+  707:9 a: Snap<[T; N]>
+  708:9 b: Snap<[T; N]>
+  709:9 h: @(..)
+  711:13 xs: List<Snap<T>>
+  712:13 ys: List<Snap<T>>
+  713:13 same: @(..)
+  720:9 a: Snap<str>
+  721:9 b: Snap<str>
+  722:9 h: @(..)
+  724:13 xs: List<Snap<u8>>
+  725:13 ys: List<Snap<u8>>
+  726:13 same: @(..)
 std/tuple.prvb:
   14:21 self: (), held by `&`
   14:27 other: (), held by `&`

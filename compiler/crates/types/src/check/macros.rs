@@ -1034,14 +1034,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(rhs) = at.children().filter(|v| !v.is_token()).nth(1) else {
                     return;
                 };
-                if let Err(error) = validate(self.cx, &self.f, rhs, false, false) {
+                // visit has already checked the spliced label. A direct
+                // splice in this position is the value, never another label.
+                if rhs.kind() != K::Splice
+                    && let Err(error) = validate(self.cx, &self.f, rhs, false, false)
+                {
                     self.report(*error);
                     return;
                 }
                 // The hidden result is sealed in an initializer. Its concrete
                 // destination type is checked when the sequence is placed.
                 let previous = self.field_quote.replace(n.span());
+                let outer = self.stored_element.replace(rhs.index());
                 self.check(rhs, None);
+                self.stored_element = outer;
                 self.field_quote = previous;
                 return;
             }

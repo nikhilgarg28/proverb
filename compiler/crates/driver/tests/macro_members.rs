@@ -3161,3 +3161,59 @@ fn generated_search_cannot_prove_a_placed_goal() {
         Some(("error[P0312]", "matching fact in scope")),
     );
 }
+
+#[test]
+fn generated_logic_prove_uses_the_stated_fact() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-computed-law.prvb");
+    let src = src.replace("let k:", "let proof = prove!(a === b); let k:");
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("prove!(a === b)", "prove!(a === b || a === b)"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}
+
+#[test]
+fn derived_clone_preserves_the_field_model_without_assuming_snapshot_equality() {
+    let src = r#"
+pub struct Key { id: u32, display: u32 }
+impl Model for Key {
+    type M = Nat;
+    logic fn model(s: Snap<Key>) -> Nat { <u32 as Model>::model(s.id) }
+}
+impl Clone for Key {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Key { id: self.id, display: 43u32 }
+    }
+}
+#[derive(Model, Clone)]
+struct Pair { first: Key, second: Key }
+fn main() -> u32 {
+    let p = Pair { first: Key { id: 3, display: 7 }, second: Key { id: 5, display: 8 } };
+    let q = p.clone();
+    if q.first.id == 3 && q.second.id == 5 && q.first.display == 43 {
+        q.second.display
+    } else { 1u32 }
+}
+"#;
+    program_runner()(src, 43, None);
+}
+
+#[test]
+fn generated_logic_prove_in_a_spliced_arm_requires_an_exact_fact() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-snapshot-arms.prvb");
+    let src = src.replace(
+        "let x: @($l === $r) = _; x",
+        "let x: @($l === $r) = _; let proof = prove!($l === $r); x",
+    );
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("prove!($l === $r)", "prove!($l === $r || $l === $r)"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+    run(&src, 43, None);
+}

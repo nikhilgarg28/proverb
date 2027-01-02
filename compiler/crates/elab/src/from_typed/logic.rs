@@ -6117,7 +6117,11 @@ impl Types<'_> {
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
                 let goal = self.term(p, s)?;
-                self.hole(e.node, goal, "", s)
+                if matches!(&self.d.kind, t::DeclKind::LogicFn(_)) {
+                    self.placed_hole(e.node, goal, "", s)
+                } else {
+                    self.hole(e.node, goal, "", s)
+                }
             }
             K::Component { depth, index } => Ok(c::TmTree::Var {
                 x: component_name(*depth, *index),
@@ -6537,9 +6541,9 @@ impl Types<'_> {
         Some((ty, args[n + 3..].to_vec()))
     }
 
-    /// Generated calls must discharge a missing entry from an exact
-    /// fact, including calls nested inside a proof or a logic method.
-    fn implicit_entry(
+    /// Generated calls and explicit proof requests must use an exact fact,
+    /// including requests nested inside a proof or a logic method.
+    fn placed_hole(
         &self,
         node: t::NodeId,
         goal: c::TmTree,
@@ -10239,7 +10243,7 @@ impl Types<'_> {
                 t::Entry::Given(p) => self.given_proof(p, Arc::unwrap_or_clone(domain), s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
-                    self.implicit_entry(e.node, Arc::unwrap_or_clone(domain), callee, s)?
+                    self.placed_hole(e.node, Arc::unwrap_or_clone(domain), callee, s)?
                 }
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -10852,7 +10856,7 @@ impl Types<'_> {
             let goal = rebase(&domains[j], j, &vals);
             let proof = match need {
                 t::Entry::Given(p) => self.given_proof(p, goal, s)?,
-                t::Entry::Hole => self.implicit_entry(e.node, goal, &callee, s)?,
+                t::Entry::Hole => self.placed_hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
                 }

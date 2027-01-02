@@ -502,6 +502,16 @@ impl<T: Structural> Structural for Option<T> {
 
 use std::macros::{Decl, Struct, Impl, Stmts, Var, FieldOf, Expr, Generics, Arms};
 
+// Peel a field from the left-associated model relation. These two proofs
+// are checked once here, before a derive knows any concrete field types.
+logic fn preceding_fields<p: Prop, q: Prop>(h: @(p && q)) -> @(p) {
+    _
+}
+
+logic fn final_field<p: Prop, q: Prop>(h: @(p && q)) -> @(q) {
+    _
+}
+
 logic fn field_identity<T: Structural>(
     a: Snap<T>,
     b: Snap<T>,
@@ -544,30 +554,33 @@ macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Stru
                 let a = v.bind();
                 let b = v.bind();
                 let mut i = 0usize;
+                let mut fields: Var<Any> = Var::new("fields");
                 let mut steps: Stmts = ``;
                 let mut claim: Expr<Prop> = `true`;
                 for x in a.fields {
                     match b.fields.get(i) {
                         Some(y) => {
-                            let left: Some<
-                                |T: Structural + Eq + PartialEq| -> Expr<Snap<T>>,
-                            > =
+                            let left: Some<|T: Structural + Eq + PartialEq| -> Expr<Snap<T>>> =
                                 x.require();
                             let part: Expr<Prop> = `same_model($left, $y)`;
                             if i == 0usize {
                                 claim = part;
+                                steps = `let p = field_identity($left, $y, $fields);`;
                             } else {
                                 claim = `$claim && $part`;
+                                let prior = fields;
+                                fields = Var::new("fields");
+                                steps = `let p =
+                                    field_identity($left, $y, final_field($fields)); let $prior =
+                                    preceding_fields($fields); $steps;`;
                             }
-                            let step: Stmts = `let p = field_identity($left, $y, _);`;
-                            steps = `$steps $step`;
                         }
                         None => {},
                     }
                     i = i.wrapping_add(1usize);
                 }
                 let yes: Arms = `$(b.pat) => {
-                    let fields: @($claim) = _;
+                    let $fields: @($claim) = _;
                     $steps;
                     let x: @($l === $r) = _;
                     x
@@ -609,6 +622,7 @@ fn derive_record_identity<S: Eq>(s: Struct<S>) -> Impl<S: Structural> {
     }
     let a: Var<Snap<S>> = Var::new("a");
     let b: Var<Snap<S>> = Var::new("b");
+    let mut fields: Var<Any> = Var::new("fields");
     let mut steps: Stmts = ``;
     // Expose the field conjunction in the same order as the derived model.
     let mut claim: Expr<Prop> = `true`;
@@ -619,12 +633,15 @@ fn derive_record_identity<S: Eq>(s: Struct<S>) -> Impl<S: Structural> {
         let part: Expr<Prop> = `same_model($a.$x, $b.$x)`;
         if first {
             claim = part;
+            steps = `let p = field_identity($a.$x, $b.$x, $fields);`;
             first = false;
         } else {
             claim = `$claim && $part`;
+            let prior = fields;
+            fields = Var::new("fields");
+            steps = `let p = field_identity($a.$x, $b.$x, final_field($fields)); let $prior =
+                preceding_fields($fields); $steps;`;
         }
-        let step: Stmts = `let p = field_identity($a.$x, $b.$x, _);`;
-        steps = `$steps $step`;
     }
     `impl<$gens> Structural for S {
         logic fn identical(
@@ -634,7 +651,7 @@ fn derive_record_identity<S: Eq>(s: Struct<S>) -> Impl<S: Structural> {
         ) -> @(left === right) {
             let $a = left;
             let $b = right;
-            let fields: @($claim) = h;
+            let $fields: @($claim) = h;
             $steps;
             match left {
                 S { .. } => match right {
