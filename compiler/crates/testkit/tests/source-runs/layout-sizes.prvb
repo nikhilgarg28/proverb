@@ -5,7 +5,7 @@
 use foundation::logical::Nat;
 use foundation::mem::{align_of, layout_align, layout_size, size_of};
 
-struct Padded { a: u8, b: u32, c: u8 }
+struct Padded { a: u8, b: u32, c: u8 } // `b`, `a`, `c`
 struct Nested { p: Padded, q: u16, r: (u8, u64) }
 struct Empty {}
 struct Marked<T> { v: T, seen: Snap<T> }
@@ -25,14 +25,14 @@ fn sized<T>(size: usize, align: usize) -> bool
 
 fn main() -> u32 {
     if !sized<u16>(2, 2) { return 1; }
-    if !sized<Padded>(12, 4) { return 2; }
+    if !sized<Padded>(8, 4) { return 2; }
     if !sized<Nested>(32, 8) { return 3; }
     if !sized<Empty>(0, 1) { return 4; }
     if !sized<Marked<u32>>(4, 4) { return 5; }
     if !sized<Color>(1, 1) { return 6; }
     if !sized<Shape>(16, 8) { return 7; }
     if !sized<Small>(4, 2) { return 8; }
-    if !sized<[Padded; 5]>(60, 4) { return 9; }
+    if !sized<[Padded; 5]>(40, 4) { return 9; }
     if !sized<[u64; 0]>(0, 1) { return 10; }
     if !sized<(bool, char, f64)>(16, 8) { return 11; }
     if !sized<Option<u64>>(16, 8) { return 12; }

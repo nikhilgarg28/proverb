@@ -1502,6 +1502,13 @@ fn proofs_know_the_sizes_the_backends_use() {
     assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
 }
 
+/// The fields lie in an order that their types decide, which shared code finds
+/// when it runs (`layout.order`).
+#[test]
+fn fields_lie_where_every_kind_of_code_looks_for_them() {
+    assert_source_returns_42(include_str!("source-runs/field-order.prvb"));
+}
+
 #[test]
 fn a_quotient_of_a_difference_has_the_facts_of_one() {
     assert_source_returns_42(include_str!("source-runs/int-quotients.prvb"));
