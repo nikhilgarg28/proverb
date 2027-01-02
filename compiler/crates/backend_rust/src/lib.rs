@@ -100,8 +100,9 @@ pub fn helper_name(resolved: &Resolved, base: &str) -> String {
             .filter(|n| n.kind() == Kind::UseItem)
         {
             taken.extend(
-                item.text(&f.text)
-                    .split(|c: char| !c.is_alphanumeric() && c != '_'),
+                item.subtree()
+                    .filter(|n| n.kind() == Kind::Ident)
+                    .map(|n| n.text(&f.text)),
             );
         }
     }
@@ -492,12 +493,10 @@ pub fn emit(
         // Calling a test as a helper could let a marked assertion
         // unwind through another function. Only the harness may call it.
         let path = d.path_of(d.path);
-        if matches!(&d.kind, DeclKind::LogicFn(_) | DeclKind::Prop(_))
-            || matches!(&d.kind, DeclKind::Fn(f) if f.attrs.erased || f.attrs.erase)
-        {
-            if let Some((_, local)) = path.split_once("::") {
-                names.erased.insert(local);
-            }
+        let erased = matches!(&d.kind, DeclKind::LogicFn(_) | DeclKind::Prop(_))
+            || matches!(&d.kind, DeclKind::Fn(f) if f.attrs.erased || f.attrs.erase);
+        if erased && let Some((_, local)) = path.split_once("::") {
+            names.erased.insert(local);
         }
         if !tests.contains(path) {
             names.items.insert(path);
