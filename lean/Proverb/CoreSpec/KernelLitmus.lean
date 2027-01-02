@@ -4374,8 +4374,7 @@ def appliedCases : List TraitCase :=
   let onceIs : Datum := .fields [.const (.bool true)]
   [ build "a struct marked ?Send at an argument without Send" any "Keep" literal one "ok",
     build "a struct at an argument without Send" plain "Keep" literal one no,
-    -- known gap: a parameter bounded `Phantom` is given a type that is not
-    build "a struct that asks for Phantom" phantom "Keep" literal .bool "ok",
+    build "a struct that asks for Phantom" phantom "Keep" literal .bool no,
     build "a struct in parts whose argument isn't Copy" copy "Keep" parts once no,
     build "a struct in parts whose argument is Copy" copy "Keep" parts .bool "ok",
     build "a union whose argument isn't Copy" copy "Either" variant once no,
@@ -4568,10 +4567,10 @@ def permStructCases : List TraitCase :=
     keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",
     keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom",
     hold "a struct built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
-    hold "a struct built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    hold "a struct built at a runtime type for a parameter bounded Phantom" true u8 byte "core.check.instance",
     hold "a struct built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok",
     lie "a union built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
-    lie "a union built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    lie "a union built at a runtime type for a parameter bounded Phantom" true u8 byte "core.check.instance",
     lie "a union built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok" ]
 
 /-- Transport by proved equality (`logic.transport`): `struct Tag<; i> { b:

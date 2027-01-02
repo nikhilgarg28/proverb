@@ -9764,10 +9764,12 @@ pub fn emit_adt(
             let mut fields = out;
             // what a cell holds is written as a field, which no code reaches
             // (`cell.primitive`)
-            let cell = match e.lang_item(decl).as_deref() {
-                Some("cell.content") => fields.pop().map(|f| f.ty),
-                _ => None,
-            };
+            // The attribute can be on the specification while the field is
+            // in the implementation. Both name the same resolved item.
+            let cell = world
+                .is_lang(item, "cell.content")
+                .then(|| fields.pop().map(|f| f.ty))
+                .flatten();
             let at_integers = e.at_integers(decl, item, adt)?;
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
