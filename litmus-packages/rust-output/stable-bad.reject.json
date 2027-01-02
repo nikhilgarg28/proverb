@@ -1,0 +1,17 @@
+{
+  "question": "An anonymous compiler temporary is required in id. May its name change after adding an unrelated function before id?",
+  "spec": [
+    "rustout.stable"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/candidate.txt": "Rename tmp_0 to tmp_1 because another function now comes first.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "tmp_0"
+  }
+}

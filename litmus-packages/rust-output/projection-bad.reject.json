@@ -1,0 +1,21 @@
+{
+  "question": "Can the Rust caller supply an unrestricted callback for a C pointer whose frame must be preserved?",
+  "spec": [
+    "rustout.projection",
+    "foreign.caller"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern \"C\" fn accept(cb: extern \"C\" fn()) {}\n",
+    "app/candidate.txt": "Expose a safe Rust entry accepting any extern \"C\" fn().\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "frame"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

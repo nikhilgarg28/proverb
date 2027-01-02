@@ -121,6 +121,8 @@ pub enum Rule {
     CheckStaticMade,
     #[serde(rename = "core.check.array.made")]
     CheckArrayMade,
+    #[serde(rename = "core.check.spare")]
+    CheckSpare,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
@@ -244,6 +246,7 @@ impl Rule {
             Rule::CheckRun => "core.check.run",
             Rule::CheckArrayMade => "core.check.array.made",
             Rule::CheckStaticMade => "core.check.static.made",
+            Rule::CheckSpare => "core.check.spare",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",

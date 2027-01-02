@@ -37,7 +37,7 @@ private def renamedTree : Tree :=
 private def renamedPlan : Plan Term SortOf :=
   .bind "answer" (.int 32 false false) (.const (.int 7 32 false false))
     (.ret (.copy (.loc "answer")) [] ((initial logic localInput.header).addLocal "answer"
-      {ty := .int 32 false false, content := .whole (.value (.int 7 32 false false))}))
+      {ty := .int 32 false false, content := .whole (.value (.int 7 32 false false))}) (.value (.int 7 32 false false)))
 
 example : TypingStage.Valid localInput renamedTree := ⟨rfl,rfl⟩
 
@@ -229,7 +229,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
     change "$tmp" ∉ start.names
     decide
   · intro s related
-    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const .unit)
+    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header ⟨rfl,rfl⟩ (.const .unit)
       (by intro _ impossible; cases impossible)
       (by
         intro e mem _
@@ -277,7 +277,7 @@ example : ¬ CoreStage.Valid logic linearTuple.world linearTuple.header (.ret (.
 private def pickedUnit : Selected Term SortOf :=
   ⟨.tuple [],.const .unit,.value .unit,initial logic withDrop.header,none⟩
 
-example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) [] (initial logic withDrop.header)) := by
+example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) [] (initial logic withDrop.header) (.value .unit)) := by
   intro accepted
   cases accepted with
   | ret picked cleanup shape =>
@@ -289,7 +289,7 @@ example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) [] (initial l
     cases bad
 
 example : ¬ SourceStage.ValidWith logic (contraryLiteral :: sourceRules logic)
-    withDrop (.ret (.const .unit) [] (initial logic withDrop.header)) := by
+    withDrop (.ret (.const .unit) [] (initial logic withDrop.header) (.value .unit)) := by
   intro accepted
   cases accepted with
   | ret picked _ _ => contradiction

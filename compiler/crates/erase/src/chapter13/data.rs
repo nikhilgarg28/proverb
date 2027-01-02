@@ -36,7 +36,7 @@ impl Given {
 
     /// The field of the trait's member tables that leads to them.
     pub(super) fn field(self, cx: &Cx<'_>, r#trait: &str) -> Result<usize> {
-        let records = 4 * trait_decl(cx, r#trait)?.assocs.len();
+        let records = body::RECORD * trait_decl(cx, r#trait)?.assocs.len();
         Ok(runtime_members(cx, r#trait)?.len() + records + self as usize)
     }
 }
@@ -351,21 +351,22 @@ impl Recipe {
     fn record(&mut self, cx: &Cx<'_>, t: &Ty) -> Result<()> {
         let rt = cx.rty(t)?;
         let drop = record_drop(cx, t, &rt)?;
-        let mut pointer = Operand::Bool(false);
+        let mut spare = crate::Spare::ALL.map(|_| body::u64_const(0));
         if rt.is_runtime() {
             let id = TypeId(self.types.len());
             self.types.push(rt);
             self.item
                 .init
                 .extend([Operand::SizeOf(id), Operand::AlignOf(id)]);
-            pointer = Operand::IsPointer(id);
+            spare = crate::Spare::ALL.map(|part| Operand::SpareOf(id, part));
         } else {
             self.item
                 .init
                 .extend([cx.usize_const(0), cx.usize_const(1)]);
         }
         self.address(drop);
-        self.item.init.push(pointer);
+        self.item.init.extend(spare);
+        self.item.init.push(body::u64_const(body::integer(t)));
         Ok(())
     }
 }
@@ -533,6 +534,40 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
+/// The words that a shared body reads of the enum `t`, where `$layout.enum` puts
+/// them for a type that is known only when the body runs (`Erase.enumWords`).
+fn enum_words(cx: &Cx<'_>, t: &Ty, name: String) -> Result<Recipe> {
+    use crate::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
+    let (rt, variants) = (cx.rty(t)?, cx.enum_variants(t)?);
+    let known = rt.is_runtime();
+    // where the next words of the type itself are, which has no fields without
+    // a runtime form
+    let mut at = 0;
+    let mut init = vec![];
+    let mut take = |n: usize, is: bool| {
+        init.extend((at..at + n).map(|i| match is {
+            true => Operand::EnumOf(TypeId(1), i),
+            false => body::u64_const(0),
+        }));
+        at += if is { n } else { 0 };
+    };
+    take(ENUM_RESULT, known);
+    for (_, fields) in &variants {
+        take(ENUM_HEADER, known);
+        for u in fields {
+            take(ENUM_PART, known && cx.rty(u)?.is_runtime());
+        }
+    }
+    if !known {
+        init[1] = body::u64_const(1);
+    }
+    let words = RTy::array(RTy::int(64, false), init.len() as u64);
+    let mut out = Recipe::new(name, words);
+    out.types.extend(known.then_some(rt));
+    out.item.init = init;
+    Ok(out)
+}
+
 /// The static of `table` at the concrete type `t`, `evidence` the type's
 /// evidence for a member table's trait (`core.check.evidence`): its thunks
 /// call the functions the implementation it names gives.
@@ -543,18 +578,24 @@ pub(super) fn table(
     evidence: &[c::Ev],
     at: &ClosedType,
 ) -> Result<Recipe> {
-    let Table::Members(bound) = table else {
-        let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
-        out.record(cx, t)?;
-        return Ok(out);
+    let bound = match table {
+        Table::Members(bound) => bound,
+        Table::Record => {
+            let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
+            out.record(cx, t)?;
+            return Ok(out);
+        }
+        Table::Enum => return enum_words(cx, t, format!("layout of {at}")),
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);
     let mut out = Recipe::new(format!("{label} table for {at}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
-    // Four words for the record of each associated type.
-    out.item.init.reserve_exact(entries + 4 * assocs.len() + 2);
+    // The words of the record of each associated type.
+    out.item
+        .init
+        .reserve_exact(entries + body::RECORD * assocs.len() + 2);
     if entries > 0 {
         let members = Members {
             bound: bound.clone(),

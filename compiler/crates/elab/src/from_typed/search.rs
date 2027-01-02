@@ -4462,7 +4462,7 @@ fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) ->
         }
     }
     let zero = mk::nat(st, 0);
-    let mut parts = tm!(st, ["Layout.placed" zero zero ["Bool.false"]]);
+    let mut parts = tm!(st, ["Layout.placed" zero zero zero ["Layout.nothing"]]);
     let mut step = tm!(st, ["Layout.uniform_start" ["Layout.size" m elem]]);
     let mut previous = parts;
     // Bounds use the prefix ending with this field. An offset
@@ -4559,7 +4559,7 @@ pub(super) fn field_bound(
                 return Some(here);
             }
         }
-        if let Some([n, _, _]) = args_of(st, parts, "Layout.placed") {
+        if let Some([n, _, _, _]) = args_of(st, parts, "Layout.placed") {
             let [fits, end] = args_of(st, goal, "And")?;
             let yes = decided_as(st, true);
             let ok = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.true"] ["Bool.true"]]);
@@ -4603,6 +4603,18 @@ fn derive_reporting(
         };
         if has_type(k, st, l, proof, a) {
             return Some(proof);
+        }
+        // a type fits where one of its extent does
+        if negative.is_none() {
+            for (x, a) in l.iter().rev() {
+                let known = prop_of(a).map(|p| beta_head(st, p));
+                if let Some(known) = known.filter(|p| layout_range(st, *p)) {
+                    let h = mk::var(st, x);
+                    if let Some(proof) = super::layouts::fits(k, st, l, goal, known, h) {
+                        return Some(proof);
+                    }
+                }
+            }
         }
     }
     // An `==` goal by one law step (`logic.hole.laws`).

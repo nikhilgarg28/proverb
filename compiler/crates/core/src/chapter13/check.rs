@@ -15,6 +15,7 @@
 
 mod readers;
 
+use super::conditions::SNAPSHOT;
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -9124,6 +9125,89 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// `core.check.spare`: each condition on a number is proved of every snapshot
+/// of the struct.
+fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    if d.conditions.is_empty() {
+        return Ok(());
+    }
+    let under = k.scoped(d.type_params.clone());
+    let me = own_type(st, d);
+    let own = under.shape_of_ty(st, &me);
+    for condition in &d.conditions {
+        let fail = |detail: &str| {
+            let detail = format!("{}: {detail}", condition.field);
+            Err(CoreError::new(Rule::CheckSpare, detail).in_decl(&d.name))
+        };
+        let number = d.number_type(condition);
+        let Some(Ty::Int { width, signed, .. }) = number.map(|t| under.norm_ty(st, t)) else {
+            return fail("a condition is on a field that is no integer");
+        };
+        let shape = match &condition.given {
+            None => own,
+            Some(given) if same_but_for(d, &me, given, &condition.field) => {
+                under.shape_of_ty(st, given)
+            }
+            Some(_) => return fail("a condition is at a type that is not the struct"),
+        };
+        let Some(s) = shape else {
+            return fail("the struct has no snapshot type");
+        };
+        let value = mk::var(st, SNAPSHOT);
+        let value = mk::field(st, value, &condition.field);
+        let mut number = super::kernel::int_model_of(st, width, signed, value);
+        if !signed {
+            let f = super::kernel::c(st, "Int.ofNat", &[]);
+            number = super::kernel::apps(st, f, [number]);
+        }
+        let Some(goal) = condition.prop(st, number) else {
+            return fail("the count of a shift in a bound may be negative");
+        };
+        let l = [(SNAPSHOT.to_string(), LogicalTy::Snap { s })];
+        let goal = LogicalTy::Ty { r#type: goal };
+        if under.check(st, &l, &condition.proof, &goal).is_err() {
+            return fail("the proof does not show that the field meets the condition");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `given` is the struct `d` as it is at its own parameters, `me`, but for
+/// the one that is the type of the field `f`.
+fn same_but_for(d: &super::StructDecl, me: &Ty, given: &Ty, f: &str) -> bool {
+    let named = |t: &Ty| match t {
+        Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } => Some((*name, args.clone(), indices.clone())),
+        _ => None,
+    };
+    let (Some((n, own, is)), Some((m, args, js))) = (named(me), named(given)) else {
+        return false;
+    };
+    let field = (d.fields.iter().find(|(g, _)| g == f)).map(|(_, t)| t);
+    n == m
+        && *is == *js
+        && own.len() == args.len()
+        && (own.iter().zip(args.iter())).all(|(p, a)| a == p || field == Some(p))
+}
+
+/// A struct at its own parameters.
+fn own_type(st: &mut Store, d: &super::StructDecl) -> Ty {
+    Ty::Named {
+        name: d.name.clone().into(),
+        args: d.type_params.iter().map(TyParam::arg).collect(),
+        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+        evidence: super::Evidence(
+            (d.type_params.iter())
+                .flat_map(super::kernel::bound_evs)
+                .collect(),
+        ),
+    }
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -10645,6 +10729,7 @@ fn declaration_checks(
         proved += usize::from(primitive_ok(k, st, row, stands)?);
     }
     p.structs.iter().try_for_each(|d| own_model_ok(k, st, d))?;
+    p.structs.iter().try_for_each(|d| conditions_ok(k, st, d))?;
     for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
@@ -10674,16 +10759,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         return fail("the model type names a model function");
     }
     let under = k.scoped(d.type_params.clone());
-    let me = Ty::Named {
-        name: d.name.clone().into(),
-        args: d.type_params.iter().map(TyParam::arg).collect(),
-        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
-        evidence: super::Evidence(
-            (d.type_params.iter())
-                .flat_map(super::kernel::bound_evs)
-                .collect(),
-        ),
-    };
+    let me = own_type(st, d);
     let Some(shape) = under.shape_of_ty(st, &me) else {
         return fail("the struct has no snapshot type");
     };
@@ -10730,7 +10806,8 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_order_ok(d)?;
     struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
-    own_model_ok(k, st, d)
+    own_model_ok(k, st, d)?;
+    conditions_ok(k, st, d)
 }
 
 /// The same for an enum.

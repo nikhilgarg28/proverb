@@ -8,10 +8,12 @@
 //! file follows it line for line, including the hashing of long closed
 //! terms (`@h`, listed after the text).
 
+use super::conditions::{BoundOp, Condition, NumBound};
 use super::terms::{unfold, unfold_shape};
 use super::*;
 use crate::proof_kernel::Term;
 use proverb_store::terms::Store;
+use proverb_target::layout::Compare;
 use std::sync::Arc;
 type TTm = super::TmTree;
 type TShape = super::ShapeTree;
@@ -1258,9 +1260,45 @@ fn drop_attr(drop: &Option<String>) -> String {
         .map_or(String::new(), |f| format!("#[drop({f})]\n"))
 }
 
+fn num_bound(b: &NumBound) -> String {
+    match b {
+        NumBound::Lit { n } => n.to_string(),
+        NumBound::Param { name } => name.to_string(),
+        NumBound::Neg { a } => format!("-{}", num_bound(a)),
+        NumBound::Op { o, a, b } => {
+            let o = match o {
+                BoundOp::Add => "+",
+                BoundOp::Sub => "-",
+                BoundOp::Mul => "*",
+                BoundOp::Div => "/",
+                BoundOp::Rem => "%",
+                BoundOp::Shl => "<<",
+            };
+            format!("({} {o} {})", num_bound(a), num_bound(b))
+        }
+    }
+}
+
+/// `#[number(n < 5)]`: a proof of the struct bounds its field `n`.
+fn condition(st: &Store, k: &Condition) -> String {
+    let at = (k.given.as_ref()).map_or(String::new(), |t| format!(": {}", ty(st, t)));
+    let o = match k.compare {
+        Compare::Lt => "<",
+        Compare::Le => "<=",
+        Compare::Gt => ">",
+        Compare::Ge => ">=",
+        Compare::Eq => "==",
+        Compare::Ne => "!=",
+    };
+    format!("#[number({}{at} {o} {})]\n", k.field, num_bound(&k.bound))
+}
+
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}{}struct {}{} {{ {} }}\n",
+        (s.conditions.iter())
+            .map(|k| condition(st, k))
+            .collect::<String>(),
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.literal { "#[literal]\n" } else { "" },

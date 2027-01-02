@@ -445,8 +445,22 @@ def dropAttr : Option String → String
   | some f => "#[drop(" ++ f ++ ")]\n"
   | none => ""
 
+def numBound : NumBound → String
+  | .lit n => toString n
+  | .param a => a
+  | .neg a => "-" ++ numBound a
+  | .op o a b =>
+    let o := match o with | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .rem => "%" | .shl => "<<"
+    "(" ++ numBound a ++ " " ++ o ++ " " ++ numBound b ++ ")"
+
+/-- `#[number(n < 5)]`: a proof of the struct bounds its field `n`. -/
+def condition (k : Condition) : String :=
+  let o := match k.compare with | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "==" | .ne => "!="
+  let at_ := match k.given with | some t => ": " ++ ty t | none => ""
+  "#[number(" ++ k.field ++ at_ ++ " " ++ o ++ " " ++ numBound k.bound ++ ")]\n"
+
 def structDecl (s : Kernel.StructDecl) : String :=
-  (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
+  String.join (s.conditions.map condition) ++ (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
     ++ (if s.literal then "#[literal]\n" else "") ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) (s.indices.map fun (i, A) => i ++ ": " ++ kty A) ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"

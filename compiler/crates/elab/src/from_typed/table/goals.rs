@@ -56,7 +56,7 @@ impl Table {
         if let Some(node) = self.of(n).reduct
             && let Some(proof) = self.goal(cx, st, self.term(node), next)
         {
-            let known = Known { node, proof };
+            let known = Known::new(node, proof);
             return Some(self.name(st, Later::Holds { known, to: n }));
         }
         if let Some([p, q]) = args_of(st, goal, "And") {
@@ -490,7 +490,7 @@ impl Table {
             if l.iter().any(|(_, a)| prop_of(a) == Some(u)) {
                 continue;
             }
-            let known = Known { node, proof };
+            let known = Known::new(node, proof);
             let proof = match to == node {
                 true => proof,
                 false => self.name(st, Later::Holds { known, to }),
@@ -507,7 +507,7 @@ impl Table {
         if there == n {
             return Some(proof);
         }
-        let known = Known { node: there, proof };
+        let known = Known::new(there, proof);
         Some(self.name(st, Later::Holds { known, to: n }))
     }
 
