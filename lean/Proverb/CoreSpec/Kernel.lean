@@ -7448,6 +7448,7 @@ def rvalTys (argsOf : String → List Ty → List Ty) : RVal KTm KTy → List Ty
   | .variant T _ os _ | .array T os => T :: os.flatMap (operandTys argsOf)
   | .tuple os T _ => T.toList ++ os.flatMap (operandTys argsOf)
   | .repeated o n => .const n :: operandTys argsOf o
+  | .repeatedVariant T _ n => [T, .const n]
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys argsOf o
   | .transport o T _ => T :: operandTys argsOf o
   | .term _ | .len _ => []

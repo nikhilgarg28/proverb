@@ -7253,6 +7253,47 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
+/-- `[S::V; n]` for a variant without fields (`core.check.array.variant`):
+of any type and any length, and only for such a variant. -/
+def repeatedVariantCases : List TraitCase :=
+  let N : TyParam := { name := "N", const := true }
+  let T : Ty := .param "T"
+  let arrays (U : Ty) (n : Len) (ps : List TyParam) : Sig :=
+    { typeParams := ps, params := [], ret := .owned (.array U n) }
+  /- `var a: [U; n]; a := r; return move a` -/
+  let build (U : Ty) (n : Len) (r : RVal KTm KTy) : S :=
+    .var "a" (.array U n) (.assign (loc "a") r (.ret (.move (loc "a")) []))
+  let case_ (name : String) (decl : EnumDecl) (U : Ty) (n : Len) (r : RVal KTm KTy) (expect : String)
+      (ps : List TyParam := []) : TraitCase :=
+    { name, enums := [decl], sig := arrays U n ps, body := build U n r, expect }
+  let optDecl : EnumDecl := { plainOpt with plain := false }
+  /- An element is the variant: `var a: [Slot<u32>; 3]; a := [Slot::Empty; 3];
+  y := copy a[1]; return copy y # refl` -/
+  let element (want : String) (expect : String) : TraitCase :=
+    { name := s!"an element of repeated variants is {want}", enums := [{ slotDecl true with copy := true }], expect
+      sig := { params := [], ret := .owned (slot u32)
+               gives := [("pf", slotIs (intTy 32 false) (v "result") want)] }
+      body := .var "a" (.array (slot u32) (.lit 3)) (.assign (loc "a") (.repeatedVariant (slot u32) "Empty" (.lit 3))
+        (.var "y" (slot u32) (.assign (loc "y") (.use (.copy (.elem (loc "a") (ixc 1) (embed (numeralLe 2 3)))))
+          (.ret (.copy (loc "y")) [.term (refl (c "Bool") (c "Bool.true"))])))) }
+  let rule := "core.check.array.variant"
+  [ case_ "an enum that is not Copy" optDecl opt (.lit 2) (.repeatedVariant opt "None" (.lit 2)) "ok",
+    case_ "no elements" optDecl opt (.lit 0) (.repeatedVariant opt "None" (.lit 0)) "ok",
+    case_ "a union at a type parameter and a length parameter" (slotDecl false) (slot T) (.param "N")
+      (.repeatedVariant (slot T) "Empty" (.param "N")) "ok" [{ name := "T" }, N],
+    case_ "another length than the array's" optDecl opt (.lit 3) (.repeatedVariant opt "None" (.lit 2))
+      "core.check.assign",
+    case_ "a variant with a field" optDecl opt (.lit 2) (.repeatedVariant opt "Some" (.lit 2)) rule,
+    case_ "a variant with a proof" { optDecl with variants := [("None", [.logical (.ty (c "True")) .plain])] }
+      opt (.lit 2) (.repeatedVariant opt "None" (.lit 2)) rule,
+    case_ "a variant that its enum does not have" optDecl opt (.lit 2) (.repeatedVariant opt "Nil" (.lit 2)) rule,
+    case_ "a bool" optDecl .bool (.lit 2) (.repeatedVariant .bool "true" (.lit 2)) rule,
+    case_ "a type that is not an enum" optDecl u32 (.lit 2) (.repeatedVariant u32 "None" (.lit 2)) rule,
+    { name := "a variable that holds such a variant", enums := [optDecl], sig := arrays opt (.lit 2) []
+      body := .var "n" opt (.assign (loc "n") (.variant opt "None" [] [])
+        (build opt (.lit 2) (.repeated (.move (loc "n")) (.lit 2)))), expect := "core.syntax.statements" },
+    element "Empty" "ok", element "Full" "core.check.join" ]
+
 /-- The accepted programs that erasure cannot lower yet: types that lead to
 themselves at ever larger arguments. -/
 def onlyChecked : List String :=
@@ -7310,7 +7351,8 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
-  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
+  unionCases.map (fun t => (s!"unions, {t.name}", traitProgram P t)) ++
+  repeatedVariantCases.map fun t => (s!"repeated variants, {t.name}", traitProgram P t)
 
 /-! ## Erased calls (`fn.erase.body`: erased functions call no cycle) -/
 

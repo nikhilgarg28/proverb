@@ -1,0 +1,11 @@
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 {
+    let mut p = Point::uninit();
+    p.x.write(42);
+    let q = p.finish();
+    q.x
+}

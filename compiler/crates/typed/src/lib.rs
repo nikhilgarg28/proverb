@@ -1104,6 +1104,10 @@ pub enum ExprKind {
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat {
+        /// partial.slot.repeat evaluates a Partible initializer once per
+        /// element. Other repeats evaluate the operand once, even at zero.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
         value: Box<Expr>,
         len: LenKey,
     },

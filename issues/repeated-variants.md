@@ -40,3 +40,10 @@ RFC (`logic.index.list.repeated`).
 
 A second look by the same reviewer found nothing left to change. Nikhil accepted the
 RFC ("yep", to "Do you accept RFC 0222, so that I can build both parts?").
+
+### 2026-12-31, review of the build
+
+`[Self::Empty; N]`, and `[S::Uninit; N]` where `S` is a type alias, are accepted by
+the RFC but still P0300. A variant named in either way can't be used as a value
+anywhere yet. When that works, `is_fieldless_variant` in the type checker, and
+`fieldlessVariant` in the Lean model, must learn both forms.

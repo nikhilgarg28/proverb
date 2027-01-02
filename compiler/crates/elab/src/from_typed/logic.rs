@@ -5844,7 +5844,7 @@ impl Types<'_> {
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
             // fields the logical values given, in declaration order
             // (`types.logical.snapshot`)
-            K::Repeat { value, len } => Ok(t_::array_repeated(
+            K::Repeat { value, len, .. } => Ok(t_::array_repeated(
                 self.logical_type(value.node, value.ty)?,
                 len_tm(len),
                 self.term(value, s)?,
@@ -8675,7 +8675,7 @@ impl Types<'_> {
                 self.snapshot_type(e.node, *elem)?,
                 es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             ),
-            K::Repeat { value, len } => t_::array_repeated(
+            K::Repeat { value, len, .. } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
                 part(value, None)?,
@@ -8828,6 +8828,9 @@ impl Types<'_> {
                 Some(at) => self.part_snapshot(part, at, s),
                 None => self.snapshot(part, s),
             }),
+            // A logic call returning Snap<bool> already returns the Core
+            // boolean required here, including through a trait projection.
+            K::Call { .. } if matches!(self.d.ty(e.ty), t::Ty::Bool) => self.term(e, s),
             // any other value of a type that logic sees by its snapshot
             _ if self.holds_snapshots(e.ty) || self.logical_value(e.ty) => self.term(e, s),
             _ => unsupported(e.node, "the model of this expression"),

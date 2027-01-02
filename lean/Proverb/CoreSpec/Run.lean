@@ -1350,6 +1350,12 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
+  | .repeatedVariant ty v n => do
+    let ty := close P fr ty
+    let some vs := variantsOf P ty | stuck "a variant of a type that is not an enum"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let one := .tag i :: List.replicate ((← sizeM P ty) - 1) .empty
+    pure ((List.replicate (← constValue fr n) one).flatten)
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ | .view _ (.array _ (.lit n)) _ => pure [.int n]

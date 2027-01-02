@@ -1,0 +1,20 @@
+//~ exit 42
+use std::partial::Slot;
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn twice<T: ?Discard + ?Send>(a: T, b: T) -> (T, T) {
+    let mut s: Slot<T> = Slot::Uninit;
+    s.write(a);
+    let first = s.take();
+    s.write(b);
+    (first, s.take())
+}
+
+fn main() -> u32 {
+    let (one, two) = twice(Ticket { n: 17 }, Ticket { n: 25 });
+    let Ticket { n: x } = one;
+    let Ticket { n: y } = two;
+    x.wrapping_add(y)
+}

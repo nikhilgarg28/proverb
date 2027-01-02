@@ -1222,6 +1222,12 @@ impl World {
 
     /// Enter the declarations of a file into its module.
     fn declare(&mut self, id: FileId) {
+        self.declare_from(id, 0);
+    }
+
+    /// A derive can add a companion type after imports are resolved.
+    /// The written declarations retain their original item IDs.
+    pub(crate) fn declare_from(&mut self, id: FileId, start: u32) {
         let file = &self.files[id.0 as usize];
         let module = file.module;
         let mut found = Vec::new();
@@ -1232,6 +1238,9 @@ impl World {
             .is_some_and(|b| b.kind == crate::organization::BlockKind::Implementation);
         for (node, kind, local) in found {
             let n = file.parsed.tree.node(node);
+            if n.span().start < start {
+                continue;
+            }
             let Some(name) = name_of(n) else {
                 continue;
             };

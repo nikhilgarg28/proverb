@@ -118,6 +118,35 @@ pub(super) fn array_length(
 /// knows the length of.
 const WRITTEN: &str = "List.replicate";
 
+/// A symbolic index cannot reduce by computation. Use get_replicate
+/// when the *current* contents are definitionally the repeated value.
+/// For non-Copy slots Core builds a literal list of independent Uninits.
+pub(super) fn repeated_read(
+    k: &k::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let (index, body) = super::term::pi(st, goal)?;
+    let (bound, body) = super::term::pi(st, body)?;
+    let [_, read, value] = args_of(st, body, "Eq")?;
+    let [elem, xs, i, h] = args_of(st, read, "List.get")?;
+    let [_, range, pair] = args_of(st, xs, "PSigma.fst")?;
+    let [_, _, contents, _] = args_of(st, pair, "PSigma.mk")?;
+    let View::Lam { body, .. } = st.tm_view(range) else {
+        return None;
+    };
+    let [_, _, n] = args_of(st, body, "Eq")?;
+    if [xs, n, value].into_iter().any(|t| has_loose(st, t)) {
+        return None;
+    }
+    let repeated = tm!(st, ["List.replicate" @[1] elem n value]);
+    super::search::same(k, st, l, contents, repeated).then(|| {
+        let proof = tm!(st, ["List.get_replicate" @[1] elem n value i h]);
+        super::search::lams(st, &[index, bound], proof)
+    })
+}
+
 /// `len(M, list) = n` with its proof, where `list` is `[x; n]` written out,
 /// after any writes to its elements and any ranges taken of it: `n` is a
 /// numeral. The kernel would count the elements to find it.
