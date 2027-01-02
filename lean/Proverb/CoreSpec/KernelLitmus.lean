@@ -5397,6 +5397,29 @@ def declarationScopeCases : List TraitCase :=
         (.var "r" .bool (.assign (loc "r")
           (.call { callee := .fn "g", types := [ownTy T], evidence := [.impl "family_own" [] [T] []] } [.val (.move (loc "x"))] [] ["q"] [])
           (.ret (.copy (loc "r")) [.term (v "q")])))) }
+  let snapOf (A : KTm) : KTy := .ty (.shapeTy (.scalar A))
+  -- `fn bad<; A: Type, x: A, y: A>() -> (bool; pf: @(model(x, Nat) === y))`: `model(x, Nat)` is `x`, and the body
+  -- binds `n` to a function that gives `y`
+  let reads (name n : String) : TraitCase :=
+    { name, expect := "core.check.join", sig := { ret := .owned .bool, gives := [("pf", .ty (eq boolTy F T))] }
+      fns := [get, ("bad", { generic := [("A", .ty (.sort 1)), ("x", snapOf (v "A")), ("y", .ty (v "A"))], ret := .owned .bool
+                             gives := [("pf", .ty (eq (v "A") (.model (v "x") (c "Nat")) (v "y")))] })]
+      bodies := [getBody, ("bad", .letE n (.ty (.pi (v "A") (v "A"))) (.lam (v "A") (v "y"))
+        (.ret (.const (.bool false)) [.term (refl (v "A") (v "y"))]))]
+      body := .letE "f" (snapOf boolTy) F (.var "r" .bool (.assign (loc "r")
+        (.call { callee := .fn "bad", indices := [boolTy, v "f", T] } [] [] ["q"] []) (.ret (.copy (loc "r")) [.term (v "q")]))) }
+  -- the same in one body, where a `Tag<1>` would become a `Tag<2>`
+  let rereads (name n : String) : TraitCase :=
+    { name, expect := "core.check.return", sig := { ret := .owned (tag (.nat 2)) }
+      fns := [get, ("one", { ret := .owned (tag (.nat 1)) })]
+      body := .letE "A" (.ty (.sort 1)) (c "Nat") (.letE "x" (snapOf (v "A")) (.nat 1)
+        (.var "r" (tag (.model (v "x") boolTy)) (.assign (loc "r") (.call { callee := .fn "one" } [] [] [] [])
+          (.letE n (.ty (.pi (c "Nat") (c "Nat"))) (.lam (c "Nat") (.nat 2)) (.ret (.move (loc "r")) []))))) }
+  let anyFlag : Ty := .any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0))
+  let opens (name : String) (U : Ty) (xs : List String) : TraitCase :=
+    { plain name "core.syntax.functions" with
+      fns := [get, ("f", { params := [("x", .shr, U)], ret := .owned .bool })]
+      bodies := [getBody, ("f", .openAny (loc "x") U xs [] yes)] }
   [ { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
@@ -5460,7 +5483,14 @@ def declarationScopeCases : List TraitCase :=
       traits := [loose { name := "", interface := star }] },
     { plain "an associated type's own parameter has the name of its trait's" with
       traits := [{ name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), indices := [("n", .ty boolTy)]
-                   assocs := ["A"], assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])] }] } ]
+                   assocs := ["A"], assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])] }] },
+    reads "a body binds the model reader of a logical parameter that is a type" "A::model_of",
+    reads "a body binds another name of a logical parameter that is a type" "A::other",
+    rereads "a body binds the model reader of a type that it defines" "A::model_of",
+    rereads "a body binds another name of a type that it defines" "A::other",
+    opens "an open has a name too many, which belongs to a type" anyFlag ["S", "T::x"],
+    opens "an open has a name too many, which is kept" anyFlag ["S", "final x"],
+    opens "an open of a value of another type has a name that belongs to a type" .bool ["T::x"] ]
 
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,

@@ -4298,6 +4298,10 @@ structure TypeDecls where
   structs : List StructDecl := []
   enums : List EnumDecl := []
   snaps : List SnapDecl := []
+  /-- Whether a variable is a type in scope, or an associated type of one: only
+  then is its `a::model_of` the function that reads a value's model. A body may
+  bind a value of that name for another `a`, such as a logical parameter. -/
+  isType : String → Bool := fun _ => true
 
 /-- The declaration of a named shape, with its variants' fields at its
 arguments. -/
@@ -4325,7 +4329,8 @@ def TypeDecls.variantsOf (D : TypeDecls) (s : Shape) (what : String) : Except St
   if d.isStruct then throw what
   return (d, vs)
 
-def Program.types (P : Program) : TypeDecls := { P with }
+def Program.types (P : Program) : TypeDecls :=
+  { P with isType := fun x => P.scope.any fun q => x == q.name || x.startsWith (q.name ++ "::") }
 
 /-- The shape of a term that names a struct or enum value, read from the
 context, or for a variable the term binds, from the binder's domain
@@ -4603,7 +4608,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
   | .scalar A => do
     -- a value of a type variable `a` at `a`'s model type is `a::model_of` of it
     if let .var x := A then
-      if names.contains (modelFnName x) then
+      if D.isType x && names.contains (modelFnName x) then
         return .app (here 0 (← lower D L names under (.var (modelFnName x)))) value
     let (.constant "PSigma" [1, 0], [a, b]) := EnumModel.spine type | return value
     let fst := kapps (kc "PSigma.fst" [1, 0]) [a, b, value]
@@ -4827,6 +4832,8 @@ under the binders of the parameters and of the fields before it, with the
 universe each is in. -/
 def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
     Except String (ProofKernel.Inductive × List Entry × List (List (KTerm × ProofKernel.Univ))) := do
+  -- its parameters are those that its declaration's types bring, and indices
+  let D := { D with isType := fun _ => true }
   let (names, es) := telescope D d.params
   unless names.length == d.params.length do
     throw s!"a parameter of the snapshot type of {d.name} has no type in the logic"
@@ -7554,26 +7561,27 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
-/-- Every name the statements bind, but for those of the types that an `open`
-brings (`Stmt.openedScope`). -/
-partial def stmtNames (s : Stmt KTm KTy) : List String :=
-  let go (s : Stmt KTm KTy) := stmtNames s
+/-- Every name the statements bind: to values, or with `types` to the types that
+each `open` brings, as it writes them. -/
+partial def stmtNames (s : Stmt KTm KTy) (types := false) : List String :=
+  let go (s : Stmt KTm KTy) := stmtNames s types
+  let values (xs : List String) := if types then [] else xs
   match s with
-  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: go s
-  | .assign _ (.call _ _ _ xs _) s => xs ++ go s
+  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => values [x] ++ go s
+  | .assign _ (.call _ _ _ xs _) s => values xs ++ go s
   | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .endE _ s | .clear _ s => go s
-  | .select _ _ _ h s => h :: go s
-  | .selectVal _ _ _ h xs s => h :: xs ++ go s
-  | .release _ xs s => xs ++ go s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ go s
-  | .enter v _ _ _ xs s => v :: xs ++ go s
-  | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ go a.2.2
-  | .casePlace _ _ h arms => h :: arms.flatMap fun a => go a.2
-  | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ go b ++ go s
+  | .select _ _ _ h s => values [h] ++ go s
+  | .selectVal _ _ _ h xs s => values (h :: xs) ++ go s
+  | .release _ xs s => values xs ++ go s
+  | .holdCall x _ _ _ xs _ s => values (x :: xs) ++ go s
+  | .enter v _ _ _ xs s => values (v :: xs) ++ go s
+  | .case _ h arms => values [h] ++ arms.flatMap fun a => values (a.2.1.getD []) ++ go a.2.2
+  | .casePlace _ _ h arms => values [h] ++ arms.flatMap fun a => go a.2
+  | .join _ xs ps b s => values (xs.map (·.var) ++ ps.map (·.1)) ++ go b ++ go s
   | .loop _ xs ps _ ys qs b s =>
-    (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ go b ++ go s
-  | .openAny _ _ _ ys b => ys ++ go b
+    values ((xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1)) ++ go b ++ go s
+  | .openAny _ _ xs ys b => (if types then xs else ys) ++ go b
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 
 /-- `FnChecks` for a function of the program, decided. The types that the
@@ -8414,7 +8422,7 @@ def sigNames (sig : FnSig KTm KTy) : List String :=
 /-- Every name a declaration of the program binds, with the declaration's. Those
 that a body gives to values are apart, last. -/
 def Program.names (P : Program) : List (String × List String × List String) :=
-  let ofBody (b : Stmt KTm KTy) := ((b.openedScope (logic P)).map (·.name), stmtNames b)
+  let ofBody (b : Stmt KTm KTy) := (stmtNames b (types := true), stmtNames b)
   P.sigs.map (fun f => (f.1, sigNames f.2, [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
     ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [])))
     ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))

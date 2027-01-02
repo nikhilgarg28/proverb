@@ -119,6 +119,10 @@ pub struct Scope<'a> {
     /// Without them a variable becomes the index of the binder its name
     /// names, which depends on how many binders it is under.
     pub vars: Option<&'a [Id]>,
+    /// How many of `names`, from the first, the types in scope bring. Only
+    /// among them is `a::model_of` the reader of the type `a`'s model: a body
+    /// may bind a value of that name for another `a` (`TypeDecls.isType`).
+    pub readers: usize,
 }
 
 /// What is kept between the terms lowered in one scope: each part they
@@ -1438,7 +1442,7 @@ impl Lo<'_> {
             ShapeView::Scalar { r#type } => {
                 if let View::Var { x } = self.st.tm_view(r#type) {
                     let reader = model_fn_name(self.st.name(x));
-                    if self.scope.names.contains(&reader) {
+                    if self.scope.names[..self.scope.readers].contains(&reader) {
                         let reader = mk::var(self.st, &reader);
                         let f = self.term_at(ctx, k, reader)?;
                         return Ok(mk::app(self.st, f, value));
@@ -1651,6 +1655,7 @@ mod tests {
             l: &[],
             names,
             vars: None,
+            readers: names.len(),
         };
         lower_id(st, &scope, &mut Memo::default(), t)
     }
@@ -1729,6 +1734,7 @@ mod tests {
                     l: &l,
                     names: &names,
                     vars: None,
+                    readers: names.len(),
                 };
                 let before = st.len();
                 let memo = &mut Memo::default();
@@ -1801,6 +1807,7 @@ mod tests {
                 l: &[],
                 names: &names,
                 vars: None,
+                readers: names.len(),
             };
             let kept = lower_id(st, &scope, &mut memo, t);
             match &kept {
@@ -1873,6 +1880,7 @@ mod tests {
                 l: &[],
                 names: &names[..length],
                 vars: Some(&vars[..length]),
+                readers: names[..length].len(),
             };
             for t in [t, terms[i / 2]] {
                 let known = memo.parts.contains_key(&(t.0, Ctx::OUTSIDE));
@@ -1906,6 +1914,7 @@ mod tests {
                 l: &l,
                 names: &names,
                 vars: None,
+                readers: names.len(),
             };
             let memo = &mut first.beside();
             let ty = lower_ty_id(st, scope, memo, &snapshot).unwrap();

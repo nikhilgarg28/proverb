@@ -2962,6 +2962,8 @@ struct Telescope {
     /// The context, entry by entry: first those that the type parameters
     /// bring.
     full: Followed,
+    /// How many entries the type parameters bring.
+    types: usize,
     /// How many entries of `full` have each name.
     placed: proverb_store::fx::FxMap<String, u32>,
     /// The names of the entries whose types the kernel represents: those
@@ -3016,6 +3018,7 @@ impl Telescope {
             l: self.full.entries(),
             names: &self.names,
             vars: Some(&self.vars),
+            readers: *self.before.get(self.types).unwrap_or(&self.names.len()),
         };
         (scope, ids)
     }
@@ -6018,6 +6021,7 @@ impl<'p> Kernel<'p> {
             l,
             names: &names,
             vars: None,
+            readers: names.len(),
         };
         let id = lower_id(st, &scope, &mut Memo::default(), t)?;
         Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
@@ -8705,8 +8709,14 @@ impl<'p> Kernel<'p> {
         if p == scope.len() {
             p += tele.full.shared(p, l, &marks);
         }
+        // An entry is kept only as what it was, a type parameter's or the
+        // judgement's own: what was lowered under it depends on that.
+        if tele.types != scope.len() {
+            p = p.min(tele.types).min(scope.len());
+        }
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
+        tele.types = scope.len();
         if p > scope.len() {
             tele.full.mark(scope.len(), &marks);
         }
@@ -10933,6 +10943,7 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
         l: &[],
         names,
         vars: None,
+        readers: names.len(),
     };
     lower_id(st, &scope, &mut Memo::default(), t)
 }
@@ -11291,6 +11302,7 @@ mod graph_tests {
                 l: &[],
                 names,
                 vars,
+                readers: names.len(),
             };
             let got = interned(&mut Ids::default(), env, &at(Some(&vars)), t);
             let expected = env.take_here(|st| lower_id(st, &at(None), &mut Memo::default(), t));
@@ -11663,6 +11675,7 @@ mod graph_tests {
                 l: &[],
                 names: &names,
                 vars: Some(&vars),
+                readers: names.len(),
             };
             let out = interned(&mut Ids::default(), env, &scope, t);
             assert_eq!(out, Ok(expected));
