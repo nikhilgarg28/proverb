@@ -203,17 +203,15 @@ def infer (ctx : Context) : Expr → Build Term
         return ← .blocked site "shadowed pattern name"
       let locals := (names.zip fields).zipIdx.map fun ((x,t),i) =>
         (x,t,subject.value.select k i)
-      -- Within the arm, reads of a matched variable have its pattern value.
-      let refined := match src with
-        | .var x =>
-          let v := if subject.sort == .bool then Value.boolean (k == "true")
-                   else .ctor k (locals.map fun (_,_,v) => v)
-          [(x, subject.sort, v)]
-        | _ => []
-      let branch ← infer {ctx with locals := locals ++ refined ++ ctx.locals} arm
-      results := results.push branch
-    let some first := results[0]? | return ← .blocked site "empty logical match"
-    let ts := results.toList
+      -- Arm facts do not escape into the finished term (logic.hole.equal).
+      let branch ← infer {ctx with locals := locals ++ ctx.locals} arm
+      results := results.push (k, branch)
+    -- Compare suspended matches in declaration order, independent of source order.
+    let tags := vs.map Prod.fst
+    let ts ← tags.mapM fun k => do
+      let some t := results.toList.lookup k | return ← .reject site
+      return t
+    let first :: _ := ts | return ← .blocked site "empty logical match"
     Build.test site (ts.all (·.sort == first.sort))
     let readings := (← choices ctx (subject :: ts)).filterMap fun
       | s :: bs => some (s.choose tags bs)
@@ -308,7 +306,11 @@ def Decl.calls (d : Decl) : List String :=
   | .prove l r a b => l.calls ++ r.calls ++ a.calls ++ b.calls
 
 def ordered (decls : List Decl) : Build Checked := do
-  let world := signatures decls
+  let (types, functions) := decls.partition fun d => match d.body with
+    | .variants _ => true
+    | _ => false
+  let world := signatures functions
+  Build.test (atType "declarations" "mod.names.collision") (types.map Decl.name).Nodup
   typeCheck "declarations" {node := .declarations, world} ["distinct declarations"] [modNamesCollision]
   for d in decls do
     for name in d.calls do
@@ -329,9 +331,9 @@ def ordered (decls : List Decl) : Build Checked := do
     for t in types do
       if let .named x := t then
         Build.test (atType d.name "mod.names.lookup") ((enums.lookup x).isSome)
-  let mut pending := decls
+  let mut pending := functions
   let mut checked : Checked := {}
-  for _ in [:decls.length] do
+  for _ in [:functions.length] do
     -- Self-calls are checked in the body. A cycle between declarations cannot progress.
     let some next := pending.find? (fun d => d.calls.all fun name =>
         name == d.name || (checked.dependencies.lookup name).isSome)

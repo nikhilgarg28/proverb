@@ -10,7 +10,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 KNOWN = {"both_layers", "chain_in", "in_argument", "mixed", "turned"}
-REFUSED = {"leak_fact", "cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
+REFUSED = {"arm_fact", "lexgrow", "leak_fact", "cycle", "duplicate_arg", "duplicate_fn", "proof_as_bool", "unknown_arg", "unknown_fn"}
 
 
 def generate(seed):
@@ -70,7 +70,7 @@ def compare(args, work, evaluate):
     cases = generated + [(p.stem, p.read_text(), "reject" if p.stem in REFUSED else "accept")
                          for p in fixtures]
     _, rows, _ = evaluate(args, work, [source for _, source, _ in cases])
-    failed = not (KNOWN | REFUSED) <= {path.stem for path in fixtures}
+    failed = not (KNOWN | REFUSED | {"shared_name", "arm_order"}) <= {path.stem for path in fixtures}
     for (name, _, expected), row in zip(cases, rows, strict=True):
         row["fixture"] = name
         row["expected"] = expected
@@ -80,6 +80,9 @@ def compare(args, work, evaluate):
         if (name == "leak_fact" and row["result"] == "different" and row["model"] == "reject"
                 and row["detail"] == ["logic.unfold.scope"] and row["compiler"]["verdict"] == "accept"):
             row.update(result="known-difference", reason="issues/written-unfolding-comparison.md")
+        if (name == "lexgrow" and row["result"] == "different" and row["model"] == "reject"
+                and row["detail"] == ["logic.fn.total"] and row["compiler"]["verdict"] == "accept"):
+            row.update(result="known-difference", reason="issues/recursive-logic-comparison.md")
         family, _, bit = name.rpartition("_")
         if bit in {"true", "false"} and row["result"] == "different":
             driver = row["compiler"]["driver"]

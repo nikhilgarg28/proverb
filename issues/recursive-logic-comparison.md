@@ -51,6 +51,33 @@ P0312 for the first and accepts the second. Both equalities are true
 on evaluation. The difference concerns what a hole can use from a
 single written opening.
 
+## Open question for Nikhil: may two parameters decrease in order?
+
+```rust
+#[derive(Logical)]
+enum Chain {
+    End,
+    Link(bool, Chain),
+}
+
+logic fn f(x: Chain, y: Chain) -> bool {
+    match x {
+        Chain::End => match y {
+            Chain::End => true,
+            Chain::Link(a, b) => f(x, b),
+        },
+        Chain::Link(a, b) => f(b, Chain::Link(a, y)),
+    }
+}
+```
+
+Rust accepts `lexgrow`. Lean refuses it under `logic.fn.total` because
+`logic.fn.total.nested` requires one parameter to decrease at every
+recursive call. The first call keeps `x` and shortens `y`. The second
+shortens `x` but grows `y`. The pair decreases lexicographically, so
+the function terminates. Should the rule also allow this ordering?
+The fixture records the difference pending Nikhil’s decision.
+
 ## Log
 
 ### 2027-01-02, PR #1354

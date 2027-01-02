@@ -107,4 +107,12 @@ private def head : Decl :=
 #guard accepts [chain, head, ⟨"payload", [], .equalityHole
     (.call "head" [link endValue] true) (.numeral 7)⟩]
 
+#guard accepts [chain, {head with name := "Chain"}]
+#guard !accepts [chain, chain]
+#guard !accepts [chain, head, head]
+#guard match outcome (.equalityHole (boolCases (.var "x") (.var "x") (.var "x"))
+    (boolCases (.var "x") (.boolean false) (.boolean true))) with
+  | .reject n => n.rule == "logic.unfold.scope"
+  | _ => false
+
 end Reference.Shared.LogicFunctions.Tests
