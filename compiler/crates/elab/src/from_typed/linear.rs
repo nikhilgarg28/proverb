@@ -48,10 +48,10 @@ use proverb_store::terms::{Store, Sym};
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
-const FACTS: usize = 32;
-const ATOMS: usize = 32;
+const FACTS: usize = 96;
+const ATOMS: usize = 96;
 const SPLITS: usize = 3;
-const ROWS: usize = 256;
+const ROWS: usize = 4096;
 /// The largest coefficient or constant, in bits: well above the 129 that
 /// `u128` and `i128` bounds need.
 const BITS: u64 = 512;
