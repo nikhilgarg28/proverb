@@ -6,14 +6,14 @@ fn payload<T: ?Discard>(p: &mut Slot<T>) -> (out: &mut T)
     needs(@(match p { Slot::Full(_) => true, Slot::Empty => false }))
     gives(@(p === Slot<T>::Full(out)),
           @(final!(p) === Slot<T>::Full(out))) {
-    match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } //~ error[P0312]: no fact in scope proves what this needs
+    match &mut *p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } //~ error[P0312]: no fact in scope proves what this needs
 }
 fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> (old: T)
     needs(@(match p { Slot::Full(_) => true, Slot::Empty => false }))
     gives(@(p === Slot<T>::Full(old)), @(final!(p) === Slot<T>::Full(next))) {
-    let view = &mut payload(&mut p);
-    let saved = view;
-    view = next;
+    let view = &mut *payload(p);
+    let saved = *view;
+    *view = next;
     saved
 }
 #[derive(!Discard)] struct Ticket { code: u32 }

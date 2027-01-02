@@ -907,13 +907,42 @@ shapes, whether whole, partly moved, or moved-out, it merges as unavailable.
 It supplies no content variable or fact and cannot be one of the join's
 listed whole places until initialized on every path. A local that every
 jump leaves partly moved in one shape (the same fields opened, moved-out in
-the same places and whole in the same places) enters `s1` in that shape,
-each whole component at a fresh logical variable of its snapshot type,
-about which nothing is known. The same rule applies to the breaks that
-reach a loop exit ([core.check.loop](#checking-statements)). The checker
-finds the shape from the jumps, as it
-finds the locals that merge as unavailable, so the statement does not
+the same places and whole in the same places) enters `s1` in that shape.
+The checker infers the shape from the jumps. The statement does not
 write it.
+
+Choose each component's type and term together in declaration order.
+Use the resulting terms of earlier siblings. For each whole component,
+choose its type by the first applicable rule.
+
+1. If every sibling named by the declared type is whole and the actual
+   type at every jump is structurally the declared type instantiated
+   with that jump's sibling terms, instantiate the declared type with
+   the resulting sibling terms.
+2. Otherwise, if every jump supplies the same actual type structurally
+   and all its free names are in scope at the statement, keep that type.
+   It may describe an earlier value of a sibling.
+3. Otherwise a component of a logical type becomes unavailable as if
+   moved out. It supplies no term. For any other type reject the merge.
+   In particular, a permission cannot disappear this way.
+
+For a component still whole, follow its field path in the state at
+the `join` statement, projecting from a whole ancestor where necessary.
+Keep its term exactly when it exists there, every jump supplies that
+same term at that path, and the chosen type is structurally identical
+to the type of that term at the statement. Compare terms structurally
+with the same bindings for their free variables. A proof of equality
+does not suffice. Otherwise use a fresh logical variable of the chosen
+snapshot type, with no fact about its value.
+
+A moved-out component has no term. For a field already moved out at
+every jump, use the declared type at the resulting sibling terms if
+all named siblings are whole. Otherwise use a common type in scope as
+in rule 2 if possible, and the declaration itself as a last resort.
+The checker still checks the field types at `pack`.
+
+No fact local to a jump enters `s1` by this rule. Apply the same tests
+at a loop exit ([core.check.loop](#checking-statements)).
 
 Where fields of a local are listed and not the local itself, the local has
 the same type and access at each jump as at the `join` statement, and each
@@ -936,8 +965,9 @@ current contents, and checks `t..` against the exit's parameter types. The
 checker merges the states at the breaks targeting this exit by
 [core.check.join](#checking-statements), even for a single break. A local
 left partly moved in the same shape on every break retains that shape
-after the loop. Its whole components have fresh logical variables and
-its moved components remain unavailable. The checker infers this shape
+after the loop. Compare each whole component on every break with its
+term at the loop statement, as in [core.check.join](#checking-statements).
+Moved components remain unavailable. The checker infers this shape
 from the breaks. Differing shapes must satisfy the ordinary join rules.
 Neither entry nor a `continue` participates in the exit merge. The head
 requirements above are unchanged. The same exit check applies to the
@@ -1166,9 +1196,11 @@ an `extern fn` type ([trust.abi.call](11-trust-and-c.md)).
 r[core.check.trait]
 A call `I::m<T, U..; t..>` is checked against the full trait application
 and the member's declaration with Self and trait arguments substituted.
-An abstract receiver uses its declared bound (including supertraits);
-a concrete receiver uses the independently checked unique implementation
-and must satisfy its bounds and logical-index constraints. The member's
+A declared bound, including a supertrait, takes precedence when it
+proves the full requirement. Otherwise the unique implementation must
+supply checked evidence for all its bounds and logical-index constraints.
+At an abstract receiver only a blanket implementation can supply such
+named evidence (`core.check.evidence`). The member's
 own generic arguments are checked too. Runtime members, logical members,
 laws and defaults share this selection. An implementation `impl<a..>`
 applies to a receiver and arguments its head matches, with each of `a..`

@@ -12,7 +12,7 @@ impl<T> Relay for T {
     fn relay<U>(&self, more: u32, _x: Option<U>) -> u32 {
         if more == 0 { return 0; }
         let next: Option<Wrap<U>> = None;
-        send(more.wrapping_sub(1), &self, next) //~ error[P0237]: relay and send lead back to each other at ever larger types
+        send(more.wrapping_sub(1), self, next) //~ error[P0237]: relay and send lead back to each other at ever larger types
     }
 }
 

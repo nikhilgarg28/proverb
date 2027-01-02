@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`add` needs `imm32(operand!(s))`, and 4294967296 does not fit"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

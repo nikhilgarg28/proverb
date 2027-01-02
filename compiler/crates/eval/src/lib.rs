@@ -10,7 +10,7 @@
 //! value, and a pointer is the index of a cell and a path into its value
 //! ([`Ref`]). There are no bytes and no addresses, so nothing a program
 //! does here can depend on a layout, apart from the constants `SizeOf`,
-//! `AlignOf` and `IsPointer`. Local storage charges are target independent.
+//! `OffsetOf`, `AlignOf` and `IsPointer`. Local storage charges are target independent.
 //!
 //! Only code erased for its exact types is run
 //! (`Specialization::AlwaysSpecialize`). The forms a shared generic body
@@ -19,38 +19,25 @@
 //!
 //! # The bounds
 //!
-//! * steps: one for each call entered, one for each turn of a loop, and
-//!   one for each scalar of a struct, enum or array that a read copies or
-//!   that an array of one repeated value is made of;
-//! * bytes: eight for each scalar the locals of the calls in progress can
-//!   hold ([`cells`]), the same on every target, so that whether a run is
-//!   over the bound does not depend on the target;
-//! * depth: the calls in progress.
-//!
-//! Every scalar that exists was made by a step or is written in the
-//! program, and a call costs its locals and not their sizes (storage
-//! nothing was written to is [`Val::Empty`], whatever its type). So the
-//! time and the memory of a run are bounded by its steps and the size of
-//! the program.
-//!
-//! # What is assumed of the program
-//!
-//! The program passed Core's checks. A pointer therefore never outlives
-//! the call whose local it names; the cells of a call that returned are
-//! reused, and a program that broke this rule would read another call's
-//! local. That is a wrong answer, never memory unsafety: this crate has no
-//! `unsafe`.
+//! Charge calls, loop turns, reached static storage and every node of
+//! copied aggregates. Between calls and loop turns, the function text
+//! bounds the number of instructions, locals and scalar reads. Each
+//! variable-size copy pays for its tree before it starts. Reserve space
+//! for every node in reached statics and live frames.
+//! The input must be checked specialized IR. Even so, check lifetimes on
+//! every indirect access, since a later call can reuse the same storage.
 
 pub mod expressions;
 mod prepare;
 mod prim;
 
-use proverb_codegen::native_layout::{self, Layout};
+use proverb_codegen::native_layout::{self, SelectedLayouts};
 use proverb_erase::{
     Arg, Index, IntegerValue, LocalId, Mode, Op, Operand, Overflow, Place, Program, Proj, Root,
     Stmt, StmtId, Type, TypeId, Value,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// One step of a path into a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +57,9 @@ pub enum Step {
 /// A place: a cell and a path into its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {
+    /// Monotonic cell identity, matching TreeRun even when a slot is reused.
     pub cell: usize,
+    slot: usize,
     pub path: Vec<Step>,
 }
 
@@ -85,9 +74,9 @@ pub enum Val {
     Unit,
     /// The address of a function: its index.
     Fn(usize),
-    Ref(Box<Ref>),
+    Ref(Arc<Ref>),
     /// A slice: `len` elements from `lo` of the array at a place.
-    Slice(Box<Ref>, u64, u64),
+    Slice(Arc<Ref>, u64, u64),
     Struct(Vec<Val>),
     Enum(u32, Vec<Val>),
     Array(Vec<Val>),
@@ -193,11 +182,11 @@ fn refused<T>(form: &str) -> Run<T> {
 
 static EMPTY: Val = Val::Empty;
 
-/// The scalars in a value.
-fn scalars(v: &Val) -> u64 {
+/// Count every node, including the tag of a variant with no payload.
+fn nodes(v: &Val) -> u64 {
     match v {
         Val::Struct(vs) | Val::Enum(_, vs) | Val::Array(vs) => {
-            vs.iter().map(scalars).fold(0, u64::saturating_add)
+            vs.iter().map(nodes).fold(1, u64::saturating_add)
         }
         Val::Made { scalars, .. } => *scalars,
         Val::Pack { len, .. } => u64::from(*len),
@@ -206,19 +195,9 @@ fn scalars(v: &Val) -> u64 {
     }
 }
 
-/// What copying a value costs: its scalars if it is a struct, an enum or
-/// an array, and nothing if it is a scalar.
-fn weight(v: &Val) -> u64 {
-    match v {
-        Val::Struct(_)
-        | Val::Enum(..)
-        | Val::Array(_)
-        | Val::Made { .. }
-        | Val::Pack { .. }
-        | Val::Diagnostic { .. } => scalars(v),
-        _ => 0,
-    }
-}
+// A target-independent allowance for a Val, cell identity and vector storage.
+const NODE_BYTES: u64 = 64;
+const MAX_NESTING: usize = 16_384;
 
 /// What an operation needs to know of a scalar's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,39 +208,51 @@ enum Kind {
     Other,
 }
 
-/// The scalars a value of a type can hold: one for a number, `bool`,
-/// `char` or pointer, two for a slice, an enum's tag and its largest
-/// payload, and the sum over a struct's fields or an array's elements.
-fn cells(p: &Program, t: TypeId, known: &mut [Option<u64>]) -> u64 {
-    if let Some(n) = known[t.0] {
-        return n;
+/// Validate aggregate depth before recursive layout, initialization, cloning
+/// and drop. Memoize depth as well as size so sharing cannot hide a long path.
+fn shape(
+    p: &Program,
+    t: TypeId,
+    known: &mut BTreeMap<usize, (u64, usize)>,
+    level: usize,
+) -> Run<(u64, usize)> {
+    if level > 256 {
+        return Err(Stop::Over(Bound::Depth));
     }
-    let mut all = |ts: &mut dyn Iterator<Item = TypeId>| {
-        ts.map(|t| cells(p, t, known)).fold(0, u64::saturating_add)
+    if let Some(&pair) = known.get(&t.0) {
+        return Ok(pair);
+    }
+    let mut depth = 1;
+    let mut child = |u| {
+        let (n, d) = shape(p, u, known, level + 1)?;
+        depth = depth.max(1 + d);
+        Ok::<_, Stop>(n)
     };
-    let count = match &p.types[t.0] {
-        Type::Unit => 0,
-        Type::U32
-        | Type::Integer { .. }
-        | Type::Bool
-        | Type::Char
-        | Type::Float(_)
-        | Type::Pointer(_)
-        | Type::ForeignFn
-        | Type::FnPtr(..) => 1,
-        Type::Slice(_) => 2,
-        Type::Array(e, n) => cells(p, *e, known).saturating_mul(*n),
-        Type::Struct(s) => all(&mut p.structs[*s].fields.iter().map(|f| f.ty)),
-        Type::Enum(e) => p.enums[*e]
-            .variants
+    let n = match &p.types[t.0] {
+        Type::Array(e, n) => child(*e)?.saturating_mul(*n),
+        Type::Struct(i) => p.structs[*i]
+            .fields
             .iter()
-            .map(|v| all(&mut v.fields.iter().copied()))
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1),
+            .try_fold(0u64, |n, f| Ok::<_, Stop>(n.saturating_add(child(f.ty)?)))?,
+        Type::Enum(i) => {
+            let mut largest = 0;
+            for v in &p.enums[*i].variants {
+                let mut sum = 0u64;
+                for &u in &v.fields {
+                    sum = sum.saturating_add(child(u)?);
+                }
+                largest = largest.max(sum);
+            }
+            largest
+        }
+        _ => 0,
     };
-    known[t.0] = Some(count);
-    count
+    if depth > 256 {
+        return Err(Stop::Over(Bound::Depth));
+    }
+    let result = (n.saturating_add(1), depth);
+    known.insert(t.0, result);
+    Ok(result)
 }
 
 /// What is fixed for a function: the bytes of its locals, and which of
@@ -295,11 +286,15 @@ enum Flow {
 struct Machine<'p, 'h> {
     p: &'p Program,
     host: &'h mut dyn Host,
-    layouts: &'p [Layout],
-    shapes: &'p [Shape],
+    layouts: &'p SelectedLayouts,
+    slots: &'p BTreeMap<usize, usize>,
+    shapes: &'p BTreeMap<usize, Shape>,
     allowed: Option<&'p BTreeSet<usize>>,
     /// The statics, then the locals of each call in progress.
     cells: Vec<Val>,
+    identities: Vec<usize>,
+    next: usize,
+    nesting: usize,
     /// What is left of each bound.
     left: Budget,
     /// The least that was ever left of the bytes and of the depth.
@@ -318,31 +313,52 @@ pub struct Prepared<'p> {
 /// Metadata for one immutable program. Per-entry authority and mutable
 /// machine state are kept separate from layout and initializer work.
 struct Plan {
-    layouts: Vec<Layout>,
-    shapes: Vec<Shape>,
+    layouts: SelectedLayouts,
+    slots: BTreeMap<usize, usize>,
+    shapes: BTreeMap<usize, Shape>,
     statics: Vec<Val>,
+    static_nodes: u64,
 }
 
 impl<'p> Prepared<'p> {
     /// The source checker must already have accepted the code and supplied
     /// the exact indices of authorized bodyless functions after erasure.
-    pub fn new(p: &'p Program, entry: usize, supplied: impl FnMut(usize) -> bool) -> Run<Self> {
-        let allowed = prepare::admit(p, entry, supplied)?;
-        Self::build(p, entry, Some(allowed))
+    pub fn new(p: &'p Program, entry: usize, mut supplied: impl FnMut(usize) -> bool) -> Run<Self> {
+        Self::build(p, entry, Some(&mut supplied))
     }
 
-    fn build(p: &'p Program, entry: usize, allowed: Option<BTreeSet<usize>>) -> Run<Self> {
+    fn build(
+        p: &'p Program,
+        entry: usize,
+        supplied: Option<&mut dyn FnMut(usize) -> bool>,
+    ) -> Run<Self> {
+        let checked = supplied.is_some();
+        let reach = prepare::admit(p, entry, supplied)?;
+        let plan = Plan::new(p, &reach)?;
         Ok(Self {
             p,
             entry,
-            allowed,
-            plan: Plan::new(p)?,
+            allowed: checked.then_some(reach.functions),
+            plan,
         })
     }
 
-    /// Run on the current large-stack compiler worker. Use a fresh host for
-    /// each expansion. No per-use thread launch or layout computation.
+    /// Run with a fresh host on a worker sized for the nesting limit.
+    ///
+    /// Whoever turns the result into data must refuse two things in it that
+    /// are no error here: `Val::Empty`, storage that the function left
+    /// unwritten, where the type has bytes, and a `Val::Ref` or `Val::Slice` whose cell isn't one of the
+    /// program's statics, which is the address of a local of an ended call.
     pub fn evaluate(
+        &self,
+        args: Vec<Val>,
+        budget: Budget,
+        host: &mut (dyn Host + Send),
+    ) -> (Run<Val>, Budget) {
+        on_worker(move || self.evaluate_here(args, budget, host))
+    }
+
+    fn evaluate_here(
         &self,
         args: Vec<Val>,
         budget: Budget,
@@ -351,41 +367,74 @@ impl<'p> Prepared<'p> {
         let mut m = self
             .plan
             .machine(self.p, self.allowed.as_ref(), budget, host);
-        let result = m.call(self.entry, args);
+        let result = (|| {
+            let bytes = self.plan.static_nodes * NODE_BYTES;
+            if bytes > m.left.bytes {
+                return Err(Stop::Over(Bound::Bytes));
+            }
+            m.spend(self.plan.static_nodes)?;
+            m.left.bytes -= bytes;
+            m.low.bytes = m.left.bytes;
+            m.cells.clone_from(&self.plan.statics);
+            m.identities.extend(self.plan.slots.keys().copied());
+            m.call(self.entry, args)
+        })();
         (result, m.used(budget))
     }
 }
 
 impl Plan {
-    fn new(p: &Program) -> Run<Self> {
-        let mut known = vec![None; p.types.len()];
-        let layouts = native_layout::layouts(p).map_err(Stop::Stuck)?;
-        let shapes = p
-            .functions
-            .iter()
-            .map(|f| {
-                let mut by_reference = vec![false; f.locals.len()];
-                for param in &f.params {
-                    by_reference[param.local.0] = param.mode != Mode::Value;
-                }
+    fn new(p: &Program, reach: &prepare::Reach) -> Run<Self> {
+        let mut known = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
+        for &i in &reach.functions {
+            let f = &p.functions[i];
+            if f.body.is_none() {
+                continue;
+            }
+            let mut by_reference = vec![false; f.locals.len()];
+            for param in &f.params {
+                by_reference[param.local.0] = param.mode != Mode::Value;
+            }
+            let mut bytes = 0u64;
+            for l in &f.locals {
+                let (n, _) = shape(p, l.ty, &mut known, 0)?;
+                bytes = bytes.saturating_add(n.saturating_mul(NODE_BYTES));
+            }
+            shapes.insert(
+                i,
                 Shape {
-                    bytes: f
-                        .locals
-                        .iter()
-                        .map(|l| cells(p, l.ty, &mut known).saturating_mul(8))
-                        .fold(0, u64::saturating_add),
+                    bytes,
                     by_reference,
-                }
-            })
-            .collect();
+                },
+            );
+        }
+        let mut count = 0u64;
+        let mut slots = BTreeMap::new();
+        for &i in &reach.statics {
+            let (n, _) = shape(p, p.statics[i].ty, &mut known, 0)?;
+            count = count.saturating_add(n);
+            if count.saturating_mul(NODE_BYTES) > Budget::default().bytes {
+                return Err(Stop::Over(Bound::Bytes));
+            }
+            slots.insert(i, slots.len());
+        }
+        for &i in &reach.types {
+            shape(p, TypeId(i), &mut known, 0)?;
+        }
+        let layouts = native_layout::selected_layouts(p, reach.types.iter().copied().map(TypeId))
+            .map_err(Stop::Stuck)?;
         let mut prepared = Self {
             layouts,
+            slots,
             shapes,
             statics: Vec::new(),
+            static_nodes: count,
         };
         let mut host = NoHost;
         let mut m = prepared.machine(p, None, Budget::default(), &mut host);
-        for s in &p.statics {
+        for &i in &reach.statics {
+            let s = &p.statics[i];
             let mut scalars = s.init.iter();
             let mut tags = s.variants.iter();
             let v = m.initial(s.ty, &mut scalars, &mut tags)?;
@@ -409,9 +458,13 @@ impl Plan {
             p,
             host,
             layouts: &self.layouts,
+            slots: &self.slots,
             shapes: &self.shapes,
             allowed,
-            cells: self.statics.clone(),
+            cells: Vec::new(),
+            identities: Vec::new(),
+            next: p.statics.len(),
+            nesting: MAX_NESTING,
             left: budget,
             low: budget,
         }
@@ -491,6 +544,16 @@ impl<'p, 'h> Machine<'p, 'h> {
                     .collect::<Run<_>>()?;
                 Ok(Val::Enum(index as u32, fields))
             }
+            // A handle to a slice is an address and a length.
+            Type::Slice(_) => {
+                let (Some(at), Some(len)) = (init.next(), init.next()) else {
+                    return stuck("missing static initializer value");
+                };
+                match (self.constant(at)?.0, self.constant(len)?.0) {
+                    (Val::Ref(base), Val::Int(n)) => Ok(Val::Slice(base, 0, n as u64)),
+                    _ => stuck("a static slice other than an address and a length"),
+                }
+            }
             _ => match init.next() {
                 None => stuck("missing static initializer value"),
                 Some(Operand::Read(_)) => stuck("a static initialized by a read"),
@@ -509,8 +572,9 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(match o {
             Operand::ForeignFn(_) => return stuck("foreign function"),
             Operand::Address(s) => (
-                Val::Ref(Box::new(Ref {
+                Val::Ref(Arc::new(Ref {
                     cell: *s,
+                    slot: self.slots[s],
                     path: vec![],
                 })),
                 Kind::Other,
@@ -543,8 +607,14 @@ impl<'p, 'h> Machine<'p, 'h> {
             Operand::Bool(b) => (Val::Bool(*b), Kind::Bool),
             Operand::Char(c) => (Val::Char(*c), Kind::Char),
             Operand::Unit => (Val::Unit, Kind::Other),
-            Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t.0].size)), usize),
-            Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t.0].align)), usize),
+            Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t].size)), usize),
+            Operand::OffsetOf(t, field) => {
+                let Some(&offset) = self.layouts[t].fields.get(*field) else {
+                    return stuck("no such record field");
+                };
+                (Val::Int(offset.into()), usize)
+            }
+            Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t].align)), usize),
             Operand::IsPointer(t) => (Val::Bool(self.p.is_pointer(*t)), Kind::Bool),
             Operand::Read(_) => unreachable!("a read is not a constant"),
         })
@@ -554,7 +624,14 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// The part of a cell's value at a path.
     fn part(&self, r: &Ref) -> Run<&Val> {
-        let Some(mut v) = self.cells.get(r.cell) else {
+        Self::part_in(&self.cells, &self.identities, r)
+    }
+
+    fn part_in<'a>(cells: &'a [Val], identities: &[usize], r: &Ref) -> Run<&'a Val> {
+        if identities.get(r.slot) != Some(&r.cell) {
+            return stuck("a pointer to a local whose call has ended");
+        }
+        let Some(mut v) = cells.get(r.slot) else {
             return stuck("a pointer to a local whose call has ended");
         };
         for step in &r.path {
@@ -595,7 +672,10 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// Replace the part of a cell's value at a path.
     fn write(&mut self, r: &Ref, new: Val) -> Run<()> {
-        let Some(mut v) = self.cells.get_mut(r.cell) else {
+        if self.identities.get(r.slot) != Some(&r.cell) {
+            return stuck("a pointer to a local whose call has ended");
+        }
+        let Some(mut v) = self.cells.get_mut(r.slot) else {
             return stuck("a pointer to a local whose call has ended");
         };
         for step in &r.path {
@@ -643,14 +723,15 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// reference the caller's place.
     fn local(&self, fr: Frame, l: LocalId) -> Run<Ref> {
         let cell = fr.base + l.0;
-        if self.shapes[fr.function].by_reference[l.0] {
+        if self.shapes[&fr.function].by_reference[l.0] {
             match &self.cells[cell] {
                 Val::Ref(r) => Ok((**r).clone()),
                 _ => stuck("a parameter by reference that was not passed"),
             }
         } else {
             Ok(Ref {
-                cell,
+                cell: self.identities[cell],
+                slot: cell,
                 path: Vec::new(),
             })
         }
@@ -711,12 +792,16 @@ impl<'p, 'h> Machine<'p, 'h> {
             Root::Static(s) => (
                 Ref {
                     cell: s,
+                    slot: self.slots[&s],
                     path: Vec::new(),
                 },
                 self.p.statics[s].ty,
             ),
         };
         for proj in &p.path {
+            if r.path.len() >= 256 {
+                return Err(Stop::Over(Bound::Depth));
+            }
             match (proj, &self.p.types[t.0]) {
                 (Proj::Deref, Type::Pointer(u)) => {
                     let Val::Ref(to) = self.part(&r)? else {
@@ -767,8 +852,7 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     // --- values ---
 
-    /// An operand's value and kind. A read copies: it costs the weight of
-    /// what it copies.
+    /// Charge the full tree before cloning any part of it.
     fn operand(&mut self, fr: Frame, o: &Operand) -> Run<(Val, Kind)> {
         let Operand::Read(p) = o else {
             return self.constant(o);
@@ -776,18 +860,22 @@ impl<'p, 'h> Machine<'p, 'h> {
         // A read of a local that is not a parameter by reference, the
         // common case, makes no path.
         let (v, t) = match (p.root, p.path.is_empty()) {
-            (Root::Local(l), true) if !self.shapes[fr.function].by_reference[l.0] => {
+            (Root::Local(l), true) if !self.shapes[&fr.function].by_reference[l.0] => {
                 (&self.cells[fr.base + l.0], self.local_type(fr, l))
             }
             _ => {
                 let (r, t) = self.place(fr, p)?;
-                (self.part(&r)?, t)
+                (Self::part_in(&self.cells, &self.identities, &r)?, t)
             }
         };
-        let cost = weight(v);
-        let v = v.clone();
-        self.spend(cost)?;
-        Ok((v, self.kind(t)))
+        if matches!(v, Val::Array(_) | Val::Struct(_) | Val::Enum(..)) {
+            self.left.steps = self
+                .left
+                .steps
+                .checked_sub(nodes(v))
+                .ok_or(Stop::Over(Bound::Steps))?;
+        }
+        Ok((v.clone(), self.kind(t)))
     }
 
     fn of_prim(out: prim::Out) -> Run<Val> {
@@ -805,7 +893,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             Value::Use(o) | Value::FloatBitConversion(o) => Ok(self.operand(fr, o)?.0),
             Value::Prim(op, mode, a, b) => {
                 let (a, ka) = self.operand(fr, a)?;
-                let (b, _) = self.operand(fr, b)?;
+                let (b, kb) = self.operand(fr, b)?;
                 // An operation's width is its operands'; a flag's result
                 // is a `bool`.
                 let width = if *mode == Overflow::Flag {
@@ -830,7 +918,15 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 match (width, a, b) {
                     (Kind::Int { bits, signed }, Val::Int(x), Val::Int(y)) => {
-                        Self::of_prim(prim::arith(*op, *mode, bits, signed, x, y))
+                        Self::of_prim(prim::arith(
+                            *op,
+                            *mode,
+                            bits,
+                            signed,
+                            x,
+                            y,
+                            matches!(kb, Kind::Int { signed: true, .. }),
+                        ))
                     }
                     (_, Val::Bool(x), Val::Bool(y)) => match op {
                         Op::BitAnd => Ok(Val::Bool(x && y)),
@@ -881,16 +977,14 @@ impl<'p, 'h> Machine<'p, 'h> {
             },
             Value::Struct(_, os) => Ok(Val::Struct(self.operands(fr, os)?)),
             Value::Enum(_, variant, os) => Ok(Val::Enum(*variant as u32, self.operands(fr, os)?)),
-            Value::Address(p) => Ok(Val::Ref(Box::new(self.place(fr, p)?.0))),
+            Value::Address(p) => Ok(Val::Ref(Arc::new(self.place(fr, p)?.0))),
             Value::Array(os) => Ok(Val::Array(self.operands(fr, os)?)),
             Value::ArrayRepeat(o) => {
                 let Type::Array(_, n) = self.p.types[dest.0] else {
                     return stuck("a repeated array assigned to a non-array");
                 };
                 let v = self.operand(fr, o)?.0;
-                // One step per element at least, so that a long array of
-                // values holding no scalar is not free to make.
-                self.spend(n.saturating_mul(scalars(&v).max(1)))?;
+                self.spend(n.saturating_mul(nodes(&v)))?;
                 Ok(Val::Array(vec![v; n as usize]))
             }
             Value::Range(p, lo, hi) => {
@@ -901,8 +995,25 @@ impl<'p, 'h> Machine<'p, 'h> {
                 if lo > hi || hi > n {
                     return stuck("a range outside its sequence");
                 }
-                Ok(Val::Slice(Box::new(base), first + lo, hi - lo))
+                Ok(Val::Slice(Arc::new(base), first + lo, hi - lo))
             }
+            Value::SliceData(p) => {
+                let (r, t) = self.place(fr, p)?;
+                let (mut base, first, _, elem) = self.sequence(r, t)?;
+                if self.p.types[dest.0] != Type::Pointer(elem) {
+                    return stuck("pointerCast");
+                }
+                // An empty slice still has a data pointer, possibly one past
+                // the array. Form the path without reading the element.
+                if base.path.len() >= 256 {
+                    return Err(Stop::Over(Bound::Depth));
+                }
+                base.path.push(Step::Element(first));
+                Ok(Val::Ref(Arc::new(base)))
+            }
+            Value::PointerAddress(_) => stuck("pointerAddress"),
+            Value::PointerTag(..) => stuck("pointerTag"),
+            Value::PointerClear(..) => stuck("pointerClear"),
             Value::Len(p, _) => {
                 let (r, t) = self.place(fr, p)?;
                 Ok(Val::Int(self.sequence(r, t)?.2.into()))
@@ -962,10 +1073,12 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let mut values = Vec::with_capacity(args.len());
                     for arg in args {
                         values.push(match arg {
-                            Arg::Value(o) => self.operand(caller, o)?.0,Arg::Moved(p)=>self.operand(caller,&Operand::Read(p.clone()))?.0,
+                            Arg::Value(o) => self.operand(caller, o)?.0,
+                            Arg::Moved(p) => {
+                                self.operand(caller, &Operand::Read(p.clone()))?.0
+                            }
                             Arg::Shared(place) => {
-                                let (at, _) = self.place(caller, place)?;
-                                self.part(&at)?.clone()
+                                self.operand(caller, &Operand::Read(place.clone()))?.0
                             }
                             Arg::Mutable(_) => {
                                 return stuck(format!(
@@ -985,7 +1098,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 None => stuck(format!("a call of {}, which has no body", f.name)),
             };
         };
-        let bytes = self.shapes[g].bytes;
+        let bytes = self.shapes[&g].bytes;
         if self.left.depth == 0 {
             return Err(Stop::Over(Bound::Depth));
         }
@@ -1000,6 +1113,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             function: g,
             base: self.cells.len(),
         };
+        self.identities
+            .extend(self.next..self.next + f.locals.len());
+        self.next += f.locals.len();
         self.cells
             .extend(f.locals.iter().map(|l| match p.types[l.ty.0] {
                 Type::Unit => Val::Unit,
@@ -1012,7 +1128,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                         Arg::Value(o) => self.operand(caller, o)?.0,
                         Arg::Moved(p) => self.operand(caller, &Operand::Read(p.clone()))?.0,
                         Arg::Shared(place) | Arg::Mutable(place) => {
-                            Val::Ref(Box::new(self.place(caller, place)?.0))
+                            Val::Ref(Arc::new(self.place(caller, place)?.0))
                         }
                     };
                 }
@@ -1028,6 +1144,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
         let flow = self.exec(fr, body)?;
         self.cells.truncate(fr.base);
+        self.identities.truncate(fr.base);
         self.left.depth += 1;
         self.left.bytes += bytes;
         match flow {
@@ -1037,6 +1154,16 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     fn exec(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
+        if self.nesting == 0 {
+            return Err(Stop::Over(Bound::Depth));
+        }
+        self.nesting -= 1;
+        let flow = self.exec_stmt(fr, id);
+        self.nesting += 1;
+        flow
+    }
+
+    fn exec_stmt(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
         let p = self.p;
         match &p.functions[fr.function].statements[id.0] {
             Stmt::Block(ids) => {
@@ -1052,7 +1179,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // A whole local that is not a parameter by reference, the
                 // common case, makes no path.
                 if let Some(l) = place.as_local()
-                    && !self.shapes[fr.function].by_reference[l.0]
+                    && !self.shapes[&fr.function].by_reference[l.0]
                 {
                     let v = self.value(fr, self.local_type(fr, l), v)?;
                     self.cells[fr.base + l.0] = v;
@@ -1109,9 +1236,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             | Stmt::CompareExchange { .. }
             | Stmt::Fence(_)
             | Stmt::Wait(..)
-            | Stmt::Wake { .. } => refused("atomic"),
+            | Stmt::Wake { .. } => stuck("atomic"),
             Stmt::Start(_) | Stmt::End(_) => Ok(Flow::Normal),
-            Stmt::CopyBytes(..) => refused("copyBytes"),
+            Stmt::CopyBytes(..) => stuck("copyBytes"),
             Stmt::MoveBytes(..) => stuck("moveBytes"),
             Stmt::SetBytes(..) => stuck("setBytes"),
             Stmt::Free(_) => stuck("free"),
@@ -1129,12 +1256,10 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 }
 
-/// The stack of the thread a run is made on. A run nests one frame of this
-/// crate for each statement inside a statement and each call in progress,
-/// which the depth bound and the program's text bound; the memory is
-/// reserved, and used only as far as a run goes. It is sized for the depth
-/// bound of `macro.fn.code` with room to spare; a caller that raises that
-/// bound a thousandfold would need a larger stack.
+/// Live statements are bounded across all calls, including recursive ones.
+/// On unoptimized Linux aarch64, 512 calls with 30 nested statements
+/// used 83 MB and the first over-limit frame reached 86 MB. Allow room
+/// for larger frames on other hosts and for bounded value traversal.
 const STACK_BYTES: usize = 1 << 30;
 
 /// Run a function that takes no arguments on a thread of its own: its
@@ -1165,7 +1290,16 @@ pub fn run_with(
             Ok(m) => m,
             Err(stop) => return (Err(stop), nothing),
         };
-        prepared.evaluate(args, budget, host)
+        prepared.evaluate_here(args, budget, host)
+    };
+    on_worker(on_thread)
+}
+
+fn on_worker(on_thread: impl FnOnce() -> (Run<Val>, Budget) + Send) -> (Run<Val>, Budget) {
+    let nothing = Budget {
+        steps: 0,
+        bytes: 0,
+        depth: 0,
     };
     std::thread::scope(|s| {
         match std::thread::Builder::new()
@@ -1207,10 +1341,15 @@ pub fn run_main_counted(p: &Program, budget: Budget) -> (String, Budget) {
         return ("stuck: no function main".into(), nothing);
     };
     let (result, used) = run(p, main, budget);
-    let text = match result {
+    (render(p, main, &result), used)
+}
+
+/// Render a completed attempt without running it again.
+pub fn render(p: &Program, main: usize, result: &Result<Val, Stop>) -> String {
+    match result {
         Ok(v) => {
             let mut out = Vec::new();
-            leaves(p, p.functions[main].result, &v, &mut out);
+            leaves(p, p.functions[main].result, v, &mut out);
             match out[..] {
                 [(Val::Int(n), Type::Integer { bits, signed: true })] => {
                     format!("returns {}", prim::form(*bits, true, *n) as i128)
@@ -1227,8 +1366,7 @@ pub fn run_main_counted(p: &Program, budget: Budget) -> (String, Budget) {
         Err(Stop::Over(Bound::Steps)) => "over the bound on steps".into(),
         Err(Stop::Over(Bound::Bytes)) => "over the bound on bytes".into(),
         Err(Stop::Over(Bound::Depth)) => "over the bound on nested calls".into(),
-    };
-    (text, used)
+    }
 }
 
 /// The scalars of a result with their types, in order.

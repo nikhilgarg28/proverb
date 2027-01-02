@@ -27,7 +27,7 @@ fn total<T: Show>(x: &T) -> u32 {
 }
 
 fn twice<T: Show>(x: &T) -> u32 {
-    total(&x) + total(&x)
+    total(x) + total(x)
 }
 
 fn run() -> u32 {

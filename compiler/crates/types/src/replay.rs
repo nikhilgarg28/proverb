@@ -1193,9 +1193,10 @@ impl Revisions {
                 );
                 named.push(header.named);
             }
-            // a local function's header is part of its enclosing function's
-            // text (`Place::Body`); these keep the older keys sound
-            for &index in &names.local_functions {
+            // the header of a function or a constant in a block is part of its
+            // enclosing function's text (`Place::Body`); these keep the older
+            // keys sound
+            for &index in names.local_functions.iter().chain(&names.local_constants) {
                 let decl = file.parsed.tree.node(index);
                 let mut header = Hasher::new();
                 project(
@@ -1504,10 +1505,8 @@ impl Revisions {
         let file = resolved.world.file(file_id);
         let root = file.parsed.tree.root();
         let full = || self.content(resolved, file_id, root);
-        if !resolved.files[file_id.0 as usize]
-            .local_functions
-            .is_empty()
-        {
+        let names = &resolved.files[file_id.0 as usize];
+        if !names.local_functions.is_empty() || !names.local_constants.is_empty() {
             return full();
         }
         let mut hash = Hasher::new();
@@ -1662,7 +1661,10 @@ pub(crate) struct CheckedBody {
     pats: Vec<(u32, Ty)>,
     scopes: Vec<(u32, ScopeEntry)>,
     locals: Vec<(u32, BodyLocal)>,
+    /// The steps of a chain stand in order, at one node.
     calls: Vec<EncodedCall>,
+    /// The types between the steps of each chain.
+    chains: Vec<(u32, Vec<Ty>)>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     passed_names: Vec<crate::check::PassedName>,
@@ -1865,8 +1867,18 @@ pub(crate) fn encode_body(
             ))
         })
         .collect::<Option<_>>()?;
+    let chains = sorted(&body.chains)
+        .into_iter()
+        .map(|(&index, steps)| Some((node(index)?, steps.iter().map(|&(_, t)| ty(t)).collect())))
+        .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
+        .flat_map(|(index, last)| {
+            let earlier = body.chains.get(index).into_iter().flatten();
+            (earlier.map(|(call, _)| call))
+                .chain([last])
+                .map(move |call| (index, call))
+        })
         .map(|(&index, call)| {
             if !call.callback_inputs.is_empty() {
                 return None;
@@ -2029,6 +2041,7 @@ pub(crate) fn encode_body(
         scopes,
         locals,
         calls,
+        chains,
         implementations,
         call_input_indices,
         passed_names,
@@ -2076,6 +2089,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        chains,
         call_input_indices,
         passed_names,
         builtins,
@@ -2217,7 +2231,7 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
-    let calls: FastMap<u32, BodyCall> = calls
+    let calls: Vec<(u32, BodyCall)> = calls
         .into_iter()
         .map(
             |(index, function, arguments, impls, contract, output_names, agreements)| {
@@ -2325,6 +2339,14 @@ pub(crate) fn decode_body(
         .map(|(&node, c)| (node, c.function))
         .chain(producer)
         .collect();
+    let between = chains
+        .into_iter()
+        .map(|(index, types)| {
+            let types = types.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            Some((node(index)?, types))
+        })
+        .collect::<Option<_>>()?;
+    let (calls, chains) = crate::check::separate_chains(calls, between);
     let body = Some(Body {
         local: into.into_local(),
         exprs,
@@ -2333,6 +2355,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        chains,
         implementations,
         call_input_indices,
         passed_names,

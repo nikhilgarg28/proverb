@@ -14,30 +14,30 @@ impl<T: AddAssign<u32>> Held<T> {
         needs(@(<T as AddAssign<u32>>::add_assign_ok(self.a, self.n)))
         gives(@(<T as AddAssign<u32>>::add_assign_ok(r, self.n)))
     {
-        self.a
+        &mut self.a
     }
 }
 
 fn get<T: Copy>(b: &Box<T, Malloc>) -> T {
-    b.*
+    **b
 }
 
 fn set<T: Copy>(b: &mut Box<T, Malloc>, y: T) {
-    b.* = y;
+    **b = y;
 }
 
 fn same<T: PartialEq>(b: &Box<T, Malloc>, y: &T) -> bool {
-    b.* == y
+    **b == *y
 }
 
 fn led<D: Deref<Target = u32> + ?Discard>(d: &D) -> u32 needs(&D::Needs) {
-    d.*
+    **d
 }
 
 fn add<T: AddAssign<u32> + Copy>(h: &mut Held<T>)
     needs(small: @(<T as AddAssign<u32>>::add_assign_ok(h.a, h.n)))
 {
-    h.at() += h.n;
+    *h.at() += h.n;
 }
 
 fn main() -> u32 needs(Heap, Abort) {

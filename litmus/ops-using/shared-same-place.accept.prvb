@@ -5,7 +5,7 @@
 use std::lifetime::Lend;
 
 fn both(x: &u32) -> bool {
-    using (x.lend(), x.lend()) as (a, b) {
+    using (*x.lend(), *x.lend()) as (a, b) {
         a.get() == b.get()
     }
 }

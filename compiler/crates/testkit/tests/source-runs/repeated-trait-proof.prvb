@@ -19,5 +19,5 @@ impl Read<u64> for bool {
     }
 }
 fn flag<T: Read<u64>>(t: &T) -> (r: u32) gives(@(r === T::value())) { t.read() }
-fn both<T: Read<u32> + Read<u64>>(t: &T) -> (result: u32) gives(@(result === <T as Read<u64>>::value())) { flag(&t) }
+fn both<T: Read<u32> + Read<u64>>(t: &T) -> (result: u32) gives(@(result === <T as Read<u64>>::value())) { flag(t) }
 fn main() -> u32 { let b = true; both(&b) }

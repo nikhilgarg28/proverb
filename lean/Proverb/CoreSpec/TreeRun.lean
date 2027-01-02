@@ -15,25 +15,22 @@ scalar, or a struct, an enum or an array of values. Every local of a call
 is a cell holding one value, and a pointer is the name of a cell and a
 path into its value. So what a pointer may reach is decided by the shape
 of values alone, and nothing here depends on a layout except
-the constants `sizeOf`, `alignOf` and `isPointer`. The local storage charge
+the constants `sizeOf`, `offsetOf`, `alignOf` and `isPointer`. The local storage charge
 is independent of the target layout.
 
 It runs only code erased for its exact types
 (`Policy.alwaysSpecialize`). The forms a shared generic body uses to move
 values whose size it does not know (`offset`, `slot`, `slotMark`,
-`copyBytes`, `slotRelease`) are refused. A cast to the same pointer type
+`slotRelease`) and representation copies (`copyBytes`) are refused. A cast to the same pointer type
 preserves its address. A change of referent is refused.
 
 ## The bounds
 
 A run has three bounds (`macro.fn.code`), each counted here:
 
-* *steps*: one for each call entered, one for each turn of a loop, and
-  one for each scalar of a struct, enum or array that a read copies or
-  that `arrayRepeat` writes;
-* *bytes*: eight for each scalar the locals of the calls in progress
-  can hold (`cells`), the same on every target;
-* *depth*: the calls in progress.
+* *steps*: calls, loop turns, reached statics and copied aggregate nodes;
+* *bytes*: 64 per tree node reserved for statics and live locals, independent of target;
+* *depth*: live calls. A separate ceiling bounds live statements across all calls.
 -/
 
 namespace Proverb.CoreSpec.TreeRun
@@ -98,11 +95,16 @@ structure Budget where
   depth : Nat := 512
 
 structure Mem where
-  /-- A cell that has ended holds nothing. -/
-  cells : Array (Option Val) := #[]
+  /-- Release ended frames without reusing their identities. -/
+  cells : Std.HashMap Nat Val := {}
+  next : Nat := 0
+  allowed : Option (Std.HashSet String) := none
   /-- The cell of each static. -/
   statics : List (String × Nat) := []
-  /-- What is left of each bound. -/
+  /-- Size and depth of named types. Sharing a field type many times must
+  not expand an exponential tree just to decide whether it fits. -/
+  shapes : Std.HashMap String (Nat × Nat) := {}
+  nesting : Nat := 16384
   left : Budget
   /-- The functions the compiler supplies: what a call of a function with
   no body gives, by its name and the values of its arguments, if the
@@ -135,18 +137,12 @@ def lay (P : IProgram) (t : IType) : M Layout :=
   | .ok l => pure l
   | .error e => stuck e
 
-/-- The scalars in a value. -/
-partial def scalars : Val → Nat
-  | .struct vs | .enum _ vs | .array vs => vs.foldl (fun n v => n + scalars v) 0
+/-- Count the root even for an empty array, struct or variant. A cursor over
+inputs counts its whole range, and a made value itself and its parts. -/
+partial def nodes : Val → Nat
+  | .struct vs | .enum _ vs | .array vs | .made _ vs => vs.foldl (fun n v => n + nodes v) 1
   | .pack _ n _ => n
-  | .made _ vs => vs.foldl (fun n v => n + scalars v) 1
   | _ => 1
-
-/-- What copying a value costs: its scalars if it is a struct, an enum or
-an array, and nothing if it is a scalar. -/
-def weight : Val → Nat
-  | v@(.struct _) | v@(.enum _ _) | v@(.array _) | v@(.made _ _) | v@(.pack ..) | v@(.binder ..) => scalars v
-  | _ => 0
 
 /-- A value of a type before anything is written to it. Nothing is made
 for the parts of a struct or an array: a call costs its locals, not their
@@ -157,11 +153,11 @@ def blank : IType → Val
 
 def alloc (v : Val) : M Nat := do
   let h ← get
-  set { h with cells := h.cells.push (some v) }
-  pure h.cells.size
+  set { h with cells := h.cells.insert h.next v, next := h.next + 1 }
+  pure h.next
 
 def free (c : Nat) : M Unit :=
-  modify fun h => { h with cells := h.cells.set! c none }
+  modify fun h => { h with cells := h.cells.erase c }
 
 /-- The part of a value at a path. -/
 def part (v : Val) : List Step → M Val
@@ -222,14 +218,18 @@ def withPart (v : Val) (new : Val) : List Step → M Val
 
 def cellOf (c : Nat) : M Val := do
   match (← get).cells[c]? with
-  | some (some v) => pure v
+  | some v => pure v
   | _ => stuck "a pointer to a local whose call has ended"
 
 def read (r : Ref) : M Val := do part (← cellOf r.cell) r.path
 
 def write (r : Ref) (v : Val) : M Unit := do
-  let new ← withPart (← cellOf r.cell) v r.path
-  modify fun h => { h with cells := h.cells.set! r.cell (some new) }
+  -- Relinquish the old root before updating so an unshared array can
+  -- be modified in place, even in a long loop.
+  let old ← cellOf r.cell
+  modify fun h => { h with cells := h.cells.erase r.cell }
+  let new ← withPart old v r.path
+  modify fun h => { h with cells := h.cells.insert r.cell new }
 
 def asNat : Val → M Nat
   | .int v => if v < 0 then stuck "a negative count" else pure v.toNat
@@ -276,6 +276,7 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Ref × IType) := do
       | some c, some (_, t, _) => pure (({ cell := c } : Ref), t)
       | _, _ => stuck s!"{x} is not a static"
   for proj in p.path do
+    if r.path.length ≥ 256 then throw (.over .depth)
     match proj, t with
     | .deref, .ptr u => do
       match ← read r with
@@ -298,32 +299,40 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Ref × IType) := do
     | _, _ => stuck "a projection the place's type does not have"
   pure (r, t)
 
-/-- The scalars a value of a type can hold: one for a number, `bool`,
-`char` or pointer, two for a slice, an enum's tag and its largest payload,
-and the sum over a struct's fields or an array's elements. -/
-partial def cells (P : IProgram) : IType → Nat
-  | .unit => 0
-  | .slice _ => 2
-  | .array t n => n * cells P t
-  | .struct n => match P.structs.lookup n with
-    | some fs => (fs.map fun f => cells P f.2).foldl (· + ·) 0
-    | none => 0
-  | .enum n => match P.enums.lookup n with
-    | some vs => 1 + (vs.map fun v => (v.2.map (cells P)).foldl (· + ·) 0).foldl max 0
-    | none => 0
-  | _ => 1
+/-- Space for a tree, including each container and the largest variant. -/
+partial def shape (P : IProgram) (t : IType) (level : Nat := 0) : M (Nat × Nat) := do
+  if level ≥ 256 then throw (.over .depth)
+  let key ← match t with
+    | .struct n => pure ("s" ++ n)
+    | .enum n => pure ("e" ++ n)
+    | .array u n =>
+      let (size, depth) ← shape P u (level + 1)
+      return (1 + n * size, 1 + depth)
+    | _ => return (1, 1)
+  if let some pair := (← get).shapes[key]? then
+    if level + pair.2 > 256 then throw (.over .depth)
+    return pair
+  let variants : List (List IType) := match t with
+    | .struct n => [((P.structs.lookup n).getD []).map Prod.snd]
+    | .enum n => ((P.enums.lookup n).getD []).map Prod.snd
+    | _ => []
+  let mut depth := 1
+  let mut size := 1
+  for fields in variants do
+    let mut count := 1
+    for u in fields do
+      let (c, d) ← shape P u (level + 1)
+      depth := max depth (d + 1)
+      count := count + c
+    size := max size count
+  modify fun h => { h with shapes := h.shapes.insert key (size, depth) }
+  return (size, depth)
 
 /-- The target's `usize`: `u32` on a 32-bit target. -/
 def usize (P : IProgram) : IType := Erase.wordIType P.word
 
-/-- An operand's value, and its type. A read copies: it costs the weight
-of what it copies. -/
-def operand (P : IProgram) (fr : Frame) : IOperand → M (Val × IType)
-  | .read p => do
-    let (r, t) ← placeOf P fr p
-    let v ← read r
-    spend (weight v)
-    pure (v, t)
+def constant (P : IProgram) : IOperand → M (Val × IType)
+  | .read _ => stuck "not a constant"
   | .foreignFn _ => stuck "foreign function"
   | .address x => do
     -- Static cells are allocated in declaration order, including forward references.
@@ -336,8 +345,23 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Val × IType)
   | .char c => pure (.char c, .char)
   | .unit => pure (.unit, .unit)
   | .sizeOf t => do pure (.int (← lay P t).size, usize P)
+  | .offsetOf t i => do
+    let some off := (← lay P t).fields[i]? | stuck "no such record field"
+    pure (.int off, usize P)
   | .alignOf t => do pure (.int (← lay P t).align, usize P)
   | .isPointer t => pure (.bool (isPointer P t), .bool)
+
+/-- An operand's value, and its type. A read copies: it costs the weight
+of what it copies. -/
+def operand (P : IProgram) (fr : Frame) : IOperand → M (Val × IType)
+  | .read p => do
+    let (r, t) ← placeOf P fr p
+    let v ← read r
+    match v with
+    | .struct _ | .array _ | .enum .. | .made .. | .pack .. | .binder .. => spend (nodes v)
+    | _ => pure ()
+    pure (v, t)
+  | o => constant P o
 
 def intType : IType → Option (Nat × Bool)
   | .u32 => some (32, false)
@@ -366,6 +390,8 @@ mutual
 
 partial def callFn (P : IProgram) (g : String) (actuals : Given) : M Val := do
   spend 1
+  if let some allowed := (← get).allowed then
+    unless allowed.contains g do stuck "call outside the admitted code"
   let f ← lookupFn P g
   let count := match actuals with
     | .operands args _ => args.length
@@ -378,7 +404,7 @@ partial def callFn (P : IProgram) (g : String) (actuals : Given) : M Val := do
       | .values vs => pure vs
       | .operands args caller => args.mapM fun
         | .moved p => return (← operand P caller (.read p)).1
-        | .shared p => return (← read (← placeOf P caller p).1)
+        | .shared p => return (← operand P caller (.read p)).1
         | .value o => return (← operand P caller o).1
         | _ => stuck s!"a call of {g}, which has no body, with an argument by reference"
     let h ← get
@@ -391,7 +417,7 @@ partial def callFn (P : IProgram) (g : String) (actuals : Given) : M Val := do
     | none => stuck s!"a call of {g}, which has no body"
   let types := f.locals.toArray.map (·.2)
   let mut bytes := 0
-  for t in types do bytes := bytes + 8 * cells P t
+  for t in types do bytes := bytes + 64 * (← shape P t).1
   let before ← get
   if before.left.depth == 0 then throw (.over .depth)
   if before.left.bytes < bytes then throw (.over .bytes)
@@ -501,9 +527,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Val
   | .arrayRepeat o => do
     let .array _ n := dest | stuck "a repeated array assigned to a non-array"
     let v := (← operand P fr o).1
-    -- One step per element at least, so that a long array of values
-    -- holding no scalar is not free to make.
-    spend (n * max 1 (scalars v))
+    spend (n * nodes v)
     pure (.array (Array.replicate n v))
   | .range p lo hi => do
     let (r, t) ← placeOf P fr p
@@ -512,6 +536,15 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Val
     let hi ← index fr hi
     if lo > hi || hi > n then stuck "a range outside its sequence"
     pure (.slice base.cell base.path (first + lo) (hi - lo))
+  | .sliceData p => do
+    let (r, t) ← placeOf P fr p
+    let (base, first, _, elem) ← sequence r t
+    if dest != .ptr elem then stuck "pointerCast"
+    if base.path.length >= 256 then throw (.over .depth)
+    pure (.ref base.cell (base.path ++ [.element first]))
+  | .pointerAddress _ => stuck "pointerAddress"
+  | .pointerTag .. => stuck "pointerTag"
+  | .pointerClear .. => stuck "pointerClear"
   | .len p _ => do
     let (r, t) ← placeOf P fr p
     let (_, _, n, _) ← sequence r t
@@ -523,14 +556,22 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Val
     let .ptr _ := t | stuck "pointerCast"
     let (r, fromTy) ← placeOf P fr p
     if fromTy != t then stuck "pointerCast"
-    read r
+    let v ← read r
+    pure v
   | .pointerCast _ _ => stuck "pointerCast"
   | .emptyPtr => stuck "emptyPtr"
   | .tryAlloc _ _ => stuck "tryAlloc"
   | .isNull _ => stuck "isNull"
   | .nullPtr => stuck "nullPtr"
 
-partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
+partial def exec (P : IProgram) (fr : Frame) (s : IStmt) : M Flow := do
+  if (← get).nesting == 0 then throw (.over .depth)
+  modify fun h => { h with nesting := h.nesting - 1 }
+  let flow ← execStmt P fr s
+  modify fun h => { h with nesting := h.nesting + 1 }
+  return flow
+
+partial def execStmt (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .block ss => do
     for s in ss do
       match ← exec P fr s with
@@ -567,12 +608,12 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .abort => throw .abort
   | .startE _ | .endE _ => pure .normal
-  | .atomic .. | .compareExchange .. | .fence .. => refused "atomic"
+  | .atomic .. | .compareExchange .. | .fence .. => stuck "atomic"
   | .unreachable => stuck "unreachable"
   | .moveBytes _ _ _ => stuck "moveBytes"
   | .setBytes _ _ _ => stuck "setBytes"
   | .free _ => stuck "free"
-  | .copyBytes _ _ _ => refused "copyBytes"
+  | .copyBytes _ _ _ => stuck "copyBytes"
   | .slotRelease _ => refused "slotRelease"
 
 partial def loop (P : IProgram) (fr : Frame) (l : Nat) (body : IStmt) : M Flow := do
@@ -588,7 +629,7 @@ end
 /-- Static values preserve the nested shape of the initializer. -/
 partial def initial (P : IProgram) (t : IType) : IInit → M Val
   | .value (.read _) => stuck "a static initialized by a read"
-  | .value o => return (← operand P { locals := #[], types := #[] } o).1
+  | .value o => return (← constant P o).1
   | .parts xs => do
     match t with
     | .struct n => do
@@ -598,6 +639,12 @@ partial def initial (P : IProgram) (t : IType) : IInit → M Val
     | .array e n => do
       if n != xs.length then stuck "a static with other than its array's elements"
       return .array (← xs.mapM (initial P e)).toArray
+    | .slice _ => do
+      -- A handle to a slice is an address and a length.
+      let [.value at_, .value n] := xs | stuck "a static slice other than an address and a length"
+      let (.ref c p, .int len) := ((← constant P at_).1, (← constant P n).1)
+        | stuck "a static slice other than an address and a length"
+      return .slice c p 0 len.toNat
     | _ => stuck "a static with parts its type does not have"
   | .variant v xs => do
     let .enum n := t | stuck "a static with a variant its type does not have"
@@ -606,10 +653,100 @@ partial def initial (P : IProgram) (t : IType) : IInit → M Val
     if ts.length != xs.length then stuck "a static with other than its variant's payload"
     return .enum v (← (xs.zip ts).mapM fun (x, u) => initial P u x).toArray
 
-def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init) => do
-    let c ← alloc (← initial P t init)
-    modify fun h => { h with statics := h.statics ++ [(name, c)] }
+/-- Direct calls and static dependencies of the entry. Keep function
+addresses separate: they are data, even in a static initializer. -/
+structure Reach where
+  functions : Std.HashSet String := {}
+  statics : Std.HashSet String := {}
+  indirect : Bool := false
+  deriving Inhabited
+
+inductive Work where
+  | call (name : String)
+  | storage (name : String)
+  | stmt (s : IStmt)
+  | init (v : IInit)
+  | op (o : IOperand)
+  | indirect
+
+def placeWork (p : IPlace) : List Work :=
+  match p.root with
+  | .local _ => []
+  | .static n => [.storage n]
+
+def argWork : IArg → List Work
+  | .value o => [.op o]
+  | .moved p | .shared p | .mutable p => placeWork p
+
+def valueWork : IValue → List Work
+  | .call n args => .call n :: args.flatMap argWork
+  | .callPtr o args => .indirect :: .op o :: args.flatMap argWork
+  | .address p | .sliceData p | .range p .. | .len p _ => placeWork p
+  | .struct _ os | .enum _ _ os | .array os => os.map Work.op
+  | .pointerTag a b | .pointerClear a b
+  | .prim _ _ a b | .offset a b | .slot a b | .tryAlloc a b => [.op a, .op b]
+  | .use o | .count _ o | .not o | .neg _ o | .floatBits o | .charConversion o
+  | .pointerAddress o | .convert _ o _ | .arrayRepeat o | .isNull o | .pointerCast o _ => [.op o]
+  | .slotMark | .emptyPtr | .nullPtr => []
+
+def stmtWork : IStmt → List Work
+  | .block ss => ss.map Work.stmt
+  | .assign p v => placeWork p ++ valueWork v
+  | .ite o a b => [.op o, .stmt a, .stmt b]
+  | .case o arms => .op o :: arms.map fun a => .stmt a.2.2
+  | .casePlace p arms => placeWork p ++ arms.map fun a => .stmt a.2
+  | .loop _ b => [.stmt b]
+  | .ret o | .slotRelease o | .free o => [.op o]
+  | .copyBytes a b c | .moveBytes a b c | .setBytes a b c => [.op a, .op b, .op c]
+  | .atomic _ _ old p v => placeWork p ++ old.toList.flatMap placeWork ++ v.toList.map Work.op
+  | .compareExchange _ _ a b c x y => [a,b,c].flatMap placeWork ++ [.op x, .op y]
+  | .brk _ | .cont _ | .startE _ | .endE _ | .unreachable | .abort | .fence _ => []
+
+partial def reachable (P : IProgram) (follow : Bool) (r : Reach) : List Work → Reach
+  | [] => r
+  | w :: rest =>
+    let more := match w with
+      | .call n =>
+        if r.functions.contains n then [] else
+          ((P.functions.find? (·.name == n)).bind (·.body)).toList.map Work.stmt
+      | .storage n =>
+        if r.statics.contains n then [] else
+          (P.statics.find? (·.1 == n)).toList.map fun s => Work.init s.2.2
+      | .stmt s => stmtWork s
+      | .init (.value o) => [.op o]
+      | .init (.parts xs) | .init (.variant _ xs) => xs.map Work.init
+      | .op (.read p) => placeWork p
+      | .op (.address n) => [.storage n]
+      | .op (.function n) => if follow then [.call n] else []
+      | .op (.foreignFn _) | .op (.u32 _) | .op (.integer ..) | .op (.bool _) | .op (.char _)
+      | .op .unit | .op (.sizeOf _) | .op (.alignOf _) | .op (.offsetOf ..)
+      | .op (.isPointer _) | .indirect => []
+    let next := match w with
+      | .call n => { r with functions := r.functions.insert n }
+      | .storage n => { r with statics := r.statics.insert n }
+      | .indirect => { r with indirect := true }
+      | _ => r
+    reachable P follow next (more ++ rest)
+
+def allocStatics (P : IProgram) (reach : Reach) : M Unit := do
+  -- Keep the original identities even when earlier statics are skipped.
+  let mut count := 0
+  for (name, t, _) in P.statics do
+    if reach.statics.contains name then count := count + (← shape P t).1
+  let bytes := 64 * count
+  if (← get).left.bytes < bytes then throw (.over .bytes)
+  spend count
+  modify fun h => { h with
+    next := P.statics.length
+    left := { h.left with bytes := h.left.bytes - bytes }
+    low := { h.low with bytes := h.left.bytes - bytes } }
+  for (name, t, init) in P.statics, c in [:P.statics.length] do
+    if reach.statics.contains name then
+      let v ← initial P t init
+      modify fun h => { h with
+        cells := h.cells.insert c v
+        statics := (name, c) :: h.statics }
+
 
 inductive Outcome where
   | returned (v : Val)
@@ -628,11 +765,14 @@ structure Used where
 /-- Run an entry in a fresh store, charging exactly the calls made by
 the erased program, including entry. -/
 def runObserved (observe : String → Bool) (P : IProgram) (entry : String) (args : List Val) (budget : Budget := {})
-    (host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none) : (Outcome × Used) × Array Val :=
+    (host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none)
+    (prepared : Bool := false) : (Outcome × Used) × Array Val :=
+  let direct := reachable P false {} [.call entry]
+  let reach := if !prepared && direct.indirect then reachable P true {} [.call entry] else direct
   let go : M Val := do
-    allocStatics P
+    allocStatics P reach
     callFn P entry (.values args)
-  match go.run { left := budget, host, observe } with
+  match go.run { left := budget, host, observe, allowed := if prepared then some direct.functions else none } with
   | .ok (v, h) => ((.returned v, {
       steps := budget.steps - h.left.steps
       bytes := budget.bytes - h.low.bytes
@@ -642,8 +782,9 @@ def runObserved (observe : String → Bool) (P : IProgram) (entry : String) (arg
   | .error (.over b) => ((.over b, {}), #[])
 
 def runEntry (P : IProgram) (entry : String) (args : List Val) (budget : Budget := {})
-    (host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none) : Outcome × Used :=
-  (runObserved (fun _ => false) P entry args budget host).1
+    (host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none)
+    (prepared : Bool := false) : Outcome × Used :=
+  (runObserved (fun _ => false) P entry args budget host prepared).1
 
 def runCounted (P : IProgram) (budget : Budget := {})
     (host : String → List Val → Option (Except String Val) := fun _ _ => none) : Outcome × Used :=
@@ -675,6 +816,30 @@ def render : Outcome → String
   | .over .bytes => "over the bound on bytes"
   | .over .depth => "over the bound on nested calls"
 
+/-- A lossless comparison alongside the scalar backend harness. Use the
+128-bit representation of integers and symbolic addresses. -/
+def pathText (path : List Step) : String := String.join (path.map fun
+  | .field i n => s!".{i}/{n}"
+  | .element i => s!"[{i}]"
+  | .payload v i => s!"@{v}.{i}")
+
+partial def whole : Val → String
+  | .empty => "_"
+  | .unit => "unit"
+  | .int n => toString (n % (2 ^ 128))
+  | .bool b => toString b
+  | .char c => s!"c{c}"
+  | .fn g => s!"fn{g.length}:{g}"
+  | .ref c p => s!"&{c}{pathText p}"
+  | .slice c p lo n => s!"&{c}{pathText p}:{lo}+{n}"
+  | .struct vs => "(" ++ String.intercalate "," (vs.toList.map whole) ++ ")"
+  | .enum v vs => s!"#{v}" ++ whole (.struct vs)
+  | .array vs => "[" ++ String.intercalate "," (vs.toList.map whole) ++ "]"
+
+def result : Outcome → Option String
+  | .returned v => some (whole v)
+  | _ => none
+
 /-! ## Forms no program of the corpus reaches -/
 
 /-- A slice of a slice starts where the outer slice starts, not at the
@@ -692,6 +857,18 @@ private def sliceOfSlice : IProgram := {
 
 #guard render (run sliceOfSlice) == "returns 42"
 
+private def sliceStart : IProgram := {
+  sliceOfSlice with functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("a", .array .u32 2), ("s", .slice .u32), ("p", .ptr .u32)],
+    body := some (.block [
+      .assign ⟨.local 0, []⟩ (.array [.u32 1, .u32 42]),
+      .assign ⟨.local 1, []⟩ (.range ⟨.local 0, []⟩ (.literal 1) (.literal 2)),
+      .assign ⟨.local 2, []⟩ (.sliceData ⟨.local 1, []⟩),
+      .ret (.read ⟨.local 2, [.deref]⟩)]) }] }
+
+#guard render (run sliceStart) == "returns 42"
+
 /-- A function that calls itself without end meets the bound on nested
 calls before any other. -/
 private def endless : IProgram := {
@@ -706,8 +883,8 @@ private def endless : IProgram := {
 #guard render (run endless { bytes := 400 }) == "over the bound on bytes"
 
 /-- A function with no body is the compiler's: here one that makes a
-value the run cannot look inside, which `main` copies twice (two steps
-each, one for the value and one for its part) after two calls. -/
+struct of two numbers, which `main` copies twice (three nodes each) after
+two calls. -/
 private def supplied : IProgram := {
   statics := [], structs := [], enums := [],
   functions := [
@@ -726,7 +903,7 @@ private def make : String → List Val → Option (Except String Val)
   | _, _ => none
 
 #guard render (run supplied) == "stuck: a call of make, which has no body"
-#guard (runCounted supplied {} make).2.steps == 6
+#guard (runCounted supplied {} make).2.steps == 8
 
 /-- A loop that never ends meets the bound on steps. -/
 private def spin : IProgram := {
@@ -738,8 +915,7 @@ private def spin : IProgram := {
 
 #guard render (run spin) == "over the bound on steps"
 
-/-- A long array of values holding no scalar costs a step per element, so
-making one meets the bound on steps before it is made. -/
+/-- Even unit elements occupy tree nodes. -/
 private def units : IProgram := {
   statics := [], structs := [], enums := [],
   functions := [{
@@ -747,7 +923,7 @@ private def units : IProgram := {
     locals := [("a", .array .unit 1073741824)],
     body := some (.block [.assign ⟨.local 0, []⟩ (.arrayRepeat .unit), .ret (.u32 0)]) }] }
 
-#guard render (run units) == "over the bound on steps"
+#guard render (run units) == "over the bound on bytes"
 
 /-- A size is the target's `usize`: a pointer takes 8 bytes on a 64-bit
 target and 4 on a 32-bit one. -/
@@ -762,7 +938,7 @@ private def pointerSize : IProgram := {
 #guard render (run { pointerSize with word := 32 }) == "returns 4"
 
 /-- The bound on bytes is the same on every target: a local of three
-pointers holds three scalars, 24 bytes on any target. -/
+pointers holds four nodes, 256 bytes on any target. -/
 private def threePointers : IProgram := {
   statics := [], structs := [], enums := [],
   functions := [{
@@ -770,12 +946,11 @@ private def threePointers : IProgram := {
     locals := [("a", .array (.ptr .u32) 3)],
     body := some (.block [.ret (.u32 0)]) }] }
 
-#guard render (run threePointers { bytes := 24 }) == "returns 0"
-#guard render (run threePointers { bytes := 23 }) == "over the bound on bytes"
-#guard render (run { threePointers with word := 32 } { bytes := 23 }) == "over the bound on bytes"
+#guard render (run threePointers { bytes := 256 }) == "returns 0"
+#guard render (run threePointers { bytes := 255 }) == "over the bound on bytes"
+#guard render (run { threePointers with word := 32 } { bytes := 255 }) == "over the bound on bytes"
 
-/-- Three scalar slots in two calls cost 24 bytes. Reading the array of
-two integers costs two more steps than entering the two functions. -/
+/-- Two calls and three copied array nodes. -/
 private def copyAndCall : IProgram := {
   statics := [], structs := [], enums := [],
   functions := [
@@ -791,12 +966,12 @@ private def copyAndCall : IProgram := {
         .assign ⟨.local 0, []⟩ (.use (.read ⟨.local 0, []⟩)),
         .ret (.read ⟨.local 0, [.element (.literal 1)]⟩)]) }] }
 
-private def exact : Budget := { steps := 4, bytes := 24, depth := 2 }
+private def exact : Budget := { steps := 5, bytes := 256, depth := 2 }
 #guard render (run copyAndCall exact) == "returns 9"
-#guard render (run copyAndCall { exact with steps := 3 }) == "over the bound on steps"
-#guard render (run copyAndCall { exact with bytes := 23 }) == "over the bound on bytes"
+#guard render (run copyAndCall { exact with steps := 4 }) == "over the bound on steps"
+#guard render (run copyAndCall { exact with bytes := 255 }) == "over the bound on bytes"
 #guard render (run copyAndCall { exact with depth := 1 }) == "over the bound on nested calls"
-#guard render (run copyAndCall { steps := 5, bytes := 25, depth := 3 }) == "returns 9"
+#guard render (run copyAndCall { steps := 6, bytes := 257, depth := 3 }) == "returns 9"
 
 private def nestedStatic : IProgram := {
   statics := [("a", .enum "E", .variant 0 [.parts [.value (.u32 23), .value (.u32 42)]])],
@@ -812,6 +987,9 @@ private def stopAt (body : IStmt) : IProgram := {
   functions := [{
     name := "main", cAbi := false, params := [], result := .u32, locals := [("p", .u32)],
     body := some body }] }
+
+#guard render (run { stopAt (.ret (.offsetOf (.struct "S") 1)) with
+  structs := [("S", [("b", .bool), ("x", .u32)])] }) == "returns 4"
 
 #guard render (run (stopAt .abort)) == "aborts"
 #guard render (run (stopAt .abort) { steps := 0 }) == "over the bound on steps"
@@ -834,5 +1012,44 @@ private def cast (t : IType) : IProgram := {
 
 #guard render (run (cast (.ptr .u32))) == "returns 42"
 #guard render (run (cast (.ptr .bool))) == "stuck: pointerCast"
+
+
+/-- A result outside the scalar ABI of the backend harness. Compare this
+entry with the prepared evaluator in xtask alongside the corpus. -/
+def aggregate : IProgram := {
+  statics := [("a", .array .u32 2, .parts [.value (.u32 23), .value (.u32 42)])]
+  structs := [("S", [("v", .enum "E"), ("p", .ptr .u32), ("s", .slice .u32),
+    ("u", .unit), ("empty", .u32), ("c", .char)])]
+  enums := [("E", [("A", [.array .u32 2])])]
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .struct "S",
+    locals := [("v", .enum "E"), ("p", .ptr .u32), ("s", .slice .u32), ("empty", .u32), ("out", .struct "S")],
+    body := some (.block [
+      .assign ⟨.local 0, []⟩ (.enum "E" 0 [.read ⟨.static "a", []⟩]),
+      .assign ⟨.local 1, []⟩ (.address ⟨.static "a", [.element (.literal 1)]⟩),
+      .assign ⟨.local 2, []⟩ (.range ⟨.static "a", []⟩ (.literal 1) (.literal 2)),
+      .assign ⟨.local 4, []⟩ (.struct "S" [.read ⟨.local 0, []⟩, .read ⟨.local 1, []⟩,
+        .read ⟨.local 2, []⟩, .unit, .read ⟨.local 3, []⟩, .char 97]),
+      .ret (.read ⟨.local 4, []⟩)]) }] }
+
+#guard result (run aggregate) == some "(#0([23,42]),&0[1],&0:1+1,unit,_,c97)"
+#guard nodes (.array (Array.replicate 5 (.enum 0 #[]))) == 6
+#guard nodes (.array (Array.replicate 4 (.array (Array.replicate 3 (.struct #[]))))) == 17
+#guard render (run aggregate { bytes := 128 }) == "over the bound on bytes"
+
+private def callback : IProgram := {
+  statics := [("cb", .ptr .unit, .value (.function "table")),
+    ("other", .array .unit 5000000, .parts [])]
+  structs := [], enums := []
+  functions := [
+    { name := "table", cAbi := false, params := [], result := .u32, locals := [],
+      body := some (.ret (.u32 7)) },
+    { name := "main", cAbi := false, params := [], result := .u32, locals := [("r", .u32)],
+      body := some (.block [.assign ⟨.local 0, []⟩ (.callPtr (.read ⟨.static "cb", []⟩) []),
+        .ret (.read ⟨.local 0, []⟩)]) }] }
+
+#guard render (run callback) == "returns 7"
+#guard render (runEntry callback "main" [] (prepared := true)).1 == "stuck: call outside the admitted code"
+#guard (runCounted callback).2.bytes == 128
 
 end Proverb.CoreSpec.TreeRun

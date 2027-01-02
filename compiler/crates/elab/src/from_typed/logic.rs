@@ -116,6 +116,9 @@ pub(super) struct Scope<'s> {
     /// due at the fn's result type.
     goal_is_type: bool,
     pub(super) openings: Vec<super::opening::Opening>,
+    /// The proofs already bound in a record declaration. In particular
+    /// an earlier bound can justify a projection in a later proposition.
+    pub(super) field_proofs: Vec<(String, c::TmTree)>,
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
     pub(super) prerequisites: Option<Vec<(u32, t::NodeId, c::TmTree)>>,
@@ -538,6 +541,7 @@ impl<'s> Scope<'s> {
             deciding: false,
             goal_is_type: false,
             openings: vec![],
+            field_proofs: vec![],
             prerequisites: None,
             stated: &[],
             inferred: vec![],
@@ -767,6 +771,8 @@ fn branch(
     )
 }
 
+/// The payload binders and the arm equation are the same for a
+/// written match on a snapshot and a union's observation of its bytes.
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
 pub(super) fn shape_type(s: c::ShapeTree) -> c::TmTree {
@@ -1098,7 +1104,9 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Float { .. } | t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => {
+                Sort::Other(ty)
+            }
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1216,6 +1224,7 @@ impl Types<'_> {
                     s: Arc::new(t_::positional("()", parts)),
                 })
             }
+            t::Ty::Float { .. } => self.model_type(node, ty),
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
@@ -2896,7 +2905,6 @@ impl Types<'_> {
             Some(g) => g,
             None => self.logical_type(e.node, e.ty)?,
         };
-        let whole = shape_type(shape.clone());
         let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
         for (variant, fields) in &variants {
@@ -2944,52 +2952,14 @@ impl Types<'_> {
             s.goal = proves.then(|| super::holes::shift(&result, nf + 1));
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
-            let at = c::TmTree::Variant {
-                s: Arc::new(shape.clone()),
-                v: variant.clone(),
-                values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
-            };
-            let mut minor = c::TmTree::Lam {
-                domain: Arc::new(self.equal(
-                    super::holes::shift(&whole, nf),
-                    super::holes::shift(&scrut, nf),
-                    at,
-                )),
-                body: Arc::new(body?),
-            };
-            for (_, field) in fields.iter().rev() {
-                minor = c::TmTree::Lam {
-                    domain: Arc::new(shape_type(field.clone())),
-                    body: Arc::new(minor),
-                };
-            }
-            minors.push(minor);
+            minors.push(self.shape_arm(&shape, &scrut, variant, fields, body?));
         }
-        let motive = c::tree::lam(
-            whole.clone(),
-            c::TmTree::Pi {
-                domain: Arc::new(self.equal(
-                    super::holes::shift(&whole, 1),
-                    super::holes::shift(&scrut, 1),
-                    c::TmTree::Bound { i: 0 },
-                )),
-                body: Arc::new(super::holes::shift(&result, 2)),
-            },
-        );
-        Ok(c::tree::app(
-            c::TmTree::Cases {
-                t: Arc::new(scrut.clone()),
-                r: Arc::new(motive),
-                u: if proves {
-                    0.into()
-                } else {
-                    self.scoped_level(&result)
-                },
-                s: Arc::new(shape),
-                arms: minors,
-            },
-            self.refl(whole, scrut),
-        ))
+        let level = if proves {
+            0.into()
+        } else {
+            self.scoped_level(&result)
+        };
+        Ok(self.shape_cases(shape, scrut, result, level, minors))
     }
 
     /// A `match` on the snapshot of a runtime struct: it has one
@@ -3625,11 +3595,14 @@ impl Types<'_> {
                     }
                 };
                 let formal = ty.subst(&sub);
+                // A type parameter's own field is read as its argument. Another
+                // type may have the same model as the argument, as `Ref<k, T>`
+                // has that of `T`, and is read by its own.
                 let bound =
                     matches!(&formal, T::Var { x } if replacements.iter().any(|r| r.0 == *x));
                 let written = (declared.as_ref())
-                    .filter(|_| !bound)
-                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)));
+                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)))
+                    .filter(|(_, u)| !(bound && matches!(u, c::Ty::Param { .. })));
                 let inner = match written {
                     Some((of, u)) => match self.own_part(node, u, of) {
                         Some(OwnPart::Reader(f)) => {
@@ -3756,7 +3729,12 @@ impl Types<'_> {
                 };
                 let mut at = self.generic_args(node, f, &callee, interface)?;
                 at.extend(indices.into_iter().map(|(_, t)| t));
-                Ok((t_::apps(self.logical_constant(f, &at), at), None))
+                // The remaining parameters are in the caller's context.
+                // In particular, a proof hole in `<[T] as FromBytes>::any`
+                // needs the domain after applying the element dictionaries.
+                let member = t_::apps(self.logical_constant(f, &at), at);
+                let ty = self.call_result(f, &member);
+                Ok((member, ty))
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
@@ -3969,6 +3947,9 @@ impl Types<'_> {
                 .map(|u| self.type_key(node, tr, *u))
                 .collect::<R<Vec<_>>>()
         };
+        // Use the same constructors as Kernel.typeIdOf. Lengths
+        // are atoms, const type arguments carry their own tag.
+        let number = |n: &t::LenKey| c::tree::app(c::tree::c("TypeId.Atom", &[]), len_tm(n));
         let flag = |b: bool| atom(b as u64);
         Ok(match self.d.ty(ty) {
             t::Ty::Param(a) => {
@@ -3995,6 +3976,10 @@ impl Types<'_> {
             t::Ty::Str => atom(6),
             t::Ty::Never => atom(7),
             t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, tr, *u)?]),
+            t::Ty::Array { elem, len } => {
+                spine(9, vec![self.type_key(node, tr, *elem)?, number(len)])
+            }
+            t::Ty::Const(n) => spine(12, vec![number(n)]),
             t::Ty::Static(u) => spine(13, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Slice(u) => spine(10, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Tuple(ts) => spine(11, keys(ts)?),
@@ -4127,8 +4112,21 @@ impl Types<'_> {
             args.push(self.image(node, *u)?);
         }
         for n in &iface.assocs {
-            // `Self::I::N` in the interface is `a::I::N` here.
-            args.push(self.assoc_term(node, a, tr, targs, n)?);
+            // The interface abstracts over unsized receivers too. In a
+            // default executable method Self has a runtime type binder,
+            // with the same size and fits bindings as any other parameter.
+            if let Some(extent) = self.extent_binding(a, n) {
+                args.push(extent);
+            } else if a == "Self" && interface.is_none() && n == super::RECEIVER_SIZE {
+                args.push(t_::lam(
+                    t_::var(a),
+                    super::receiver_layout_size(self.env.pointer_width, a),
+                ));
+            } else if a == "Self" && interface.is_none() && n == super::RECEIVER_FITS {
+                args.push(super::sized_fits(self.env.pointer_width, a));
+            } else {
+                args.push(self.assoc_term(node, a, tr, targs, n)?);
+            }
         }
         args.extend(iface.super_dicts_at(self.env, a));
         Ok((
@@ -4229,6 +4227,26 @@ impl Types<'_> {
                 type_vars(a).map(|x| t_::var(&x)),
                 &iface.super_dicts_at(self.env, a),
             ));
+        if let Some(extent) = self.extent_binding(a, n) {
+            return Ok(extent);
+        }
+        if n == super::RECEIVER_LAYOUT {
+            return Ok(t_::var(&k::layout_name(a)));
+        }
+        if n == super::RECEIVER_SIZE {
+            return Ok(if a == "Self" {
+                t_::var(super::RECEIVER_SIZE)
+            } else {
+                let snap = self.assoc_term(node, a, tr, args, super::RECEIVER_SNAPSHOT)?;
+                t_::lam(snap, super::receiver_layout_size(self.env.pointer_width, a))
+            });
+        }
+        if n == super::RECEIVER_FITS {
+            return Ok(if a == "Self" {
+                t_::var(super::RECEIVER_FITS)
+            } else {
+                super::sized_fits(self.env.pointer_width, a)
+            });
         }
         // Core fixes the receiver snapshot to the runtime parameter
         // itself (see `bound_on`). Projecting a fresh associated
@@ -4393,6 +4411,40 @@ impl Types<'_> {
             }
             if n == super::RECEIVER_SNAPSHOT {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
+                continue;
+            }
+            if n == super::RECEIVER_LAYOUT {
+                assocs.push(self.layout(node, i.self_ty)?);
+                continue;
+            }
+            if n == super::RECEIVER_SIZE {
+                let mut x = t_::bound(0);
+                let ty = i.byte_tail.unwrap_or(i.self_ty);
+                if i.byte_tail.is_some() {
+                    let t::Ty::Adt { path, .. } = self.d.ty(i.self_ty) else {
+                        return unsupported(node, "a byte tail without its record");
+                    };
+                    let Some((name, _)) = self
+                        .env
+                        .structs
+                        .get(self.d.path_of(*path))
+                        .and_then(|s| s.fields.last())
+                    else {
+                        return unsupported(node, "a byte tail without its field");
+                    };
+                    x = c::TmTree::Field {
+                        t: Arc::new(x),
+                        f: name.clone(),
+                    };
+                }
+                let body = self.measure_bytes(node, ty, x, false, false)?;
+                assocs.push(t_::lam(self.snapshot_type(node, i.self_ty)?, body));
+                continue;
+            }
+            if n == super::RECEIVER_FITS {
+                let ty = i.byte_tail.unwrap_or(i.self_ty);
+                let body = self.measure_bytes(node, ty, t_::bound(0), true, false)?;
+                assocs.push(t_::lam(t_::c("Nat", &[]), body));
                 continue;
             }
             if let Some((s, m)) = super::super_assoc(n) {
@@ -4636,7 +4688,11 @@ impl Types<'_> {
                 continue;
             }
             if self.takes_type_vars(path, a) {
-                out.extend(self.used_of(path, a).taken(type_vars(a)));
+                let uses = self.used_of(path, a);
+                out.extend(uses.taken(type_vars(a)));
+                if uses == Used::Storage {
+                    out.push(k::storage_name(a));
+                }
                 continue;
             }
             out.push(k::model_name(a));
@@ -5706,6 +5762,22 @@ impl Types<'_> {
                 self.model_of(e.node, *word, self.term(inner, s)?)
             }
             K::Model(inner) => self.model(inner, s),
+            K::Builtin { name, args } if name == "sequence.snapshot_index" => {
+                let [base, index] = args.as_slice() else {
+                    return unsupported(e.node, "a malformed snapshot index");
+                };
+                let t::Ty::Snap(ty) = self.d.ty(base.ty) else {
+                    return unsupported(e.node, "an index into a non-snapshot");
+                };
+                let (elem, len) = match self.d.ty(*ty) {
+                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Slice(elem) => (*elem, None),
+                    _ => return unsupported(e.node, "a snapshot without elements"),
+                };
+                let value = self.term(base, s)?;
+                let i = self.term(index, s)?;
+                self.element(e.node, elem, len, value, i, s)
+            }
             // Array snapshots are dependent pairs. Both projections
             // are ordinary terms checked by the proof kernel.
             K::Builtin { name, args }
@@ -5821,6 +5893,11 @@ impl Types<'_> {
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
             // fields the logical values given, in declaration order
             // (`types.logical.snapshot`)
+            K::Repeat { value, len } => Ok(t_::array_repeated(
+                self.logical_type(value.node, value.ty)?,
+                len_tm(len),
+                self.term(value, s)?,
+            )),
             K::Struct {
                 fields, base: None, ..
             } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
@@ -6123,7 +6200,11 @@ impl Types<'_> {
                         };
                         Ok(t_::list_len(
                             e_ty.clone(),
-                            t_::slice_list(self.env.pointer_width, e_ty, at),
+                            if matches!(ty, t::Ty::Str) {
+                                t_::text_list(self.env.pointer_width, at)
+                            } else {
+                                t_::slice_list(self.env.pointer_width, e_ty, at)
+                            },
                         ))
                     }
                     _ => unsupported(e.node, "the length of a non-sequence in logic"),
@@ -6413,6 +6494,11 @@ impl Types<'_> {
             _ => path,
         };
         let (ty, args) = match (head, self.member_at_bound(path, value)) {
+            // a definition opened where it is called says its type itself
+            // (`specialized_lambda`)
+            (c::TmTree::LetE { ty, body, .. }, _) if **body == (c::TmTree::Bound { i: 0 }) => {
+                ((**ty).clone(), spine)
+            }
             (_, Some(at_bound)) => at_bound,
             (c::TmTree::Const { levels, .. }, _) if !self.env.function_slots(path).is_empty() => (
                 Self::signature_at(self.env.logic_types.get(path)?.at(symbolic), levels),
@@ -6489,6 +6575,14 @@ impl Types<'_> {
         {
             return Ok(proof);
         }
+        // A declaration has no body in which to leave a hole for
+        // search. Reuse an earlier proof of this exact proposition.
+        // Its free field names are bound by the snapshot constructor.
+        if self.d.strategy(node).is_none()
+            && let Some((name, _)) = s.field_proofs.iter().find(|(_, fact)| fact == &goal)
+        {
+            return Ok(t_::var(name));
+        }
         s.asked += 1;
         // In a run-time body, a proof is a hole the checker's fill pass gives
         // the search, with the term it stands in; one under a binder of the
@@ -6554,6 +6648,7 @@ impl Types<'_> {
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),
+            Some(t::Strategy::ReaderField) => t_::c(super::strategy::READER_FIELD, &[]),
             Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
             Some(t::Strategy::Linear) => t_::c(LINEAR, &[]),
             Some(t::Strategy::Run(e)) => {
@@ -6653,6 +6748,22 @@ impl Types<'_> {
     }
 
     pub(super) fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
+        if let t::Lit::Offset { record, field } = l {
+            let offset = self.with_layout_type(node, *record, |t, open| {
+                c::layout::offset_of(&mut self.env.layout_declarations(open), t, field)
+            })?;
+            if let Some(n) = offset.bytes {
+                return self.lit_at(node, ty, &t::Lit::Int(n.to_string()));
+            }
+            let w = self.env.pointer_width;
+            if matches!(self.d.ty(ty), t::Ty::Snap(_)) {
+                return Ok(c::layout::snapshot(w, offset.layout, true));
+            }
+            return Ok(t_::apps(
+                t_::c("Layout.size", &[]),
+                [t_::nat(c::layout::max_size(w)), offset.layout],
+            ));
+        }
         // a numeral of a bounded integer type: the value with the proof
         // that it is in range, by evaluating the numeral comparison
         // (`types.logical.snapshot.int`); the type checker checked the range
@@ -6881,7 +6992,7 @@ impl Types<'_> {
                 let family = t_::var(&k::assoc_name(a, &slot, name));
                 Ok(t_::apps(family, self.index_tms(node, indices)?))
             }
-            t::Ty::Str => Ok(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            t::Ty::Str => Ok(t_::text_ty(self.env.pointer_width)),
             t::Ty::Slice(elem) => Ok(t_::slice_ty(
                 self.env.pointer_width,
                 self.snapshot_type(node, *elem)?,
@@ -7040,6 +7151,10 @@ impl Types<'_> {
     fn own_part(&self, node: t::NodeId, u: &c::Ty, of: &ParamsAt) -> Option<OwnPart> {
         let sub: Vec<_> = of.shapes.iter().map(|(x, s)| (x.as_str(), s)).collect();
         match u {
+            c::Ty::Float { width } => Some(OwnPart::Reader(t_::lam(
+                t_::int_ty(*width, false),
+                t_::float_model(*width, t_::bound(0)),
+            ))),
             c::Ty::Param { name } => {
                 let reader = k::model_fn_name(name);
                 let found = of.terms.iter().find(|(x, _)| *x == reader)?;
@@ -7544,7 +7659,7 @@ impl Types<'_> {
             },
             c::Ty::Const { arg } => Ok(number_shape(number(arg))),
             c::Ty::Char => scalar(t_::char_ty()),
-            c::Ty::Str => scalar(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            c::Ty::Str => scalar(t_::text_ty(self.env.pointer_width)),
             c::Ty::Slice { elem } => {
                 let elem = shape_type(self.core_shape(node, owner, elem, sub, terms)?);
                 scalar(t_::slice_ty(self.env.pointer_width, elem))
@@ -7824,8 +7939,8 @@ impl Types<'_> {
 
     /// The model, of the type `model`, of a snapshot of a field's Core type
     /// `u` that is the innermost bound variable (`Self::model_of`), where it
-    /// is known: a struct or enum with a type parameter's value inside takes
-    /// a conversion that is not written yet.
+    /// is known: an array or a slice with a type parameter's value inside
+    /// takes a conversion that is not written yet.
     fn core_model_of(
         &self,
         node: t::NodeId,
@@ -7860,6 +7975,7 @@ impl Types<'_> {
             });
         }
         match u {
+            c::Ty::Float { width } => Some(t_::float_model(*width, at)),
             c::Ty::Param { name } => {
                 let reader = k::model_fn_name(name);
                 let (_, f) = terms.iter().find(|(x, _)| *x == reader)?;
@@ -7898,6 +8014,12 @@ impl Types<'_> {
                 self.aggregate_model(node, &shape, model, at, (&[], &[]), fields.as_ref())
                     .ok()
             }
+            // read from its snapshot, a type parameter's value inside it
+            // too (`Kernel::find_model_fn`)
+            c::Ty::Named { .. } => Some(c::TmTree::Model {
+                t: Arc::new(at),
+                r: Arc::new(model.clone()),
+            }),
             _ => None,
         }
     }
@@ -7905,7 +8027,7 @@ impl Types<'_> {
     /// `Self::needs_conversion` of a field's Core type.
     fn core_needs_conversion(&self, u: &c::Ty) -> bool {
         match u {
-            c::Ty::Param { .. } | c::Ty::Assoc { .. } => true,
+            c::Ty::Param { .. } | c::Ty::Assoc { .. } | c::Ty::Float { .. } => true,
             c::Ty::Named { name, args, .. } => {
                 self.env.declares_own(name) || args.iter().any(|a| self.core_needs_conversion(a))
             }
@@ -7982,7 +8104,7 @@ impl Types<'_> {
     /// gives it unchanged.
     fn is_its_model(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
-            t::Ty::Bool | t::Ty::Float { .. } | t::Ty::Ptr(_) | t::Ty::Snap(_) => true,
+            t::Ty::Bool | t::Ty::Ptr(_) | t::Ty::Snap(_) => true,
             t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
             t::Ty::Param(a) if self.logic_generic(a) => true,
             t::Ty::Tuple(ts) => ts.iter().all(|&u| self.is_its_model(u)),
@@ -8046,7 +8168,8 @@ impl Types<'_> {
             {
                 at
             }
-            t::Ty::Bool | t::Ty::Float { .. } => at,
+            t::Ty::Bool => at,
+            t::Ty::Float { width } => t_::float_model(*width, at),
             // a pointer has no model: proofs see it by its snapshot
             // (`Kernel::model_of_ty`, `mach.model`)
             t::Ty::Ptr(_) => at,
@@ -8152,7 +8275,7 @@ impl Types<'_> {
             // element is not its own model (`Kernel.modelFn`)
             t::Ty::Str => {
                 let e = t_::int_ty(8, false);
-                let xs = t_::slice_list(self.env.pointer_width, e.clone(), at);
+                let xs = t_::text_list(self.env.pointer_width, at);
                 let model = c::TmTree::Lam {
                     domain: Arc::new(e.clone()),
                     body: Arc::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
@@ -9405,6 +9528,65 @@ impl Types<'_> {
         t_::apps(t_::at_levels("Eq", [self.scoped_level(&ty)]), [ty, a, b])
     }
 
+    fn shape_arm(
+        &self,
+        shape: &c::ShapeTree,
+        scrut: &c::TmTree,
+        variant: &str,
+        fields: &[(String, c::ShapeTree)],
+        body: c::TmTree,
+    ) -> c::TmTree {
+        let n = fields.len() as u32;
+        let at = c::TmTree::Variant {
+            s: Arc::new(shape.clone()),
+            v: variant.to_owned(),
+            values: (0..n).rev().map(t_::bound).collect(),
+        };
+        let eq = self.equal(
+            super::holes::shift(&shape_type(shape.clone()), n),
+            super::holes::shift(scrut, n),
+            at,
+        );
+        fields
+            .iter()
+            .rev()
+            .fold(t_::lam(eq, body), |minor, (_, field)| {
+                t_::lam(shape_type(field.clone()), minor)
+            })
+    }
+
+    fn shape_cases(
+        &self,
+        shape: c::ShapeTree,
+        scrut: c::TmTree,
+        result: c::TmTree,
+        level: proverb_core::proof_kernel::Level,
+        arms: Vec<c::TmTree>,
+    ) -> c::TmTree {
+        let whole = shape_type(shape.clone());
+        let motive = t_::lam(
+            whole.clone(),
+            t_::pi(
+                self.equal(
+                    super::holes::shift(&whole, 1),
+                    super::holes::shift(&scrut, 1),
+                    t_::bound(0),
+                ),
+                super::holes::shift(&result, 2),
+            ),
+        );
+        t_::app(
+            c::TmTree::Cases {
+                t: Arc::new(scrut.clone()),
+                r: Arc::new(motive),
+                u: level,
+                s: Arc::new(shape),
+                arms,
+            },
+            self.refl(whole, scrut),
+        )
+    }
+
     /// The proof of `a = a` at the type `ty`.
     fn refl(&self, ty: c::TmTree, a: c::TmTree) -> c::TmTree {
         t_::apps(t_::at_levels("Eq.refl", [self.scoped_level(&ty)]), [ty, a])
@@ -9535,8 +9717,168 @@ impl Types<'_> {
         };
         let callee = self.env.list_get.as_deref().unwrap_or("");
         read.read(self.env.pointer_width, base, |bound| {
+            // A parameter may already be the index bound. Keep that
+            // evidence in the term: opening this predicate under a
+            // later guard must not reintroduce a proof obligation.
+            if self.d.strategy(node).is_none()
+                && let Some(this) = &s.this
+            {
+                let mut args = Vec::new();
+                for (&x, domain) in this.locals.iter().zip(&this.domains) {
+                    let Some(value) = s.local_at(x) else { break };
+                    if rebase(domain, args.len(), &args) == bound {
+                        return Ok(value);
+                    }
+                    args.push(value);
+                }
+            }
             self.hole(node, bound, callee, s)
         })
+    }
+
+    /// The known rows of bytes.value. Size is a property of the source
+    /// type; only a slice or text needs the snapshot to determine it.
+    fn byte_extent(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        arg: &t::Expr,
+        fits: bool,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        // Lower the argument even when its value will drop out. It may
+        // have obligations of its own, for example an index bound.
+        let input = self.term(arg, s)?;
+        if let t::Ty::Param(p) = self.d.ty(ty)
+            && let Some(query) = self.extent_binding(
+                p,
+                if fits {
+                    super::RECEIVER_FITS
+                } else {
+                    super::RECEIVER_SIZE
+                },
+            )
+        {
+            return Ok(t_::app(query, input));
+        }
+        if s.interface.is_some() && matches!(self.d.ty(ty), t::Ty::Param(p) if p=="Self") {
+            let query = if fits {
+                super::RECEIVER_FITS
+            } else {
+                super::RECEIVER_SIZE
+            };
+            return Ok(t_::app(t_::var(query), input));
+        }
+        // ByteSequences.slice_value_fits: the count stored in a slice
+        // is already bounded by usize::MAX, even at stride zero.
+        let own_size = fits
+            && matches!(&arg.kind, t::ExprKind::Call { callee, .. }
+            if self.env.value_size.as_deref() == Some(self.d.path_of(callee.item))
+                && callee.types.as_slice() == [ty]);
+        self.measure_bytes(node, ty, input, fits, own_size)
+    }
+
+    fn measure_bytes(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        input: c::TmTree,
+        fits: bool,
+        own_size: bool,
+    ) -> R<c::TmTree> {
+        use c::tree as tr;
+        let width = self.env.pointer_width;
+        let limit = tr::nat((1u128 << width) - 1);
+        let size = |t| -> R<_> {
+            Ok(tr::apps(
+                tr::c("Layout.size", &[]),
+                [tr::nat(c::layout::max_size(width)), self.layout(node, t)?],
+            ))
+        };
+        let length = |elem: c::TmTree| {
+            tr::list_len(elem.clone(), tr::slice_list(width, elem, input.clone()))
+        };
+        let eq = |a, b| tr::eq(tr::c("Nat", &[]), a, b);
+        Ok(match self.d.ty(ty) {
+            t::Ty::Str if own_size => tr::c("True", &[]),
+            t::Ty::Str if fits => tr::nat_le(input, limit),
+            t::Ty::Str => tr::list_len(tr::int_ty(8, false), tr::text_list(width, input.clone())),
+            t::Ty::Slice(elem) if fits => {
+                let stride = size(*elem)?;
+                let positive = tr::nat_lt(tr::nat(0), stride.clone());
+                if own_size {
+                    return Ok(positive);
+                }
+                let op = |name| tr::apps(tr::c(name, &[]), [input.clone(), stride.clone()]);
+                tr::and_prop(
+                    positive,
+                    tr::and_prop(
+                        eq(op("Nat.mod"), tr::nat(0)),
+                        tr::nat_le(op("Nat.div"), limit),
+                    ),
+                )
+            }
+            t::Ty::Slice(elem) => tr::apps(
+                tr::c("Nat.mul", &[]),
+                [length(self.snapshot_type(node, *elem)?), size(*elem)?],
+            ),
+            _ if fits => eq(input, size(ty)?),
+            _ => size(ty)?,
+        })
+    }
+
+    /// A loan supplies the actual element types. Retain the caller's
+    /// model, layout and exact type parameters in both dictionaries.
+    pub(super) fn slice_mapper(&self, node: t::NodeId, args: [t::TyId; 2]) -> Option<c::TmTree> {
+        let path = "foundation::mem::map_slice";
+        let params = self.env.logic_generics.get(path)?;
+        let used = self.env.used_params.get(path);
+        let mut prefix = Vec::new();
+        for (id, param) in args.into_iter().zip(params.iter()) {
+            let usage = super::used_params::of_param(used, &param.name);
+            prefix.extend(usage.taken(self.type_arg_terms(node, id).ok()?));
+        }
+        Some(t_::apps(self.logical_constant(path, &prefix), prefix))
+    }
+
+    /// Specialize a logical function of two closed field types and a
+    /// constant length. Use the same argument selection as a source call.
+    pub(super) fn field_mapper(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        args: [c::Ty; 2],
+        len: &c::Len,
+    ) -> Option<c::TmTree> {
+        let params = self.env.logic_generics.get(path)?;
+        let used = self.env.used_params.get(path);
+        let shapes = args
+            .iter()
+            .map(|a| self.core_shape(node, "", a, &[], &[]).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let terms = self.field_arguments(node, "", (path, &args), &shapes, &[], &[]);
+        let mut prefix = Vec::new();
+        for (((ty, shape), fields), param) in args.iter().zip(shapes).zip(terms).zip(params.iter())
+        {
+            let ArgTerms::Type(mut fields) = fields else {
+                return None;
+            };
+            let usage = super::used_params::of_param(used, &param.name);
+            if matches!(usage, Used::All | Used::Exact | Used::Storage) {
+                fields.exact = self.exact_field(node, "", ty, &[]);
+            }
+            let vars = [
+                Some(shape_type(shape)),
+                fields.model,
+                fields.reader,
+                fields.layout,
+            ]
+            .into_iter()
+            .chain(fields.exact);
+            prefix.extend(usage.taken(vars).collect::<Option<Vec<_>>>()?);
+        }
+        prefix.extend(const_terms(self.env.pointer_width, len));
+        Some(t_::apps(self.logical_constant(path, &prefix), prefix))
     }
 
     /// A call of a logic fn: the application of its definition, named by
@@ -9551,6 +9893,32 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let goal = s.goal.take();
+        if self.env.layout_align.as_deref() == Some(path)
+            && let [ty] = callee.types.as_slice()
+        {
+            match self.d.ty(*ty) {
+                t::Ty::Param(a) if self.byte_view() => {
+                    return Ok(t_::var(&format!("{a}::place_align")));
+                }
+                t::Ty::Str => return Ok(t_::nat(1)),
+                t::Ty::Slice(elem) => {
+                    return Ok(t_::apps(
+                        t_::c("Layout.align", &[]),
+                        [
+                            t_::nat(layout::max_size(self.env.pointer_width)),
+                            self.layout(e.node, *elem)?,
+                        ],
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let fits = self.env.byte_fits.as_deref() == Some(path);
+        if (fits || self.env.value_size.as_deref() == Some(path))
+            && let ([ty], [arg], []) = (callee.types.as_slice(), args, needs)
+        {
+            return self.byte_extent(e.node, *ty, arg, fits, s);
+        }
         // Model is carried by every runtime type parameter as its
         // snapshot type, model type and model function. A direct call
         // on a logical snapshot uses that same function.
@@ -9666,6 +10034,35 @@ impl Types<'_> {
         if member.is_some() {
             self.passes_own_types(e.node, path, callee)?;
         }
+        // The source premise fits<[T]>(value_size<[T]>(x)) reduces to
+        // a positive stride. A generic fits function sees only a number
+        // and loses that reduction. Instantiate the checked slice proof
+        // with the element dictionaries used to build the slice's.
+        // Both directions inherit ByteRepresentation. Pass it once,
+        // between the writer and reader as in the bound list.
+        let element_call;
+        let (path, callee) = if self.env.reads_bytes.as_deref() == Some(path)
+            && let Some(slice) = self.env.slice_reads_bytes.as_deref()
+            && let [ty] = callee.types.as_slice()
+            && let t::Ty::Slice(elem) = self.d.ty(*ty)
+            && let [
+                t::ImplRef::Impl { impls: writer, .. },
+                t::ImplRef::Impl { impls: shared, .. },
+                t::ImplRef::Impl { impls: reader, .. },
+            ] = callee.impls.as_slice()
+            && let [write, _] = writer.as_slice()
+            && let [representation] = shared.as_slice()
+            && let [read, _] = reader.as_slice()
+        {
+            element_call = t::Callee {
+                types: vec![*elem],
+                impls: vec![write.clone(), representation.clone(), read.clone()],
+                ..callee.clone()
+            };
+            (slice, &element_call)
+        } else {
+            (path, callee)
+        };
         let generic: Vec<c::TmTree> = self
             .generic_args(e.node, path, callee, s.interface.as_deref())?
             .into_iter()
@@ -9950,6 +10347,7 @@ impl Types<'_> {
         // (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(path);
         let used = self.env.used_params.get(path);
+        let passes_extent = self.env.byte_views.contains(path);
         let mut out = vec![];
         for (i, (u, g)) in callee.types.iter().zip(generics.iter()).enumerate() {
             if g.r#const || runtime.is_some_and(|r| r.contains(&g.name)) {
@@ -10026,6 +10424,13 @@ impl Types<'_> {
                         let (w, assocs) =
                             self.witness_selected(node, p, &[*u], args, impls, interface)?;
                         if runtime_name {
+                            if passes_extent {
+                                for (n, u) in iface.assocs.iter().zip(&assocs) {
+                                    if n == super::RECEIVER_SIZE || n == super::RECEIVER_FITS {
+                                        out.push(u.clone());
+                                    }
+                                }
+                            }
                             for n in &open {
                                 out.extend(self.assoc_vars(
                                     tr,
@@ -10045,6 +10450,12 @@ impl Types<'_> {
                         let assocs = args.split_off(1 + by.args.len());
                         if runtime_name {
                             for (n, u) in iface.assocs.iter().zip(assocs) {
+                                if passes_extent
+                                    && (n == super::RECEIVER_SIZE || n == super::RECEIVER_FITS)
+                                {
+                                    out.push(u);
+                                    continue;
+                                }
                                 if !open.contains(&n) {
                                     continue;
                                 }
@@ -10120,7 +10531,11 @@ impl Types<'_> {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
                 let vars = type_var_binders(self.env.pointer_width, &q.name);
-                out.extend(self.used_of(path, &q.name).taken(vars));
+                let uses = self.used_of(path, &q.name);
+                out.extend(uses.taken(vars));
+                if uses == Used::Storage {
+                    out.push((k::storage_name(&q.name), k::storage_type(t_::var(&q.name))));
+                }
             } else {
                 let u = slots.iter().position(|&j| j == i).map_or(1.into(), |j| {
                     proverb_core::proof_kernel::Level::param(j as u32)
@@ -10180,6 +10595,39 @@ impl Types<'_> {
                     }
                     if iface.reader_laws.contains_key(n) {
                         args.push(self.assoc_term(node, &q.name, tr, &b.args, n)?);
+                        continue;
+                    }
+                    if let Some(extent) = self.extent_binding(&q.name, n) {
+                        // A logic function has no run-time parameter scope.
+                        // Bind both measures before the byte dictionary,
+                        // in the same order as the caller supplies them.
+                        if matches!(self.d.kind, t::DeclKind::LogicFn(_)) {
+                            let nat = t_::c("Nat", &[]);
+                            let (name, ty) = if n == super::RECEIVER_SIZE {
+                                ("value_size", t_::pi(t_::var(&q.name), nat))
+                            } else {
+                                ("fits_bytes", t_::pi(nat, c::TmTree::Sort { u: 0.into() }))
+                            };
+                            out.push((format!("{}::{name}", q.name), ty));
+                        }
+                        args.push(extent);
+                        continue;
+                    }
+                    if n == super::RECEIVER_LAYOUT {
+                        args.push(t_::var(&k::layout_name(&q.name)));
+                        continue;
+                    }
+                    if n == super::RECEIVER_SIZE {
+                        let snap =
+                            self.assoc_term(node, &q.name, tr, &b.args, super::RECEIVER_SNAPSHOT)?;
+                        args.push(t_::lam(
+                            snap,
+                            super::receiver_layout_size(self.env.pointer_width, &q.name),
+                        ));
+                        continue;
+                    }
+                    if n == super::RECEIVER_FITS {
+                        args.push(super::sized_fits(self.env.pointer_width, &q.name));
                         continue;
                     }
                     // nor for a logical parameter's snapshot type, which is
@@ -11226,6 +11674,7 @@ impl Types<'_> {
         let mut proof_sites = None;
         let mut recursive = false;
         let mut pending = false;
+        let mut opaque_primitive = false;
         // a proposition is lowered with the marks that a decider reads, which
         // its value is without
         let states = self.sort(node, f.ret).ok() == Some(Sort::Prop);
@@ -11265,6 +11714,166 @@ impl Types<'_> {
                 let body = t_::list_map(t_::var(e), t_::var(m), t_::bound(3), t_::bound(1));
                 t_::lam(xs.clone(), t_::lam(f.clone(), body))
             }
+            (None, Some(item)) if item == "bytes.scalar" => {
+                t_::lam(t_::char_ty(), t_::char_model(t_::bound(0)))
+            }
+            (None, Some(item)) if item == "bytes.scalar_range" => t_::lam(
+                t_::char_ty(),
+                t_::apps(
+                    t_::c("PSigma.snd", &[1, 0]),
+                    [t_::c("Nat", &[]), t_::char_range(), t_::bound(0)],
+                ),
+            ),
+            (None, Some(item)) if item == "bytes.text" => {
+                let width = self.env.pointer_width;
+                t_::lam(t_::text_ty(width), t_::text_list(width, t_::bound(0)))
+            }
+            (None, Some(item)) if item == "bytes.remaining" => t_::c("Bytes.remaining", &[]),
+            // The two equations of the prelude's validator. Both
+            // implications are the identity. Type checking them requires
+            // the library's transition to agree with the one in Core.
+            (None, Some(item)) if matches!(item.as_str(), "bytes.text_cons" | "bytes.text_nil") => {
+                let byte = t_::int_ty(8, false);
+                let xs = if item == "bytes.text_cons" {
+                    t_::apps(t_::c("List.Cons", &[1]), [byte, t_::bound(2), t_::bound(1)])
+                } else {
+                    t_::app(t_::c("List.Nil", &[1]), byte)
+                };
+                let p = t_::apps(t_::c("Bytes.remaining", &[]), [xs, t_::bound(0)]);
+                let implies = pi(p.clone(), super::holes::shift(&p, 1));
+                let id = t_::lam(p, t_::bound(0));
+                let proof = t_::apps(
+                    t_::c("And.intro", &[]),
+                    [implies.clone(), implies, id.clone(), id],
+                );
+                domains
+                    .iter()
+                    .rev()
+                    .fold(proof, |body, ty| t_::lam(ty.clone(), body))
+            }
+            (None, Some(item)) if item == "bytes.text_valid" => {
+                let width = self.env.pointer_width;
+                let xs = t_::text_list(width, t_::bound(0));
+                let facts = t_::apps(
+                    t_::c("PSigma.snd", &[1, 0]),
+                    [
+                        t_::list_ty(t_::int_ty(8, false)),
+                        t_::text_range(width),
+                        t_::bound(0),
+                    ],
+                );
+                let valid = t_::apps(
+                    t_::c("And.right", &[]),
+                    [t_::text_fits(width, xs.clone()), t_::text_valid(xs), facts],
+                );
+                t_::lam(t_::text_ty(width), valid)
+            }
+            // A range proof carries no information beyond the stored
+            // value. The prelude proves this once for all such pairs.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "bytes.same_u8"
+                        | "bytes.same_u16"
+                        | "bytes.same_u32"
+                        | "bytes.same_u64"
+                        | "bytes.same_u128"
+                        | "bytes.same_usize"
+                        | "bytes.same_i8"
+                        | "bytes.same_i16"
+                        | "bytes.same_i32"
+                        | "bytes.same_i64"
+                        | "bytes.same_i128"
+                        | "bytes.same_isize"
+                        | "bytes.same_f32"
+                        | "bytes.same_f64"
+                        | "bytes.same_char"
+                        | "bytes.same_array"
+                        | "bytes.same_slice"
+                        | "bytes.same_text"
+                ) =>
+            {
+                let Some(("PSigma", _, args)) = domains.first().and_then(super::trees::spine)
+                else {
+                    return unsupported(node, "a snapshot equality without its range");
+                };
+                t_::apps(t_::c("Bytes.same_snapshot", &[]), args.into_iter().cloned())
+            }
+            (None, Some(item))
+                if matches!(item.as_str(), "bytes.elements" | "bytes.element_count") =>
+            {
+                let [p] = f.params.as_slice() else {
+                    return unsupported(node, "an array projection without its parameter");
+                };
+                let t::Ty::Snap(a) = self.d.ty(self.d_fn_local(node, p.local)?.ty) else {
+                    return unsupported(node, "an array projection without a snapshot");
+                };
+                let t::Ty::Array { elem, len } = self.d.ty(*a) else {
+                    return unsupported(node, "an array projection without an array");
+                };
+                let ty = self.snapshot_type(node, *elem)?;
+                let n = len_tm(len);
+                t_::lam(
+                    t_::array_ty(ty.clone(), n.clone()),
+                    if item == "bytes.elements" {
+                        t_::array_list(ty, n, t_::bound(0))
+                    } else {
+                        t_::array_length(ty, n, t_::bound(0))
+                    },
+                )
+            }
+            // Array, slice, scalar and text snapshots are dependent
+            // pairs. Use their declared result type, so the kernel
+            // requires the exact length, bound or range at this value.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "array.of_snapshots"
+                        | "slice.of_snapshots"
+                        | "u16.of_nat"
+                        | "u32.of_nat"
+                        | "u64.of_nat"
+                        | "u128.of_nat"
+                        | "usize.of_nat"
+                        | "char.of_scalar"
+                        | "str.of_utf8"
+                        | "f32.of_bits"
+                        | "f64.of_bits"
+                ) =>
+            {
+                let (Some(("PSigma", _, args)), [value, proof]) =
+                    (super::trees::spine(&ret), domains.as_slice())
+                else {
+                    return unsupported(node, "a snapshot without its value and range proof");
+                };
+                let contents = t_::apps(
+                    t_::c("PSigma.mk", &[1, 0]),
+                    args.into_iter()
+                        .cloned()
+                        .chain([t_::bound(1), t_::bound(0)]),
+                );
+                t_::lam(value.clone(), t_::lam(proof.clone(), contents))
+            }
+            // A signed snapshot stores Int.ofBits, with the magnitude
+            // bound proved by Int.ofBits_fits. The inverse law used by
+            // the reader separately checks that the input code fits.
+            (None, Some(item))
+                if let Some(width) = signed_snapshot_width(item, self.env.pointer_width) =>
+            {
+                let (Some(("PSigma", _, args)), [code]) =
+                    (super::trees::spine(&ret), domains.as_slice())
+                else {
+                    return unsupported(node, "a signed snapshot without its code");
+                };
+                let half = t_::nat(1u128 << (width - 1));
+                let value = t_::apps(t_::c("Int.ofBits", &[]), [half.clone(), t_::bound(0)]);
+                let proof = t_::apps(t_::c("Int.ofBits_fits", &[]), [half, t_::bound(0)]);
+                let contents = t_::apps(
+                    t_::c("PSigma.mk", &[1, 0]),
+                    args.into_iter().cloned().chain([value, proof]),
+                );
+                t_::lam(code.clone(), contents)
+            }
             (None, Some(item)) if item == "slice.snapshots" => {
                 // the element type's snapshot type, before its model
                 let [(x, _), ..] = binders.as_slice() else {
@@ -11277,10 +11886,83 @@ impl Types<'_> {
                     t_::slice_list(width, e, t_::bound(0)),
                 )
             }
+            // The observed representation is opaque. No client gets to
+            // unfold the storage of a pointer or the contents of padding.
+            (None, Some(item)) if item == "parts.common_storage" => {
+                opaque_primitive = true;
+                let empty = t_::app(t_::c("List.Nil", &[1]), t_::int_ty(8, false));
+                domains
+                    .iter()
+                    .rev()
+                    .fold(empty, |r, a| t_::lam(a.clone(), r))
+            }
+            // Like layout_size, this is instantiated at the source type.
+            // The kernel checks the observation against the union snapshot.
+            (None, Some(item)) if item == "parts.common_observe" => {
+                let [q] = f.type_params.as_slice() else {
+                    return unsupported(node, "a common observation without its source type");
+                };
+                t_::var(&k::storage_name(&q.name))
+            }
+            // A primitive relation has no equation and cannot be
+            // unfolded. Give the kernel an opaque proposition, never
+            // evidence of it. The kernel checks the corresponding call conditions.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "parts.common_at"
+                        | "parts.coerces"
+                        | "parts.takes"
+                        | "parts.returns"
+                        | "parts.same"
+                        | "parts.reinterprets"
+                ) =>
+            {
+                if !states || f.type_params.len() != 2 {
+                    return unsupported(node, "a malformed parts relation");
+                }
+                opaque_primitive = true;
+                super::opaque_proposition(&domains)
+            }
             (None, Some(item)) => match logic_lang_item(item) {
+                Some(name @ "Layout.same_array") => {
+                    let [left, right, count] = f.type_params.as_slice() else {
+                        return unsupported(node, "two element layouts and a count");
+                    };
+                    let max = layout::max_size(self.env.pointer_width);
+                    t_::apps(
+                        t_::c(name, &[]),
+                        [
+                            c::TmTree::Nat { n: max.to_string() },
+                            t_::var(&k::layout_name(&left.name)),
+                            t_::var(&k::layout_name(&right.name)),
+                            t_::var(&count.name),
+                        ],
+                    )
+                }
+                // The checked array law takes the element layout, the count
+                // and a proof of representability. Its remaining argument
+                // is supplied at the source call.
+                Some(name @ ("Layout.array_size" | "Layout.nonempty_array")) => {
+                    let [elem, count] = f.type_params.as_slice() else {
+                        return unsupported(node, "the array size lemma's type and count");
+                    };
+                    let max = layout::max_size(self.env.pointer_width);
+                    t_::apps(
+                        t_::c(name, &[]),
+                        [
+                            c::TmTree::Nat { n: max.to_string() },
+                            t_::var(&k::layout_name(&elem.name)),
+                            t_::var(&count.name),
+                        ],
+                    )
+                }
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
-                Some(name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count")) => {
+                Some(
+                    name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count"
+                    | "Layout.in_range"),
+                ) => {
                     let w = self.env.pointer_width;
                     let max = layout::max_size(w);
                     // of the type's own layout (`mach.value`), not of its
@@ -11530,6 +12212,7 @@ impl Types<'_> {
             parameters.push(self.d_fn_local(node, *x)?.name);
         }
         let opaque = step
+            || opaque_primitive
             || pending
             || !own
                 && self
@@ -11936,6 +12619,13 @@ impl Types<'_> {
                 {
                     return unsupported(node, "a comparison of pointers' addresses in a proof");
                 }
+                // IEEE equality has different rules for zeros and NaNs.
+                // Only strict equality tests equality of the models.
+                if matches!(op, O::Eq | O::Ne)
+                    && matches!(common, Sort::Other(ty) if matches!(self.d.ty(ty), t::Ty::Float { .. }))
+                {
+                    return unsupported(node, "IEEE equality in a proof");
+                }
                 let (a, b) = two(s, common)?;
                 let ty = match common {
                     Sort::Other(ty) => self.logical_type(node, ty)?,
@@ -12183,6 +12873,18 @@ fn default_vars<'a>(
     out
 }
 
+fn signed_snapshot_width(item: &str, pointer_width: u32) -> Option<u32> {
+    Some(match item {
+        "i8.of_bits" => 8,
+        "i16.of_bits" => 16,
+        "i32.of_bits" => 32,
+        "i64.of_bits" => 64,
+        "i128.of_bits" => 128,
+        "isize.of_bits" => pointer_width,
+        _ => return None,
+    })
+}
+
 fn prelude_constant(name: &str) -> c::TmTree {
     t_::c(
         name,
@@ -12212,11 +12914,20 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "list.drop" => "List.drop",
         "list.splice" => "List.splice",
         "int.to_bits" => "Int.toBits",
+        "int.of_bits" => "Int.ofBits",
+        "int.signed_bytes" => "Int.signed_bytes",
+        "int.bytes_signed" => "Int.bytes_signed",
         // of a type's layout (`mach.value`)
+        "mem.base" => "Ptr.base",
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",
         "layout.count" => "Layout.count",
+        "layout.fits" => "Layout.in_range",
+        "layout.same_array" => "Layout.same_array",
+        "layout.array_size" => "Layout.array_size",
+        "layout.nonempty_array" => "Layout.nonempty_array",
+        "bytes.octet" => "Bytes.octet",
         // function extensionality (`logic.funext`)
         "funext" => "funext",
         _ => return None,
@@ -13196,7 +13907,244 @@ impl Types<'_> {
         if used.exact() > 0 {
             terms.extend(self.exact_types(node, a).into_iter().take(used.exact()));
         }
+        if used == Used::Storage {
+            let observe = self.storage_term(node, a, &terms[0])?;
+            terms.push(observe);
+        }
         Ok(terms)
+    }
+
+    // An opaque field does not hide the fields beside it. Keep the
+    // observation of those bytes opaque, as for a whole unknown arm.
+    fn field_bytes(&self, decl: &t::EnumDecl, ty: t::TyId, value: c::TmTree) -> Option<c::TmTree> {
+        if let Some(bytes) = self.payload_bytes(decl, ty, value.clone()) {
+            return Some(bytes);
+        }
+        let args = self.arg_terms(self.d.node, ty, Used::Storage).ok()?;
+        let len = t_::app(
+            t_::c("foundation::mem::layout_size", &[]),
+            self.layout(self.d.node, ty).ok()?,
+        );
+        let unknown = t_::apps(t_::c("foundation::mem::common_bytes", &[]), args);
+        Some(t_::apps(unknown, [value, t_::nat(0), len]))
+    }
+
+    fn payload_bytes(
+        &self,
+        decl: &t::EnumDecl,
+        ty: t::TyId,
+        value: c::TmTree,
+    ) -> Option<c::TmTree> {
+        let pointer = match self.d.ty(ty) {
+            t::Ty::Ptr(u) => Some((self.env.ptr_addr.as_ref()?, *u)),
+            t::Ty::Adt { path, args, .. }
+                if self.d.path_of(*path) == "foundation::option::Option"
+                    && let [p] = args.as_slice()
+                    && let t::Ty::Ptr(u) = self.d.ty(*p) =>
+            {
+                Some((self.env.option_addr.as_ref()?, *u))
+            }
+            _ => None,
+        };
+        Some(if let Some((addr, target)) = pointer {
+            let used = super::used_params::Known::of_fn(self.env, addr, 0);
+            let args = used.taken(self.arg_terms(self.d.node, target, used).ok()?);
+            let method = t_::apps(t_::c(addr, &[]), args);
+            // A logical method receives the model. In particular a
+            // snapshot of Option is a distinct inductive type.
+            let receiver = self.model_of(self.d.node, ty, value).ok()?;
+            let address = t_::app(method, receiver);
+            let width = t_::app(
+                t_::c("foundation::mem::layout_size", &[]),
+                self.layout(self.d.node, ty).ok()?,
+            );
+            t_::apps(t_::c("foundation::mem::digits", &[]), [address, width])
+        } else if let Some(writer) = decl.byte_writers.iter().find(|f| f.types == [ty]) {
+            let to_bytes = self.member_fn(self.d.node, writer, None).ok()?;
+            t_::app(to_bytes, value)
+        } else if let t::Ty::Array { elem, len } = self.d.ty(ty) {
+            // A list recursor keeps the term independent of the count.
+            let e = self.snapshot_type(self.d.node, *elem).ok()?;
+            let bytes = t_::list_ty(t_::int_ty(8, false));
+            let input = t_::list_ty(e.clone());
+            let xs = t_::array_list(e.clone(), len_tm(len), value);
+            let motive = t_::lam(input.clone(), bytes.clone());
+            let empty = t_::app(t_::c("List.Nil", &[1]), t_::int_ty(8, false));
+            let head = self.payload_bytes(decl, *elem, t_::bound(2))?;
+            let concat = t_::apps(
+                t_::c("foundation::mem::common_join", &[]),
+                [head, t_::bound(0)],
+            );
+            let step = t_::lam(e.clone(), t_::lam(input, t_::lam(bytes, concat)));
+            t_::apps(t_::c("List.rec", &[1, 1]), [e, motive, empty, step, xs])
+        } else {
+            if let t::Ty::Adt { path, .. } = self.d.ty(ty)
+                && let Some(e) = declared(&self.env.adts.1, self.d.path_of(*path))
+                && (e.tag.is_some() || (e.union && e.fixed_layout))
+            {
+                return self.nested_bytes(decl, ty, value, e);
+            }
+            let (_, fields) = decl.byte_fields.iter().find(|(t, _)| *t == ty)?;
+            let nil = || t_::app(t_::c("List.Nil", &[1]), t_::int_ty(8, false));
+            let place = |xs, off, item| {
+                t_::apps(t_::c("foundation::mem::common_place", &[]), [xs, off, item])
+            };
+            let mut prefix = nil();
+            for field in fields {
+                let at = self
+                    .with_layout_type(self.d.node, ty, |t, open| {
+                        c::layout::offset_of(
+                            &mut self.env.layout_declarations(open),
+                            t,
+                            &field.name,
+                        )
+                    })
+                    .ok()?;
+                if at.exceeded {
+                    return None;
+                }
+                let off = at.bytes.map(t_::nat).unwrap_or_else(|| {
+                    t_::apps(
+                        t_::c("Layout.size", &[]),
+                        [
+                            t_::nat(c::layout::max_size(self.env.pointer_width)),
+                            at.layout,
+                        ],
+                    )
+                });
+                let member = c::TmTree::Field {
+                    t: Arc::new(value.clone()),
+                    f: field.name.clone(),
+                };
+                let item = self.field_bytes(decl, field.ty, member)?;
+                prefix = place(prefix, off, item);
+            }
+            let len = t_::app(
+                t_::c("foundation::mem::layout_size", &[]),
+                self.layout(self.d.node, ty).ok()?,
+            );
+            place(prefix, len, nil())
+        })
+    }
+
+    /// Within an enum only its tag is shared. Within another union
+    /// use its own active variant, even when this variant's tag is
+    /// stored only in logic. Padding rounds each element to its stride.
+    fn nested_bytes(
+        &self,
+        decl: &t::EnumDecl,
+        ty: t::TyId,
+        value: c::TmTree,
+        e: &c::EnumDecl,
+    ) -> Option<c::TmTree> {
+        let shape = self.snapshot_shape(self.d.node, ty).ok()?;
+        let mut arms = Vec::new();
+        for (i, (variant, fields)) in self.env.variants_of(&shape)?.iter().enumerate() {
+            let body = if let Some(c::Ty::Int { width, .. }) = e.tag {
+                let bits = if e.tag_values.is_empty() {
+                    i as u64
+                } else {
+                    *e.tag_values.get(i)?
+                };
+                t_::apps(
+                    t_::c("foundation::mem::digits", &[]),
+                    [t_::nat(bits.into()), t_::nat((width / 8).into())],
+                )
+            } else {
+                if !e.union || fields.len() != 1 {
+                    return None;
+                }
+                let (_, data) = decl.byte_fields.iter().find(|(t, _)| *t == ty)?;
+                let payload = data.iter().find(|f| &f.name == variant)?;
+                self.field_bytes(decl, payload.ty, t_::bound(1))?
+            };
+            arms.push(self.shape_arm(&shape, &value, variant, fields, body));
+        }
+        let elem = t_::int_ty(8, false);
+        let prefix = self.shape_cases(shape, value, t_::list_ty(elem.clone()), 1.into(), arms);
+        let len = t_::app(
+            t_::c("foundation::mem::layout_size", &[]),
+            self.layout(self.d.node, ty).ok()?,
+        );
+        let nil = t_::app(t_::c("List.Nil", &[1]), elem);
+        Some(t_::apps(
+            t_::c("foundation::mem::common_place", &[]),
+            [prefix, len, nil],
+        ))
+    }
+
+    /// A match on the snapshot, in the same form as an explicit
+    /// match in logic. The equality in a branch binds one variable
+    /// after the payload. There is no match in the erased program.
+    pub(super) fn union_observation(&self, decl: &t::EnumDecl) -> Option<c::TmTree> {
+        let name = self.d.path_of(self.d.path);
+        let params = &self.env.snap_shapes.get(name)?.params;
+        let shape = c::ShapeTree::Named {
+            name: name.to_string(),
+            args: params.iter().map(|x| t_::var(x)).collect(),
+        };
+        let whole = shape_type(shape.clone());
+        let bytes = t_::list_ty(t_::int_ty(8, false));
+        let scrut = t_::bound(2);
+        let mut known = false;
+        let mut arms = vec![];
+        for ((variant, fields), (_, source)) in
+            self.env.variants_of(&shape)?.iter().zip(&decl.variants)
+        {
+            // The four outer binders are the opaque fallback, the
+            // snapshot, the offset and the length. Each arm introduces
+            // all of its payloads followed by the arm equation.
+            let body = if let [field] = source.as_slice()
+                && fields.len() == 1
+                && let Some(value) = self.payload_bytes(decl, field.ty, t_::bound(1))
+            {
+                known = true;
+                t_::apps(
+                    t_::c("foundation::mem::part", &[]),
+                    [value, t_::bound(3), t_::bound(2)],
+                )
+            } else {
+                t_::bound(4 + fields.len() as u32)
+            };
+            arms.push(self.shape_arm(&shape, &scrut, variant, fields, body));
+        }
+        if !known {
+            return None;
+        }
+        let observe = self.shape_cases(shape, scrut, bytes.clone(), 1.into(), arms);
+        let nat = t_::c("Nat", &[]);
+        Some(t_::lam(
+            bytes,
+            t_::lam(whole, t_::lam(nat.clone(), t_::lam(nat, observe))),
+        ))
+    }
+
+    /// The same function as Kernel.storageTerm, substituting the
+    /// arguments used by the corresponding snapshot declaration.
+    fn storage_term(&self, node: t::NodeId, a: t::TyId, snap: &c::TmTree) -> R<c::TmTree> {
+        match self.d.ty(a) {
+            t::Ty::Param(x) => return Ok(t_::var(&k::storage_name(x))),
+            t::Ty::Adt { path, args, .. } => {
+                let name = self.d.path_of(*path);
+                if let Some(body) = self.env.observations.get(name) {
+                    let (shapes, models) = self.arguments(node, a, args)?;
+                    let Some(at) = self.params_at(name, shapes, &models) else {
+                        return unsupported(node, "the parameters of a union");
+                    };
+                    return Ok(body.subst(&at.terms));
+                }
+            }
+            _ => {}
+        }
+        let nat = t_::c("Nat", &[]);
+        let bytes = t_::list_ty(t_::int_ty(8, false));
+        Ok(t_::lam(
+            bytes,
+            t_::lam(
+                snap.clone(),
+                t_::lam(nat.clone(), t_::lam(nat, t_::bound(3))),
+            ),
+        ))
     }
 
     /// A type argument's snapshot type, model type, model function, layout
@@ -13272,7 +14220,7 @@ impl Types<'_> {
         // contract read at a call are then one term, which proof search
         // compares as written.
         let scalar = match self.d.ty(a) {
-            t::Ty::Int(_) | t::Ty::Bool | t::Ty::Float { .. } => true,
+            t::Ty::Int(_) | t::Ty::Bool => true,
             t::Ty::Tuple(ts) => ts.is_empty(),
             _ => false,
         };
@@ -13305,6 +14253,15 @@ impl Types<'_> {
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
     /// `mach.value`), as Core gives it.
     pub(super) fn layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
+        self.with_layout_type(node, a, |t, open| self.env.layout(t, open))
+    }
+
+    fn with_layout_type<V>(
+        &self,
+        node: t::NodeId,
+        a: t::TyId,
+        query: impl FnOnce(&c::Ty, &dyn Fn(&str) -> Option<c::TmTree>) -> Option<V>,
+    ) -> R<V> {
         let indexed = RefCell::new(vec![]);
         let t = self.layout_type(node, a, &indexed)?;
         let indexed = indexed.into_inner();
@@ -13312,14 +14269,14 @@ impl Types<'_> {
             let at = indexed.iter().find(|(name, _)| name == x);
             Some(at.map_or_else(|| t_::var(&k::layout_name(x)), |(_, layout)| layout.clone()))
         };
-        match self.env.layout(&t, &var) {
+        match query(&t, &var) {
             Some(l) => Ok(l),
             None => unsupported(node, "the layout of this type"),
         }
     }
 
     /// The type `a` as its layout reads it: with no indices, every logical
-    /// type as one, a pointer's or slice's target left out, and an open
+    /// type as one, a pointer target left out, and an open
     /// associated type as the variable it has in Core's scope
     /// (`Kernel.scopeContext`). One at indices (`gen.assoc`) is a name of
     /// its own, which `indexed` gives the layout of.
@@ -13394,7 +14351,9 @@ impl Types<'_> {
                 len: core_len(len),
             },
             t::Ty::Const(n) => c::Ty::Const { arg: core_len(n) },
-            t::Ty::Slice(_) => c::Ty::Slice { elem: target() },
+            t::Ty::Slice(elem) => c::Ty::Slice {
+                elem: Box::new(one(*elem)?),
+            },
             // a function's address is as large as any other
             t::Ty::Ptr(_) | t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } => {
                 c::Ty::Ptr { target: target() }

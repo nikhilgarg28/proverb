@@ -24,14 +24,14 @@ pub trait PartialOrd: ?Send + PartialEq {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
 
     fn lt(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) {
+        match self.partial_cmp(other) {
             Some(Ordering::Less) => true,
             _ => false,
         }
     }
 
     fn le(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) {
+        match self.partial_cmp(other) {
             Some(Ordering::Less) => true,
             Some(Ordering::Equal) => true,
             _ => false,
@@ -39,14 +39,14 @@ pub trait PartialOrd: ?Send + PartialEq {
     }
 
     fn gt(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) {
+        match self.partial_cmp(other) {
             Some(Ordering::Greater) => true,
             _ => false,
         }
     }
 
     fn ge(&self, other: &Self) -> bool {
-        match self.partial_cmp(&other) {
+        match self.partial_cmp(other) {
             Some(Ordering::Greater) => true,
             Some(Ordering::Equal) => true,
             _ => false,
@@ -81,9 +81,9 @@ pub trait Ord: ?Send + Eq where ModelOf<Self>: TotalOrder {
 // `char` orders by its scalar value.
 impl PartialOrd for bool {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        if self == other {
+        if *self == *other {
             Some(Ordering::Equal)
-        } else if other {
+        } else if *other {
             Some(Ordering::Less)
         } else {
             Some(Ordering::Greater)
@@ -93,9 +93,9 @@ impl PartialOrd for bool {
 
 impl PartialOrd for char {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        if self < other {
+        if *self < *other {
             Some(Ordering::Less)
-        } else if self == other {
+        } else if *self == *other {
             Some(Ordering::Equal)
         } else {
             Some(Ordering::Greater)
@@ -120,11 +120,11 @@ impl Ord for char {
             ),
         )
     {
-        let _dir = Nat::order_le(self, other);
-        let _rev = Nat::order_le(other, self);
-        if self < other {
+        let _dir = Nat::order_le(*self, *other);
+        let _rev = Nat::order_le(*other, *self);
+        if *self < *other {
             Ordering::Less
-        } else if self == other {
+        } else if *self == *other {
             Ordering::Equal
         } else {
             Ordering::Greater
@@ -136,14 +136,14 @@ impl Ord for char {
 // less than every `Some`.
 impl<T: ?Discard + ?Send + PartialOrd> PartialOrd for Option<T> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            None => match &other {
+        match &*self {
+            None => match &*other {
                 None => Some(Ordering::Equal),
                 Some(_) => Some(Ordering::Less),
             },
-            Some(a) => match &other {
+            Some(a) => match &*other {
                 None => Some(Ordering::Greater),
-                Some(b) => a.partial_cmp(&b),
+                Some(b) => a.partial_cmp(b),
             },
         }
     }
@@ -167,14 +167,14 @@ impl<T: ?Discard + ?Send + Ord> Ord for Option<T> {
             ),
         )
     {
-        match &self {
-            None => match &other {
+        match &*self {
+            None => match &*other {
                 None => Ordering::Equal,
                 Some(_) => Ordering::Less,
             },
-            Some(a) => match &other {
+            Some(a) => match &*other {
                 None => Ordering::Greater,
-                Some(b) => a.cmp(&b),
+                Some(b) => a.cmp(b),
             },
         }
     }

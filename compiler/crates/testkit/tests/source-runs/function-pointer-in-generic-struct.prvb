@@ -1,0 +1,61 @@
+//~ exit 42
+// Dev builds run one body for every `T`. A function pointer whose signature
+// names `T` takes one word there, as in the program that made the value, also
+// inside an `Option`.
+struct Entry<T> {
+    next: fn(&T) -> u32,
+    count: u32,
+}
+
+struct Step<T> {
+    entry: Entry<T>,
+    other: Option<fn(&T) -> u32>,
+    value: T,
+    last: u32,
+}
+
+fn bump<T>(s: &mut Step<T>) {
+    s.last = s.last.wrapping_add(1);
+    s.entry.count = s.entry.count.wrapping_add(1);
+}
+
+fn run<T>(s: Step<T>) -> u32 {
+    let mut s = s;
+    bump(&mut s);
+    let f = s.entry.next;
+    let other = match s.other {
+        Option::Some(g) => g(&s.value),
+        Option::None => 0,
+    };
+    f(&s.value).wrapping_add(other).wrapping_add(s.last).wrapping_add(s.entry.count)
+}
+
+fn same(x: &u32) -> u32 {
+    *x
+}
+
+fn second(x: &(u64, u32)) -> u32 {
+    x.1
+}
+
+fn main() -> u32 {
+    let a =
+        run(
+            Step {
+                entry: Entry { next: same, count: 1 },
+                other: Option::Some(same),
+                value: 8u32,
+                last: 1,
+            },
+        );
+    let b =
+        run(
+            Step {
+                entry: Entry { next: second, count: 1 },
+                other: Option::None,
+                value: (1u64, 18u32),
+                last: 1,
+            },
+        );
+    a.wrapping_add(b)
+}

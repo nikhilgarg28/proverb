@@ -1,0 +1,16 @@
+{
+  "question": "May a blanket definition project through another projection?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Iter { type Item: Iter; }\ntrait Stream { type Item; }\nimpl<I: Iter> Stream for I { type Item = <I::Item as Iter>::Item; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type"
+  }
+}

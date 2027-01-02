@@ -252,11 +252,18 @@ impl u8 {
     }
 
     pub fn make_ascii_lowercase(&mut self) gives(@(final!(self) === lowercase(self))) {
-        self = self.to_ascii_lowercase();
+        *self = self.to_ascii_lowercase();
     }
 
     pub fn make_ascii_uppercase(&mut self) gives(@(final!(self) === uppercase(self))) {
-        self = self.to_ascii_uppercase();
+        *self = self.to_ascii_uppercase();
+    }
+}
+
+// Text exposes its UTF-8 storage through a shared byte slice.
+impl str {
+    pub fn bytes(&self) -> (b: &[u8]) gives(@(foundation::logical::snapshots<u8>(snap!(b)) === <str as foundation::mem::IntoBytes>::bytes(snap!(self)))) {
+        &foundation::mem::shared_text_bytes(&self)
     }
 }
 

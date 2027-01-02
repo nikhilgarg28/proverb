@@ -307,7 +307,7 @@ fn max_blocks<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
         |_j, _h, _b| unreachable(_);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let m # (grown, block, found) = max_part(&xs, top, start, end);
+        let m # (grown, block, found) = max_part(xs, top, start, end);
         let upto: @(forall |j: Nat| j < end ==> j < xs.len() ==> <ModelOf<T> as TotalOrder>::le(xs[j], m)) =
             |j, h| if decide!(j < start) {
                 |b| <ModelOf<T> as TotalOrder>::le_trans(xs[j], top, m, below(j, _, b), grown)
@@ -338,7 +338,7 @@ fn max_blocks<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
         }
     }
     let all: @(forall |j: Nat| j < xs.len() ==> <ModelOf<T> as TotalOrder>::le(xs[j], top)) = |j, b| below(j, _, b);
-    first_max(&xs, top, best, there, all, before)
+    first_max(xs, top, best, there, all, before)
 }
 
 // The same in one pass, for elements so wide that blocks gain too little
@@ -420,7 +420,7 @@ fn max_plain<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
 
 impl [{T}] {
     fn count(&self, x: {T}) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_{T}(&self, x)
+        count_{T}(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -432,10 +432,10 @@ impl [{T}] {
         )
     {
 #narrow
-        let at # (_inside, all, first) = max_blocks<{T}>(&self);
+        let at # (_inside, all, first) = max_blocks<{T}>(self);
 #end
 #broad
-        let at # (_inside, all, first) = max_plain<{T}>(&self);
+        let at # (_inside, all, first) = max_plain<{T}>(self);
 #end
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| {M}::le_of_order(self[j], self[at], all(j, b));
@@ -446,7 +446,7 @@ impl [{T}] {
 #summed
 
     fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64))) {
-        wrapping_sum_{T}(&self)
+        wrapping_sum_{T}(self)
     }
 #end
 }
@@ -457,7 +457,7 @@ fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: {M}| !(v == x) ==> one_at<{M}>(v, x) === 0) =
         |v, other| one_at_other<{M}>(v, x, other);
     let _total = occurrences_total<{M}, xs, x>();
-    count_all_{COUNT}(&xs, x, |v: {M}| one_at<{M}>(v, x), one, none)
+    count_all_{COUNT}(xs, x, |v: {M}| one_at<{M}>(v, x), one, none)
 }
 #counter #narrow
 
@@ -472,7 +472,7 @@ fn count_all_{T}<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -481,7 +481,7 @@ fn count_all_{T}<E: Copy + Model + PartialEq>(
         total_none<ModelOf<E>, xs>(f);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = count_part_{T}(&xs, x, f, one, none, start, end);
+        let part = count_part_{T}(xs, x, f, one, none, start, end);
         n = n + part as usize;
         start = end;
         within = _;
@@ -506,14 +506,14 @@ fn count_all_{T}<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # _size = slice_model_len(&xs);
+    let _ # _size = slice_model_len(xs);
     let whole: @(xs.len() === length<ModelOf<E>>(xs)) = _;
     let _none: @(total(take_list<ModelOf<E>>(0, xs), f) === 0) = total_none<ModelOf<E>, xs>(f);
     let _all: @(
         total(take_list<ModelOf<E>>(xs.len(), xs), f) === total<ModelOf<E>>(xs, f)
     ) =
         total_all<ModelOf<E>, xs>(f, model!(xs.len()), whole);
-    count_part_{T}(&xs, x, f, one, none, 0, xs.len())
+    count_part_{T}(xs, x, f, one, none, 0, xs.len())
 }
 #end
 #counter
@@ -537,7 +537,7 @@ fn count_part_{T}<E: Copy + Model + PartialEq>(
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0{T};
     let mut i = from;
@@ -548,7 +548,7 @@ fn count_part_{T}<E: Copy + Model + PartialEq>(
             === total(take_list<ModelOf<E>>(from, xs), f) + n
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<ModelOf<E>>(xs)) = _;
         let here: @(read_at<ModelOf<E>>(xs, i, h) === xs[i]) = read(h);
         let step: @(
@@ -598,7 +598,7 @@ fn count_part_{T}<E: Copy + Model + PartialEq>(
 #summed
 
 fn wrapping_sum_{T}(xs: &[{T}]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let mut s = 0u64;
     let mut start = 0usize;
     let mut within: @(start <= xs.len()) = _;
@@ -606,7 +606,7 @@ fn wrapping_sum_{T}(xs: &[{T}]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) 
         congr(sym(total_none<Nat, xs>(|v: Nat| v)), |t: Nat| t % pow2(64));
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part # more = sum_part_{T}(&xs, start, end);
+        let part # more = sum_part_{T}(xs, start, end);
         let next # sum = s.wrapping_add(part as u64);
         let added: @(next === (s + part) % pow(2, 64)) = sum;
         let on: @(next === total(take_list<Nat>(end, xs), |v: Nat| v) % pow2(64)) =
@@ -635,7 +635,7 @@ fn sum_part_{T}(xs: &[{T}], from: usize, end: usize) -> (s: {DOUBLE})
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0{DOUBLE};
     let mut i = from;
@@ -645,7 +645,7 @@ fn sum_part_{T}(xs: &[{T}], from: usize, end: usize) -> (s: {DOUBLE})
             === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);

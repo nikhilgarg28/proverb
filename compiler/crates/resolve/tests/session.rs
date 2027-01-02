@@ -205,6 +205,26 @@ fn edits_that_reach_further_are_followed_too() {
     }
 }
 
+/// Constants and statics of a block are items, so an edit of a function that
+/// has one before or after it resolves the package as a whole.
+#[test]
+fn an_edit_beside_a_constant_of_a_block_is_not_followed() {
+    let mut package = Crate::new("block-constants");
+    package.resolve(&[("lib.prvb", ROOT), ("helpers.prvb", HELPERS)]);
+    let mut text = ROOT.to_string();
+    for edit in [
+        ("let m = p.x;", "const M: u32 = 1u32; let m = M;"),
+        ("const M: u32 = 1u32;", "static M: u32 = 2u32;"),
+        ("let m = M;", "let m = M; let k = 1u32;"),
+        ("static M: u32 = 2u32; let m = M;", "let m = p.x;"),
+    ] {
+        text = at(&[edit], &text);
+        let (resolved, followed) = package.resolve(&[("lib.prvb", &text)]);
+        assert_eq!(resolved.errors(), 0, "{edit:?}");
+        assert!(!followed, "{edit:?}");
+    }
+}
+
 #[test]
 fn an_edit_with_an_error_leaves_the_last_revision_to_follow() {
     let mut package = Crate::new("errors");
@@ -396,6 +416,14 @@ const MODULES: [(&str, Choices<'static>); 4] = [
                 "",
                 "fn calls() -> u32 { crate::free() }",
                 "fn calls() -> u32 { crate::free }",
+            ],
+            // constants of a block, which hide those of the module
+            &[
+                "",
+                "fn holds_one() -> u32 { const free: u32 = 1u32; free }",
+                "fn holds_one() -> u32 { const free: u32 = 2u32; free }",
+                "fn holds_one() -> u32 { static own: u32 = 1u32; const free: u32 = 2u32; free }",
+                "fn holds_one() -> u32 { let n = { const free: u32 = 1u32; free }; free(n) }",
             ],
         ],
     ),

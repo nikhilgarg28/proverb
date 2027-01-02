@@ -318,3 +318,73 @@ fn a_wrapper_on_a_function_points_to_a_module_generator() {
         );
     }
 }
+
+#[test]
+fn fixed_layouts_are_checked_on_the_declaration() {
+    let text = "#[repr(C)] union U { Byte(u8), Word(u32) }
+        #[repr(transparent)] struct Id { value: u32 }
+        #[repr(C, align(A))] struct Row<const A: usize> { key: Id }";
+    let parsed = select(parse(text), text, &configuration(&[]));
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    assert!(parsed.tree.dump(text).contains("ReprAlign"));
+    for bad in [
+        "#[repr(C)] #[repr(transparent)] struct Row { key: u32 }",
+        "#[repr(align(4))] #[repr(C)] struct Row { key: u32 }",
+        "#[repr(transparent)] union U { Word(u32) }",
+        "#[repr(C, align(4))] union U { Word(u32) }",
+        "#[repr(C)] enum Tag { A, B }",
+        "#[repr(C, packed)] struct Row { key: u32 }",
+    ] {
+        let parsed = select(parse(bad), bad, &configuration(&[]));
+        assert_eq!(parsed.diags.len(), 1, "{bad}: {:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].code, proverb_syntax::codes::REPR);
+    }
+}
+
+#[test]
+fn proof_field_checks_survive_selection_as_expressions() {
+    let src = "struct Span { lo: u32, hi: u32, #[check(lo <= hi)] ordered: @(lo <= hi) }";
+    let selected = select(parse(src), src, &configuration(&[]));
+    assert!(selected.diags.is_empty(), "{:?}", selected.diags);
+    let field = selected
+        .tree
+        .root()
+        .child(Kind::StructItem)
+        .unwrap()
+        .child(Kind::FieldList)
+        .unwrap()
+        .children()
+        .filter(|f| f.kind() == Kind::Field)
+        .nth(2)
+        .unwrap();
+    let attr = field.child(Kind::Attr).unwrap();
+    assert!(proverb_syntax::decreases_measure(attr).is_none());
+    assert!(
+        attr.child(Kind::FieldCheck)
+            .unwrap()
+            .child(Kind::BinExpr)
+            .is_some()
+    );
+
+    for malformed in ["#[check()]", "#[check(a) extra]", "#[check(a, b)]"] {
+        let source = format!("struct Bad {{ a: bool, {malformed} h: @(a) }}");
+        assert!(!parse(&source).diags.is_empty(), "{source}");
+    }
+    for (source, reason) in [
+        ("#[check(true)] fn f() {}", "this is not a proof field"),
+        (
+            "struct Bad { #[check(false)] n: u8 }",
+            "this is not a proof field",
+        ),
+        (
+            "struct Bad { #[check(true)] #[check(true)] h: @(1 === 1) }",
+            "a second `#[check]` here",
+        ),
+    ] {
+        let selected = select(parse(source), source, &configuration(&[]));
+        assert_eq!(selected.diags.len(), 1, "{source}: {:?}", selected.diags);
+        let d = &selected.diags[0];
+        assert_eq!(d.code, proverb_syntax::codes::BYTE_DERIVE);
+        assert_eq!(d.primary.text, reason);
+    }
+}

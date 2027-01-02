@@ -1,0 +1,16 @@
+{
+  "question": "May a named implementation assume an undeclared bound of an abstract item?",
+  "spec": [
+    "core.check.evidence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait A {}\ntrait B {}\nimpl<T: A> B for T {}\nfn need<X: B>(x: &X) {}\nfn f<U: Source>(x: &U::Item) { need<U::Item>(&x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "A"
+  }
+}

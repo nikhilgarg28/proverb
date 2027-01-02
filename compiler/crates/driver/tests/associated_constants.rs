@@ -25,7 +25,19 @@ impl W<u32> { const K: u32 = 1; }
 impl W<u64> { const K: u32 = 2; }
 fn main() -> u32 { W<u64>::K }",
         "P0219",
-        "`W` already has a constant named `K`",
+        "`W` already has a constant `K`",
+    );
+}
+
+/// `Level::Low` would name both.
+#[test]
+fn a_constant_and_a_variant_of_one_name_clash() {
+    refused(
+        "enum Level { Low, High }
+impl Level { const Low: u32 = 1; }
+fn main() {}",
+        "P0219",
+        "`Level` already has a variant `Low`",
     );
 }
 

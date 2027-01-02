@@ -1691,6 +1691,11 @@ impl<'t> Node<'t> {
             .then(|| self.child(Kind::ItemList))?
     }
 
+    /// The whole file that this node is in, which is the root of its tree.
+    pub fn file(self) -> Node<'t> {
+        self.tree.root()
+    }
+
     /// The node directly around this one.
     pub fn parent(self) -> Option<Node<'t>> {
         if self.index == 0 {

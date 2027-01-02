@@ -33,6 +33,10 @@ asm.reg.read	outside the fragment
 asm.stack	outside the fragment
 builtin.assert	outside the fragment
 builtin.syntax	outside the fragment
+bytes.class	outside the fragment
+bytes.class.derive	outside the fragment
+bytes.order	outside the fragment
+bytes.value	outside the fragment
 cancel.abort	outside the fragment
 cancel.report	outside the fragment
 cancel.request	outside the fragment
@@ -58,6 +62,9 @@ cfg.placement	outside the fragment
 cfg.predicate	outside the fragment
 cfg.selection	outside the fragment
 cfg.target-contexts	outside the fragment
+coerce.inner	outside the fragment
+coerce.match	outside the fragment
+coerce.value	outside the fragment
 compile.c	outside the fragment
 compile.modules	outside the fragment
 compile.overflow	outside the fragment
@@ -67,6 +74,12 @@ const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usiz
 const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
+const.fn	outside the fragment
+const.fn.bounds	outside the fragment
+const.fn.call	outside the fragment
+const.fn.dependents	outside the fragment
+const.fn.order	outside the fragment
+const.fn.value	outside the fragment
 const.impl	outside the fragment
 const.impl.projected	outside the fragment
 const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
@@ -113,6 +126,7 @@ core.check.accessor.pass	outside the fragment
 core.check.alias	outside the fragment
 core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
 core.check.array-loan	outside the fragment
+core.check.array.made	outside the fragment
 core.check.array.variant	outside the fragment
 core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
 core.check.bound	outside the fragment
@@ -136,7 +150,7 @@ core.check.enter.exclusive	outside the fragment
 core.check.enter.key	outside the fragment
 core.check.enter.pinned	outside the fragment
 core.check.enter.tuple	outside the fragment
-core.check.evidence	outside the fragment
+core.check.evidence	partly	Proverb.CoreSpec.Kernel.checkEvidence	Core checks named evidence and nested premises at abstract receivers. The shared source model searches for witnesses but does not produce explicit Core evidence.
 core.check.float	outside the fragment
 core.check.fn-address	outside the fragment
 core.check.fn-address.lifetime	outside the fragment
@@ -146,8 +160,8 @@ core.check.generic-logic	outside the fragment
 core.check.hold	outside the fragment
 core.check.hold.exit	partly	Reference.Shared.holdExit	Empty holds at returns and arrivals. Aliases are outside this fragment.
 core.check.impl	outside the fragment
-core.check.impl.founded	outside the fragment
-core.check.impl.founded.assoc	outside the fragment
+core.check.impl.founded	partly	Reference.Types.Founded.check	Checks nondecreasing receiver edges and rejects cycles through a blanket step. The source graph omits requirements without represented trait metadata.
+core.check.impl.founded.assoc	partly	Reference.Types.Founded.check	Checks same-receiver forwarding and nested projections. The graph does not include logical witnesses for associated bounds.
 core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
@@ -166,6 +180,7 @@ core.check.release	outside the fragment
 core.check.replace	partly	Reference.Shared.constructAt	Exchange of whole owned locals and fields. For partial stores, drop saved fields after packing.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
+core.check.run	outside the fragment
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
@@ -173,10 +188,11 @@ core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
+core.check.static.made	outside the fragment
 core.check.step	outside the fragment
 core.check.take	outside the fragment
-core.check.trait	outside the fragment
-core.check.trait.acyclic	outside the fragment
+core.check.trait	partly	Reference.Types.Founded.search	Selects a supplied bound or an applicable implementation at an abstract receiver. Core checks member dictionaries and logical indices separately.
+core.check.trait.acyclic	partly	Reference.Types.Founded.requirements	Follows implementations used to meet trait requirements and rejects cycles. The graph lacks proof dependencies from associated bounds in logic.
 core.check.unpack	partly	Proverb.CoreSpec.Checks.unpack	Certified for the covered one-field case.
 core.ctx	outside the fragment
 core.ctx.content	outside the fragment
@@ -221,10 +237,11 @@ core.syntax.functions	partly	Proverb.CoreSpec.FnChecks	Function body certificate
 core.syntax.none	outside the fragment
 core.syntax.places	outside the fragment
 core.syntax.statements	outside the fragment
+core.syntax.static.made	outside the fragment
 core.syntax.steps	outside the fragment
 core.syntax.terms	outside the fragment
 core.syntax.types	outside the fragment
-core.ty.assoc	outside the fragment
+core.ty.assoc	partly	Proverb.CoreSpec.Kernel.Program.evAssoc	Core reduces projections justified by named evidence and preserves opaque bound outputs. The shared source types do not carry explicit projection dictionaries.
 core.type.exact	outside the fragment
 core.type.logical	outside the fragment
 corp.adopt	outside the fragment
@@ -398,7 +415,7 @@ gen.any.held	outside the fragment
 gen.any.keys	outside the fragment
 gen.any.layout	outside the fragment
 gen.any.model	outside the fragment
-gen.any.no-impl	outside the fragment
+gen.any.no-impl	partly	Reference.Types.anyWitnesses	Checks the scope of hidden witnesses separately from obligations on the packed type. The shared model lacks the runtime representation of repacked dictionaries.
 gen.any.scope	outside the fragment
 gen.any.type	outside the fragment
 gen.assoc	outside the fragment
@@ -419,10 +436,10 @@ gen.derive.shape	outside the fragment
 gen.derive.shape.borrowed	outside the fragment
 gen.derive.shape.no-mut	outside the fragment
 gen.impl	outside the fragment
-gen.impl.coherence	outside the fragment
+gen.impl.coherence	partly	Reference.Types.coherenceErrors	Compares represented heads with shared variables across receiver and arguments. Structural head extraction omits projections and generated closure heads.
 gen.impl.conditional	outside the fragment
 gen.impl.const	outside the fragment
-gen.impl.no-blanket	outside the fragment
+gen.impl.no-blanket	partly	Reference.Types.checkAll	Checks the declaring module and excludes structural traits at a bare receiver. The shared model lacks the complete set of compiler-generated implementations.
 gen.impl.no-specialization	outside the fragment
 gen.infer.known	outside the fragment
 gen.member.qualified	outside the fragment
@@ -476,14 +493,21 @@ heap.grants	outside the fragment
 layout.enum	outside the fragment
 layout.enum.absent	outside the fragment
 layout.enum.spare	outside the fragment
+layout.offset	outside the fragment
 layout.order	outside the fragment
+layout.repr	outside the fragment
+layout.repr.align	outside the fragment
+layout.repr.c	outside the fragment
+layout.repr.common	outside the fragment
+layout.repr.tag	outside the fragment
+layout.repr.transparent	outside the fragment
 layout.spare	outside the fragment
 layout.spare.read	outside the fragment
 life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
 life.final.loops	outside the fragment
-life.lend	outside the fragment
+life.lend	partly	Reference.Types.hasMethod	Recognizes the implicit lending methods. The shared model lacks the implementation of the trusted place operations.
 life.lend.final	outside the fragment
 life.lend.several	outside the fragment
 life.one-lifetime	outside the fragment
@@ -497,9 +521,9 @@ life.types	outside the fragment
 logic.call.infer	outside the fragment
 logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
-logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. The shared fragment lacks explicit capture and dot calls. Reference.Types.logicalDot selects the receiver in the surface reference.
 logic.capture.perm	outside the fragment
-logic.capture.written	outside the fragment
+logic.capture.written	outside the fragment		The shared fragment has no explicit model or snapshot expressions or logic method calls. Reference.Types.expect and Reference.Types.logicalDot check the surface forms.
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -530,7 +554,7 @@ logic.fn.opaque	outside the fragment
 logic.fn.open	outside the fragment		No logical function declarations or bodies.
 logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
 logic.fn.recursive	outside the fragment		No recursion in logical functions.
-logic.fn.signature	outside the fragment
+logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
 logic.fn.total	outside the fragment
@@ -570,7 +594,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
-logic.method.lookup	outside the fragment
+logic.method.lookup	outside the fragment		The shared fragment has no logic methods, trait lookup or user models. Reference.Types.logicalDot checks dot calls in the surface reference.
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
@@ -717,11 +741,12 @@ mem.lend	outside the fragment
 mem.lend.slice	outside the fragment
 mem.model	outside the fragment
 mem.no-local-ptr	outside the fragment
+mem.recast	outside the fragment
 mem.retype	outside the fragment
 mem.trusted	outside the fragment
 mem.vacate	outside the fragment
 mod.check	outside the fragment
-mod.coherence	outside the fragment
+mod.coherence	partly	Reference.Types.coherenceErrors	Checks overlaps across supplied packages. The model receives the selected modules and does not resolve or deduplicate manifests.
 mod.coherence.orphan	outside the fragment
 mod.cycles	outside the fragment
 mod.declaration.complete	outside the fragment
@@ -734,7 +759,7 @@ mod.dependency.visibility	outside the fragment
 mod.impl.package	outside the fragment
 mod.import	outside the fragment
 mod.import.language	outside the fragment
-mod.method.clash	outside the fragment
+mod.method.clash	partly	Reference.Types.methodOn	Prefers parameter bounds and checks applicability among blanket candidates. The shared model lacks method candidates for unrepresented trait metadata.
 mod.method.outside	outside the fragment
 mod.method.own	outside the fragment
 mod.module	outside the fragment
@@ -812,11 +837,11 @@ ops.deref.index	outside the fragment
 ops.deref.limit	outside the fragment
 ops.deref.logic	outside the fragment
 ops.deref.operand	outside the fragment
-ops.deref.star	outside the fragment
+ops.deref.star	partly	Reference.Shared.writtenDeref	Written steps through shared and mutable parameters. Trait selection and aliases remain outside.
 ops.deref.std	outside the fragment
 ops.deref.trait	outside the fragment
 ops.deref.trait.shows	outside the fragment
-ops.deref.written	outside the fragment
+ops.deref.written	partly	Reference.Shared.JsonInput.starRoot	The prefix step on a named parameter and projections of the resulting place. Multiple steps remain outside.
 ops.float.bits	outside the fragment
 ops.float.convert	outside the fragment
 ops.float.env	outside the fragment
@@ -1017,6 +1042,15 @@ pkg.workspace.root	outside the fragment
 pkg.workspace.selection	outside the fragment
 ptr.borrow	outside the fragment
 ptr.offset	outside the fragment
+ptr.tag	outside the fragment
+reprchange.authority	outside the fragment
+reprchange.borrow	outside the fragment
+reprchange.derived	outside the fragment
+reprchange.image	outside the fragment
+reprchange.owner	outside the fragment
+reprchange.parts	outside the fragment
+reprchange.shared	outside the fragment
+reprchange.write	outside the fragment
 refs.alive	outside the fragment
 refs.alive.trait	outside the fragment
 refs.closure	outside the fragment
@@ -1072,6 +1106,7 @@ rust.references.mut	outside the fragment
 rust.resolve	outside the fragment
 rust.rights	outside the fragment
 rust.rights.stated	outside the fragment
+rust.std	outside the fragment
 rust.threads	outside the fragment
 rust.threads.stay	outside the fragment
 rust.toolchain	outside the fragment
@@ -1092,6 +1127,7 @@ static.align	outside the fragment
 static.class	outside the fragment
 static.item	outside the fragment
 static.lazy	outside the fragment
+static.made	outside the fragment
 static.mut	outside the fragment
 static.mut.acquire	outside the fragment
 static.mut.cell	outside the fragment
@@ -1206,6 +1242,13 @@ thread.current	outside the fragment
 thread.join	outside the fragment
 thread.scoped	outside the fragment
 thread.start	outside the fragment
+transmute.proof	outside the fragment
+transmute.try	outside the fragment
+transmute.value	outside the fragment
+transmute.view	outside the fragment
+transmute.view.mut	outside the fragment
+transmute.view.try	outside the fragment
+transmute.zeroed	outside the fragment
 trust.abi	outside the fragment
 trust.abi.call	outside the fragment
 trust.abi.callback	outside the fragment
@@ -1243,13 +1286,14 @@ types.arg.const.infer	outside the fragment
 types.arg.const.same	outside the fragment
 types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved lengths. Const parameters and representation are deferred.
 types.array.repeat	outside the fragment
+types.array.repeat.const	outside the fragment
 types.borrow.still	outside the fragment
 types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
 types.class.copy.param	outside the fragment
 types.class.default	partly	Reference.Shared.World.copies	An ordinary record is moved by value unless it explicitly derives Copy.
 types.class.derive	partly	Reference.Shared.JsonInput.convert	Reads the compiler's derive(Copy) syntax. Other derives are outside the fragment.
 types.class.derive.compiler	partly	Reference.Shared.typesClassCopy	Checks Copy field requirements and rejects an own Drop. Other class checks are deferred.
-types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Linear declarations are deferred.
+types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Explicitly linear enums and tuple components must be consumed on every path in the supported fragment.
 types.class.discard.fields	outside the fragment
 types.class.discard.param	outside the fragment
 types.class.literal	outside the fragment
@@ -1301,6 +1345,7 @@ types.param.type	outside the fragment
 types.primitive	partly	Reference.Shared.typesPrimitive, Reference.Shared.IntegerTyping.validType	Models fixed-width integer inference from represented uses and defaults unconstrained numerals to i32. Target-sized literal values and general inference are deferred.
 types.ptr	outside the fragment
 types.remains	outside the fragment
+types.same	outside the fragment
 types.slice	outside the fragment
 types.slice.array-loan	outside the fragment
 types.snapshot.recursive	outside the fragment
@@ -1350,7 +1395,7 @@ values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initi
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded owned enum variants and one-arm irrefutable struct and tuple matches. Borrowed scrutinees are a named gap. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
@@ -1366,7 +1411,7 @@ values.open.borrowed	partly	Reference.Shared.valuesOpenBorrowed	Checks that muta
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
-values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole and moved arrivals, identical partial shapes at branch joins, and differing shapes of unborrowed plain locals.
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Ordinary joins and loop exits align owned Drop fields recursively and retain siblings. Back edges still have to satisfy the head.
 values.open.move	partly	Reference.Shared.valuesOpenMove	Moves of an owned record field preserve the remaining fields.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
 values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.

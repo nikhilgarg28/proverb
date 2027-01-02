@@ -1,4 +1,5 @@
 allocator/no-global-allocator.reject.prvb: std::alloc
+bytes-class/written-by-hand.reject.prvb: P0105
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
@@ -142,9 +143,6 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
-types-slice/array-loan-width.reject.prvb: std::slice
-types-slice/array-loan.accept.prvb: std::slice
-types-slice/empty-array-loan.accept.prvb: std::slice
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/guard-on-typed-contract-variant-2.reject.prvb: P0017
 values-match/guard-on-typed-contract-variant-3.reject.prvb: P0017

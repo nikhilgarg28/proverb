@@ -1,0 +1,88 @@
+//~ exit 42
+// A dot and an index follow as many types as it takes (`ops.deref.auto`).
+use std::boxed::Box;
+use std::logical::Snap;
+use std::ops::Deref;
+use std::perm::{Abort, Heap};
+
+pub struct Point {
+    pub x: u32,
+    pub y: u32,
+}
+
+impl Point {
+    fn sum(&self) -> u32 {
+        self.x.wrapping_add(self.y)
+    }
+
+    fn set(&mut self, x: u32) {
+        self.x = x;
+    }
+}
+
+// a type of our own between two boxes, with a method that `Point` has too
+#[derive(!Discard)]
+pub struct Named {
+    pub id: u32,
+    pub at: Box<Point, Malloc>,
+}
+
+impl Named {
+    fn set(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+impl Deref for Named {
+    type Target = Box<Point, Malloc>;
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<Box<Point, Malloc>>) -> Prop {
+        v === p.at
+    }
+
+    fn deref(&self) -> (r: &Box<Point, Malloc>)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        &self.at
+    }
+}
+
+fn read(b: &Box<Named, Malloc>) -> u32 {
+    b.sum().wrapping_add(b.x).wrapping_add(b.id)
+}
+
+fn elements(b: &mut Box<Box<[u32; 2], Malloc>, Malloc>) -> u32 {
+    b[1] = 5;
+    b[0] |= 1;
+    b[0].wrapping_add(b[1]).wrapping_add(b[1..].len() as u32)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let point = Point { x: 1, y: 2 };
+    let mut p: Box<Box<Point, Malloc>, Malloc> = Box::new(Box::new(point).or_abort()).or_abort();
+    p.set(7);
+    p.y = 3;
+    let sum = p.sum();
+
+    let at = p.into_inner();
+    let mut n: Box<Named, Malloc> = Box::new(Named { id: 0, at }).or_abort();
+    n.set(4);
+    let named = read(&n);
+    let Named { id: _, at } = n.into_inner();
+    let _ = at.into_inner();
+
+    let mut a: Box<Box<[u32; 2], Malloc>, Malloc> =
+        Box::new(Box::new([0u32, 0]).or_abort()).or_abort();
+    let parts = elements(&mut a);
+    let _ = a.into_inner().into_inner();
+
+    // 10, 10 + 7 + 4 and 1 + 5 + 1
+    if sum == 10 && named == 21 && parts == 7 {
+        42
+    } else {
+        0
+    }
+}

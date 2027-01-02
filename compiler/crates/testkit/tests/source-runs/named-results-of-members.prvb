@@ -6,7 +6,7 @@ struct Wrap<T> { x: T }
 impl Make<u8> for u32 {
     type Out = Wrap<u32>;
     fn make<B>(&self, a: u8, b: B) -> (n: Nat, r: Wrap<u32>, a: u8, b: B) {
-        (3, Wrap { x: self }, a, b)
+        (3, Wrap { x: *self }, a, b)
     }
 }
 impl<T: Copy> Make<u8> for Wrap<T> {
@@ -19,7 +19,7 @@ fn at_u32(t: &u32) -> u32 { let w = t.make(1u8, 5u16); w.1.x }
 
 // The logical part's type is an associated type too.
 trait Key { type K: Logical; fn key(&self) -> (k: Self::K, r: u32); }
-impl Key for u32 { type K = Nat; fn key(&self) -> (k: Nat, r: u32) { (7, self) } }
+impl Key for u32 { type K = Nat; fn key(&self) -> (k: Nat, r: u32) { (7, *self) } }
 fn keyed<T: Key>(t: &T) -> u32 { let w = t.key(); w.1 }
 
 fn main() -> u32 {

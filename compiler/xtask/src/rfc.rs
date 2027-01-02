@@ -893,8 +893,8 @@ mod tests {
         f.put(
             at,
             &case(
-                "fn f(b: Box<u32>) -> u32 { *b }",
-                r#"{"path":"app/main.prvb","contains":"write `b.*`","stage":"syntax"}"#,
+                "import \"m.h\" { fn f(); }",
+                r#"{"path":"app/main.prvb","contains":"write `import c`","stage":"syntax"}"#,
             ),
         );
         assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);

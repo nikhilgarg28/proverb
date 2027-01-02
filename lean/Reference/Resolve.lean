@@ -63,7 +63,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130", "P0133"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130", "P0132", "P0133"]
 
 def itemKinds : List String :=
   ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -101,6 +101,9 @@ structure Item where
   spec's declaration, which writes its classes and attributes (`mod.spec`,
   `mod.spec.fields`): its file and node -/
   spec : Option (Nat × Nat) := none
+  /-- a constant or a static that a block declares, which only its block
+  sees: no name of its module (`const.local`) -/
+  isLocal : Bool := false
   deriving Inhabited
 
 structure Module where
@@ -240,6 +243,20 @@ def openDecl (f : SFile) (i : Nat) : Bool :=
   | "StructItem" => (f.child i "FieldList").any (fun l => f.has l "Elided")
   | _ => false
 
+/-- The constants and statics that blocks declare (`const.local`). -/
+def localItems (w : World) : Array Item := Id.run do
+  let mut out := #[]
+  for fi in [0:w.files.size] do
+    let file := w.files[fi]!
+    let f := file.src
+    for n in f.localConstants do
+      if let some tok := nameTokOf f n then
+        out := out.push
+          { name := f.text tok, kind := f.kind n, vis := .file, file := fi, node := n,
+            nameTok := tok, module := file.module, variants := #[], units := #[],
+            isLocal := true }
+  return out
+
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }
@@ -312,7 +329,7 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
     let file := w.files[it.file]!
     (w.std == some file.pkg || w.foundation == some file.pkg) &&
       file.src.langAttr it.node == some "macros.some"
-  return { w with items, macroSome }
+  return { w with items := items ++ localItems w, macroSome }
 
 namespace World
 
@@ -365,7 +382,12 @@ def visible (w : World) (it : Item) (file : Nat) : Bool :=
 
 /-- The declarations of a module with a name. -/
 def named (w : World) (m : Nat) (name : String) : List Nat :=
-  (List.range w.items.size).filter fun i => w.items[i]!.module == m && w.items[i]!.name == name
+  (List.range w.items.size).filter fun i =>
+    w.items[i]!.module == m && w.items[i]!.name == name && !w.items[i]!.isLocal
+
+/-- The constant or static that a block declares with the name `tok`. -/
+def localItem (w : World) (fi tok : Nat) : Option Nat :=
+  w.items.findIdx? fun it => it.isLocal && it.file == fi && it.nameTok == tok
 
 /-- A name of a module of `std` declared with no source: by the
 specification, or still to be written. -/
@@ -688,6 +710,9 @@ structure St where
   from where the condition began (`logic.facts.flow.named`) -/
   condNames : Array String := #[]
   condStart : Option Nat := none
+  /-- in a constant or a static of a block, how many scopes stand outside it
+  (`const.local`) -/
+  constant : Option Nat := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -899,6 +924,23 @@ def proposition (w : World) : Def → Bool
   | .planned _ n => ["False", "Dead"].contains n
   | _ => false
 
+/-- `P0132`: a constant or a static in a function has one value, so it can't
+name what the function around it binds, nor a `Self` that depends on
+parameters (`const.local`). -/
+def inConstant (tok : Nat) (d : Def) : M Def := do
+  let f := (← read).f
+  let s ← get
+  let some outside := s.constant | return d
+  let refused := match d with
+    | .loc _ "nested" => false
+    | .loc .. => (s.scopes.drop (s.scopes.length - outside)).any (·.any (·.2 == d))
+    | .selfType => s.container.any fun n => f.kind n == "TraitItem" || f.has n "Generics"
+    | _ => false
+  if refused then
+    report "P0132" tok
+    return .unresolved
+  return d
+
 /-- A path, given the tokens of its names. -/
 def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M Def := do
   let f := (← read).f
@@ -940,6 +982,7 @@ def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M 
                 notFound name tok
                 pure Def.unresolved
       else memberOf prev name tok (ty || k + 1 < segs.size)
+    let d ← if k == 0 then inConstant tok d else pure d
     use tok d
     prev := d
   return prev
@@ -1374,11 +1417,19 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
 (choice 5). -/
 partial def nestedItems (n : Nat) : M Unit := do
   let f := (← read).f
+  let mut seen : Array (String × Bool) := #[]
   for c in f.nodes n do
     if itemKinds.contains (f.kind c) then
       if let some tok := nameTokOf f c then
-        declare (f.text tok) (.loc tok "nested")
-        typeLocal tok (typeKind (f.kind c))
+        -- `P0101`: two of one block with one name in one namespace
+        let named := (f.text tok, typeKind (f.kind c))
+        if seen.contains named then report "P0101" tok
+        seen := seen.push named
+        match (← read).w.localItem (← read).fi tok with
+        | some i => declare (f.text tok) (.item i)
+        | none =>
+          declare (f.text tok) (.loc tok "nested")
+          typeLocal tok (typeKind (f.kind c))
 
 /-- Generic parameters: all in scope in each other's bounds (choice 6). -/
 partial def generics (n : Nat) : M Unit := do
@@ -1609,6 +1660,8 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
           if visRank fv > visRank vis then report "P0106" ((f.child fld "Vis").getD fld)
           modify fun s => { s with signature := if fv == .file then none else some fv }
           for x in f.nodes fld do
+            if let some guard_ := f.child x "FieldCheck" then
+              for expr in f.nodes guard_ do visit expr
             if !skip.contains (f.kind x) then visit x
           if let some tok := f.child fld "Ident" then
             declare (f.text tok) (.loc tok "field")
@@ -1698,9 +1751,14 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       else if !skip.contains (f.kind c) && f.kind c != "Params" then visit c
     pop
   | "ConstItem" | "StaticItem" =>
+    let around := (← get).constant
+    if (nameTokOf f n).any fun tok => (c.w.localItem c.fi tok).isSome then
+      modify fun s => { s with constant := some s.scopes.length }
+      if let some mark := f.child n "Mut" then report "P0132" mark
     for x in f.children n do
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
+    modify fun s => { s with constant := around }
   | "ForeignBlock" =>
     provider n
     if let some list := f.child n "ItemList" then
@@ -1957,6 +2015,13 @@ partial def visit (n : Nat) : M Unit := do
     if let some b := f.child n "PermBinds" then
       for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
+  | "AsmExpr" =>
+    -- the names in the braces are registers and instructions, which are not
+    -- resolved yet; the inputs are ordinary code. The compiler's P0300 for
+    -- the block is a limit of the compiler and no rule, so it is not modelled.
+    if let some inputs := f.child n "AsmInputs" then
+      for i in f.nodes inputs do
+        for c in f.nodes i do visit c
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then
@@ -2192,7 +2257,7 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
     let a := w.items[i]!
     let clash := (List.range i).any fun j =>
       let b := w.items[j]!
-      b.module == a.module && b.name == a.name && a.shareNs b &&
+      b.module == a.module && b.name == a.name && a.shareNs b && !a.isLocal && !b.isLocal &&
       (a.vis != .file || b.vis != .file || a.file == b.file)
     if clash then out := out.push (a.file, "P0101", a.nameTok)
   return out

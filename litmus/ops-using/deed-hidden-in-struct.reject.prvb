@@ -12,7 +12,7 @@ fn stash<k: Lifetime>() -> Stash<k> needs(a: Alive<k>) { Stash { a } }
 fn sink<k: Lifetime>(s: Stash<k>) needs(&Abort) { abort!() }
 
 fn bad(n: &u32) needs(&Abort) {
-    using<k> n.lend() as r {
+    using<k> *n.lend() as r {
         sink<k>(stash<k>());
     } //~ error[P0316]: the exit has no permission, which went away inside the struct
 }

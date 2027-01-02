@@ -2,9 +2,9 @@
   "path": 0,
   "paths": [
     "contracts::f",
-    "std::perm::Abort"
+    "foundation::perm::Abort"
   ],
-  "file": 89,
+  "file": 87,
   "module": "contracts",
   "node": 12,
   "tys": [
@@ -546,7 +546,7 @@
   "paths": [
     "contracts::neg"
   ],
-  "file": 89,
+  "file": 87,
   "module": "contracts",
   "node": 176,
   "tys": [
@@ -734,9 +734,9 @@
   "path": 0,
   "paths": [
     "contracts::bump",
-    "std::perm::Abort"
+    "foundation::perm::Abort"
   ],
-  "file": 89,
+  "file": 87,
   "module": "contracts",
   "node": 236,
   "tys": [
@@ -879,10 +879,10 @@
   "path": 0,
   "paths": [
     "contracts::caller",
-    "std::perm::Abort",
+    "foundation::perm::Abort",
     "contracts::bump"
   ],
-  "file": 89,
+  "file": 87,
   "module": "contracts",
   "node": 284,
   "tys": [

@@ -898,6 +898,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.states_prop(c)),
+            K::DerefExpr if self.same_place(n) => {
+                super::first_expr(n).is_some_and(|c| self.states_prop(c))
+            }
             K::BinExpr => match self.operator(n).0.as_str() {
                 "<" | "<=" | ">" | ">=" | "==" | "!=" | "===" | "!==" => true,
                 "&&" | "||" => n

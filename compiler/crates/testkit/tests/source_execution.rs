@@ -566,6 +566,51 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn vec_reserve_preserves_storage_and_elements() {
+    assert_source_returns_42(include_str!("source-runs/vec-reserve.prvb"));
+}
+
+#[test]
+fn vec_reserve_guarantees_room_only_on_success() {
+    let source = r#"
+use foundation::logical::{List, len};
+use std::perm::Heap;
+fn check(v: &mut Vec<u32, Malloc>, additional: usize) needs(&Heap) {
+    let before = snap!(v);
+    let cap = v.capacity();
+    prove!(cap === len(Vec::elems(before)) + Vec::room(before));
+    let Ok(_) = v.reserve(additional) else { return; };
+    prove!(additional <= Vec::room(snap!(v)));
+    prove!(Vec::elems(snap!(v)) === Vec::elems(before));
+}
+fn singleton(v: &mut Vec<u32, Malloc>, x: u32, y: u32)
+    needs(&Heap, @(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil)))
+{
+    let _ = v.reserve(1);
+    prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));
+}
+fn main() {}
+"#;
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    for invalid in [
+        source.replace(
+            "let Ok(_) = v.reserve(additional) else { return; };",
+            "let _ = v.reserve(additional);",
+        ),
+        source.replace(
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));",
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(y), List::Nil));",
+        ),
+    ] {
+        let error = check(&invalid).unwrap_err();
+        assert!(error.contains("elab.hole"), "{error}");
+    }
+}
+
+#[test]
 fn a_vector_is_read_written_and_extended_through_slices() {
     assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
 }
@@ -1213,6 +1258,11 @@ fn f(p: Pair) -> u32 { let t = &p.both(); let v = t; v.0.n }";
 #[test]
 fn proof_fields_quantify() {
     assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
+}
+
+#[test]
+fn an_owner_moves_out_of_a_wrapper_by_coerce() {
+    assert_source_returns_42(include_str!("source-runs/coerce-out-of-a-wrapper.prvb"));
 }
 
 #[test]
@@ -2073,6 +2123,13 @@ fn generic_code_follows_a_step_by_its_bounds() {
     assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
 }
 
+/// `ops.deref.auto`: a dot and an index go through several types, and the
+/// nearest member is taken.
+#[test]
+fn a_dot_and_an_index_follow_any_number_of_types() {
+    assert_source_returns_42(include_str!("source-runs/step-chain.prvb"));
+}
+
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
@@ -2374,6 +2431,18 @@ fn a_large_local_read_after_a_question_mark_returns_42() {
 #[test]
 fn large_locals_dropped_at_exits_return_42() {
     assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
+}
+
+#[test]
+fn a_struct_that_holds_a_ref_states_a_fact_about_itself() {
+    assert_source_returns_42(include_str!("source-runs/struct-with-a-ref-claims.prvb"));
+}
+
+#[test]
+fn a_function_pointer_in_a_generic_struct_takes_one_word() {
+    assert_source_returns_42(include_str!(
+        "source-runs/function-pointer-in-generic-struct.prvb"
+    ));
 }
 
 #[test]

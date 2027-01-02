@@ -131,6 +131,7 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
 /// themselves: they take the goal as it is.
+pub(super) const READER_FIELD: &str = "$reader_field";
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
 /// In a request, what `v[i]` asks for its bound (`ops.index.bound`).
@@ -465,6 +466,14 @@ fn by_strategy(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
+        Some(READER_FIELD) => {
+            if let Some(proof) = super::search::field_bound(k, st, l, want)
+                .or_else(|| search.check(k, st, l, &prop(want)))
+            {
+                return Ok(proof);
+            }
+            Some(("check", None))
+        }
         Some(LINEAR) => {
             let opened = open_bodies::opened(k, st, l, &prop(want));
             let (l, want) = match &opened {

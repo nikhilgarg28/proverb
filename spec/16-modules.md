@@ -344,7 +344,10 @@ Duplicate inherent methods for a type remain an error. Members of distinct trait
 applications retain their application identity even in the type's own crate;
 same-named members of distinct traits or nonoverlapping applications do not
 conflict merely by name. At a given applicable receiver candidate, an accessible
-inherent method takes precedence over trait methods. When every applicable
+inherent method takes precedence over trait methods. On an abstract
+receiver, consult blanket implementations only if its bounds supply no
+method of that name. Count a blanket method only when its trait is in
+scope and its premises hold. When every applicable
 candidate is a member of one trait at different trait arguments, the call is a
 call of that trait's member with the receiver type as `Self` and the trait's
 arguments found from the call's arguments, as `<u16 as Truncate<_>>::truncate(x)`
@@ -409,9 +412,9 @@ heads; applying a candidate still requires its bounds and logical constraints.
 Associated definitions do not participate in selecting one (gen.assoc). Aliases and re-exports
 preserve identity. Implementations are indexed from declarations before body
 checking, so overlap is detected across files and modules. Ownership does not
-prove non-overlap or discharge trait laws. The existing gen.impl.no-blanket and
-gen.impl.no-specialization restrictions, including the derived-trait exception,
-remain in force.
+prove non-overlap or discharge trait laws. Include blanket and generated implementations.
+A blanket belongs in the trait’s declaring module (`gen.impl.no-blanket`).
+The ban on specialization remains in force.
 
 r[mod.coherence.orphan]
 For impl<P...> Trait<A1, ..., An> for SelfType, the implementing crate must define

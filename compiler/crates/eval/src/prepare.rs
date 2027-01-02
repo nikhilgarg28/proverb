@@ -6,74 +6,127 @@ use super::{Run, Stop, stuck};
 use proverb_erase::{Function, GlobalRef, Operand, Program, Stmt, Type, TypeId, Value};
 use std::collections::BTreeSet;
 
-/// Walk *all* statements in each function, including untaken branches and
-/// address-taken functions. The erased program may also contain unrelated
-/// runtime functions. Reuse the eraser's exhaustive walk over global indices.
+#[derive(Default)]
+pub(super) struct Reach {
+    pub functions: BTreeSet<usize>,
+    pub statics: BTreeSet<usize>,
+    pub types: BTreeSet<usize>,
+}
+
+/// Walk every branch of direct callees. Only the runtime comparison
+/// (no admission policy) follows possible targets of indirect calls.
 pub(super) fn admit(
     p: &Program,
     entry: usize,
-    mut supplied: impl FnMut(usize) -> bool,
-) -> Run<BTreeSet<usize>> {
+    mut supplied: Option<&mut dyn FnMut(usize) -> bool>,
+) -> Run<Reach> {
+    let mut reach = Reach::default();
+    let mut addresses = Vec::new();
+    let mut indirect = false;
     let mut pending = vec![entry];
     // A program may supply many independent macros. Retaining one
     // dense bitmap per entry would be quadratic even for leaf entries.
-    let mut seen = BTreeSet::new();
-    let mut statics = BTreeSet::new();
     while let Some(index) = pending.pop() {
         let Some(f) = p.functions.get(index) else {
             return stuck("no such function");
         };
-        if !seen.insert(index) {
+        if !reach.functions.insert(index) {
             continue;
         }
-        if f.body.is_none() {
-            if !supplied(index) {
+        if let Some(allow) = &mut supplied {
+            if !f.linkage.is_internal() {
+                return stuck(format!("foreign function {}", f.name));
+            }
+            if f.body.is_none() && !allow(index) {
                 return stuck(format!("no supplied implementation of {}", f.name));
             }
+        }
+        if f.body.is_none() {
             continue;
         }
-        if !f.linkage.is_internal() {
-            return stuck(format!("foreign function {}", f.name));
-        }
         for statement in &f.statements {
-            check(p, f, statement)?;
+            if supplied.is_some() {
+                check(p, f, statement)?;
+            }
+            match statement {
+                Stmt::Assign(_, Value::Call(g, _)) => pending.push(*g),
+                Stmt::Assign(_, Value::CallPtr(..)) => indirect = true,
+                _ => {}
+            }
             statement.try_for_each_global(|global| {
                 match global {
-                    GlobalRef::ForeignFn(_) => return stuck("foreign function"),
-                    GlobalRef::Function(i) => pending.push(*i),
+                    GlobalRef::ForeignFn(_) if supplied.is_some() => {
+                        return stuck("foreign function");
+                    }
+                    GlobalRef::Function(i) if supplied.is_none() => addresses.push(*i),
+                    GlobalRef::Type(t) => {
+                        reach.types.insert(t.0);
+                    }
                     GlobalRef::Static(i) => {
                         let mut todo = vec![*i];
                         while let Some(id) = todo.pop() {
-                            if !statics.insert(id) {
+                            if !reach.statics.insert(id) {
                                 continue;
                             }
                             let Some(s) = p.statics.get(id) else {
                                 return stuck("no such static");
                             };
+                            if supplied.is_some() && writable(p, s.ty) {
+                                return stuck("a writable static");
+                            }
                             for op in &s.init {
                                 match op {
-                                    Operand::Function(g) => pending.push(*g),
-                                    Operand::ForeignFn(_) => return stuck("foreign function"),
+                                    Operand::Function(g) if supplied.is_none() => {
+                                        addresses.push(*g)
+                                    }
+                                    Operand::SizeOf(t)
+                                    | Operand::OffsetOf(t, _)
+                                    | Operand::AlignOf(t)
+                                    | Operand::IsPointer(t) => {
+                                        reach.types.insert(t.0);
+                                    }
+                                    Operand::ForeignFn(_) if supplied.is_some() => {
+                                        return stuck("foreign function");
+                                    }
                                     Operand::Address(s) => todo.push(*s),
-                                    _ => {}
+                                    Operand::Read(_)
+                                    | Operand::Function(_)
+                                    | Operand::ForeignFn(_)
+                                    | Operand::U32(_)
+                                    | Operand::Integer { .. }
+                                    | Operand::Bool(_)
+                                    | Operand::Char(_)
+                                    | Operand::Unit => {}
                                 }
                             }
                         }
                     }
-                    GlobalRef::Type(_) | GlobalRef::Struct(_) | GlobalRef::Enum(_) => {}
+                    GlobalRef::Function(_)
+                    | GlobalRef::ForeignFn(_)
+                    | GlobalRef::Struct(_)
+                    | GlobalRef::Enum(_) => {}
                 }
                 Ok::<_, Stop>(())
             })?;
         }
+        if indirect {
+            pending.append(&mut addresses);
+        }
     }
-    Ok(seen)
+    Ok(reach)
 }
 
 /// Exhaustive matches force a decision whenever the eraser grows a new
 /// form. Unreachable is a proof-checked terminator and fails if executed.
 fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
     let forbidden = match statement {
-        Stmt::Assign(_, v) => match v {
+        Stmt::Assign(dest, v) => match v {
+            Value::Prim(_, _, a, b) if address(p, f, a) || address(p, f, b) => {
+                "address arithmetic or comparison"
+            }
+            Value::Convert(_, o, t) if address(p, f, o) || address_type(&p.types[t.0]) => {
+                "address conversion"
+            }
             Value::Use(_)
             | Value::Count(..)
             | Value::Prim(..)
@@ -91,6 +144,17 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
             | Value::ArrayRepeat(_)
             | Value::Range(..)
             | Value::Len(..) => return Ok(()),
+            Value::SliceData(place) => {
+                if let Type::Slice(elem) = p.types[p.place_ty(f, place).0]
+                    && p.types[p.place_ty(f, dest).0] == Type::Pointer(elem)
+                {
+                    return Ok(());
+                }
+                "pointerCast"
+            }
+            Value::PointerAddress(_) => "pointerAddress",
+            Value::PointerTag(..) => "pointerTag",
+            Value::PointerClear(..) => "pointerClear",
             Value::StartThread(..) | Value::JoinThread(_) => "thread",
             Value::Load(_) => "load",
             Value::PointerCast(o, t) if same_pointer(p, f, o, *t) => return Ok(()),
@@ -139,4 +203,57 @@ fn check(p: &Program, f: &Function, statement: &Stmt) -> Run<()> {
 pub(super) fn same_pointer(p: &Program, f: &Function, o: &Operand, to: TypeId) -> bool {
     matches!(o, Operand::Read(place)
         if matches!(p.types[to.0], Type::Pointer(_)) && p.place_ty(f, place) == to)
+}
+
+fn address_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Pointer(_) | Type::ForeignFn | Type::FnPtr(..) | Type::Slice(_)
+    )
+}
+
+fn address(p: &Program, f: &Function, o: &Operand) -> bool {
+    match o {
+        Operand::Address(_) | Operand::Function(_) | Operand::ForeignFn(_) => true,
+        Operand::Read(place) => address_type(&p.types[p.place_ty(f, place).0]),
+        Operand::SizeOf(_)
+        | Operand::OffsetOf(..)
+        | Operand::AlignOf(_)
+        | Operand::IsPointer(_)
+        | Operand::U32(_)
+        | Operand::Integer { .. }
+        | Operand::Bool(_)
+        | Operand::Char(_)
+        | Operand::Unit => false,
+    }
+}
+
+// Program::writes_static with a worklist, so even deeply nested or
+// shared types cannot exhaust the stack or repeat work exponentially.
+fn writable(p: &Program, t: TypeId) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![t];
+    while let Some(u) = todo.pop() {
+        if !seen.insert(u.0) {
+            continue;
+        }
+        match p.types[u.0] {
+            Type::Struct(i) => {
+                let s = &p.structs[i];
+                if s.shared_writes {
+                    return true;
+                }
+                todo.extend(s.fields.iter().map(|f| f.ty));
+            }
+            Type::Enum(i) => todo.extend(
+                p.enums[i]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().copied()),
+            ),
+            Type::Array(e, _) | Type::Slice(e) => todo.push(e),
+            _ => {}
+        }
+    }
+    false
 }

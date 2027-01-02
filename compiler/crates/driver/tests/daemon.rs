@@ -165,7 +165,11 @@ fn other_settings_or_another_compiler_replace_the_daemon() {
     assert_eq!(w.daemon(), Some(second));
 
     let upgraded = w.0.0.join("proverb");
-    fs::copy(env!("CARGO_BIN_EXE_proverb"), &upgraded).unwrap();
+    // In a process of its own: one that another test starts meanwhile would
+    // inherit the file open for writing, and then it cannot run.
+    let mut copy = Command::new("cp");
+    copy.arg(env!("CARGO_BIN_EXE_proverb")).arg(&upgraded);
+    assert!(copy.status().unwrap().success());
     let mut command = Command::new(&upgraded);
     let command = command.arg("check").current_dir(&w.0.0);
     let command = command.env("PROVERB_CACHE_DIR", w.0.cache());

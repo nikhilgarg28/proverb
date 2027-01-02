@@ -53,8 +53,16 @@ fn by_mode(mode: Overflow, fits: bool, wrapped: u128) -> Out {
     }
 }
 
-/// An arithmetic, bitwise or shift operation on two integers of one type.
-pub fn arith(op: Op, mode: Overflow, bits: u32, signed: bool, a: u128, b: u128) -> Out {
+/// An arithmetic, bitwise or shift operation on integers. A shift count has its own signedness.
+pub fn arith(
+    op: Op,
+    mode: Overflow,
+    bits: u32,
+    signed: bool,
+    a: u128,
+    b: u128,
+    rhs_signed: bool,
+) -> Out {
     let wrapped = |raw: u128| form(bits, signed, raw);
     // The exact result of an operation on the 128-bit forms, when 128 bits
     // hold it, and the result modulo `2^128`.
@@ -100,7 +108,7 @@ pub fn arith(op: Op, mode: Overflow, bits: u32, signed: bool, a: u128, b: u128) 
         Op::BitOr => Out::Int(wrapped(a | b)),
         Op::BitXor => Out::Int(wrapped(a ^ b)),
         Op::Shl | Op::Shr => {
-            if signed && sb < 0 {
+            if rhs_signed && sb < 0 {
                 return if mode == Overflow::Proved {
                     Out::Undefined("a proved shift by a negative count")
                 } else {
@@ -201,6 +209,10 @@ pub fn count(op: CountOp, bits: u32, a: u128) -> u32 {
 mod tests {
     use super::*;
     use Overflow::*;
+
+    fn arith(op: Op, mode: Overflow, bits: u32, signed: bool, a: u128, b: u128) -> Out {
+        super::arith(op, mode, bits, signed, a, b, signed)
+    }
 
     fn int(v: i128) -> u128 {
         v as u128

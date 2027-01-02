@@ -30,6 +30,8 @@ pub enum Dep {
     ImplsOf(ItemId),
     /// the implementations of this trait, and their headers
     ImplsOfTrait(ItemId),
+    /// All blanket impls offering a method name, including an empty set.
+    Blanket(u32),
     /// the declarations of a file, their headers and the names in them
     File(FileId),
     /// the declaration that holds a node of a file: its header, or for a
@@ -62,6 +64,7 @@ impl Dep {
             Dep::Derived(set) => (8, u32::from(set), 0),
             Dep::At(file, node) => (9, file.0, node),
             Dep::Imports(file) => (10, file.0, 0),
+            Dep::Blanket(k) => (11, k, 0),
         }
     }
 }

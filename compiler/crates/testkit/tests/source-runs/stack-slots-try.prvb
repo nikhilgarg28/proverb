@@ -16,7 +16,7 @@ fn work(a: &mut [u8; 2048], n: u32) -> u32 {
     if n == 0 {
         sum
     } else {
-        sum.wrapping_add(work(&mut a, n - 1))
+        sum.wrapping_add(work(a, n - 1))
     }
 }
 

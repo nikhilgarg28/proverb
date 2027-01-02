@@ -3,7 +3,7 @@
 
 logic fn key(n: Nat) -> Nat { n }
 fn write(n: &mut u32) -> (r: u32) gives(@(key(final!(n)) === key(42)), @(key(r) === key(42))) {
-    n = 42;
+    *n = 42;
     42
 }
 fn check(p: @(42 === 42), n: u32) -> u32 { n }

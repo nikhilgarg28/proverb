@@ -154,8 +154,6 @@ pub const SOME: (&str, &str) = ("Some", "any");
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.
 pub const PLANNED: &[(&str, &str, Standing)] = &[
-    // `Seq` is ordinary library code (RFC 0020), not yet written.
-    ("Seq", "logical", Standing::Type),
     ("VecIn", "vec", Standing::Type),
     ("String", "text", Standing::Type),
     ("StringIn", "text", Standing::Type),

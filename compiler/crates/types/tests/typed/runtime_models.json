@@ -3,7 +3,7 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 9,
   "tys": [
@@ -52,7 +52,7 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 31,
   "tys": [
@@ -101,7 +101,7 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 354,
   "tys": [
@@ -153,7 +153,7 @@
     "foundation::logical::Model",
     "runtime_models::Opt"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 55,
   "tys": [
@@ -395,7 +395,7 @@
     "runtime_models::Opt",
     "foundation::logical::Model"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 146,
   "tys": [
@@ -574,7 +574,7 @@
     "runtime_models::R",
     "foundation::logical::Model"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 210,
   "tys": [
@@ -720,7 +720,7 @@
     "runtime_models::get",
     "foundation::logical::Model"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 267,
   "tys": [
@@ -964,7 +964,128 @@
     }
   }
 }
-no tree: node 408: a call the compiler could not resolve to a function
+{
+  "path": 0,
+  "paths": [
+    "runtime_models::pair",
+    "runtime_models::Pair",
+    "foundation::logical::Model"
+  ],
+  "file": 87,
+  "module": "runtime_models",
+  "node": 375,
+  "tys": [
+    "nat",
+    {
+      "int": "u8"
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [
+          1
+        ],
+        "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          2
+        ]
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 3,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "n",
+          "ty": 0,
+          "mutable": false,
+          "node": 382
+        }
+      ],
+      "body": {
+        "node": 405,
+        "ty": 3,
+        "stmts": [],
+        "tail": {
+          "node": 408,
+          "ty": 3,
+          "role": "term",
+          "kind": {
+            "struct": {
+              "fields": [
+                [
+                  "0",
+                  {
+                    "node": 414,
+                    "ty": 0,
+                    "role": "term",
+                    "kind": {
+                      "local": 0
+                    }
+                  }
+                ],
+                [
+                  "1",
+                  {
+                    "node": 418,
+                    "ty": 0,
+                    "role": "term",
+                    "kind": {
+                      "local": 0
+                    }
+                  }
+                ]
+              ],
+              "base": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "type_impls": [
+    [
+      3,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            2
+          ]
+        }
+      ]
+    ]
+  ]
+}
 {
   "path": 0,
   "paths": [
@@ -972,7 +1093,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     "runtime_models::Pair",
     "foundation::logical::Model"
   ],
-  "file": 89,
+  "file": 87,
   "module": "runtime_models",
   "node": 423,
   "tys": [

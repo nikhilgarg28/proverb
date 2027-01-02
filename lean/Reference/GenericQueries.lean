@@ -26,6 +26,8 @@ inductive Dependency where
   | tuple (arity : Nat)
   | entry (gives : Bool)
   | atom (name : String)
+  | packageTy (name : String)
+  | witness (name : String) (flags : Nat)
   | array
   | static
   | number (n : Nat)
@@ -36,6 +38,7 @@ inductive Dependency where
 
 structure BuildState where
   program : Proverb.Program := {}
+  binders : List (List Ty) := []
   pending : List Dependency := []
   seen : List Dependency := []
   /-- the opaque types met, each at its arguments, whose bounds the query
@@ -100,6 +103,22 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .number n => require (.number n); return .named (numberName n)
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
+  -- The package has the classes of its payload. Its hidden evidence is
+  -- local to that payload and never enters the caller's assumptions.
+  | .any bs body =>
+    let name := "source package " ++ reprStr bs
+    require (.packageTy name)
+    let outer := (← get).binders
+    modify fun s => {s with binders := bs :: outer}
+    let payload ← encode traitScope body
+    modify fun s => {s with binders := outer}
+    return .apply name [payload] []
+  | .bound depth i =>
+    let some bs := (← get).binders[depth]? | throw "unbound package parameter"
+    let some (.hidden _ flags) := bs[i]? | throw "unrepresented package parameter"
+    let name := s!"source witness {depth} {i} {reprStr bs}"
+    require (.witness name flags)
+    return .apply name [] []
   | .fnPtr ps r foreign =>
     let lent (t : Ty) : Proverb.Mode × Ty := match t with
       | .lent t true => (.mut, t)
@@ -500,6 +519,14 @@ private partial def finish (w : World) : Build Unit := do
     match d with
     | .trait key => readTrait w key
     | .data key => readData w key
+    | .packageTy name =>
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := [{name := "body", discard := false, send := false}]
+         definition := {name, fields := [("payload", .param "body")], copy := true, plain := true}}]}}
+    | .witness name flags =>
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := [], oneThread := flags &&& hiddenLocal != 0
+         definition := {name, fields := [], copy := flags &&& hiddenCopy != 0, linear := flags &&& hiddenLinear != 0}}]}}
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := name != "str",plain := true}]}}
     | .number n => modify fun s => {s with program := {s.program with structs :=

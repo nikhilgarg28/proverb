@@ -4,13 +4,13 @@
 
         struct Pair { value: u32 }
         fn identity(pair: &Pair) -> &Pair { pair }
-        fn field(pair: &Pair) -> &u32 { pair.value }
+        fn field(pair: &Pair) -> &u32 { &pair.value }
         fn main() -> u32 {
             let mut pair = Pair { value: 7u32 };
-            let old = field(&pair);
-            { let kept = &field(&identity(&pair)); let seen = kept; }
+            let old = *field(&pair);
+            { let kept = &*field(identity(&pair)); let seen = *kept; }
             pair.value = 42u32;
-            if old == 7u32 { field(&pair) } else { 0u32 }
+            if old == 7u32 { *field(&pair) } else { 0u32 }
         }
     
 

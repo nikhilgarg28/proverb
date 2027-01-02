@@ -1,0 +1,16 @@
+{
+  "question": "Can two laws prove each other through impl calls alone?",
+  "spec": [
+    "logic.fn.total"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A { logic fn law() -> @(0 === 1); }\ntrait B { logic fn law() -> @(0 === 1); }\nimpl<T: A> B for T { logic fn law() -> @(0 === 1) { <T as A>::law() } }\nimpl A for u8 { logic fn law() -> @(0 === 1) { <u8 as B>::law() } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "depends on itself"
+  }
+}

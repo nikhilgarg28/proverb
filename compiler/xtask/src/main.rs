@@ -14,6 +14,7 @@ mod lean_erase;
 #[cfg(test)]
 mod macro_tests;
 mod messages;
+mod move_references;
 mod package_matrix;
 mod parse_reference;
 mod pipeline;
@@ -24,6 +25,7 @@ mod reference;
 pub(crate) mod repo;
 mod rfc;
 mod runtime;
+mod rust_bridge;
 mod stdgen;
 mod syntax_fmt;
 mod targets;
@@ -66,6 +68,7 @@ fn main() -> ExitCode {
                 args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
+        Some("move-references") => move_references::run(&root, &args[1..]),
         Some("shared-input") => match args.get(1) {
             Some(out) => reference::shared_input(
                 &root,
@@ -214,6 +217,7 @@ fn main() -> ExitCode {
             flag(&args, "--only").as_deref(),
         ),
         Some("tuned-build") => tuned::build(&root),
+        Some("rust-bridge") => rust_bridge::build(&root),
         Some("bench-one") => bench::one(&args[1..]),
         Some("bench-gate") => bench::launch_gate(&root, &args[1..]),
         Some("bench-gate-run") => bench::gate(
@@ -265,6 +269,9 @@ fn usage() -> bool {
          \x20 shared-lower <case-list.json> <output.json>\n\
          \x20 shared-library <output.json>\n\
          \x20 shared-check <case-list.json> <output.json> [--jobs <n>]\n\
+         \x20 move-references [--write] [--say] [<path>... | --std]\n\
+         \x20     find what will change its meaning once a borrowed name is the borrow;\n\
+         \x20     --write rewrites each program that stays the same, or with --std the library\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types, instances, ..);\n\
          \x20                           types: for both pointer widths, or --pointer-bits 32 or 64\n\
@@ -274,6 +281,7 @@ fn usage() -> bool {
          \x20                           erasure, preparation, C/Cranelift codegen, C compilation and linking\n\
          \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
          \x20                           instructions executed by the core checker, against a base\n\
+         \x20 rust-bridge               the program that `proverb` needs for Rust crates, put beside each `proverb` built here\n\
          \x20 tuned-build               a release `proverb` built twice, the second time for what the first one spent its time on"
     );
     false

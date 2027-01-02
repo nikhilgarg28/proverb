@@ -44,6 +44,7 @@ def toy : Logic String LTy where
   part
     | t, .field f => t ++ "." ++ f
     | t, .elem i => t ++ "[" ++ i ++ "]"
+    | t, .fixed .. => t
     | t, .range lo hi => t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
     | t, .payload v => t ++ "@" ++ v
     | t, .any => t ++ "@any"
@@ -52,11 +53,14 @@ def toy : Logic String LTy where
     | .elem i => t ++ "[" ++ i ++ "]"
     | _ => t) ++ "}"
   len _ t := "len " ++ t
+  textBytes t := "bytes " ++ t
   count _ t := "len " ++ t
   lenOf
     | .lit n => toString n
     | .param n => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
+  widthEq i n := .prop (i ++ " = " ++ reprStr n)
+  fixed _ t _ _ := t
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
   struct _ fs := "{" ++ ", ".intercalate (fs.map fun f => f.1 ++ " = " ++ f.2) ++ "}"
@@ -167,14 +171,14 @@ macro "side" : tactic => `(tactic| first
   | (simp [State.fresh, State.names, State.lookup, State.addLocal, State.addLogic, State.held,
       State.exclusive, State.canWrite, State.canRead, State.owned,
       State.removeLocal, State.setContent, State.forget,
-      DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
+      DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, Decls.unsized, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
       flags, usize, Content.sharedOpenOn, Content.hasAnyOpen]; done)
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
   unfold FnChecks useOnce mainSig callConsume
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
@@ -329,7 +333,7 @@ def packWithoutPut : Stmt String LTy :=
 
 example : FnChecks toy decls cellSig roundTrip := by
   unfold FnChecks roundTrip cellSig own
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.unpack
   · exact PlaceOk.loc rfl
@@ -472,7 +476,7 @@ def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
   unfold FnChecks takeApart pairSig
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.destruct
   · exact PlaceOk.loc rfl
@@ -606,7 +610,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   unfold FnChecks callBoth pickSig at_
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨rfl, fun h => nomatch h⟩, ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
   apply Checks.var <;> try side
   apply Checks.assign
@@ -715,5 +719,62 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
       rcases hpath.elems_inv with ⟨_, h⟩ | ⟨_, h⟩
       · cases h
       · cases h
+
+/-! RFC 0240. Isolate the cross-edge premise from per-edge typing.
+The parent starts whole, so the original component is a projection. -/
+namespace Retention
+private def base : State String LTy :=
+  { locals := [("p", { ty := pair, content := .whole "p" })] }
+
+private def parts (t : String) (T : Ty := cell) : Content String LTy :=
+  .opened [("a",cell,.moved), ("c",T,.whole t)] false
+
+private def edge (label t : String) : String × State String LTy :=
+  (label, { locals := [("p", { ty := pair, content := parts t })] })
+
+private theorem oneLeaf (j : String) (es : Transfers String LTy) (t : String) (T : Ty) :
+    Retains toy decls base j es [("p", parts t T)] ↔
+      (cell = T → (∀ e ∈ es, e.1 = j →
+        (fieldAt toy decls e.2 "p" ["c"]).map Prod.snd = some (.whole "p.c")) → t = "p.c") := by
+  have leaves : ((parts t T).wholePaths .bool []).zip ((parts t T).wholeLeaves .bool) =
+      [((["c"],T),(t,T))] := by simp [parts, Content.wholePaths, Content.wholeLeaves, List.zip]
+  simp only [Retains, List.forall_mem_cons, leaves]
+  exact ⟨fun h => h.1.1, fun h => ⟨⟨h, by simp⟩, by simp⟩⟩
+
+example : ¬ Retains toy decls base "j" [edge "j" "p.c", edge "j" "p.c"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by simp only [List.forall_mem_cons]; exact ⟨fun _ => rfl, fun _ => rfl, by simp⟩)
+  contradiction
+
+example : ¬ Retains toy decls base "l.exit" [edge "l.exit" "p.c", edge "l" "new"]
+    [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by
+    simp only [List.forall_mem_cons]
+    exact ⟨fun _ => rfl, fun bad => False.elim ((by decide : "l" ≠ "l.exit") bad), by simp⟩)
+  contradiction
+
+example (other : String) : Retains toy decls base "j" [edge "j" "new", edge "j" other] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.head _) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c", edge "j" "new"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.tail _ (.head _)) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c"] [("p", parts "fresh" .bool)] := by
+  rw [oneLeaf]
+  intro bad
+  cases bad
+
+end Retention
 
 end Proverb.CoreSpec.Examples

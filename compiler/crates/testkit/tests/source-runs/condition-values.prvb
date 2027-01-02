@@ -117,7 +117,7 @@ fn at(xs: &[u32], i: usize) -> u32 needs(h: @(i < xs.len())) {
 fn named(xs: &[u32], i: usize) -> u32 needs(@(i < 1000usize)) {
     if h: i + 1usize < xs.len() {
         let next: @(i + 1usize < xs.len()) = h;
-        at(&xs, i + 1usize) # (next)
+        at(xs, i + 1usize) # (next)
     } else if g: xs.len() / 2usize > i {
         let k: @(xs.len() / 2usize > i) = g;
         let last = h;
@@ -153,10 +153,10 @@ fn main() -> u32 {
     let ys = [4u32, 5u32, 6u32];
     let xs = &ys[0usize..3usize];
     let (inside, past) = (Span { from: 2usize, len: 1u32 }, Span { from: 3usize, len: 1u32 });
-    if lengths(&xs, 1usize, 0u32) != 5u32 || lengths(&xs, 3usize, 0u32) != 0u32 {
+    if lengths(xs, 1usize, 0u32) != 5u32 || lengths(xs, 3usize, 0u32) != 0u32 {
         return 1u32;
     }
-    if field(&xs, &inside) != 6u32 || field(&xs, &past) != 0u32 {
+    if field(xs, &inside) != 6u32 || field(xs, &past) != 0u32 {
         return 2u32;
     }
     if unsigned(5u32, 0u32, 1u32) != 1u32 || unsigned(19u32, 0u32, 1u32) != 2u32 {
@@ -195,7 +195,7 @@ fn main() -> u32 {
     if casts(3u32, 1u64, 3i64) != 0u32 {
         return 15u32;
     }
-    if named(&xs, 1usize) != 6u32 || named(&xs, 2usize) != 600u32 {
+    if named(xs, 1usize) != 6u32 || named(xs, 2usize) != 600u32 {
         return 16u32;
     }
     if named(&ys[0usize..1usize], 0usize) != 600u32 {
