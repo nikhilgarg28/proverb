@@ -48,7 +48,7 @@ error[P0219]: `Seven` has 2 methods named `both`
 25 |     fn both(&self) -> u32;
    |        ---- from the implementation of `Known`
 ...
-73 | fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&s) }
+73 | fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&*s) }
    |                                                 ^^^^ which one is meant is not known
 help: write a fully qualified call naming the receiver type and the intended trait application
 

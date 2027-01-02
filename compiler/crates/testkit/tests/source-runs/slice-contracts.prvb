@@ -182,7 +182,7 @@ fn reborrow<T: ?Discard>(s: &[T], mid: usize) -> (a: &[T], b: &[T])
     needs(@(mid <= s.len()))
     gives(@(a === s[..mid]), @(b === s[mid..]))
 {
-    let (l, r) = &s.split_at(mid);
+    let (l, r) = s.split_at(mid);
     (l, r)
 }
 
@@ -190,7 +190,7 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
     needs(@(cut <= s.len()))
     gives(@(x.len() === cut), @(final!(s).len() === s.len()))
 {
-    let (a, _b) = &mut s.split_at_mut(cut);
+    let (a, _b) = s.split_at_mut(cut);
     a
 }
 

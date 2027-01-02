@@ -6,7 +6,7 @@ struct N {
 fn three(x: &u32) needs(@(x === 3)) {}
 
 fn set(x: &mut u32, v: u32) {
-    x = v;
+    *x = v;
 }
 
 fn f(n: N, c: bool) {

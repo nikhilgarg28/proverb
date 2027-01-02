@@ -2,18 +2,18 @@
 fn both(f: |usize| -> bool) -> bool { f(0) && f(1) }
 
 fn below(xs: &[u32], limit: u32) -> bool {
-    both([&xs, &limit] |i| if i < xs.len() { xs[i] < limit } else { false })
+    both([&*xs, &limit] |i| if i < xs.len() { xs[i] < limit } else { false })
 }
 
 fn set(xs: &mut [u32]) -> bool {
-    both([&mut xs] |i| { if i < xs.len() { xs[i] = 7; } true })
+    both([&mut *xs] |i| { if i < xs.len() { xs[i] = 7; } true })
 }
 
-fn long<T>(xs: &[T]) -> bool { both([&xs] |i| i < xs.len()) }
+fn long<T>(xs: &[T]) -> bool { both([&*xs] |i| i < xs.len()) }
 
-fn text(s: &str) -> bool { both([&s] |i| i < s.len()) }
+fn text(s: &str) -> bool { both([&*s] |i| i < s.len()) }
 
-fn local(xs: &[u32]) -> usize { let f = [&xs] || xs.len(); f() }
+fn local(xs: &[u32]) -> usize { let f = [&*xs] || xs.len(); f() }
 
 // The same places as arguments of generic functions written by hand.
 trait Count { fn count(&self) -> usize; }
@@ -47,11 +47,11 @@ fn go<F: Run>(f: &F, s: &F::Shared) -> usize { f.run(&s) }
 fn second<F: Run>(f: F, s: &F::Shared) -> usize {
     let u = ();
     let f = Second { inner: f };
-    go(&f, (&u, &s))
+    go(&f, (&u, &*s))
 }
 fn first<F: Run>(f: F, s: &F::Shared) -> usize {
     let u = ();
-    second(First { inner: f }, (&s, &u))
+    second(First { inner: f }, (&*s, &u))
 }
 
 fn main() -> u32 {

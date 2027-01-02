@@ -11,7 +11,7 @@ fn generic<T>(x: T) -> T { x }
 fn alias(mut p: Pair) -> u32 {
     let a = &mut p;
     let Pair { a: x, b: y } = a;
-    x + y
+    *x + *y
 }
 
 struct Outer { inner: Pair }

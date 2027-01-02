@@ -35,14 +35,14 @@ fn as_array<T: ?Discard + ?Send, const N: usize>(s: &[T]) -> (a: &[T; N])
     needs(h: @(s.len() === N))
     gives(@(a[..] === s))
 {
-    lend_array<T, N>(&s)
+    lend_array<T, N>(s)
 }
 
 fn as_mut_array<T: ?Discard + ?Send, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
     needs(h: @(s.len() === N))
     gives(@(a[..] === s), @(final!(s) === final!(a)[..]))
 {
-    lend_mut_array<T, N>(&mut s)
+    lend_mut_array<T, N>(s)
 }
 
 // Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
@@ -51,14 +51,14 @@ impl<T: ?Discard + ?Send> [T] {
         needs(h: @(self.len() === N))
         gives(@(a[..] === self))
     {
-        as_array<T, N>(&self)
+        as_array<T, N>(self)
     }
 
     fn as_mut_array<const N: usize>(&mut self) -> (a: &mut [T; N])
         needs(h: @(self.len() === N))
         gives(@(a[..] === self), @(final!(self) === final!(a)[..]))
     {
-        as_mut_array<T, N>(&mut self)
+        as_mut_array<T, N>(self)
     }
 
     fn is_empty(&self) -> (empty: bool)
@@ -92,7 +92,7 @@ impl<T: ?Discard + ?Send> [T] {
         let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(1, l));
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let _size = view_length(xs, 1, length(xs), _, _);
-        (self[0], self[1..])
+        (&self[0], &self[1..])
     }
 
     fn split_at(&self, mid: usize) -> (left: &[T], right: &[T])
@@ -110,7 +110,7 @@ impl<T: ?Discard + ?Send> [T] {
         let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(mid, l));
         let _left: @(length(take_list(mid, all)) === mid) = take_length(all, model!(mid))(_);
         let _right = view_length(all, model!(mid), length(all), _, _);
-        (self[..mid], self[mid..])
+        (&self[..mid], &self[mid..])
     }
 
     fn last(&self) -> (e: &T)
@@ -214,7 +214,7 @@ impl<T: ?Discard + ?Send> [T] {
                 size,
                 |_b| _,
             );
-        (self[i], self[..i])
+        (&self[i], &self[..i])
     }
 }
 
@@ -390,7 +390,7 @@ impl<T: ?Discard + ?Send> [T] {
         let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(mid, l));
         let _left: @(length(take_list(mid, all)) === mid) = take_length(all, model!(mid))(_);
         let _right = view_length(all, model!(mid), length(all), _, _);
-        (self[..mid], self[mid..])
+        (&mut self[..mid], &mut self[mid..])
     }
 
     fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
@@ -418,7 +418,7 @@ impl<T: ?Discard + ?Send> [T] {
         let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(1, l));
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let _size = view_length(xs, 1, length(xs), _, _);
-        (self[0], self[1..])
+        (&mut self[0], &mut self[1..])
     }
 
     fn split_last_mut(&mut self) -> (a: &mut T, b: &mut [T])
@@ -484,7 +484,7 @@ impl<T: ?Discard + ?Send> [T] {
                 size,
                 |_b| _,
             );
-        (self[i], self[..i])
+        (&mut self[i], &mut self[..i])
             # (
                 _,
                 _,
@@ -524,7 +524,7 @@ fn get_two_mut<T: ?Discard + ?Send>(s: &mut [T], i: usize, j: usize) -> (a: &mut
         ),
     )
 {
-    (s[i], s[j])
+    (&mut s[i], &mut s[j])
 }
 
 // The second write may target the first cell. The first value only
@@ -689,7 +689,7 @@ fn swap_snapshots<T: ?Discard + ?Send + Model>(s: &mut [T], i: usize, j: usize)
         let equal: @(j === i) = _;
         return () # (_, restore_equal(xs, model!(i), model!(j), hi, hj, equal));
     }
-    let (a, b) = &mut get_two_mut(s, i, j);
+    let (a, b) = get_two_mut(s, i, j);
     let fa: @(snap!(a) === read_at(xs, i, hi)) = _;
     let fb: @(snap!(b) === read_at(xs, j, hj)) = _;
     let tmp = *a;
@@ -3005,7 +3005,7 @@ fn opposite_halves<T: ?Discard + ?Send + Model>(s: &mut [T], mid: usize) -> (
     let left_len: @(length(take_list(mid, orig)) === mid) = take_length(orig, model!(mid))(_);
     let right_len = view_length(orig, model!(mid), model!(n), _, _);
     let _apart = prove!(mid <= mid || n <= 0);
-    (s[..mid], s[mid..n])
+    (&mut s[..mid], &mut s[mid..n])
         # (
             _,
             _,
@@ -3041,7 +3041,7 @@ fn reverse_snapshots<T: ?Discard + ?Send + Model>(s: &mut [T])
     let n = s.len();
     let half = n / 2;
     let mid = n - half;
-    let (a, b) = &mut opposite_halves(s, mid);
+    let (a, b) = opposite_halves(s, mid);
     swap_ends(a, b);
 }
 
@@ -3343,7 +3343,7 @@ fn reverse_range<T: ?Discard + ?Send + Model>(s: &mut [T], start: usize, end: us
         ),
     )
 {
-    let m = &mut *lend_range(s, start, end);
+    let m = lend_range(s, start, end);
     let was: List<Snap<T>> = snapshots<T>(snap!(m));
     let _ # (_size, _cells) = reverse_snapshots(m);
     let is: List<Snap<T>> = snapshots<T>(snap!(m));
@@ -6699,7 +6699,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
                                     T::model(read_at(sorted, j, hj)),
                                 )
         ) = _;
-        (self[..i], self[i], self[i + 1..n])
+        (&mut self[..i], &mut self[i], &mut self[i + 1..n])
             # (
                 _,
                 _,
@@ -6809,7 +6809,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
                 === sorted
         ) =
             join_at_split(sorted, model!(i), model!(n), h, len);
-        (self[..i], self[i], self[i + 1..n])
+        (&mut self[..i], &mut self[i], &mut self[i + 1..n])
             # (
                 _,
                 _,

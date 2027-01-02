@@ -110,7 +110,7 @@ help: call a foreign function that gives one
 error[P0263]: `list` has no known size
   --> app/main.prvb:27:30
    |
-27 | fn moved(a: &mut list) { let _b = a; }
+27 | fn moved(a: &mut list) { let _b = *a; }
    |                              ^^ a value is needed here
    |
    = foreign code makes each `list`, and Proverb knows only where one is
@@ -119,8 +119,8 @@ help: use `&list`, `&mut list` or `Ptr<list>`
 error[P0263]: `list` has no known size
   --> app/main.prvb:28:43
    |
-28 | fn assigned(a: &mut list, b: &mut list) { a = b; }
-   |                                           ^ a value is needed here
+28 | fn assigned(a: &mut list, b: &mut list) { *a = *b; }
+   |                                           ^^ a value is needed here
    |
    = foreign code makes each `list`, and Proverb knows only where one is
 help: use `&list`, `&mut list` or `Ptr<list>`
@@ -128,8 +128,8 @@ help: use `&list`, `&mut list` or `Ptr<list>`
 error[P0263]: `list` has no known size
   --> app/main.prvb:29:44
    |
-29 | fn exchanged(a: &mut list, b: &mut list) { swap(&mut a, &mut b); }
-   |                                            ^^^^^^^^^^^^^^^^^^^^ a value is needed here
+29 | fn exchanged(a: &mut list, b: &mut list) { swap(a, b); }
+   |                                            ^^^^^^^^^^ a value is needed here
    |
    = foreign code makes each `list`, and Proverb knows only where one is
 help: use `&list`, `&mut list` or `Ptr<list>`
@@ -137,7 +137,7 @@ help: use `&list`, `&mut list` or `Ptr<list>`
 error[P0263]: `file` has no known size
   --> app/main.prvb:31:32
    |
-31 | fn wrapped(a: &mut file) { let _b = Some(a); }
+31 | fn wrapped(a: &mut file) { let _b = Some(*a); }
    |                                ^^ a value is needed here
    |
    = foreign code makes each `file`, and Proverb knows only where one is

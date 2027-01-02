@@ -1644,7 +1644,7 @@ partial def prefixExpr : P Nat := do
     discard <| exprBp PREFIX
     close m "PrefixExpr"
   else if k == "Star" then
-    -- the value that it leads to, as `x.*` (`ops.deref.star`)
+    -- the value that it leads to (`ops.deref.star`)
     bump
     discard <| exprBp PREFIX
     close m "DerefExpr"
@@ -1721,7 +1721,7 @@ partial def postfixExpr : P Nat := do
         lhs ← close m "FieldExpr"
       else expected
     | "DotStar" =>
-      -- the place that the value leads to (`ops.deref`)
+      -- `x.*`, which the type checker refuses (`ops.deref.written`)
       let m ← openBefore lhs
       bump
       -- `.**` does not say which of its stars multiplies (`syntax.lex.tokens`)

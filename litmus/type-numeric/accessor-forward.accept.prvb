@@ -3,8 +3,8 @@
 //~ rfc: 0005
 
 struct Pair { a: u32, b: u32 }
-fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (&mut p.a, &mut p.b) }
 fn forward(p: &mut Pair) -> (&mut u32, &mut u32) {
-    let (a, b) = &mut split(p);
+    let (a, b) = split(p);
     (a, b)
 }

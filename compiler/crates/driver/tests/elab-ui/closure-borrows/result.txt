@@ -26,13 +26,13 @@ error[P0203]: `Cell` has no field `m`
    = its fields are `n`
 
 error[P0200]: expected `u32`, found `bool`
-  --> src/main.prvb:20:43
+  --> src/main.prvb:20:44
    |
  8 | fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
    |                   --- the parameter `b` is `u32`
 ...
-20 |         twice([&self, by] |x| add(self.n, x == by), by)
-   |                                           ^^^^^^^ this is `bool`
+20 |         twice([&*self, by] |x| add(self.n, x == by), by)
+   |                                            ^^^^^^^ this is `bool`
 
 warning[W0002]: the parameter `limit` is never used
   --> src/main.prvb:31:26

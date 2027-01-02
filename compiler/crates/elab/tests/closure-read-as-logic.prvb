@@ -77,11 +77,11 @@ fn calls(q: &Queue, n: u32) -> bool {
 fn jobs(j: &Job, n: u32) -> bool {
     told(|j| matches!(j, Job::Run(_)), &j)
         && told([n] |j| !matches!(j, Job::Idle) && n > 3, &j)
-        && told(|j| matches!(j, Job::Run(x) if x > 3), &j)
-        && told([n] |j| match j { Job::Idle => false, Job::Run(x) => x < n }, &j)
-        && told(|j| if let Job::Run(x) = j { x > 3 } else { false }, &j)
+        && told(|j| matches!(j, Job::Run(x) if *x > 3), &j)
+        && told([n] |j| match j { Job::Idle => false, Job::Run(x) => *x < n }, &j)
+        && told(|j| if let Job::Run(x) = j { *x > 3 } else { false }, &j)
         // the arm's `n` is another than the one that `m` stands for
-        && told([n] |j| { let m = n; match j { Job::Idle => false, Job::Run(n) => n < m } }, &j)
+        && told([n] |j| { let m = n; match j { Job::Idle => false, Job::Run(n) => *n < m } }, &j)
 }
 
 fn main() -> u32 {
@@ -92,10 +92,10 @@ fn main() -> u32 {
     let j = Job::Run(4);
     if !jobs(&j, n) { return 3; }
     let (a, b) = (1u32, 2u32);
-    if !first(|a, b| a < b, &a, &b) || first(|x, y| x > y, &a, &b) { return 4; }
+    if !first(|a, b| *a < *b, &a, &b) || first(|x, y| *x > *y, &a, &b) { return 4; }
     let w = Named { n: 1, value: 2u8 };
     if !in_generic_code(&w, 3) || w.value != 2 { return 5; }
     if ask(|q| q.stop, &q, 6) != 0 { return 6; }
     // The caller knows what the closure says.
-    if told(|n| n < 9, &n) { small(n) + 34 } else { 7 }
+    if told(|n| *n < 9, &n) { small(n) + 34 } else { 7 }
 }

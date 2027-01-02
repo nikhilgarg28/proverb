@@ -217,6 +217,18 @@ impl Tokens {
         Self::ident(node.text(input)).made_for(node, input)
     }
 
+    /// Such a name for a place, which a generated function takes by a borrow
+    /// while the program's code in it means the value
+    /// ([`SourceMap::names_place`]).
+    pub fn place(node: Node<'_>, input: &Input<'_>) -> Self {
+        let mut result = Self::named(node, input);
+        let end = result.text_len();
+        let at = Span::new(end - node.text(input).len() as u32, end);
+        let from = node.span();
+        result.names.push((input.file, Invented { at, from }));
+        result
+    }
+
     pub fn index(index: usize) -> Self {
         Self::integer(index as u128)
     }

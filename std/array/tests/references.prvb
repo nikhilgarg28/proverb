@@ -120,7 +120,7 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     let tail = it.into_slice();
     let mut rest = tail.iter_mut();
     for mut x in &mut rest {
-        x.deref_mut() = 13;
+        *x.deref_mut() = 13;
     }
     match checked_scoped_step(&mut rest) {
         Some(_) => return false,
@@ -131,19 +131,19 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
         None => {},
     }
     let mut empty = rest.into_slice();
-    let end = &mut empty.deref_mut();
+    let end = &mut *empty.deref_mut();
     if end.len() != 0 {
         return false;
     }
     match second {
         Some(mut x) => {
-            x.deref_mut() = 17;
+            *x.deref_mut() = 17;
         },
         None => {},
     }
     match first {
         Some(mut x) => {
-            x.deref_mut() = 25;
+            *x.deref_mut() = 25;
         },
         None => {},
     }
@@ -198,7 +198,7 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, want: &[u32; 4]) -> bool needs(&Alive<
     let mut past = r.iter();
     past.source.pos = 5;
     let empty = remaining_view(&past);
-    let end = &empty.deref();
+    let end = &*empty.deref();
     if end.len() != 0 {
         return false;
     }
@@ -286,7 +286,7 @@ fn elements_are_lent_once_and_stay_writable() -> TestResult {
     for lo in 0usize..5 {
         for hi in lo..5 {
             let mut a = start;
-            let painted = using a[lo..hi].lend_mut() as r {
+            let painted = using *a[lo..hi].lend_mut() as r {
                 paint(r)
             };
             let mut want = start;
@@ -305,7 +305,7 @@ fn elements_are_lent_once_and_stay_writable() -> TestResult {
                 }
             }
             let s = &a[..];
-            let read = using s.lend() as r {
+            let read = using *s.lend() as r {
                 let mut cursor = r.iter();
                 for _i in 0usize..lo {
                     let _skipped = cursor.next();
@@ -337,7 +337,7 @@ fn elements_need_neither_copy_nor_a_model() -> TestResult {
     let mut a = [Cell { n: 7 }, Cell { n: 11 }];
     let mut seen = 0usize;
     let mut ok = true;
-    using a[..].lend_mut() as r {
+    using *a[..].lend_mut() as r {
         for (i, x) in r.iter_mut().enumerate() {
             let mut x = x;
             ok = ok && i == seen
@@ -352,7 +352,7 @@ fn elements_need_neither_copy_nor_a_model() -> TestResult {
         }
     }
     let s = &a[..];
-    using s.lend() as r {
+    using *s.lend() as r {
         for x in r.iter() {
             ok = ok && x.deref().n == 42;
         }

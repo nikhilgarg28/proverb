@@ -2451,7 +2451,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
     fn aligned(&self, p: Ptr<T>) -> @(p.addr() % layout_align<T>() === 0)
         needs(@(0 < n && p.loc() === a))
     {
-        grant_alignment<T, a, n, f>(&self);
+        grant_alignment<T, a, n, f>(self);
         let fact: @(forall |q: Ptr<T>| q.loc() === a ==> q.addr() % layout_align<T>() === 0) = _;
         fact(p)(prove!(p.loc() === a))
     }

@@ -12,8 +12,8 @@ fn element(a: &[Slot; 4], i: usize, j: usize) -> u32
         Slot::Full(_) => unreachable(_),
         Slot::Empty => {}
     }
-    match a[i] {
-        Slot::Full(v) => v,
+    match &a[i] {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }
@@ -21,8 +21,8 @@ fn element(a: &[Slot; 4], i: usize, j: usize) -> u32
 fn first(a: &[Slot; 4], c: bool) -> u32
     needs(@(c === true && a[0] === Slot::Full(3)))
 {
-    match a[0] {
-        Slot::Full(v) => v,
+    match &a[0] {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }
@@ -30,8 +30,8 @@ fn first(a: &[Slot; 4], c: bool) -> u32
 fn field(a: &[Row; 4], i: usize) -> u32
     needs(@(i < 4 && (a[i].n === 2 && matches!(a[i].slot, Slot::Full(_)))))
 {
-    match a[i].slot {
-        Slot::Full(v) => v,
+    match &a[i].slot {
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }

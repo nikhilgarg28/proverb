@@ -98,7 +98,7 @@ import c "sys/mman.h" {
 struct Beside<T> { first: T, page: MemBlock<4096, 4096>, last: T }
 
 fn on_a_page<const N: usize>(block: &mut MemBlock<N, 4096>) -> bool {
-    using<_a> block as p { mprotect(p.cast(), 1, 3) == 0 }
+    using<_a> *block as p { mprotect(p.cast(), 1, 3) == 0 }
 }
 
 fn beside<T: Copy>(x: T) -> (bool, T, T) {
@@ -243,7 +243,7 @@ static mut PAGE: MemBlock<4, 4> = MemBlock::UNINIT;
 
 fn lent(x: u32) -> u32 needs(&Heap, &Globals, &Abort) {
     let Some(mut cell) = PAGE.acquire() else { std::ops::abort() };
-    let r = using<a> &mut cell.get_mut() as p { through<a, 4, INLINE>(p, x) };
+    let r = using<a> &mut *cell.get_mut() as p { through<a, 4, INLINE>(p, x) };
     PAGE.release(cell);
     r
 }
@@ -271,17 +271,17 @@ fn main() -> u32 needs(Heap, Globals, Abort) {
 #[test]
 fn a_block_without_bytes_is_not_lent() {
     let lend = "fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {\n    \
-                using<_a> &mut page as _p { let _some: @(N > 0) = _; }\n}\n";
+                using<_a> &mut *page as _p { let _some: @(N > 0) = _; }\n}\n";
     let programs = [
         // chosen by the caller of code for every size
         format!(
             "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n{lend}\
              fn main() needs(Globals, Abort) {{\n    \
              let Some(mut cell) = NONE.acquire() else {{ abort() }};\n    \
-             lend(&mut cell.get_mut());\n    NONE.release(cell);\n}}"
+             lend(cell.get_mut());\n    NONE.release(cell);\n}}"
         ),
         // called by nothing
-        "fn odd(page: &mut MemBlock<0, 16>) { using<_a> &mut page as _p { } }\nfn main() {}"
+        "fn odd(page: &mut MemBlock<0, 16>) { using<_a> &mut *page as _p { } }\nfn main() {}"
             .to_string(),
         // given out raw
         "static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;\n\

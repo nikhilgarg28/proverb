@@ -40,7 +40,7 @@ fn main() -> u32 needs(mut a: Abort) {
     let r = go(
         [k] |x| needs(&mut Abort, own: T1) {
             let T1 {} = own;
-            let y = x - 2;
+            let y = *x - 2;
             assert!(y < 9);
             two().wrapping_add(k).wrapping_add(y)
         },

@@ -2,7 +2,7 @@
         logic fn key(x:Nat)->Nat { x }
         fn update(a:&mut u32,b:&mut u32)->u32
             gives(@(key(final(a)) === key(b)), @(key(final(b)) === key(a))) {
-            let old=a; a=b; b=old; old
+            let old=*a; *a=*b; *b=old; old
         }
         fn main()->u32 {
             let mut x:u32=1; let mut y:u32=42;

@@ -163,7 +163,7 @@ help: add the trait bound that declares this method
 error[P0203]: the qualified method `keep` has no unique declared trait evidence
  --> app/qualified.prvb:8:51
   |
-8 | fn missing<T>(n: &T) -> u32 { <T as Family<u32>>::keep(&n, 42) }
+8 | fn missing<T>(n: &T) -> u32 { <T as Family<u32>>::keep(&*n, 42) }
   |                                                   ^^^^ method is unavailable
 help: declare the required trait bound or provide its unique implementation
 
@@ -177,6 +177,6 @@ error[P0200]: expected `bool`, found `u32`
 error[P0201]: this trait takes 1 type arguments, and 0 are given
   --> app/qualified.prvb:10:48
    |
-10 | fn wrong_count(n: &Number) -> u32 { <Number as Family>::keep(&n, 42) }
+10 | fn wrong_count(n: &Number) -> u32 { <Number as Family>::keep(&*n, 42) }
    |                                                ^^^^^^ wrong number of trait arguments
 

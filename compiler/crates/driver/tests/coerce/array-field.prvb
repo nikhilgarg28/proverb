@@ -55,18 +55,18 @@ fn collection(x: &[Local]) -> (y: &[Wire]) gives(@(x.len() === y.len())) {
 
 fn main() -> u32 {
     let items = [Local { tag: 1, xs: [1u32, 2, 3, 4] }];
-    let view = &collection(&items[..]);
+    let view = &*collection(&items[..]);
     if view.len() != 1 || view[0].ys[2].n != 3 {
         return 3;
     }
     let mut x = Local { tag: 8, xs: [10u32, 1, 0, 6] };
     {
-        let v = &mut edit(&mut x);
+        let v = &mut *edit(&mut x);
         v.ys[1] = Id { n: 42 };
     }
     let mut two = Two { a: [], b: [0u32, 1, 2, 3] };
     {
-        let v = &mut edit_both(&mut two);
+        let v = &mut *edit_both(&mut two);
         v.b[2].n = 42;
     }
     if two.b[2] != 42 {

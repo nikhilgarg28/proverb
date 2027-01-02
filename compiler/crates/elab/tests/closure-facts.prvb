@@ -11,14 +11,14 @@ fn twice(f: |u32| -> u32) -> u32 {
 
 /// about a borrowed slice and a copy of the index
 fn listed(xs: &[u32], i: usize) -> u32 needs(@(i < xs.len())) {
-    once([&xs, i, @(i < xs.len())] |x| xs[i].wrapping_add(x))
+    once([&*xs, i, @(i < xs.len())] |x| xs[i].wrapping_add(x))
 }
 
 fn by_name(xs: &[u32], i: usize, h: @(i < xs.len())) -> u32 {
     let mut seen = 0u32;
     let sum =
         twice(
-            [&xs, i, h, &mut seen] |x| {
+            [&*xs, i, h, &mut seen] |x| {
                 seen = seen.wrapping_add(x);
                 xs[i]
             },
@@ -30,7 +30,7 @@ fn two_facts(xs: &[u32], ys: &[u32], i: usize) -> u32
     needs(@(i < xs.len()), @(xs.len() <= ys.len()))
 {
     once(
-        [&xs, i, @(i < xs.len()), &ys, @(xs.len() <= ys.len())] |x| {
+        [&*xs, i, @(i < xs.len()), &*ys, @(xs.len() <= ys.len())] |x| {
             xs[i].wrapping_add(ys[i]).wrapping_add(x)
         },
     )
@@ -40,7 +40,7 @@ fn generic<T: Copy>(xs: &[T], i: usize, other: T) -> T needs(@(i < xs.len())) {
     let mut found = other;
     let one =
         once(
-            [&xs, i, &mut found, @(i < xs.len())] |x| {
+            [&*xs, i, &mut found, @(i < xs.len())] |x| {
                 found = xs[i];
                 x
             },
@@ -50,7 +50,7 @@ fn generic<T: Copy>(xs: &[T], i: usize, other: T) -> T needs(@(i < xs.len())) {
 
 /// about owned captures alone, which the closure keeps
 fn kept(n: u32) -> bool needs(@(n < 9)) {
-    (0u32..4).all([n, @(n < 9)] |x| x < n + 4)
+    (0u32..4).all([n, @(n < 9)] |x| *x < n + 4)
 }
 
 fn counts(n: u32) -> u32 needs(@(n < 9)) {
@@ -74,8 +74,8 @@ fn owned(r: Range) -> u32 needs(@(r.from < r.to)) {
 
 fn nested(xs: &[u32], i: usize) -> u32 needs(@(i < xs.len())) {
     twice(
-        [&xs, i, @(i < xs.len())] |x| {
-            once([&xs, i, @(i < xs.len())] |y| xs[i].wrapping_add(y))
+        [&*xs, i, @(i < xs.len())] |x| {
+            once([&*xs, i, @(i < xs.len())] |y| xs[i].wrapping_add(y))
         },
     )
 }

@@ -792,11 +792,11 @@ ops.compare.chain	outside the fragment
 ops.compare.chain.eval	outside the fragment
 ops.deref	outside the fragment
 ops.deref.auto	outside the fragment
-ops.deref.coerce	outside the fragment
+ops.deref.coerce	outside the fragment		The shared model has no selection of Deref or DerefMut at a borrow.
 ops.deref.dot	outside the fragment
-ops.deref.explicit	outside the fragment
+ops.deref.explicit	outside the fragment		Superseded by ops.deref.coerce. The shared model has no selection of Deref implementations.
 ops.deref.index	outside the fragment
-ops.deref.limit	outside the fragment
+ops.deref.limit	outside the fragment		The shared model has no search for a chain of Deref implementations.
 ops.deref.logic	outside the fragment
 ops.deref.operand	outside the fragment
 ops.deref.star	partly	Reference.Shared.writtenDeref	Written steps through shared and mutable parameters. Trait selection and aliases remain outside.
@@ -861,7 +861,7 @@ ops.pat.or	outside the fragment
 ops.pat.range	outside the fragment
 ops.pat.refutable	outside the fragment
 ops.pat.slice	outside the fragment
-ops.precedence	outside the fragment
+ops.precedence	outside the fragment		No source text: the model reads typed programs, where precedence is settled.
 ops.precedence.chain	outside the fragment
 ops.proved.flow	partly	Reference.Shared.fill	Proves simple index obligations from facts in scope. Numeric guards and general proof search are deferred.
 ops.range	outside the fragment
@@ -1199,7 +1199,7 @@ syntax.capture.entry	outside the fragment
 syntax.closure.direct	outside the fragment
 syntax.closure.needs	outside the fragment
 syntax.data	outside the fragment
-syntax.expr	outside the fragment
+syntax.expr	outside the fragment		No grammar: the model reads typed programs.
 syntax.expr.builtin	outside the fragment
 syntax.expr.generic-args	outside the fragment
 syntax.expr.head	outside the fragment
@@ -1215,7 +1215,7 @@ syntax.lex.names	outside the fragment
 syntax.lex.numbers	outside the fragment
 syntax.lex.rewrite	outside the fragment
 syntax.lex.strings	outside the fragment
-syntax.lex.tokens	outside the fragment
+syntax.lex.tokens	outside the fragment		No tokens: the model reads typed programs.
 syntax.loop.label	outside the fragment
 syntax.pattern	outside the fragment
 syntax.rust	outside the fragment

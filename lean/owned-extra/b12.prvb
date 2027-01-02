@@ -15,10 +15,10 @@ impl Drop for G {
 fn eat(_g: G) {}
 
 fn f(c: bool, x: &mut G) {
-    eat(x);
+    eat(*x);
     if c {
-        x = G { n: 7 };
+        *x = G { n: 7 };
     } else {
-        x = G { n: 8 };
+        *x = G { n: 8 };
     }
 }

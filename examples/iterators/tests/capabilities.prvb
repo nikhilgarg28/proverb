@@ -104,7 +104,7 @@ fn alternating_pulls_preserve_length() needs(Abort) {
 
 #[test]
 fn reverse_filtered_and_restarted() needs(Abort) {
-    let mut it = cursor().filter(|x| x < 5).rev();
+    let mut it = cursor().filter(|x| *x < 5).rev();
     let (lo, hi) = it.size_hint();
     assert(lo == 0usize);
     assert(hi == Some(8usize));
@@ -199,7 +199,7 @@ fn distinct_reverse_fold_and_resume() needs(Abort) {
 fn reverse_defaults_on_raw_cursor() needs(Abort) {
     let mut it = cursor();
     assert(it.nth_back(2) == Some(5usize));
-    assert(it.rfind(|n| n == 3usize) == Some(3usize));
+    assert(it.rfind(|n| *n == 3usize) == Some(3usize));
     assert(it.rfold(0u32, |n, _| n.wrapping_add(1u32)) == 3u32);
 }
 
@@ -217,7 +217,7 @@ fn signed_and_oversized_range_hints() needs(Abort) {
 fn reverse_defaults_with_borrowed_callbacks() needs(Abort) {
     let mut it = cursor();
     let limit = 3usize;
-    assert(it.rfind([&limit] |x| x == limit) == Some(3usize));
+    assert(it.rfind([&limit] |x| *x == limit) == Some(3usize));
     let mut calls = 0u32;
     let total =
         it
@@ -235,7 +235,7 @@ fn reverse_defaults_with_borrowed_callbacks() needs(Abort) {
 #[test]
 fn reverse_mapper_borrows_on_a_custom_cursor() needs(Abort) {
     let n = 10usize;
-    using <k> n.lend() as r {
+    using <k> *n.lend() as r {
         let mut mapped =
             cursor()
                 .map(
@@ -253,8 +253,8 @@ fn reverse_mapper_borrows_on_a_custom_cursor() needs(Abort) {
 fn zip_and_chain_share_both_source_permissions() needs(Abort) {
     let a = 10usize;
     let b = 20usize;
-    using <k> a.lend() as r {
-        using <j> b.lend() as s {
+    using <k> *a.lend() as r {
+        using <j> *b.lend() as s {
             let left =
                 cursor()
                     .map(

@@ -25,3 +25,30 @@ fn main() {}
 // the proofs after `&x` and `*x` belong to the return
 fn lent(p: &Point) -> (r: &u32) gives(@(r === p.x)) { &p.x # (_) }
 fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }
+
+// A built-in binary operation reads the integers in shared references.
+fn bits(x: &u32, y: &u32) -> u32 { x ^ y }
+
+// Only the unannotated binding infers a borrow.
+fn inferred(x: &u32) -> u32 { let y = x; *y }
+fn copied(x: &u32) -> u32 { let y: u32 = *x; y }
+fn takes_value(x: &u32) -> u32 { let y: u32 = x; y }
+fn takes_mutable(x: &mut u32) -> u32 { let y: u32 = x; y }
+fn takes_explicit(x: u32) -> u32 { let y: u32 = &x; y }
+fn takes_call(p: &Point) -> u32 { let y: u32 = first(p); y }
+
+// Each place returned by an accessor keeps the mode of its own component.
+fn split(p: &mut Point) -> (&u32, &mut u32) { (&p.x, &mut p.y) }
+fn reverse(p: &mut Point) -> (&mut u32, &u32) { (&mut p.y, &p.x) }
+fn use_split(p: &mut Point) { let (x, y) = split(p); *y = *x; }
+fn use_reverse(p: &mut Point) { let (y, x) = reverse(p); *y = *x; }
+fn wrong_split(p: &mut Point) { let (x, y) = split(p); *x = *y; }
+fn wrong_reverse(p: &mut Point) { let (y, x) = reverse(p); *x = *y; }
+
+// Parentheses around a name do not change the annotation or the initializer.
+fn grouped(x: &u32) -> u32 { let ((y)): u32 = x; y }
+fn grouped_mut(x: &mut u32) -> u32 { let (y): u32 = &mut *x; y }
+fn grouped_own(x: u32) -> u32 { let (y): u32 = &x; y }
+fn grouped_copy(x: &u32) -> u32 { let (y): u32 = *x; y }
+fn grouped_inferred(x: &u32) -> u32 { let (y) = x; *y }
+fn grouped_tuple(p: &mut Point) { let ((x, y)) = split(p); *y = *x; }

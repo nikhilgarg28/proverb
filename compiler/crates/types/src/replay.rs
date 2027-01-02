@@ -2237,6 +2237,8 @@ pub(crate) fn decode_body(
         to_nat,
         models,
         to_int,
+        // read only where the body is checked
+        in_logic: Vec::new(),
         handles,
         prop_types,
         unwritten,

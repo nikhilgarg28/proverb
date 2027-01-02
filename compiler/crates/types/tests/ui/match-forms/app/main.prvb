@@ -120,7 +120,7 @@ fn guard_changes(m: u32) -> u32 {
     }
 }
 
-fn bump(n: &mut u32) -> bool { n = 1u32; true }
+fn bump(n: &mut u32) -> bool { *n = 1u32; true }
 
 struct Two { a: u32, b: u32 }
 

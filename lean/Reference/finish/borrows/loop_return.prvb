@@ -4,7 +4,7 @@ struct N {
 }
 
 fn set(x: &mut u32, v: u32) {
-    x = v;
+    *x = v;
 }
 
 fn three(x: &u32) needs(@(x === 3)) {}

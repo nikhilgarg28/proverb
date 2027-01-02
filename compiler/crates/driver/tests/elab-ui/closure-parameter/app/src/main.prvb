@@ -21,7 +21,7 @@ fn escapes(f: |u32| -> u32) -> u32 {
 
 fn main() -> i32 {
     let t = Tally { n: 3u32 };
-    let _a = t.visit([] |x| x == 3u32);
+    let _a = t.visit([] |x| *x == 3u32);
     let _b = each([] |x, y| x.wrapping_add(y), 1u32);
     let _c = each(4u32, 1u32);
     let _d = escapes([] |x| x);

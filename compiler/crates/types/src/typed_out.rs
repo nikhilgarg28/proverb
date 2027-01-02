@@ -4238,6 +4238,15 @@ impl<'a> Emit<'a> {
 
     /// The place an argument lends, written with or without its borrow.
     fn lent_place(&mut self, a: Node<'a>) -> R<t::Expr> {
+        if let Some(place) = self.coerced_place(a)? {
+            return Ok(place);
+        }
+        self.written_place(a)
+    }
+
+    /// The argument before a possible coercion, also the first receiver
+    /// when the argument itself is a call returning a borrow.
+    fn written_place(&mut self, a: Node<'a>) -> R<t::Expr> {
         let inner = if a.kind() == K::RefExpr {
             a.children()
                 .find(|c| !c.is_token())
@@ -4525,6 +4534,9 @@ impl<'a> Emit<'a> {
         init: Option<Node<'a>>,
     ) -> R<(t::Pat, Option<t::Expr>)> {
         let init = match init {
+            Some(e) if self.names_borrow(pattern) && s.child(K::RefType).is_some() => {
+                Some(self.lent_place(e)?)
+            }
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
             Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
@@ -4544,6 +4556,9 @@ impl<'a> Emit<'a> {
             {
                 Some(self.term(e)?)
             }
+            // the places that a call returns, which the pattern names, and
+            // `let y = x;` of a borrow `x` (`refs.value`)
+            Some(e) if self.returns_places(e) || self.names_borrow(pattern) => Some(self.expr(e)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -5611,6 +5626,11 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Return(Some(Box::new(value))),
             });
         }
+        if self.yields.contains(&n.index())
+            && let Some(place) = self.coerced_place(n)?
+        {
+            return Ok(place);
+        }
         // parentheses change nothing of what stands in them
         if self.plain(n) == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
@@ -5709,7 +5729,19 @@ impl<'a> Emit<'a> {
         Some(self.led(n, self.node(base.index())))
     }
 
-    /// `x.*`, or the step that the dot or the bracket `n` leaves out: a
+    /// The place that a reference is coerced to (`ops.deref.coerce`).
+    fn coerced_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let Some(site) = crate::check::deref::coercion_site(n)
+            .filter(|s| self.body.calls.contains_key(&s.index()))
+        else {
+            return Ok(None);
+        };
+        let ty = self.expr_ty(site)?;
+        let kind = self.steps_from(site, n)?;
+        Ok(Some(self.node_expr(site, ty, kind)))
+    }
+
+    /// `*x`, or the step that the dot or the bracket `n` leaves out: a
     /// call that yields the place `x` leads to (`ops.deref`).
     fn step(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let from = if n.is_token() { n.parent() } else { Some(n) };
@@ -5717,12 +5749,15 @@ impl<'a> Emit<'a> {
         let Some(base) = base else {
             return unsupported(n, "a step from nothing");
         };
-        let chain = self.body.chains.get(&n.index());
-        let Some(chain) = chain else {
-            let call = self.operator_member_call(n, &[base])?;
-            let ty = self.expr_ty(n)?;
-            return Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))));
-        };
+        self.steps_from(n, base)
+    }
+
+    fn steps_from(&mut self, n: Node<'a>, base: Node<'a>) -> R<t::ExprKind> {
+        let chain = self
+            .body
+            .chains
+            .get(&n.index())
+            .map_or(&[][..], Vec::as_slice);
         let mut from = None;
         for (i, &(_, to)) in chain.iter().enumerate() {
             self.earlier_step = Some((n.index(), i));
@@ -5767,12 +5802,13 @@ impl<'a> Emit<'a> {
         let &[m] = Self::modes(sig).as_slice() else {
             return unsupported(n, "a step with other arguments");
         };
-        let Some(place) = from else {
-            return self.argument(base, m);
+        let (at, place) = match from {
+            Some(place) => (n, place),
+            None => (base, self.written_place(base)?),
         };
         let (ty, mode) = (place.ty, mode(m));
         let place = Box::new(place);
-        Ok(self.node_expr(n, ty, t::ExprKind::Borrow { mode, place }))
+        Ok(self.node_expr(at, ty, t::ExprKind::Borrow { mode, place }))
     }
 
     /// `n` without the parentheses around it, and without a `*` that makes
@@ -5843,6 +5879,31 @@ impl<'a> Emit<'a> {
             .calls
             .get(&n.index())
             .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+    }
+
+    /// Whether a `let` with this pattern gives a borrow a name.
+    fn names_borrow(&self, pattern: Node<'_>) -> bool {
+        let pattern = crate::check::ungroup_pattern(pattern);
+        pattern.kind() == K::IdentPat
+            && (pattern.child(K::Ident))
+                .and_then(|name| self.body.locals.get(&name.index()))
+                .is_some_and(|l| l.mode != Mode::Val)
+    }
+
+    /// A call returning a tuple of places (`values.alias.tuple`). Each
+    /// binding already has the mode of the corresponding result.
+    fn returns_places(&self, n: Node<'_>) -> bool {
+        if matches!(n.kind(), K::ParenExpr | K::WithPerms) {
+            return n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|inner| self.returns_places(inner));
+        }
+        self.body.calls.get(&n.index()).is_some_and(|call| {
+            !self.sigs.fns[call.function.0 as usize]
+                .ret_places
+                .is_empty()
+        })
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -9330,7 +9391,7 @@ impl<'a> Emit<'a> {
                     place: Box::new(place),
                 },
             ))
-        } else if self.place_expr(scrut) && !moves {
+        } else if self.returns_places(scrut) || (self.place_expr(scrut) && !moves) {
             self.expr(scrut)
         } else {
             self.value(scrut)

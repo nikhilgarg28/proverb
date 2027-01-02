@@ -18,22 +18,22 @@ struct Outer {
 
 fn get(r: &Reg) -> (n: u64) needs(@(matches!(r, Reg::Set(_)))) gives(@(r === Reg::Set(n))) {
     match r {
-        Reg::Set(n) => n,
+        Reg::Set(n) => *n,
         Reg::Unset => unreachable(_),
     }
 }
 
 // The number held in `a`, or 0.
 fn check(p: &Pair) -> (n: u64) gives(@(n > 0 ==> p.a === Reg::Set(n))) {
-    match p.a {
-        Reg::Set(n) => n,
+    match &p.a {
+        Reg::Set(n) => *n,
         Reg::Unset => 0,
     }
 }
 
 fn written(p: &mut Pair, v: Reg) -> u64 {
     p.a = v;
-    if check(&p) > 0 {
+    if check(p) > 0 {
         get(&p.a)
     } else {
         0

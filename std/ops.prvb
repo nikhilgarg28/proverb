@@ -501,7 +501,7 @@ pub trait Try: ?Send {
     fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
 }
 
-// A type that leads to a value (`ops.deref.trait`), which `x.*` follows.
+// A type that leads to a value (`ops.deref.trait`), which `*x` follows.
 pub trait Deref: ?Send {
     // The type of the value.
     type Target: ?Discard + ?Send;

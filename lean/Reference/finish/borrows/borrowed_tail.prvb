@@ -4,7 +4,7 @@ struct Pair {
 }
 
 fn first(p: &Pair) -> u32 {
-    match p {
+    match *p {
         Pair { a, .. } => a,
     }
 }

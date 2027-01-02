@@ -42,7 +42,8 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   each run of text (escapes, `{{` and `}}` included), each hole as `{`,
   the tokens of its place, the format from its `:` to before its `}` as
   one token, and `}`, then the closing `"`. It too ends on its line.
-- `.*` is one token, and `.**` is an error: a space goes after `.*`.
+- `.*` is read as one token only to say that `*` goes before the value.
+  `.**` is an error.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -206,7 +207,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
-                   | `.*`                            -- the same as a prefix `*`, until no file uses it
+                   | `.*`                            -- refused by the type checker: write a prefix `*`
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -617,8 +618,8 @@ fn reasoning() {
 
 ```proverb
 fn update() {
-    x = p.* as u32;
-    p.*.at[1] = r.*[0] * r.*.*;
+    x = *p as u32;
+    (*p).at[1] = (*r)[0] * **r;
     x += 1 by proof;
     x -= 2;
     x *= 3;

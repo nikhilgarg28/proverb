@@ -18,7 +18,7 @@ fn payload(p: Parcel<u32>) -> u32 {
 
 fn restore(p: &mut Parcel<u32>) -> u32 {
     match p {
-        Parcel::Take(n) => { p = Parcel::Keep(n); prove(n === n) by reflexive(n); prove(p === p); },
+        Parcel::Take(n) => { *p = Parcel::Keep(*n); prove(n === n) by reflexive(n); prove(p === p); },
         _ => {}
     }
     match p { Parcel::Empty => 0, Parcel::Keep(_) => 1, Parcel::Take(_) => 2 }

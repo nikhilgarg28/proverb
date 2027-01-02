@@ -41,21 +41,21 @@ fn affixes_agree(s: &[u32], p: &[u32]) -> bool {
         return false;
     }
     if s.starts_with(&p) {
-        let rest = &s.strip_prefix(&p);
+        let rest = &*s.strip_prefix(&p);
         let _size: @(rest.len() + p.len() === s.len()) = _;
         if !same(&rest, &s[p.len()..]) {
             return false;
         }
     }
     if s.ends_with(&p) {
-        let rest = &s.strip_suffix(&p);
+        let rest = &*s.strip_suffix(&p);
         let _size: @(rest.len() + p.len() === s.len()) = _;
         if !same(&rest, &s[..cut]) {
             return false;
         }
     }
-    let front = &s.trim_prefix(&p);
-    let back = &s.trim_suffix(&p);
+    let front = &*s.trim_prefix(&p);
+    let back = &*s.trim_suffix(&p);
     (
         if starts {
             same(&front, &s[p.len()..])
@@ -112,7 +112,7 @@ impl Predicate<u32> for Pivot {
     type NeedsMut = ();
 
     fn test(&mut self, x: &u32) -> bool needs(&(), &mut ()) {
-        x < self.value
+        *x < self.value
     }
 }
 

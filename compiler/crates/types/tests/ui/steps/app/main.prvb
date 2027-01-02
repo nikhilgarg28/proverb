@@ -1,4 +1,4 @@
-// `x.*`, and the steps that a dot or an index leaves out (`ops.deref`).
+// `*x`, and the steps that a dot or an index leaves out (`ops.deref`).
 use std::boxed::Box;
 use std::logical::Snap;
 use std::ops::{Deref, DerefMut};
@@ -20,54 +20,54 @@ impl Deref for Shared {
     fn deref(&self) -> (r: &Point)
         needs(&Self::Needs)
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
-    { self.at }
+    { &self.at }
 }
 
 fn takes(p: &Point) -> u32 { p.x }
 
 fn plain(p: &Point, n: u32) {
-    let _p = p.*;
-    let _n = n.*;
+    let _p = *p;
+    let _n = *n;
 }
-fn generic<T>(t: &T) { let _t = &t.*; }
-fn unfollowed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
+fn generic<T>(t: &T) { let _t = &*t; }
+fn followed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
 fn one_step(b: &Box<Shared, Malloc>) -> u32 {
     let _x = b.x;
     let _n = b.len();
-    let _y = b.y.*;
-    b.at.x + b.*.x
+    let _y = *b.y;
+    b.at.x + (*b).x
 }
 fn missing(b: &Box<Point, Malloc>) {
     let _a = b.z;
     let _b = b.go();
-    let _c = b.*.z;
+    let _c = (*b).z;
 }
 fn shared(s: &mut Shared, b: &Box<Point, Malloc>) {
-    s.* = Point { x: 1, y: 2 };
+    *s = Point { x: 1, y: 2 };
     s.x = 3;
-    s.*.x = 3;
+    (*s).x = 3;
     b.x = 3;
-    b.*.x = 3;
+    (*b).x = 3;
 }
 fn by_index(b: &Box<Box<[u32; 2], Malloc>, Malloc>, p: &Box<Point, Malloc>) -> u32 {
-    let one = b.*[0];
+    let one = (*b)[0];
     let _two = b[0];
     let _not = p[0];
     one
 }
 // `get` is the handle's own and needs `Point: Copy`; `Point` has no `get`.
-fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
+fn not_copied(p: Point) -> Point { using *p.lend() as r { r.get() } }
 fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
-    b.* = true;
-    b.* += 1u8;
-    b.*
+    *b = true;
+    *b += 1u8;
+    *b
 }
 fn written(b: Box<Point, Malloc>, p: Point) {
     let _b = b.kept();
     let _p = p.kept();
 }
-logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
+logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+fn in_contract(b: &Box<u32, Malloc>) needs(@(*b === 0)) {}
 // One error, and none about what follows from it.
 fn after_an_error(p: Point) {
     match p.nope() { None => {}, Some(b) => { let _c = b.x; let _d = b.get(); } }
@@ -101,4 +101,34 @@ fn endless(l: &Loop, g: &Grow<u32>, b: &Box<Loop, Malloc>) {
     let _c = l[0];
     let _d = b.missing;
     let _e = g.missing;
+    let _f = takes(l);
+    let _g = takes(g);
 }
+
+// Each of these has a known target when the argument is reached.
+fn via_result(b: &Box<Shared, Malloc>) -> &Point { b }
+fn via_let(b: &Box<Point, Malloc>) -> u32 {
+    let p: &Point = b;
+    takes(p)
+}
+fn via_shared(b: &mut Box<Point, Malloc>) -> u32 { takes(b) }
+fn copy_value<T: Copy>(x: &T) -> T { *x }
+fn after<T: Copy>(_first: T, next: &T) -> T { *next }
+fn inferred(b: &Box<u32, Malloc>) -> u32 {
+    let i: u32 = copy_value(b);
+    let j = copy_value<u32>(b);
+    after(i, b).wrapping_add(j)
+}
+
+fn give<T>(b: &T) -> &T { b }
+fn read(x: &u32) -> u32 { *x }
+fn nested(x: &Box<u32, Malloc>) -> u32 { read(give(x)) }
+fn target(x: &Box<u32, Malloc>) -> &u32 { give(x) }
+fn via_binding(x: &Box<u32, Malloc>) -> u32 { let y: &u32 = give(x); *y }
+
+fn put(x: &mut u32) { *x = 42; }
+fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&b); let _n = b.into_inner(); }
+fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }
+fn wrong_type(mut b: bool) { put(&b); }
+fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+fn grouped_binding(x: &Box<u32, Malloc>) -> u32 { let ((y)): &u32 = x; *y }

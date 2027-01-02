@@ -47,9 +47,9 @@ fn again<T>(e: Either<T>) -> (r: Either<T>) gives(@(r === e)) {
 }
 
 fn at_least_one(e: &Entry) -> (r: u32) gives(@(matches!(e, Entry::Full(..)) ==> r >= 1)) {
-    match e {
-        Entry::Full(n, _) => if n > 0 {
-            n
+    match &*e {
+        Entry::Full(n, _) => if *n > 0 {
+            *n
         } else {
             1
         },
@@ -70,13 +70,13 @@ fn pick<T>(e: Either<T>, other: Note) -> (r: Note)
 fn write<T>(e: &mut Either<T>)
     gives(@(matches!(e, Either::Noted(_)) ==> matches!(final!(e), Either::Noted(_))))
 {
-    match e {
+    match &mut *e {
         Either::Noted(n) => {
             n.count = 40;
         }
         Either::One(_) => {}
         Either::Both(k, _) => {
-            k = 3;
+            *k = 3;
         },
     }
 }

@@ -6,8 +6,8 @@ union Slot { Empty, Full(u32) }
 fn either(a: &[Slot; 4], i: usize, c: bool) -> u32
     needs(@(i < 4), @(c === true || matches!(a[i], Slot::Full(_))))
 {
-    match a[i] {
-        Slot::Full(v) => v, //~ error[P0312]: no fact in scope proves what this needs
+    match &a[i] {
+        Slot::Full(v) => *v, //~ error[P0312]: no fact in scope proves what this needs
         Slot::Empty => unreachable(_),
     }
 }
