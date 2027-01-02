@@ -262,19 +262,30 @@ struct Known {
 fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -> Vec<Known> {
     let ended = ended(e);
     let mut out = vec![];
-    for &i in &e.fresh {
-        let (x, c::LogicalTy::Ty { r#type }) = &e.logic[i] else {
+    // A proof already in scope can acquire a new reading through a
+    // listed place. Its original statement needs no new join parameter.
+    for (i, entry) in e.logic.iter().enumerate() {
+        let fresh = e.fresh.binary_search(&i).is_ok();
+        if !fresh && e.contents.is_empty() {
+            continue;
+        }
+        let (x, c::LogicalTy::Ty { r#type }) = entry else {
             continue;
         };
         if x.starts_with(super::search::END_FACT) || has_ended(&ended, x) {
             continue;
         }
-        let read = reading.read(st, *r#type);
-        out.push(Known {
-            name: x.clone(),
-            read,
-            stated: *r#type,
-        });
+        let read = if fresh {
+            let read = reading.read(st, *r#type);
+            out.push(Known {
+                name: x.clone(),
+                read,
+                stated: *r#type,
+            });
+            read
+        } else {
+            *r#type
+        };
         // A copy of a still-visible variable has two names. Keep the
         // original reading above and also try each listed place whose
         // final content is that variable. Never chain substitutions

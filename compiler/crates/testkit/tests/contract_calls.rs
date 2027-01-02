@@ -90,3 +90,16 @@ fn a_checked_copy_survives_each_arrival_at_a_join() {
         Some("P0312"),
     );
 }
+
+#[test]
+fn a_copy_can_use_a_guard_before_the_branch() {
+    check(
+        "fn f(n: u32, c: bool, d: bool) -> u32 {
+            let mut b = c;
+            if b {} else { return 1; }
+            if d { b = d; }
+            if b { n } else { unreachable(_) }
+        }",
+        None,
+    );
+}
