@@ -8876,6 +8876,41 @@ def bindsBorrows (p : Nat) : B (Option Mode) := do
   let modes := (binderToks (← file) p).filterMap fun t => (st.locals[t]?).map (·.mode)
   return if modes.contains .mut then some .mut else if modes.contains .shr then some .shr else none
 
+/-- Follow the expected integer type through built-in operators. A shift
+count is independently typed. Only a direct literal includes its sign. -/
+partial def repairRhsFits (n : Nat) (target : Ty) (shift : Bool) : B Bool := do
+  let f ← file
+  let rhs := throughParens f n
+  if (← borrowedMode rhs) == some .mut then return false
+  let mut expected := target
+  if shift then
+    let some (.int name) ← recorded rhs | return false
+    if signed name then return false
+    expected := .int name
+  if let .int name := expected then
+    let mut literal := rhs
+    let mut negative := false
+    if f.kind rhs == "PrefixExpr" then
+      let some inner := (f.nodes rhs)[0]? | return false
+      if f.has rhs "Bang" then return ← repairRhsFits inner expected false
+      if f.has rhs "Minus" then
+        if !signed name then return false
+        if f.kind inner != "Lit" then return ← repairRhsFits inner expected false
+        negative := true
+        literal := inner
+    if let some tok := f.child literal "Int" then
+      let some magnitude := intValue (f.text tok) | return false
+      return (suffix (f.text tok)).getD name == name &&
+        literalFits name magnitude negative (← read).w.pointerBits
+    if f.kind rhs == "BinExpr" then
+      let op := operator f rhs
+      if ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains op then
+        let parts := f.nodes rhs
+        if parts.size != 2 then return false
+        return (← repairRhsFits parts[0]! expected false) &&
+          (← repairRhsFits parts[1]! expected (op == "<<" || op == ">>"))
+  return (← recorded rhs) == some expected
+
 /-- Whether the target and the other operand justify a dereference edit. -/
 def operandRepairFits (n : Nat) (op : String) (target : Ty) : B Bool := do
   let f ← file
@@ -8892,21 +8927,7 @@ def operandRepairFits (n : Nat) (op : String) (target : Ty) : B Bool := do
     else if ["&", "|", "^"].contains op then isInt target || target == .bool
     else ["+", "-", "*", "/", "%", "<<", ">>"].contains op && isInt target
   if !allowed || (← borrowedMode rhs).any (fun m => comparison || m != .shr) then return false
-  let negative := f.kind rhs == "PrefixExpr" && f.has rhs "Minus"
-  let literal := if negative then throughParens f ((f.nodes rhs)[0]?.getD rhs) else rhs
-  if let some tok := f.child literal "Int" then
-    let some magnitude := intValue (f.text tok) | return false
-    let .int name := target | return false
-    let ty := (suffix (f.text tok)).getD (if shift then "u32" else name)
-    if shift then
-      if !ty.startsWith "u" then return false
-    else if ty != name then return false
-    return (!negative || signed ty) && literalFits ty magnitude negative (← read).w.pointerBits
-  let some other ← recorded rhs | return false
-  if shift then
-    let .int name := other | return false
-    return !signed name
-  return other == target
+  repairRhsFits rhs target shift
 
 /-- The operator error on a borrowed handle explains both steps to the
 value. Discard mismatches caused by expecting the result type on the
@@ -8922,11 +8943,13 @@ def explainedOperand (n c : Nat) (op : String) : B (Bool × Bool) := do
   let fits ← operandRepairFits n op to
   let f ← file
   let rhs := if fits && f.kind n == "BinExpr" && op != "<<" && op != ">>" then (f.nodes n)[1]? else none
-  -- A prefix checks its inner expression against the expectation. In
-  -- particular, a negative literal reports the mismatch on its digits.
+  -- Prefixes check the inner expression against the expectation.
+  -- Built-in arithmetic and bit operations check their left operand.
   let dependent := rhs.map fun r =>
     let r := throughParens f r
-    if f.kind r == "PrefixExpr" then throughParens f ((f.nodes r)[0]?.getD r) else r
+    if f.kind r == "PrefixExpr" ||
+        (f.kind r == "BinExpr" && ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains (operator f r))
+    then throughParens f ((f.nodes r)[0]?.getD r) else r
   let keep := errors.filter fun (at_, e) => e.1 != "P0200" ||
     (at_ != c && dependent != some (throughParens f at_))
   modify fun s => {s with errorNodes := keep.map Prod.fst, errors := keep.map Prod.snd}

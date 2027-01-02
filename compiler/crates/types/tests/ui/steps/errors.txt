@@ -446,3 +446,111 @@ error[P0200]: expected `Box<i8, Malloc>`, found `{integer}`
     |                                              - this side determines the expected type
     |                                                   ^^^^ this is `{integer}`
 
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:152:45
+    |
+152 | fn grouped_min(b: &Box<i8, Malloc>) -> i8 { b ^ ((-128)) }
+    |                                             ^ this borrows a `Box<i8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+152 | fn grouped_min(b: &Box<i8, Malloc>) -> i8 { **b ^ ((-128)) }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:153:46
+    |
+153 | fn negate_group(b: &Box<i8, Malloc>) -> i8 { b ^ -(128) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `Box<i8, Malloc>` leads to `i8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<i8, Malloc>`, found `{integer}`
+   --> app/main.prvb:153:50
+    |
+153 | fn negate_group(b: &Box<i8, Malloc>) -> i8 { b ^ -(128) }
+    |                                              - this side determines the expected type
+    |                                                  ^^^^^^ this is `{integer}`
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:154:46
+    |
+154 | fn negate_small(b: &Box<i8, Malloc>) -> i8 { b ^ -(127) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+154 | fn negate_small(b: &Box<i8, Malloc>) -> i8 { **b ^ -(127) }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:155:44
+    |
+155 | fn invert_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ !0 }
+    |                                            ^ this borrows a `Box<u8, Malloc>`
+    |                                              - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+155 | fn invert_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ !0 }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:156:45
+    |
+156 | fn combine_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2) }
+    |                                             ^ this borrows a `Box<u8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+156 | fn combine_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ (1 | 2) }
+
+error[P0206]: `==` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:157:52
+    |
+157 | fn compare_combined(b: &Box<u8, Malloc>) -> bool { b == (1 | 2) }
+    |                                                    ^ this borrows a `Box<u8, Malloc>`
+    |                                                      -- `==` needs the value
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: write `**b`, which has type `u8`
+    |
+157 | fn compare_combined(b: &Box<u8, Malloc>) -> bool { **b == (1 | 2) }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:158:43
+    |
+158 | fn large_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 256) }
+    |                                           ^ this borrows a `Box<u8, Malloc>`
+    |                                             - `Box<u8, Malloc>` leads to `u8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<u8, Malloc>`, found `{integer}`
+   --> app/main.prvb:158:48
+    |
+158 | fn large_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 256) }
+    |                                           - this side determines the expected type
+    |                                                ^^^^^^^ this is `{integer}`
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:159:43
+    |
+159 | fn typed_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2u16) }
+    |                                           ^ this borrows a `Box<u8, Malloc>`
+    |                                             - `Box<u8, Malloc>` leads to `u8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<u8, Malloc>`, found `u16`
+   --> app/main.prvb:159:48
+    |
+159 | fn typed_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2u16) }
+    |                                           - this side determines the expected type
+    |                                                ^^^^^^^^ this is `u16`
+

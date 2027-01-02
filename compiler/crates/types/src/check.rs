@@ -16594,40 +16594,78 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return false;
         }
-        let negative = rhs.kind() == K::PrefixExpr && rhs.child(K::Minus).is_some();
-        let literal = if negative {
-            first_expr(rhs).map(unparen)
-        } else {
-            Some(rhs)
+        self.repair_rhs_fits(rhs, kind, shift)
+    }
+
+    /// A repaired left operand constrains unsuffixed integers throughout
+    /// the expression on the right, even after comparison operands have
+    /// defaulted. A shift count has its own unsigned type.
+    fn repair_rhs_fits(&self, rhs: Node<'r>, kind: Kind, shift: bool) -> bool {
+        let rhs = unparen(rhs);
+        if self.borrowed(rhs) == Some(Mode::Mut) {
+            return false;
+        }
+        let recorded = || {
+            let (_, ty) = self.exprs.iter().rev().find(|(id, _)| *id == rhs.index())?;
+            Some(self.kind(self.shallow(*ty)))
         };
-        if let Some(tok) = literal.and_then(|n| n.child(K::Int)) {
-            let Some((value, suffix)) = int_value(tok.text(self.text)) else {
+        let expected = if shift {
+            let Some(Kind::Int(i)) = recorded() else {
                 return false;
             };
-            let Kind::Int(target) = kind else {
-                return false;
-            };
-            let ty = match suffix {
-                Some(Suffix::Int(i)) => i,
-                Some(_) => return false,
-                None if shift => IntTy::U32,
-                None => target,
-            };
-            if (shift && ty.signed()) || (!shift && ty != target) {
+            if i.signed() {
                 return false;
             }
-            return (!negative || ty.signed())
-                && ty.fits_literal(value, negative, self.cx.sigs.target);
-        }
-        let Some((_, ty)) = self.exprs.iter().rev().find(|(id, _)| *id == rhs.index()) else {
-            return false;
-        };
-        let other = self.kind(self.shallow(*ty));
-        if shift {
-            matches!(other, Kind::Int(i) if !i.signed())
+            Kind::Int(i)
         } else {
-            other == kind
+            kind
+        };
+        if let Kind::Int(ty) = expected {
+            let mut literal = rhs;
+            let mut negative = false;
+            if rhs.kind() == K::PrefixExpr
+                && let Some(inner) = first_expr(rhs)
+            {
+                if rhs.child(K::Bang).is_some() {
+                    return self.repair_rhs_fits(inner, expected, false);
+                }
+                if rhs.child(K::Minus).is_some() {
+                    if !ty.signed() {
+                        return false;
+                    }
+                    // As in prefix(), only a direct literal includes the
+                    // sign. In `-(128)` the positive 128 must fit first.
+                    if inner.kind() != K::Lit {
+                        return self.repair_rhs_fits(inner, expected, false);
+                    }
+                    negative = true;
+                    literal = inner;
+                }
+            }
+            if let Some(tok) = literal.child(K::Int) {
+                let Some((value, suffix)) = int_value(tok.text(self.text)) else {
+                    return false;
+                };
+                return suffix.is_none_or(|s| matches!(s, Suffix::Int(i) if i == ty))
+                    && ty.fits_literal(value, negative, self.cx.sigs.target);
+            }
+            if rhs.kind() == K::BinExpr {
+                let op = self.operator(rhs).0;
+                if matches!(
+                    op.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+                ) && let [left, right] = exprs(rhs).as_slice()
+                {
+                    return self.repair_rhs_fits(*left, expected, false)
+                        && self.repair_rhs_fits(
+                            *right,
+                            expected,
+                            matches!(op.as_str(), "<<" | ">>"),
+                        );
+                }
+            }
         }
+        recorded() == Some(expected)
     }
 
     /// `operand` has the type `t`, where the operator is one of runtime code.

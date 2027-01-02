@@ -147,3 +147,13 @@ fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1) }
 fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { b ^ -1 }
 fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { b < true }
 fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }
+
+// The minus belongs to the literal only when it touches the literal node.
+fn grouped_min(b: &Box<i8, Malloc>) -> i8 { b ^ ((-128)) }
+fn negate_group(b: &Box<i8, Malloc>) -> i8 { b ^ -(128) }
+fn negate_small(b: &Box<i8, Malloc>) -> i8 { b ^ -(127) }
+fn invert_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ !0 }
+fn combine_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2) }
+fn compare_combined(b: &Box<u8, Malloc>) -> bool { b == (1 | 2) }
+fn large_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 256) }
+fn typed_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2u16) }
