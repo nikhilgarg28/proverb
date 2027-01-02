@@ -5798,11 +5798,7 @@ impl Types<'_> {
                     _ => (place.ty, self.snapshot(place, s)?),
                 };
                 if name == "array.snapshots" && matches!(self.d.ty(array), t::Ty::Str) {
-                    return Ok(t_::slice_list(
-                        self.env.pointer_width,
-                        t_::int_ty(8, false),
-                        at,
-                    ));
+                    return Ok(t_::text_list(self.env.pointer_width, at));
                 }
                 let t::Ty::Array { elem, len } = self.d.ty(array) else {
                     return unsupported(e.node, "the snapshot of a non-array");
