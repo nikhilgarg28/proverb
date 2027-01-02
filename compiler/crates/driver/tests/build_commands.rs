@@ -13750,6 +13750,14 @@ fn an_exclusive_scope_is_entered_once_at_a_time() {
     }
 }
 
+#[test]
+fn scope_permissions_survive_every_exit_across_backends() {
+    returns_42_everywhere(
+        "using_permissions",
+        include_str!("../../testkit/tests/source-runs/using-permissions.prvb"),
+    );
+}
+
 /// A generic function enters any scope, in a body shared between types (dev)
 /// and in a specialized one (release).
 #[test]
