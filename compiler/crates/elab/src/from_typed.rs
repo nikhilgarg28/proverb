@@ -5213,16 +5213,38 @@ fn build_interface(
         Some(())
     })();
     env.interfaces.remove(&path);
+    // An associated type's own parameter may be a `Snap<..>`. That snapshot
+    // type is a parameter of the interface too, before the associated types,
+    // whose kinds name it.
+    let of_kinds: Vec<(String, String)> =
+        std::iter::once((RECEIVER_SNAPSHOT.into(), "Self".into()))
+            .chain((tr.assocs.iter()).map(|n| {
+                let x = c::kernel::assoc_name("Self", &path, n);
+                (format!("{ASSOC_SNAPSHOT}{n}"), x)
+            }))
+            .chain(
+                (tr.type_params.iter().enumerate())
+                    .map(|(i, q)| (format!("{ARGUMENT_SNAPSHOT}{i}"), q.name.clone())),
+            )
+            .filter(|(_, x)| iface.families.values().any(|f| f.any_var(&|y| y == x)))
+            .collect();
+    let first = 1 + tr.type_params.len();
+    for (k, (n, x)) in of_kinds.iter().enumerate() {
+        iface.assocs.insert(k, n.clone());
+        iface.params.insert(first + k, x.clone());
+    }
     match built {
-        Some(()) if !iface.members.is_empty() => {
+        Some(()) if !iface.members.is_empty() || !of_kinds.is_empty() => {
             // The interface already binds Self's model. A member naming
             // Snap<Self> also needs the receiver's actual snapshot type.
             // Carry it as a private logical associated type, like the
             // hidden outputs of where bounds, never as a runtime field.
-            if iface
-                .members
-                .iter()
-                .any(|(_, ty)| ty.any_var(&|x| x == "Self"))
+            let taken = |x: &str| of_kinds.iter().any(|(_, y)| y == x);
+            if !taken("Self")
+                && iface
+                    .members
+                    .iter()
+                    .any(|(_, ty)| ty.any_var(&|x| x == "Self"))
             {
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
@@ -5267,17 +5289,18 @@ fn build_interface(
             // names as `Self`'s associated type is in Core (`Kernel.shapeOfTy`)
             for n in &tr.assocs {
                 let x = c::kernel::assoc_name("Self", &path, n);
-                if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
+                if !taken(&x) && iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
                     iface.assocs.push(format!("{ASSOC_SNAPSHOT}{n}"));
                     iface.params.push(x);
                 }
             }
             // likewise a type parameter's snapshot, `Snap<T>`
             for (i, q) in tr.type_params.iter().enumerate() {
-                if iface
-                    .members
-                    .iter()
-                    .any(|(_, ty)| ty.any_var(&|x| x == q.name))
+                if !taken(&q.name)
+                    && iface
+                        .members
+                        .iter()
+                        .any(|(_, ty)| ty.any_var(&|x| x == q.name))
                 {
                     iface.assocs.push(format!("{ARGUMENT_SNAPSHOT}{i}"));
                     iface.params.push(q.name.clone());
