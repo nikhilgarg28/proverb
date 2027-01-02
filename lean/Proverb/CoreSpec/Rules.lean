@@ -369,6 +369,23 @@ to the jump, even if it was marked Closed. -/
 def jumpNames (S : State Tm LT) : List String :=
   S.openParams ++ S.opened.map Prod.fst ++ S.logic.map Prod.fst
 
+/-- No type of a logical parameter mentions a name of `out`, other than as
+an earlier parameter. -/
+def paramsAvoid : List String → List (String × LT) → Bool
+  | _, [] => true
+  | out, (y, A) :: ps =>
+    out.all (fun x => !K.occurs x A) && paramsAvoid (out.filter (· != y)) ps
+
+/-- A name bound on the way to the jump means nothing at the join point,
+where the same name may be bound to something else: a fresh variable of
+a partly moved local, or a binding of the body. So no type that the jump is
+compared with may mention one, be it a parameter's (a listed variable and
+an earlier parameter are the join point's own) or a local's. -/
+def jumpScoped (S : State Tm LT) (sig : JoinSig Tm LT) : Bool :=
+  let out := (jumpNames S).filter fun x => !(jumpNames sig.base).contains x
+  paramsAvoid K (out.filter fun x => !(sig.listed.map (·.var)).contains x) sig.params &&
+    sig.base.locals.all fun e => out.all fun x => !e.2.ty.mentions x (K.occursTm x) (K.occurs x)
+
 mutual
 /-- Each jump justifies the types used by the continuation. Only a
 logical value may be forgotten when the shapes differ. -/
@@ -406,7 +423,8 @@ end
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
-`core.check.hold.exit`). -/
+`core.check.hold.exit`). The types they are compared with name nothing that
+only this way to the join point binds. -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ, ListedWhole K D S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
     ListedAgree K D S sig.listed sig.base ∧
@@ -414,7 +432,7 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ JoinContent K D S sig.base l.ty l.content e.2) ∧
-    S.holds = sig.base.holds
+    S.holds = sig.base.holds ∧ jumpScoped K S sig = true
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/

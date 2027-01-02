@@ -199,13 +199,13 @@ over a lent place. The body is ordinary code of the enclosing function, so
 `return`, `break` and `?` behave as usual.
 
 ```
-struct Lending<T: ?Discard> { value: T }   // T, seen as something to lend, at T's address
-struct LendingMut<T: ?Discard> { value: T }
+struct Lending<T: ?Discard + ?Send> { value: T }   // T, seen as something to lend, at T's address
+struct LendingMut<T: ?Discard + ?Send> { value: T }
 
-trait Lend    { fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self)); }                // one implementation, for every type
-trait LendMut { fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self)); }
+trait Lend: ?Send    { fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self)); }                // one implementation, for every type
+trait LendMut: ?Send { fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self)); }
 
-impl<T: ?Discard> Scope for Lending<T> {
+impl<T: ?Discard + ?Send> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
     type Held<k> = Alive(k);
@@ -215,7 +215,7 @@ impl<T: ?Discard> Scope for Lending<T> {
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
 }
 
-impl<T: ?Discard> ScopeMut for LendingMut<T> {
+impl<T: ?Discard + ?Send> ScopeMut for LendingMut<T> {
     type Key = Lifetime;
     type Inside<k> = RefMut<k, T>;
     type Held<k> = Alive(k);
@@ -232,8 +232,9 @@ using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be tou
 }                                          // k ends; n is whatever r last held
 ```
 
-`Lend` and `LendMut` are derived traits
-([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut`, and
+`Lend` and `LendMut` each have a [blanket implementation](07-generics.md)
+for `T: ?Discard + ?Send`. Their methods are in scope for dot calls without
+an import. `lend`, `lend_mut`, and
 `begin_shared` and `begin_mutable`, which the two `enter` functions call,
 are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes

@@ -96,6 +96,16 @@ obligations are not claimed discharged by the specification PR.
 
 ## Generic reconciliation obligations
 
+Under [RFC 0244](rfcs/0244-blanket-impls.md), `trusted.core-checker`
+checks named implementations at abstract receivers. It must verify
+the bare receiver, substitution and all premises before reducing a
+projection, and reject circular search and self-supporting requirements
+across the library and its clients. Reusing admitted edges must give
+the same verdict as checking the combined declarations. Under
+`trusted.erasure`, a call must receive the selected dictionary and
+a table assembled for a call at an opened witness must not escape it.
+These are obligations of the existing checks. No axiom is added.
+
 RFC 0007 adds no trusted operation or axiom. Generic bodies, laws, logical
 members and defaults are checked under declared evidence; indirect dispatch
 must not let a law justify itself. Independent frontend/core coherence and
