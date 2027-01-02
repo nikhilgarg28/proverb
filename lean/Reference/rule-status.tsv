@@ -1080,7 +1080,6 @@ rust.waits	outside the fragment
 rustout.abort	outside the fragment
 rustout.agreement	outside the fragment
 rustout.atomic	outside the fragment
-rustout.barrier	outside the fragment
 rustout.callback	outside the fragment
 rustout.case	outside the fragment
 rustout.cleanup	outside the fragment
@@ -1088,6 +1087,7 @@ rustout.command	outside the fragment
 rustout.construct	outside the fragment
 rustout.crates	outside the fragment
 rustout.cross	outside the fragment
+rustout.drop	outside the fragment
 rustout.environment	outside the fragment
 rustout.feature	outside the fragment
 rustout.files	outside the fragment
@@ -1127,6 +1127,7 @@ rustout.threads	outside the fragment
 rustout.types	outside the fragment
 rustout.unsafe	outside the fragment
 rustout.unwind	outside the fragment
+rustout.unwind-safety	outside the fragment
 rustout.update	outside the fragment
 rustout.validate	outside the fragment
 select.first	outside the fragment

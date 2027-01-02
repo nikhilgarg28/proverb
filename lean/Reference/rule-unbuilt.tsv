@@ -102,7 +102,6 @@ rust.toolchain	0248	Rust publication and validation remain unbuilt.
 rustout.abort	0248	Rust publication and validation remain unbuilt.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.
 rustout.atomic	0248	Rust publication and validation remain unbuilt.
-rustout.barrier	0248	Rust publication and validation remain unbuilt.
 rustout.callback	0248	Rust publication and validation remain unbuilt.
 rustout.case	0248	Rust publication and validation remain unbuilt.
 rustout.cleanup	0248	Rust publication and validation remain unbuilt.
@@ -110,6 +109,7 @@ rustout.command	0248	Rust publication and validation remain unbuilt.
 rustout.construct	0248	Rust publication and validation remain unbuilt.
 rustout.crates	0248	Rust publication and validation remain unbuilt.
 rustout.cross	0248	Rust publication and validation remain unbuilt.
+rustout.drop	0248	Rust publication and validation remain unbuilt.
 rustout.environment	0248	Rust publication and validation remain unbuilt.
 rustout.feature	0248	Rust publication and validation remain unbuilt.
 rustout.files	0248	Rust publication and validation remain unbuilt.
@@ -149,6 +149,7 @@ rustout.threads	0248	Rust publication and validation remain unbuilt.
 rustout.types	0248	Rust publication and validation remain unbuilt.
 rustout.unsafe	0248	Rust publication and validation remain unbuilt.
 rustout.unwind	0248	Rust publication and validation remain unbuilt.
+rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.
 rustout.update	0248	Rust publication and validation remain unbuilt.
 rustout.validate	0248	Rust publication and validation remain unbuilt.
 static.made	0243	Evaluate source initializers and lower the resulting data.
