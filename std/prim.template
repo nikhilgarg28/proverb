@@ -281,7 +281,28 @@ impl {T} {
             Some(v) => v === self * b,
             None => self * b < 0 - pow(2, {W1}) || self * b >= pow(2, {W1}),
         }))
-    { .. }
+    {
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Int, flag: bool,
+        e: @(flag <==> (n < 0 - pow(2, {W1}) || n >= pow(2, {W1}))), no: @(!flag))
+        -> @(0 - pow(2, {W1}) <= n && n < pow(2, {W1}))
+    {
+        let outside: @((n < 0 - pow(2, {W1}) || n >= pow(2, {W1})) ==> flag) = _;
+        let inside: @(!(n < 0 - pow(2, {W1}) || n >= pow(2, {W1}))) =
+            |h: @(n < 0 - pow(2, {W1}) || n >= pow(2, {W1}))| {
+                let impossible = outside(h);
+                _
+            };
+        _
+    }
     #[attr(Lang { item: "intrinsic.mul.overflowing.{T}" })]
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === ((self * b + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})

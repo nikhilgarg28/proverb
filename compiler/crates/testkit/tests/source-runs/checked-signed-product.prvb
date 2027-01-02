@@ -1,0 +1,18 @@
+//~ exit 42
+fn main() -> u32 {
+    let Some(product) = (-6i32).checked_mul(-7) else { return 1; };
+    if product != 42 { return 2; }
+
+    let Some(min) = i64::MIN.checked_mul(1) else { return 3; };
+    if min != i64::MIN { return 4; }
+    let None = i64::MIN.checked_mul(-1) else { return 5; };
+    let None = i64::MIN.checked_mul(2) else { return 6; };
+    let None = i64::MAX.checked_mul(2) else { return 7; };
+
+    let min_i128 = -170141183460469231731687303715884105728i128;
+    let Some(wide_min) = min_i128.checked_mul(1) else { return 8; };
+    if wide_min != min_i128 { return 9; }
+    let None = min_i128.checked_mul(-1) else { return 10; };
+    let None = min_i128.checked_mul(2) else { return 11; };
+    42
+}
