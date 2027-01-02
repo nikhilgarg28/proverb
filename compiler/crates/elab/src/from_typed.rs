@@ -22634,6 +22634,29 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// A matched payload's equation is in scope while its borrow is live.
+    /// Bind an exact premise that reads it before release. Leave requests
+    /// under binders in place, since their local context is not available
+    /// here. Give the early reads fresh ids so capturing a later use of
+    /// the same snapshot cannot rewrite the premise.
+    fn capture_return_premises(&mut self, term: &c::TmTree) -> c::TmTree {
+        holes::map_written(term, &mut vec![], &mut |id, goal, request, scope| {
+            if !scope.is_empty() || *request != strategy::exact_request(id) {
+                return None;
+            }
+            let reads_hold = goal.holes().into_iter().any(|(_, x)| {
+                x.is_some_and(|x| self.alias_holds.iter().any(|(_, held)| *held == x))
+            });
+            if !reads_hold {
+                return None;
+            }
+            let name = self.fresh("premise");
+            let prop = self.renumber_now(goal, &mut BTreeMap::new());
+            self.let_fact(name.clone(), &prop, request);
+            Some(c::tree::var(&name))
+        })
+    }
+
     /// A written return proof can mention a borrowed binding. Capture only
     /// the snapshots it reads through holds that end at this return. Other
     /// reads (including the restored parent) and proof obligations still
@@ -22647,6 +22670,9 @@ impl<'a> Body<'a> {
         for entry in entries.iter().flatten() {
             let t::Entry::Given(p) = entry else { continue };
             let mut read = self.read_term(p)?;
+            if self.generated_runtime() && read.needs.is_empty() {
+                read.term = self.capture_return_premises(&read.term);
+            }
             let mut values = vec![];
             for (id, name) in read.holes() {
                 let Some(x) = name else { continue };

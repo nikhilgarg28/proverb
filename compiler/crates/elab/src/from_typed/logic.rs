@@ -9248,6 +9248,9 @@ impl Types<'_> {
             };
             let mut t = match goal {
                 // A proof left to find is due at the callee's parameter.
+                Some(goal) if left && matches!(self.d.kind, t::DeclKind::Fn(_)) => {
+                    self.placed_hole(a.node, goal, "", s)?
+                }
                 Some(goal) if left => self.hole(a.node, goal, "", s)?,
                 // a proof whose proposition is the one due here, as a
                 // block: it proves the callee's parameter

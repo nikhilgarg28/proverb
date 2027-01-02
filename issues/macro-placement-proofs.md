@@ -120,3 +120,12 @@ tasks. Requiring an exact fact for every local `let law = prove!(...)`
 also exposes a search in the compiler's `macro-enum-duplicate.prvb`
 fixture. Its positive case and the rejected field permutations need to
 be exercised with the same explicit transport.
+
+### Ordinary proof arguments, 2027-01-02
+
+Generated runtime methods now supply an exact fact for a positional proof
+argument of a logic function. A regression accepts a premise `a` and rejects
+`a || a` with P0312. When a return proof needs a matched payload's equation,
+bind that premise while the borrow is live. Requests under binders stay in
+their original scope. The snapshot constructor test exercises this return
+path. Logic methods and local runtime `prove!` still need separate coverage.

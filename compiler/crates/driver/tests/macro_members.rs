@@ -3351,3 +3351,20 @@ fn main() -> u32 {
     run(src, 43, None);
     run(&src.replace("a.clone()", "a"), 0, None);
 }
+
+#[test]
+fn generated_runtime_calls_need_exact_ordinary_proof_arguments() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-proof-parameter.prvb")
+        .replace(
+            "trait Choose",
+            "logic fn read(p: Prop, h: @(p)) -> Prop { p }\ntrait Choose",
+        )
+        .replace("let q:", "let _v = read(a, _); let q:");
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("read(a, _)", "read(a || a, _)"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}

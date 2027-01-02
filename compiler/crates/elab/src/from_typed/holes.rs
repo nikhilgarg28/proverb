@@ -273,7 +273,7 @@ type PutFor<'f> =
     dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<Around>) -> Option<c::TmTree> + 'f;
 
 /// `t`, in `scope`, with what `f` puts for each hole [`written`] there.
-fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c::TmTree {
+pub(super) fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c::TmTree {
     use c::TmTree as T;
     if let Some((id, goal, hole)) = as_written(t)
         && let Some(t) = f(id, goal, hole, scope)
