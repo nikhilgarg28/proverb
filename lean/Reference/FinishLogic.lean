@@ -13,6 +13,8 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
+  | less (x y : Term)
+  | guardFact (equation arm : Term)
   | clash (left right : Term)
   | contradiction (evidence : Term)
   | unfoldDef (name : String)
@@ -37,6 +39,7 @@ def Term.index : Term → Term
 
 inductive SortOf where
   | falseProp
+  | notLt (x y : Term)
   | equal (x y : Term)
   | arbitrary (ty : Ty) | unknown (ty : Ty)
   | definition (ty : Ty) (rhs : Term)
@@ -72,8 +75,23 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
     | .ne i j => return .ne j i
     | .equal i j => return .equal j i
     | _ => none
+  | .less p q => do
+    match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .snap (.int i false a), .snap (.int j false b) =>
+      if i = j ∧ a = b then some (.snap .bool) else none
+    | _, _ => none
+  | .guardFact p q => do
+    match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .equal (.var x) (.less a b), .arm (.var y) tag =>
+      guard (x = y)
+      if tag == "true" then return .lt a.index b.index
+      guard (tag == "false")
+      return .notLt a.index b.index
+    | _, _ => none
   | .clash p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .lt a b, .notLt c d =>
+      if a = c ∧ b = d then some .falseProp else none
     | .arm (.var a) l, .arm (.var b) r =>
       if a = b ∧ l ≠ r then some .falseProp else none
     | _, _ => none
@@ -146,6 +164,10 @@ def value (w : World) (ctx : Ctx) (env : Env) : Term → Eval (Ty × Nat)
     let t := Ty.int bits s z
     if fits t n then .ok (t,n) else .error none
   | .value (.bool b) => .ok (.bool,if b then 1 else 0)
+  | .less t u => do
+    let (.int _ false _,i) ← value w ctx env t | throw none
+    let (.int _ false _,j) ← value w ctx env u | throw none
+    return (.bool, if i < j then 1 else 0)
   | .field t f => do
     let (.record name,id) ← value w ctx env t | throw none
     let some record := w.records.lookup name | throw none
@@ -168,6 +190,7 @@ def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
   | .snap _ | .arbitrary _ => .ok true
   | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
   | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
+  | .notLt a b => do return decide ((← scalar w ctx env b) ≤ (← scalar w ctx env a))
   | .lt a b => do return decide ((← scalar w ctx env a) < (← scalar w ctx env b))
   | .arm t tag => do
     if tag != "true" && tag != "false" then throw none
@@ -210,7 +233,7 @@ def literals : Term → List Nat
   | _ => []
 
 def choices : SortOf → List Nat
-  | .equal a b | .lt a b | .ne a b => literals a ++ literals b
+  | .equal a b | .lt a b | .notLt a b | .ne a b => literals a ++ literals b
   | _ => []
 
 -- Stop after a bounded number of partial assignments, even for a
@@ -293,12 +316,18 @@ private def indexChain (ctx : Counter.Ctx) (x y : Term) : Option Term := do
   let left ← endpoints.find? (fun a => decide (a.index = x))
   (endpoints.filter (fun b => decide (b.index = y))).findSome? (equalityChain ctx left)
 
+private def branchFacts (ctx : Counter.Ctx) : List (Term × SortOf) :=
+  ctx.filterMap fun (name,q) => do
+    let .arm (.var x) _ := q | none
+    let proof := Term.guardFact (.unfoldDef x) (.var name)
+    return (proof,← infer ctx proof)
+
 -- spec: logic.hole.equal
 private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
-  ctx.findSome? fun (name,q) => do
+  ((ctx.map fun e => (Term.var e.1,e.2)) ++ branchFacts ctx).findSome? fun (p,q) => do
     let .lt a b := q | none
-    let proof ← if x = a then some (.var name : Term)
-      else some (.trans (← indexChain ctx x a) (.var name))
+    let proof ← if x = a then some p
+      else some (.trans (← indexChain ctx x a) p)
     if b = y then return proof
     return .trans proof (← indexChain ctx b y)
 
@@ -306,6 +335,9 @@ private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
 -- RFC 0202. Only False can use an existing contradiction. Each candidate
 -- carries the offending comparison or equation for independent checking.
 private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
+  for (proof,q) in (ctx.map fun e => (Term.var e.1,e.2)) ++ branchFacts ctx do
+    if let .notLt a b := q then
+      if let some pos := rewriteBound ctx a b then return .clash pos proof
   let literals := ctx.flatMap fun e => match Counter.constraint e with
     | .equal x y => [x,y].filter fun t => (t.index matches .numeral _)
     | _ => []
@@ -364,6 +396,7 @@ def snapTy : CTy Term SortOf → Ty
 -- definition, so the number of declarations bounds the expansion depth.
 def Term.mapVars (resolve : String → Option Term) : Term → Option Term
   | .var x => resolve x
+  | .less t u => do return .less (← t.mapVars resolve) (← u.mapVars resolve)
   | .field t f => (t.mapVars resolve).map (Term.readField f)
   | .setField t f v => do return .setField (← t.mapVars resolve) f (← v.mapVars resolve)
   | .elem t i => do return .elem (← t.mapVars resolve) (← i.mapVars resolve)
@@ -386,6 +419,8 @@ def Term.rename (f : String → String) : Term → Term
   | .unfoldDef x => .unfoldDef (f x)
   | .reflexivity t => .reflexivity (t.rename f)
   | .symmetry t => .symmetry (t.rename f)
+  | .less t u => .less (t.rename f) (u.rename f)
+  | .guardFact t u => .guardFact (t.rename f) (u.rename f)
   | .clash t u => .clash (t.rename f) (u.rename f)
   | .trans t u => .trans (t.rename f) (u.rename f)
   | .contradiction t => .contradiction (t.rename f)
@@ -397,10 +432,19 @@ def Term.rename (f : String → String) : Term → Term
   | t => t
 
 instance : JoinOps Term SortOf where
+  exitEvidence base edge := (branchFacts edge).filter fun (_,goal) =>
+    let visible := fun (t : Term) => match t with
+      | .var x => (base.lookup x).isSome
+      | .numeral _ => true
+      | _ => false
+    match goal with
+    | .notLt a b => visible a && visible b
+    | _ => false
   renameTerm := Term.rename
   renameSort f
     | .equal t u => .equal (t.rename f) (u.rename f)
     | .definition ty t => .definition ty (t.rename f)
+    | .notLt t u => .notLt (t.rename f) (u.rename f)
     | .lt t u => .lt (t.rename f) (u.rename f)
     | .ne t u => .ne (t.rename f) (u.rename f)
     | .arm t tag => .arm (t.rename f) tag
@@ -440,10 +484,11 @@ def logicFor (w : World) : Logic Term SortOf where
     let sub := fun t => (Term.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x))) t).getD t
     match A with
     | .equal a b => .equal (sub a) (sub b)
+    | .notLt a b => .notLt (sub a).index (sub b).index
     | .lt a b => .lt (sub a).index (sub b).index
     | .ne a b => .ne (sub a).index (sub b).index
     | other => other
-  substTm _ t := t
+  substTm σ t := (t.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x)))).getD t
   mentionsFinal _ := false
   occurs _ _ := false
   occursTm x t := decide (t = .var x)
@@ -482,7 +527,10 @@ def logicFor (w : World) : Logic Term SortOf where
   variantEq _ t v _ := .arm t v
   falseProp := .falseProp
   indexModel _ i := i.index
-  primValue _ _ _ _ _ := none
+  primValue
+    | .cmp .lt, [], [(x,.int i false a),(y,.int j false b)], .bool, [] =>
+      if i = j ∧ a = b then some (.less (.var x) (.var y)) else none
+    | _, _, _, _, _ => none
   defined A t := match A with | .snap ty => .definition ty t | _ => A
   inBounds := .lt
   rangeIn _ _ _ := .unavailable
@@ -549,7 +597,7 @@ private theorem infer_visible (w : World) (hidden : List String) (ctx : List (St
       rw [premise] at found
       rw [ih premise]
       exact found
-  | clash p q ihp ihq | trans p q ihp ihq =>
+  | guardFact p q ihp ihq | less p q ihp ihq | clash p q ihp ihq | trans p q ihp ihq =>
     unfold inferIn at found ⊢
     cases hp : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) p with
     | none => rw [hp] at found; cases found

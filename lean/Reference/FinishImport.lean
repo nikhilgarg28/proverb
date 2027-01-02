@@ -289,16 +289,30 @@ def elemArg (f : File) (n : Nat) : Except String (String × String) := do
   unless f.kind e == "IndexExpr" do throw "non-element argument in element pair"
   return (← simplePath f (← node f e 0),← simplePath f (← node f e 1))
 
-def armParts (f : File) (e : Nat) : Except String (String × Nat × Option Nat) := do
+private def lessName (e : Nat) := "$less." ++ toString e
+
+private def condition (f : File) (e : Nat) : Except String (String × (Tree → Tree)) := do
+  let cond ← unparen f (← node f e 0)
+  if f.kind cond == "BinExpr" then
+    unless f.has cond "Gt" || f.has cond "Lt" do throw "unsupported comparison"
+    let x ← simplePath f (← node f cond 0)
+    let rhs ← atom f (← node f cond 1)
+    unless rhs matches .integer _ false _ | .localVar _ do throw "comparison operand"
+    let args := if f.has cond "Gt" then [rhs,.localVar x] else [.localVar x,rhs]
+    let c := "$guard." ++ toString e
+    return (c,.bind c (.passing (lessName e) [.val,.val] args))
+  let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
+  return (c,id)
+
+def armParts (f : File) (e : Nat) : Except String (String × (Tree → Tree) × Nat × Option Nat) := do
   -- Written stars are checked against parameter modes by writtenDeref.
   -- The branch reads the same boolean place as a direct parameter read.
-  let cond ← unparen f (← node f e 0)
-  let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
+  let (c,wrap) ← condition f e
   let yes ← node f e 1
   let no := (f.nodes e)[2]?
   unless f.kind yes == "Block" && no.all (fun x => f.kind x == "Block") do
     throw "else-if or non-block arm"
-  return (c,yes,no)
+  return (c,wrap,yes,no)
 
 def tailAtom (f : File) (b : Nat) : Option Atom := do
   let #[stmt] := f.nodes b | none
@@ -370,10 +384,10 @@ where
         if f.has st "WildPat" && !f.has st "Colon" then
           if let some e := ns[0]? then
             if f.kind e == "IfExpr" then
-              let (c,l,some r') ← armParts f e | throw "discarded conditional without else"
+              let (c,wrap,l,some r') ← armParts f e | throw "discarded conditional without else"
               let (some a,some b) := (tailAtom f l,tailAtom f r')
                 | throw "discarded conditional arms outside fragment"
-              return .valueIf c a b true (← next ())
+              return wrap (.valueIf c a b true (← next ()))
         let pattern ← node f st 0
         if ["WildPat","TuplePat","StructPat"].contains (f.kind pattern) then
           unless !f.has st "Colon" && f.has st "Eq" do throw "annotated or deferred pattern"
@@ -408,6 +422,10 @@ where
       | "ExprStmt" =>
         let e ← node f st 0
         match f.kind e with
+        | "WhileExpr" =>
+          let (c,wrap) ← condition f e
+          let b ← block f cs r false (← child f e "Block")
+          return .loop (wrap (.branch c b (.transfer .leave) .done)) (← next ())
         | "LoopExpr" =>
           let b ← block f cs r false (← child f e "Block")
           return .loop b (← next ())
@@ -438,19 +456,19 @@ where
           if returns then return wrap (.matchEnum root arms .done)
           return wrap (.matchEnum root arms (← next ()))
         | "IfExpr" =>
-          let (c,l,rhs) ← armParts f e
+          let (c,wrap,l,rhs) ← armParts f e
           -- A final unit statement retains its source join before the
           -- implicit return. A result-producing if returns from its arms.
           if outer && rest.isEmpty && !f.has st "Semi" && r != .unit then
             let yes ← block f cs r true l
             let no ← rhs.mapM (block f cs r true)
-            return .tailIf c yes (no.getD .implicitReturn)
+            return wrap (.tailIf c yes (no.getD .implicitReturn))
           if let some b := rhs then
             if let (some x,some y) := (tailAtom f l,tailAtom f b) then
-              return .valueIf c x y (f.has st "Semi") (← next ())
+              return wrap (.valueIf c x y (f.has st "Semi") (← next ()))
           let yes ← block f cs r false l
           let no ← rhs.mapM (block f cs r false)
-          return .branch c yes (no.getD .done) (← next ())
+          return wrap (.branch c yes (no.getD .done) (← next ()))
         | "AssignExpr" =>
           unless f.has st "Semi" do throw "assignment outside statement fragment"
           if f.has e "CaretEq" then
@@ -728,6 +746,14 @@ def convert (f : File) : Except String (List Input) := do
       -- A parameter is a stable place. Use Core's existing two-input
       -- xor primitive, then the ordinary assignment check and write.
       for i in [n:f.elems[n]!.next] do
+        if f.kind i == "IfExpr" || f.kind i == "WhileExpr" then
+          let cond ← unparen f (← node f i 0)
+          if f.kind cond == "BinExpr" then
+            let x ← simplePath f (← node f cond 0)
+            let some (_,ty) := decl.2.1.params.lookup x | throw "comparison outside parameter fragment"
+            unless ty matches .int _ false _ do throw "gap: comparison outside unsigned fragment"
+            let op : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := .bool,lessPrimitive := true}
+            w := {w with functions := (lessName i,op)::w.functions}
         if f.kind i == "AssignExpr" && f.has i "CaretEq" then
           let x ← starRoot f (← unparen f (← node f i 0))
           let some (_,ty) := decl.2.1.params.lookup x | throw "xor outside parameter fragment"

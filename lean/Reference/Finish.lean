@@ -397,7 +397,9 @@ def typesPrimitive : Rule TypeInput Ty where
         | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32) ||
           (word x && decide (n < 2^64))
         | .bound x _ => word x
-        | .apart x y | .lt x y => word x && word y)]}
+        | .apart x y => word x && word y
+        | .lt x y => (input.locals.lookup x).any fun t =>
+          (t matches .int _ false _) && input.locals.lookup y == some t)]}
     | _ => {}
 
 -- spec: types.literal.range

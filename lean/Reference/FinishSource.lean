@@ -713,6 +713,7 @@ class JoinOps (T L : Type) where
   refl : T → T
   arbitrary : L → L
   unknown : L → L
+  exitEvidence : List (String × L) → List (String × L) → List (T × L)
   renameTerm : (String → String) → T → T
   renameSort : (String → String) → L → L
 
@@ -1339,7 +1340,11 @@ def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (
     let result := callResultName p x after
     let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values {proofs with needs := proofs.needs.rename s.proofName} result
     let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts (outputs ++ [result])]
-    let valueType := JoinOps.arbitrary (T := T) (K.snap ty)
+    let valueType := if sig.lessPrimitive then
+        let inst := (sig.params.zip children.values).foldl
+          (fun σ pair => σ.bind pair.1.1 pair.2.2) ({} : Inst T L)
+        K.resultTy (sig.sig K) inst ty
+      else JoinOps.arbitrary (T := T) (K.snap ty)
     return ⟨ty,savedChild w ty x,K.var result,after.addLogic [(result,valueType)],some (.inr steps)⟩
   | .applied f x => resultOperand K w p f (← selectLocal K rules w s (p ++ ".input") x)
   | .callValue f arg => resultOperand K w p f (← select K rules w s (p ++ ".input") arg)
@@ -1702,6 +1707,15 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let exit ← reconcile K rules w h (p ++ ".exit") .exit s breaks writes
     let histories := (ts.filter fun t => t.way == .leave).map Transfer.bindings
     let (exit,bindings) ← carryKept K rules w (p ++ ".exit") s breaks histories exit
+    -- A single break can export its path evidence as ordinary checked
+    -- join arguments. A break inside the body bypasses the false guard.
+    let mut exit := exit
+    if let [(tag,edge)] := breaks then
+      for (proof,goal) in JoinOps.exitEvidence (T := T) exit.entry.logic edge.logic do
+        let name := "$exitFact." ++ p ++ "." ++ toString exit.params.length
+        let args := (exit.edgeArgs.lookup tag).getD [] ++ [LArg.term proof]
+        exit := {exit with params := exit.params ++ [(name,goal)], edgeArgs := [(tag,args)],
+                           entry := exit.entry.addLogic [(name,goal)]}
     let next := {s with
       flow := exit.entry
       joined := exit.unavailable

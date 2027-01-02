@@ -91,6 +91,30 @@ class Contradictory:
                 + "{ " + self.goal + " }\n")
 
 
+@dataclass(frozen=True)
+class Conditional:
+    guard: str
+    yes: str
+    no: str
+    shape = "condition"
+    goal = "r > 0"
+
+    def source(self):
+        return ("fn f(x: u32, y: u32) -> (r: u32) gives(@(r > 0)) "
+                + f"{{ if {self.guard} > 0 {{ {self.yes} }} else {{ {self.no} }} }}\n")
+
+    def run(self, x, y):
+        values = {"x": x, "y": y, "1": 1}
+        result = values[self.yes if values[self.guard] > 0 else self.no]
+        return result, result > 0
+
+
+def inputs(case):
+    if isinstance(case, Conditional):
+        return product(range(4), repeat=2)
+    return product(range(1, 4), (False, True))
+
+
 def cases():
     for shape in ("write", "branch", "break", "loop", "arms", "equation", "exit"):
         for a, b, l, r in product(range(3), range(3), (False, True), (False, True)):
@@ -110,6 +134,10 @@ def cases():
             yield Contradictory(assumptions, goal, "reject")
     # Direct rewriting of the first fact still proves the goal.
     yield Contradictory("@(n > 0), @(n === 0)", "keep(0)", "accept")
+
+
+    for guard, yes, no in product(("x", "y"), ("x", "y", "1"), ("x", "y", "1")):
+        yield Conditional(guard, yes, no)
 
 
 def programs():
@@ -155,9 +183,7 @@ def check(root):
                 totals["wrong contract verdict"] += 1
             continue
         samples = failures = timeouts = 0
-        for n, c in product(range(4), (False, True)):
-            if not n > 0:
-                continue
+        for n, c in inputs(case):
             samples += 1
             outcome = case.run(n, c)
             if outcome is None:

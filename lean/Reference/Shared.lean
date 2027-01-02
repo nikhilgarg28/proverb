@@ -191,6 +191,7 @@ structure Header where
   mutableParams : List String := []
   writtenStars : List String := []
   xorPrimitive : Bool := false
+  lessPrimitive : Bool := false
 
 structure World where
   records : List (String × Record) := []
@@ -323,7 +324,7 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
     gives := (h.finalEquals.filterMap fun (x,y) =>
       (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)) ++
       h.gives.map fun (name,q) => (name,q.prop K ((h.resultName,.val,h.result)::h.params))
-    intrinsic := if h.xorPrimitive then some (.arith .xor .wrapping) else none
+    intrinsic := if h.lessPrimitive then some (.cmp .lt) else if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=

@@ -40,7 +40,8 @@ def main(root):
         raise RuntimeError("run in the Lean build environment")
     sources = {m: (HERE / f"Reference/{m}.lean").read_text() for m in shared["MODULES"]}
     baseline = shared["by_name"]([json.loads((root / "lean.json").read_text())])
-    corpus = runpy.run_path(str(HERE / "contract-search.py"))["programs"]()
+    search = runpy.run_path(str(HERE / "contract-search.py"))
+    corpus = search["programs"]()
     if baseline.keys() != corpus.keys():
         raise ValueError("regenerate the search directory")
     failed = []
@@ -64,7 +65,7 @@ def main(root):
                 continue
             if label == "prove anything from False":
                 continue
-            runs = ((n, c, case.run(n, c)) for n in range(1, 4) for c in (False, True))
+            runs = ((n, c, case.run(n, c)) for n, c in search["inputs"](case))
             witness = next((row for row in runs if row[2] and not row[2][1]), None)
             if witness:
                 print(label, hit, witness, case.goal, flush=True)
