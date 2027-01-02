@@ -1,0 +1,5 @@
+use std::logical::len;
+
+fn f(b: [u8; 4], i: u32) needs(@(i <= 2)) {
+    prove!(i < len(b));
+}

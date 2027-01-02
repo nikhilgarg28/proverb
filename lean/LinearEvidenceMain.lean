@@ -12,18 +12,36 @@ def search (p : LinearEvidence.Problem) : Option (List Nat) := Id.run do
     candidates := candidates.flatMap fun xs => vals.map (· :: xs)
   return candidates.find? (counterexample p)
 
+-- The producer supplies a proof tree, never the premises of its branches.
+def readEvidence : Nat → Json → Except String Evidence
+  | 0, _ => throw "excessive proof depth"
+  | _, .null => pure .missing
+  | fuel+1, j => do
+    if let .ok key := j.getObjValAs? String "split" then
+      return .split key (← readEvidence fuel (← j.getObjVal? "left"))
+        (← readEvidence fuel (← j.getObjVal? "right"))
+    return .leaf (← fromJson? j)
+
+def validNumerals : Evidence → Bool
+  | .missing => false
+  | .split _ a b => validNumerals a && validNumerals b
+  | .leaf c => ((do
+      let s ← c.statement.toNat?
+      let k ← c.steps.toNat?
+      pure (Lin.ok s k)) : Option Bool).getD false
+
 def checkOne (ks : Array String) (ts : Array Bool) (input : Json) : Except String Json := do
   let f ← JsonInput.isolatedFile ks ts input
   let p ← obligation f
-  let cert ← input.getObjValAs? (Option Certificate) "certificate"
-  let witness := search p
-  let valid := cert.any fun c => ((do
-    let s ← c.statement.toNat?
-    let k ← c.steps.toNat?
-    pure (Lin.ok s k)) : Option Bool).getD false
-  let outcome := decideEvidence p cert witness
-  return Json.mkObj [("verdict",toJson outcome), ("validNumerals",toJson valid), ("atoms",toJson p.atoms),
-    ("witness",toJson witness), ("facts",toJson (p.reached.map Prod.fst)),
+  let tree ← readEvidence 5 (← input.getObjVal? "certificate")
+  let lengths ← input.getObjValAs? (List (String × Nat)) "lengths"
+  let original := p.restrict
+  let witness := search original
+  let rewritten := if p.lengths.isEmpty then none else search p.atLengths.restrict
+  let outcome := decideEvidence p ⟨tree,lengths⟩ witness rewritten
+  return Json.mkObj [("verdict",toJson outcome), ("validNumerals",toJson (validNumerals tree)),
+    ("atoms",toJson original.atoms), ("witness",toJson witness), ("atSize",toJson rewritten),
+    ("facts",toJson ((original.facts ++ original.unequal).map Prod.fst)),
     ("goal",toJson (reprStr p.goal))]
 
 def evaluate (doc : Json) : Except String Json := do
