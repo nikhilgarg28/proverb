@@ -557,9 +557,9 @@ logic.fn.recursive	outside the fragment		No recursion in logical functions.
 logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
-logic.fn.total	outside the fragment
+logic.fn.total	partly	Reference.Shared.LogicFunctions.decreases	One fixed parameter decreases through logical enum arms. Measures remain a gap.
 logic.fn.total.group	outside the fragment
-logic.fn.total.nested	outside the fragment
+logic.fn.total.nested	partly	Reference.Shared.LogicFunctions.decreases	Successive matches on direct fields of the same logical enum. Nested patterns remain outside the fragment.
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
@@ -580,7 +580,7 @@ logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute,
 logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.
 logic.hole.ruled-out	partly	Reference.Shared.Sample.ruledOut	Disjunctions under fresh refutation with a guard for preexisting contradictions. Conditional propositions are absent.
 logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
-logic.if	outside the fragment
+logic.if	partly	Reference.Shared.LogicFunctions.infer	Boolean conditions in a pure logic expression. No proposition decider.
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
 logic.index.list.repeated	outside the fragment
@@ -590,7 +590,7 @@ logic.kept.loop	partly	Reference.Shared.carryKept	Passes kept proof arguments on
 logic.level	outside the fragment
 logic.level.arg	outside the fragment
 logic.level.param	outside the fragment
-logic.match.refine	outside the fragment
+logic.match.refine	partly	Reference.Shared.LogicFunctions.infer	Pattern fields and known branches in scalar logic bodies. Dependent proof goals remain outside the fragment.
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment

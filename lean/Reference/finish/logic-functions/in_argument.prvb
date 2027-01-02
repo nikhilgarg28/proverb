@@ -1,0 +1,7 @@
+logic fn id(x: bool) -> bool {
+    x
+}
+
+logic fn in_argument(a: bool) -> @(id(id(a)) === id(unfold!(id(a)))) {
+    _
+}
