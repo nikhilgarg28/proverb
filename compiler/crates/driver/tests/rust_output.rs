@@ -1,0 +1,405 @@
+//! RFC 0248. The consumer is a separate Cargo crate with no access to
+//! implementation-only items. Its tests exercise both generated libraries.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+fn run(cmd: &mut Command, ok: bool) -> String {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = cmd.output().unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    );
+    assert_eq!(status.success(), ok, "{cmd:?}\n{log}");
+    log
+}
+
+fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) {
+    let path = path.as_ref();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+fn fixture(root: &Path, name: &str, files: &[(&str, &str)]) {
+    write(
+        root.join(name).join("Proverb.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"1.2.3\"\n"),
+    );
+    for (file, text) in files {
+        write(root.join(name).join("src").join(file), text);
+    }
+}
+
+fn command(root: &Path, name: &str) -> Command {
+    let sysroot = run(Command::new("rustc").args(["--print", "sysroot"]), true);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_proverb"));
+    cmd.env("PROVERB_RUST", sysroot.trim())
+        .env("PROVERB_DAEMON_IDLE", "0")
+        .current_dir(root)
+        .args(["build", name, "--offline", "--emit", "rust", "-o"])
+        .arg(format!("{name}-out"));
+    cmd
+}
+
+fn cargo(root: &Path, args: &[&str], ok: bool) -> String {
+    run(
+        Command::new(env!("CARGO"))
+            .current_dir(root)
+            .env("RUSTFLAGS", "-Dwarnings")
+            .env("CARGO_INCREMENTAL", "0")
+            .env("CARGO_TARGET_DIR", root.parent().unwrap().join("target"))
+            .args(args)
+            .arg("--offline"),
+        ok,
+    )
+}
+
+const BYTES: &str = include_str!("rust-output/bytes.prvb");
+
+// Compare the same inputs through both source backends. Compile the
+// generated C separately and use only the declarations in its headers.
+fn compare_with_c(root: &Path, client: &Path) {
+    for library in ["bytes", "leveldb"] {
+        for (emit, ext) in [("c", "c"), ("header", "h")] {
+            run(
+                Command::new(env!("CARGO_BIN_EXE_proverb"))
+                    .current_dir(root)
+                    .args(["build", library, "--offline", "--emit", emit, "-o"])
+                    .arg(format!("{library}.{ext}")),
+                true,
+            );
+        }
+    }
+    write(root.join("probe.c"), include_str!("rust-output/probe.c"));
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11",
+            "bytes.c",
+            "leveldb.c",
+            "probe.c",
+            "-lm",
+            "-pthread",
+            "-o",
+            "probe",
+        ]),
+        true,
+    );
+    let expected = run(&mut Command::new(root.join("probe")), true);
+    assert_eq!(expected.lines().count(), 65);
+    write(
+        client.join("src/main.rs"),
+        include_str!("rust-output/probe.rs"),
+    );
+    assert_eq!(expected, cargo(client, &["run", "--quiet"], true));
+}
+
+#[test]
+fn checked_libraries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let with_shifts = format!(
+        "{BYTES}{}",
+        r#"
+pub extern fn carry(x: u32, n: u32) -> u32 {
+    x.wrapping_shl(n) | x.wrapping_shr(n)
+}
+pub extern fn high(x: i32, n: u64) -> i32 { x >> n }
+pub extern fn low(x: u32, n: u64) -> u32 { x >> n }
+"#
+    );
+    fixture(root, "bytes", &[("lib.prvb", &with_shifts)]);
+    fixture(
+        root,
+        "leveldb",
+        &[
+            (
+                "lib.prvb",
+                "pub mod util { pub mod coding; pub mod hash; }\n#[test] fn lengths() needs(Abort) { assert(util::coding::coding_varint_length(128u64) == 2usize); }\n",
+            ),
+            ("util/hash.prvb", include_str!("rust-output/hash.prvb")),
+            ("util/coding.prvb", include_str!("rust-output/coding.prvb")),
+        ],
+    );
+    for name in ["leveldb", "bytes"] {
+        run(&mut command(root, name), true);
+        let out = root.join(format!("{name}-out"));
+        let report = fs::read_to_string(out.join("report.json")).unwrap();
+        assert!(
+            report.contains("internal function requires proof"),
+            "{report}"
+        );
+        assert!(report.contains("\"core\""), "{report}");
+        for profile in ["dev", "release"] {
+            cargo(
+                &out,
+                &["build", "--workspace", "--locked", "--profile", profile],
+                true,
+            );
+            let log = cargo(
+                &out,
+                &["test", "--workspace", "--locked", "--profile", profile],
+                true,
+            );
+            assert!(log.contains("1 passed"), "{log}");
+        }
+    }
+    let bytes = root.join("bytes-out/bytes/src/lib.rs");
+    let source = fs::read_to_string(&bytes).unwrap();
+    println!("bytes/src/lib.rs\n{source}");
+    for fragment in [
+        "/// Read the byte",
+        "Needs `i < bytes.len()`",
+        "pub(crate) fn at",
+        "pub fn byte",
+        "// The bound holds here.",
+    ] {
+        assert!(source.contains(fragment), "{source}");
+    }
+    let hash = fs::read_to_string(root.join("leveldb-out/leveldb/src/util/hash.rs")).unwrap();
+    println!("leveldb/src/util/hash.rs\n{hash}");
+    let coding = fs::read_to_string(root.join("leveldb-out/leveldb/src/util/coding.rs")).unwrap();
+    for (input, output) in [
+        (BYTES, &source),
+        (include_str!("rust-output/hash.prvb"), &hash),
+        (include_str!("rust-output/coding.prvb"), &coding),
+    ] {
+        for comment in input.lines().map(str::trim).filter(|s| s.starts_with("//")) {
+            assert!(output.contains(comment), "missing {comment} in {output}");
+        }
+    }
+    assert!(
+        hash.contains("// The last one to three bytes.")
+            && hash.contains("use super::coding::fixed32;")
+            && hash.contains("fixed32(data, i)")
+            && !hash.contains("crate::util::coding::fixed32")
+            && !coding.contains("allow(dead_code)")
+            && hash.contains("wrapping_mul")
+            && !hash.contains("prove("),
+        "{hash}"
+    );
+    let client = root.join("client");
+    write(
+        client.join("Cargo.toml"),
+        r#"[package]
+name = "outside"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+bytes = { path = "../bytes-out/bytes" }
+leveldb = { path = "../leveldb-out/leveldb" }
+"#,
+    );
+    let tests = client.join("src/lib.rs");
+    let original = include_str!("rust-output/client.rs");
+    write(&tests, original);
+    for args in [&["test"][..], &["test", "--release"]] {
+        let log = cargo(&client, args, true);
+        assert!(log.contains("3 passed"), "{log}");
+    }
+    compare_with_c(root, &client);
+    write(
+        &tests,
+        "#![forbid(unsafe_code)]\npub fn direct() -> u8 { bytes::at(&[], 0) }",
+    );
+    let error = cargo(&client, &["check"], false);
+    assert!(error.contains("private"), "{error}");
+    write(&tests, original);
+    let damaged = source.replace("Some(at(bytes, i))", "Some(0)");
+    assert_ne!(source, damaged);
+    write(&bytes, damaged);
+    let failed = cargo(&client, &["test"], false);
+    assert!(
+        failed.contains("read_at_the_boundary ... FAILED"),
+        "{failed}"
+    );
+}
+
+fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
+    let mut files = std::collections::BTreeMap::new();
+    for item in fs::read_dir(root).unwrap() {
+        let path = item.unwrap().path();
+        if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            files.insert(
+                path.clone(),
+                (
+                    fs::read(&path).unwrap(),
+                    fs::metadata(path).unwrap().modified().unwrap(),
+                ),
+            );
+        }
+    }
+    files
+}
+
+#[test]
+fn publish_only_checked_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = root.join("bytes-out");
+    let source = root.join("bytes/src/lib.prvb");
+    let rust = out.join("bytes/src/lib.rs");
+    let module = out.join("bytes/src/more.rs");
+    let emit = |ok| run(&mut command(root, "bytes"), ok);
+    let original = format!("pub mod more;\n{BYTES}");
+    fixture(
+        root,
+        "bytes",
+        &[
+            ("lib.prvb", &original),
+            ("more.prvb", "pub extern fn value() -> u32 { 12 }\n"),
+        ],
+    );
+    emit(true);
+    let before = snapshot(&out);
+    emit(true);
+    assert_eq!(before, snapshot(&out));
+    write(
+        root.join("bytes/src/more.prvb"),
+        "pub extern fn value() -> u32 { 13 }\n",
+    );
+    emit(true);
+    let next = snapshot(&out);
+    assert_ne!(before[&module].0, next[&module].0);
+    assert!(fs::read_to_string(&module).unwrap().contains("13"));
+    for path in before
+        .keys()
+        .filter(|p| !p.ends_with("files.json") && !p.ends_with("more.rs"))
+    {
+        assert_eq!(before[path], next[path], "{}", path.display());
+    }
+    write(&source, "pub fn unavailable<T>(x:T)->T { x }");
+    let unsupported = emit(false);
+    assert!(
+        unsupported.contains("P0901") && unsupported.contains("unavailable"),
+        "{unsupported}"
+    );
+    assert_eq!(next, snapshot(&out));
+    write(&source, "const fn answer() -> u32 { 42 }");
+    let unsupported = emit(false);
+    assert!(
+        unsupported.contains("P0901") && unsupported.contains("const fn"),
+        "{unsupported}"
+    );
+    assert_eq!(next, snapshot(&out));
+    write(&source, BYTES);
+    let error = run(
+        command(root, "bytes").env("RUSTFLAGS", "-Fmissing-docs"),
+        false,
+    );
+    assert!(
+        error.contains("missing documentation") && error.contains("P0903"),
+        "{error}"
+    );
+    assert_eq!(next, snapshot(&out));
+    write(out.join("notes.txt"), "keep");
+    emit(true);
+    assert!(!module.exists());
+    assert_eq!(fs::read_to_string(out.join("notes.txt")).unwrap(), "keep");
+    write(out.join("bytes/build.rs"), "fn main() {}");
+    assert!(emit(false).contains("unmanaged"));
+    fs::remove_file(out.join("bytes/build.rs")).unwrap();
+    #[cfg(unix)]
+    {
+        let saved = root.join("saved.rs");
+        fs::rename(&rust, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &rust).unwrap();
+        assert!(emit(false).contains("symlink"));
+        fs::remove_file(&rust).unwrap();
+        fs::rename(saved, &rust).unwrap();
+    }
+    write(&rust, "local edit");
+    let before = snapshot(&out);
+    assert!(emit(false).contains("was edited"));
+    assert_eq!(before, snapshot(&out));
+}
+
+#[test]
+fn source_anchors_and_imports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let text = r#"//! Byte utilities.
+
+/// Evidence for a clear low bit.
+prop Even(n: Nat) { Double(k: Nat) => { n === k + k } }
+
+/// Keep the least significant bit.
+pub fn low(x: u32) -> u32 { x & 1 }
+
+pub mod bits {
+    use super::low as bit;
+
+    pub extern fn combine(x: u32) -> u32 {
+        let first = bit(x); // bit zero
+
+        // Now shift.
+        let rest = x.wrapping_shr(
+            1u32, // one place
+        );
+        first | bit(rest) // both inputs
+    }
+}
+
+/// Only logical.
+prop End { Done => { 1 === 1 } }
+"#;
+    fixture(root, "anchors", &[("lib.prvb", text)]);
+    run(&mut command(root, "anchors"), true);
+    let out = root.join("anchors-out");
+    cargo(&out, &["check", "--locked"], true);
+    let rust = fs::read_to_string(out.join("anchors/src/lib.rs")).unwrap();
+    for fragment in [
+        "//! Byte utilities.",
+        "// Evidence for a clear low bit.",
+        "/// Keep the least significant bit.",
+        "use super::low as bit;",
+        "let first = bit(x); // bit zero\n\n        // Now shift.",
+        "// one place\n        let rest = x.wrapping_shr(1u32);",
+        "first | bit(rest) // both inputs",
+        "// Only logical.",
+    ] {
+        assert!(rust.contains(fragment), "missing {fragment:?} in {rust}");
+    }
+    assert!(
+        !rust.contains("/// Evidence") && !rust.contains("/// Only logical"),
+        "{rust}"
+    );
+    assert_eq!(rust.matches("allow(dead_code)").count(), 1, "{rust}");
+    assert!(
+        rust.starts_with("#![no_std]\n#![allow(dead_code)]"),
+        "{rust}"
+    );
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert_eq!(
+        report.matches("documentation of erased item").count(),
+        2,
+        "{report}"
+    );
+    assert!(
+        report.contains("comment moved before its statement: // one place"),
+        "{report}"
+    );
+    assert!(
+        !report.contains("bit zero") && !report.contains("both inputs"),
+        "{report}"
+    );
+
+    write(
+        root.join("anchors/src/lib.prvb"),
+        "pub fn identity(gen: u32) -> u32 { gen }",
+    );
+    let log = run(&mut command(root, "anchors"), false);
+    assert!(
+        log.contains("P0901") && log.contains("Rust 2024 reserves `gen`") && log.contains("Rename"),
+        "{log}"
+    );
+}

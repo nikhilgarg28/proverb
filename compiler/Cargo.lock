@@ -916,6 +916,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-backend-rust"
+version = "0.0.0"
+dependencies = [
+ "proverb-resolve",
+ "proverb-source-print",
+ "proverb-syntax",
+ "proverb-typed",
+ "serde",
+]
+
+[[package]]
 name = "proverb-c-headers"
 version = "0.0.0"
 dependencies = [
@@ -979,6 +990,7 @@ dependencies = [
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
+ "proverb-backend-rust",
  "proverb-c-headers",
  "proverb-codegen",
  "proverb-core",
