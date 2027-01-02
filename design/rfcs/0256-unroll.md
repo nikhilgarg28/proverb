@@ -1,6 +1,6 @@
 # RFC 0256: A strategy for each number in a range
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/unroll.md
 - **Supersedes:** none
 
@@ -9,7 +9,7 @@
 Add the proof strategy `unroll`. It proves a statement about every `i < 3` by proving it for 0, 1 and 2. It runs only where a program asks for it by
 name, so `_` does not change. Two examples of [RFC 0216](0216-partial-values.md) then say `a.finish() # (prove!(_) by unroll)` in place of `a.finish()`.
 
-Nikhil chose a named strategy over a new step of `_`, and the name, on 2027-01-02 (UTC). Nothing is built.
+Nikhil chose a named strategy over a new step of `_`, and the name, and accepted this RFC with the two changed examples, on 2027-01-02 (UTC). It isn't built yet.
 
 ## Motivation
 

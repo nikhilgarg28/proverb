@@ -1,6 +1,6 @@
 # 256. Proposed: a strategy for each number in a range (RFC 0256)
 
-**This chapter is from [RFC 0256](../design/rfcs/0256-unroll.md), which is proposed.** It isn't built yet. It adds
+**This chapter is from [RFC 0256](../design/rfcs/0256-unroll.md), which Nikhil accepted on 2027-01-02.** It isn't built yet. It adds
 one step and one strategy to [chapter 101](101-proposed-proof-strategies.md). `_` stays as it is.
 
 r[logic.strategy.unroll]
