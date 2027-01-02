@@ -15,6 +15,7 @@
 
 mod readers;
 
+use super::conditions::SNAPSHOT;
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -8977,7 +8978,7 @@ fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
         let Some(s) = shape else {
             return fail("the struct has no snapshot type");
         };
-        let value = mk::var(st, "s");
+        let value = mk::var(st, SNAPSHOT);
         let value = mk::field(st, value, &condition.field);
         let mut number = super::kernel::int_model_of(st, width, signed, value);
         if !signed {
@@ -8987,7 +8988,7 @@ fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
         let Some(goal) = condition.prop(st, number) else {
             return fail("the count of a shift in a bound may be negative");
         };
-        let l = [("s".to_string(), LogicalTy::Snap { s })];
+        let l = [(SNAPSHOT.to_string(), LogicalTy::Snap { s })];
         let goal = LogicalTy::Ty { r#type: goal };
         if under.check(st, &l, &condition.proof, &goal).is_err() {
             return fail("the proof does not show that the field meets the condition");

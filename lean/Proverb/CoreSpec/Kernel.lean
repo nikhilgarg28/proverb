@@ -1497,7 +1497,7 @@ where
 
 /-- A condition that a field meets in every value of its struct
 (`core.check.spare`): the field's number compared with the bound. `proof`
-proves it over the struct's parameters and its snapshot `s`. -/
+proves it over the struct's parameters and its snapshot `%s`. -/
 structure Condition where
   field : String
   compare : SpareValues.Compare
@@ -9066,10 +9066,10 @@ def Program.check (P : Program) : Chk Unit := do
           (d.indices.map (.var ·.1)) (boundsEv d.typeParams))
         | fail "the struct has no snapshot type"
       let (domain, range) := intParts w signed
-      let number := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .field (.var "s") k.field]
+      let number := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .field (.var "%s") k.field]
       let some goal := k.prop (if signed then number else .app (c "Int.ofNat") number)
         | fail "the count of a shift in a bound may be negative"
-      unless accepted (Kernel.check P' [("s", .snap s)] k.proof (.ty goal)) do
+      unless accepted (Kernel.check P' [("%s", .snap s)] k.proof (.ty goal)) do
         fail "the proof does not show that the field meets the condition"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig

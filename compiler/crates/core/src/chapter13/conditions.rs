@@ -45,9 +45,13 @@ pub enum NumBound {
     },
 }
 
+/// The variable of the struct's snapshot in the proof of a condition. No
+/// source name has this form.
+pub const SNAPSHOT: &str = "%s";
+
 /// A condition that a field meets in every value of its struct: the field's
 /// number compared with the bound. `proof` proves it over the struct's
-/// parameters and its snapshot `s`.
+/// parameters and its snapshot [`SNAPSHOT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {

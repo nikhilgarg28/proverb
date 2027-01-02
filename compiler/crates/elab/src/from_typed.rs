@@ -73,6 +73,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -4166,6 +4167,12 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let conditions = number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+            }
+            .conditions(st);
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
@@ -4184,7 +4191,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
-                conditions: vec![],
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
