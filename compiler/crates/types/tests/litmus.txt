@@ -63,7 +63,11 @@ fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
 fn-contract/result-index-not-from-scope.reject.prvb: P0201
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb: P0224
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
@@ -175,8 +179,13 @@ logic-call-infer/written-form-only.reject.prvb: P0281
 logic-capture/argument-not-switched.reject.prvb: P0200
 logic-capture/comparison-not-switched.reject.prvb: P0200
 logic-capture/field-not-switched.reject.prvb: P0200
+logic-capture/logical-receiver.reject.prvb: P0269
 logic-capture/model-method-hidden.reject.prvb: P0203
-logic-capture/receiver-not-switched.reject.prvb: P0200
+logic-capture/model-self-over-model.reject.prvb: P0203
+logic-capture/receiver-and-argument.reject.prvb: P0200
+logic-capture/runtime-receiver.reject.prvb: P0269
+logic-capture/trait-receiver.reject.prvb: P0269
+logic-capture/two-forms.reject.prvb: P0219
 logic-decide/derived-over-a-field-without-it.reject.prvb: P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
@@ -409,6 +418,8 @@ perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
 static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
+static-shared/in-a-proposition.reject.prvb: P0230
+static-shared/written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 transmute/align-to-bool.reject.prvb: P0225

@@ -1,0 +1,11 @@
+exit: 1
+error[P0299]: a `const fn` cannot call `one`
+ --> app/main.prvb:2:39
+  |
+1 | fn one() -> u32 { 1 }
+  |    --- declared here
+2 | const fn answer() -> u32 { if false { one() } else { 42 } }
+  |          ------ declared as a `const fn`
+  |                                       ^^^ this function is not marked `const`
+help: call a `const fn` here or remove `const` from the calling function
+

@@ -613,22 +613,22 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
     fn exit<k: Lifetime>(&mut self, _kept: ()) needs((), @Dead(k), &(), &mut (), &mut ());
 }
 
-// Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
+#[attr(Lang { item: "lend" })]
 pub trait Lend: ?Send {
     fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
 }
 
-derive impl<T: ?Discard + ?Send> Lend for T {
+impl<T: ?Discard + ?Send> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
     fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
 }
 
-// Every type lends exclusively, one way (a derived trait).
+#[attr(Lang { item: "lend_mut" })]
 pub trait LendMut: ?Send {
     fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
 }
 
-derive impl<T: ?Discard + ?Send> LendMut for T {
+impl<T: ?Discard + ?Send> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
     fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
 }

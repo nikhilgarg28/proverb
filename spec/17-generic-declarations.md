@@ -3,9 +3,8 @@
 [RFC 0007](../design/rfcs/0007-generic-declarations.md) reconciles the
 accepted G1-G11 and G7a decisions. Implementation remains tracked in
 [core-generics-reconciliation](../issues/core-generics-reconciliation.md).
-The owner selected size-change analysis for the conservative termination
-criterion. Its implementation must validate the guarantee in Lean; recording
-the criterion does not claim an implemented termination proof.
+The termination check follows [chapter 44](44-proposed-impl-termination.md)
+and [chapter 244](244-proposed-blanket-impls.md#search).
 
 ## Abstract checking and instances
 
@@ -55,7 +54,9 @@ An associated type is identified by its trait declaration, receiver,
 ordinary and logical trait arguments, associated member declaration and
 that member's own logical arguments. Write it in core as
 `I::N<T, U..; u..; t..>`. A matching implementation determines its type
-by substitution. Under an abstract bound it remains abstract unless a
+by substitution. A projection at an abstract receiver reduces through
+a named blanket implementation only after checking its evidence.
+Substitution carries that evidence through the projection. Under an abstract bound it remains abstract unless a
 known type equality determines it. Equality obeys the existing logical
 rewrite rules; erasing an index or sharing a layout does not establish
 it. Distinct applications need not have distinct outputs, but one output
@@ -152,19 +153,14 @@ as larger than its arguments. This is checked on the declarations alone,
 whether the type is used or not, and without a limit.
 
 r[core.check.impl.founded]
-Bound resolution and associated-type normalization must satisfy a static
-structural termination check covering their combined dependencies,
-including supertraits, associated bounds and nested projections. It admits
-unchanged arguments when a cycle establishes well-founded descent: in
-particular resolving `ConvertTo<u32>` for `Wrap<T>` may depend on the same
-trait at `T` and unchanged `u32`. A decrease on one edge does not suffice
-if a later edge restores it. Direct or mutual self-definition without
-progress is rejected. A resolution depth limit is not the acceptance rule.
-The check uses size-change analysis: every infinite dependency path must
-have a thread with infinitely many strict decreases. Thus `(Wrap<T>, D) -> (T, Wrap<D>)`
-is admitted when the complete cycle preserves receiver descent. Unknown
-projection sizes provide no relation without a justified bound; reject when
-the remaining analysis cannot establish termination.
+A plain bound must be below the implementation head by
+[chapter 44](44-proposed-impl-termination.md), or keep the implemented
+parameter of a blanket and pass the [trait graph check](244-proposed-blanket-impls.md#search).
+Only that parameter may receive a plain bound in a blanket.
+Include associated definitions and ordinary steps whose receiver
+does not shrink, as well as supertraits and trait requirements.
+Reject any cycle containing a step that needs the blanket allowance.
+The limits for projected bounds in chapter 99 still apply.
 
 r[core.check.generic-logic]
 Logical trait members, laws, defaults and generic logical helpers obey the

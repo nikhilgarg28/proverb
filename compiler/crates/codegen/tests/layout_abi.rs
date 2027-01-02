@@ -5,7 +5,7 @@ use proverb_codegen::native_layout;
 use proverb_core::chapter13::{
     EnumDecl, Ev, Len, LogicalTy, StructDecl, TmTree, Ty, TyParam, layout,
 };
-use proverb_erase::{Field, Linkage, Program, Struct, Type, TypeId, Variant};
+use proverb_erase::{Field, Linkage, Program, Spare, Struct, Type, TypeId, Variant};
 use proverb_target::{ScalarAlign, Target};
 use std::fmt::Write;
 use std::io::Write as _;
@@ -67,7 +67,8 @@ fn check_with(mut command: Command, input: &str) {
 }
 
 /// The same alternatives in LayoutOracle.lean. Arrays carry a length in
-/// b. Extra is the alignment, third payload or ordinal of the empty arm.
+/// b. Extra is the alignment, the third payload, the ordinal of the empty arm
+/// or how many variants without fields follow.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Shape {
@@ -123,6 +124,7 @@ impl Case {
             Aligned => 1 << choose(8),
             Tagged => part(choose(i - 1)),
             Nullable | TaggedPointer => choose(2),
+            Enum => choose(3),
             _ => 0,
         };
         let width = if matches!(shape, Tagged | TaggedPointer) {
@@ -181,9 +183,10 @@ fn random_aggregate_layouts() {
             (seed >> 32) as usize % n
         };
         let mut c = String::from(
-            "typedef unsigned char T0; typedef unsigned short T1; typedef unsigned int T2; typedef unsigned long long T3; typedef T2 *T4;\n",
+            "typedef unsigned char T0; typedef unsigned short T1; typedef unsigned int T2; typedef unsigned long long T3; typedef T2 *T4; typedef _Bool T6; typedef T2 T7;\n",
         );
         for group in 0..500 {
+            let started = c.len();
             let mut p = Program {
                 target: Some(target),
                 ..Program::default()
@@ -211,15 +214,17 @@ fn random_aggregate_layouts() {
                 len: Len::Lit { n: 0 },
             });
             p.types.push(Type::Array(TypeId(0), 0));
+            types.extend([Ty::Bool, Ty::Char]);
+            p.types.extend([Type::Bool, Type::Char]);
             let name = |i: usize| {
-                if i < 6 {
+                if i < 8 {
                     format!("T{i}")
                 } else {
                     format!("S{group}_{i}")
                 }
             };
             let mut cases = vec![];
-            for i in 6..26 {
+            for i in 8..28 {
                 let n = name(i);
                 let case = Case::generate(i, &mut choose);
                 let Case {
@@ -302,6 +307,7 @@ fn random_aggregate_layouts() {
                                 vec![]
                             },
                             indices: vec![],
+                            conditions: vec![],
                             proof_indices: vec![],
                             fields,
                             proofs: vec![],
@@ -318,6 +324,7 @@ fn random_aggregate_layouts() {
                             foreign: false,
                             merged: false,
                             order: None,
+                            closed: vec![],
                         });
                         p.types.push(Type::Struct(p.structs.len()));
                         p.structs.push(Struct {
@@ -328,6 +335,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
+                            numbers: vec![],
                             foreign: false,
                             fields: erased,
                         });
@@ -336,8 +344,11 @@ fn random_aggregate_layouts() {
                         let union = shape == Union;
                         let tag = case.tag_bits(word);
                         let parts = match shape {
-                            Nullable | TaggedPointer if extra == 0 => vec![None, Some(4)],
-                            Nullable | TaggedPointer => vec![Some(4), None],
+                            Nullable if extra == 0 => vec![None, Some(a)],
+                            Nullable => vec![Some(a), None],
+                            TaggedPointer if extra == 0 => vec![None, Some(4)],
+                            TaggedPointer => vec![Some(4), None],
+                            Enum => [Some(a), Some(b), None, None][..2 + extra].to_vec(),
                             Tagged => vec![Some(a), Some(b), Some(extra)],
                             _ => vec![Some(a), Some(b)],
                         };
@@ -349,7 +360,9 @@ fn random_aggregate_layouts() {
                         };
                         match shape {
                             Union => writeln!(c, "typedef union {{ {x} a; {y} b; }} {n};"),
-                            Nullable => writeln!(c, "typedef T4 {n};"),
+                            // No C type has such a layout. It is a block of bytes
+                            // there, once the layout is known.
+                            Enum | Nullable => writeln!(c, "@{n}@"),
                             TaggedPointer => writeln!(c, "typedef struct {{ {tag_ty} tag; T4 p; }} {n};"),
                             _ => {
                                 let third = if shape == Tagged { format!("{} c;", name(extra)) } else { String::new() };
@@ -397,6 +410,7 @@ fn random_aggregate_layouts() {
                             model: None,
                             phantom: false,
                             derived_drop: false,
+                            closed: vec![],
                         });
                         let e = p.enums.len();
                         // The integers of 8 to 64 bits are the first types.
@@ -414,6 +428,7 @@ fn random_aggregate_layouts() {
                                 .map(|(v, j)| Variant {
                                     name: format!("V{v}"),
                                     fields: j.iter().copied().map(TypeId).collect(),
+                                    never: false,
                                 })
                                 .collect(),
                         });
@@ -443,11 +458,15 @@ fn random_aggregate_layouts() {
                     Some((l.size.into(), l.align.into())),
                     "{triple} {n}"
                 );
-                assert_eq!(
-                    l.null,
-                    (shape == Nullable).then_some(extra),
-                    "{triple} {n} null"
-                );
+                if external && matches!(shape, Enum | Nullable) {
+                    let mark = format!("@{n}@");
+                    let at = started + c[started..].find(&mark).unwrap();
+                    let block = format!(
+                        "typedef struct {{ _Alignas({}) unsigned char bytes[{}]; }} {n};",
+                        l.align, l.size
+                    );
+                    c.replace_range(at..at + mark.len(), &block);
+                }
                 let mut offsets = vec![];
                 let mut tags = vec![];
                 let names = ["a", "b", "c"];
@@ -474,29 +493,32 @@ fn random_aggregate_layouts() {
                     Type::Enum(e) => {
                         assert_eq!(
                             l.variants.len(),
-                            if shape == Tagged { 3 } else { 2 },
+                            match shape {
+                                Tagged => 3,
+                                Enum => 2 + extra,
+                                _ => 2,
+                            },
                             "{triple} {n}"
                         );
                         for (v, fields) in l.variants.iter().enumerate() {
-                            let empty = matches!(shape, Nullable | TaggedPointer) && v == extra;
+                            let empty = match shape {
+                                Nullable | TaggedPointer => v == extra,
+                                Enum => v >= 2,
+                                _ => false,
+                            };
                             assert_eq!(
                                 fields.len(),
                                 usize::from(!empty),
                                 "{triple} {n} variant {v}"
                             );
-                            if shape == Nullable {
-                                if v != extra {
-                                    assert_eq!(fields, &[0]);
-                                    offsets.push(fields[0]);
-                                }
-                            } else if let [offset] = fields.as_slice() {
+                            if let [offset] = fields.as_slice() {
                                 offsets.push(*offset);
                                 let field = if shape == TaggedPointer {
                                     "p"
                                 } else {
                                     names[v]
                                 };
-                                if external {
+                                if external && !matches!(shape, Enum | Nullable) {
                                     writeln!(c,"_Static_assert(__builtin_offsetof({n},{field})=={offset}, \"{n} payload\");").unwrap();
                                 }
                             }
@@ -509,22 +531,24 @@ fn random_aggregate_layouts() {
                                 };
                                 let mask = u64::MAX >> (64 - case.tag_bits(word).unwrap());
                                 assert_eq!(stored, value as u64 & mask);
-                                tags.push(stored);
                                 if external {
                                     let (s, u) = case.tag_c();
                                     let tag_ty = if signed { s } else { u };
                                     writeln!(c,"_Static_assert(({u})({tag_ty})({value})=={stored}ULL, \"{n} tag {v}\");").unwrap();
                                 }
-                            } else if shape == Enum {
-                                assert_eq!(p.tag_value(e, v), v as u64);
                             }
                         }
-                        if !matches!(shape, Nullable | Union) {
-                            let bits = case.tag_bits(word).unwrap_or(32);
-                            assert_eq!(p.tag_bits(e), bits);
-                            if external {
-                                writeln!(c,"_Static_assert(__builtin_offsetof({n},tag)==0 && sizeof((({n}*)0)->tag)=={}, \"{n} tag\");",bits/8).unwrap();
-                            }
+                        assert_eq!(l.tag.is_none(), shape == Union, "{triple} {n}");
+                        if let Some(tag) = &l.tag {
+                            tags = [tag.at, tag.bytes].map(u128::from).to_vec();
+                            tags.push(tag.held.map_or(0, |v| v as u128 + 1));
+                            tags.extend(tag.values.iter().map(|n| n.map_or(0, |n| n + 1)));
+                        }
+                        assert_eq!(p.tag_bits(e), case.tag_bits(word));
+                        if let Some(bits) = case.tag_bits(word)
+                            && external
+                        {
+                            writeln!(c,"_Static_assert(__builtin_offsetof({n},tag)==0 && sizeof((({n}*)0)->tag)=={}, \"{n} tag\");",bits/8).unwrap();
                         }
                     }
                     _ => {}
@@ -534,22 +558,25 @@ fn random_aggregate_layouts() {
                 }
                 write!(
                     lean,
-                    "{} {word} {i} {} {a} {b} {extra} {width} {} {seed} {} {} {}",
+                    "{} {} {word} {i} {} {a} {b} {extra} {width} {} {seed} {} {}",
                     target.scalar_align.u64,
+                    target.scalar_align.u128,
                     shape as u8,
                     u8::from(signed),
                     l.size,
-                    l.align,
-                    l.null.map_or(0, |v| v + 1)
+                    l.align
                 )
                 .unwrap();
-                for value in offsets.into_iter().map(u64::from).chain(tags) {
+                let spares = Spare::ALL.map(|part| l.spare(part).into());
+                let offsets = offsets.into_iter().map(u128::from);
+                for value in spares.into_iter().chain(offsets).chain(tags) {
                     write!(lean, " {value}").unwrap();
                 }
                 lean.push('\n');
+                // Apple's Clang gives `_Alignof` of an array another answer.
                 writeln!(
                     c,
-                    "_Static_assert(sizeof({n})=={} && _Alignof({n})=={}, \"{n}\");",
+                    "_Static_assert(sizeof({n})=={} && __builtin_offsetof(struct {{ char c; {n} x; }}, x)=={}, \"{n}\");",
                     l.size, l.align
                 )
                 .unwrap();

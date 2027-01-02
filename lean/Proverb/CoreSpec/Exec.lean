@@ -119,6 +119,10 @@ structure Oracle (Tm LT : Type) where
   unsized : CTy Tm LT → Bool := CTy.unsized
   /-- `Decls.classes`. -/
   classes : TyParam Tm LT → CTy Tm LT → Bool := fun _ _ => true
+  /-- `Decls.markedArgs`. -/
+  markedArgs : CTy Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
+  /-- `Decls.markedEvidence`. -/
+  markedEvidence : Ev Tm LT → List (CTy Tm LT) × List Tm := fun _ => ([], [])
   /-- `Decls.exact`. -/
   exact : List (String × LT) → CTy Tm LT → Bool := fun _ _ => true
   /-- `Decls.norm`. -/
@@ -253,6 +257,11 @@ def elemTy : CTy Tm LT → Option (CTy Tm LT)
   | .array U _ => some U
   | .slice U => some U
   | _ => none
+
+/-- A value is built of a type whose declaration bounds a parameter
+`Closed`, with an argument that is not closed. -/
+def unclosedType : CoreError :=
+  err "core.any.witness" "a type bounds a parameter Closed, and its argument is not closed"
 
 /-- The payload of a variant of an enum or a union type. -/
 def payloadOf (T : CTy Tm LT) (v : String) : Option (List (CTy Tm LT)) :=
@@ -690,12 +699,18 @@ def tyClosed (S : State Tm LT) (T : CTy Tm LT) : Bool := (openNames S).all fun x
 /-- `TmClosed`. -/
 def tmClosed (S : State Tm LT) (t : Tm) : Bool := (openNames S).all fun x => !K.occursTm x t
 
+/-- `MarkedClosed`. -/
+def markedClosed (S : State Tm LT) (m : List (CTy Tm LT) × List Tm) : Bool :=
+  m.1.all (tyClosed K S) && m.2.all (tmClosed K S)
+
 /-- `ClosedArgs`. -/
 def closedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Chk Unit := do
   need ((fs.typeParams.zip f.types).all fun e => !fs.closed.contains e.1.name || tyClosed K S e.2)
     (err "core.any.witness" "the type argument for a Closed parameter is not closed")
   need ((fs.generic.zip f.indices).all fun e => !fs.closed.contains e.1.1 || tmClosed K S e.2)
     (err "core.any.witness" "the index for a Closed parameter is not closed")
+  need (f.evidence.all fun e => markedClosed K S (O.markedEvidence e))
+    (err "core.any.witness" "an implementation bounds a parameter Closed, and its argument is not closed")
 
 /-- `ClosedGives`. -/
 def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm LT))
@@ -948,7 +963,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx, es⟩
-    closedArgs K S sig ⟨.fn g, types, idx, es⟩
+    closedArgs K O S sig ⟨.fn g, types, idx, es⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
         .externFn (sig.params.map fun q => q.2.1) (sig.params.map fun q => K.substTy σ q.2.2)
@@ -1179,7 +1194,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
-  closedArgs K S fs f
+  closedArgs K O S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
@@ -1303,10 +1318,11 @@ def putJumps (j : String) (es : List (List String × List String × State Tm LT)
     M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
-/-- The target already has fresh leaves. Reconstruct their types from
+/-- The target starts with fresh leaves. Restore original terms only at their original types. Reconstruct their types from
 all arrivals, never by copying one jump's dependent types. Recursive
 calls descend into a strictly smaller opened component. -/
 partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
+    (original : Option (CTy Tm LT × Content Tm LT))
     (rows : List (Content Tm LT × List String)) : Option (Content Tm LT) := do
   let .opened gs ob := target | none
   let ds ← D.fieldsOf T
@@ -1325,8 +1341,14 @@ partial def joinFields (T : CTy Tm LT) (target : Content Tm LT)
     let common := actual.all fun (_, names, B, _) => A == B && !names.any (mentionsName K B)
     match selected <|> (if common then some A else none) with
     | some B =>
+      let old := original.bind fun (V,v) => originalField K D V v f
       let d ← match c with
-        | .opened .. => joinFields B c (actual.map fun (_, names, _, d) => (d, names))
+        | .whole _ =>
+          if let some (A,.whole t) := old then
+            if A == B && actual.all (fun (_,_,_,v) => v == .whole t) then pure (.whole t)
+            else pure c
+          else pure c
+        | .opened .. => joinFields B c old (actual.map fun (_, names, _, d) => (d, names))
         | _ => pure c
       out := out.set i (f, B, d)
     | none =>
@@ -1355,7 +1377,7 @@ def takeDiffs (j : String) (base : Option (State Tm LT) := none) :
           let target := c.renameLeaves (fun p => K.var (S.leafName x p)) []
           let rows := cs.map fun (a, s) =>
             (a, (jumpNames s).filter fun n => !(jumpNames S).contains n)
-          let some result := joinFields K D l.ty target rows
+          let some result := joinFields K D l.ty target (some (l.ty,l.content)) rows
             | throw (err "core.check.join" "no common field type at partial join")
           shaped := (x, result) :: shaped
   pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped.reverse)
@@ -1367,6 +1389,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
     M Tm LT Unit := do
   let σ ← listedWhole K D O S sig.listed {}
   jumpArgs K O S σ as sig.params
+  need (jumpScoped K S sig)
+    (err "core.check.join" "the type of a parameter or a local of the join point mentions a name bound only on the way to it")
   listedAgree K D O S sig.listed sig.base
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
@@ -1382,7 +1406,9 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
   let shapeVars := shaped.flatMap fun e =>
-    (e.2.wholePaths .bool []).map fun pT => (base.leafName e.1 pT.1, K.snap pT.2)
+    ((e.2.wholePaths .bool []).zip (e.2.wholeLeaves .bool)).filterMap fun ((path,T),(t,_)) =>
+      let x := base.leafName e.1 path
+      if t == K.var x then some (x,K.snap T) else none
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
       (base.lookup e.1).isSome)
     (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")
@@ -1526,6 +1552,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
+    need (markedClosed K S (O.markedArgs ty)) unclosedType
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1546,6 +1573,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .variant ty v os lts => do
     need (ty != .bool) (err "core.syntax.statements" "a bool is a constant")
     let some Us := payloadOf D ty v | throw (err "core.syntax.statements" s!"no variant {v}")
+    need (markedClosed K S (O.markedArgs ty)) unclosedType
     let (Ts, ts, S1) ← operands K D O S os
     let runtime := Us.filter fun U => !U.isLogical
     let logical := Us.filter fun U => U.isLogical
@@ -1663,6 +1691,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
       (err "core.check.evidence" "a trait value gives the wrong number of pieces of evidence")
     need ((bs.zip evs).all fun (cb, e) => O.proves S.logic e cb.1 cb.2)
       (err "core.check.evidence" "the evidence for a witness's bound does not prove it")
+    need (evs.all fun e => markedClosed K S (O.markedEvidence e))
+      (err "core.any.witness" "an implementation bounds a parameter Closed, and its argument is not closed")
     need ((binders.zip Cs).all fun e => O.classes e.1.2.param e.2)
       (err "core.any.construct" "a witness lacks a class its binder asks for")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
@@ -2019,6 +2049,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     else do
       let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
       let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
+      need (markedClosed K S (O.markedArgs T)) unclosedType
       need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
       let ts ← cs.mapM fun e =>
         match e.2.2 with

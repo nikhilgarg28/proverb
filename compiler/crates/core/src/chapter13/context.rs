@@ -236,11 +236,16 @@ impl Content {
     }
 
     /// The whole components of a content, each with its path of field
-    /// names from the place and its type, the content of a place of type
+    /// names from the place, type and term, given the root type
     /// `ty` (`core.check.join`).
-    pub fn whole_paths(&self, ty: &Ty, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Ty)>) {
+    pub fn whole_paths(
+        &self,
+        ty: &Ty,
+        path: &mut Vec<String>,
+        out: &mut Vec<(Vec<String>, Ty, Tm)>,
+    ) {
         match self {
-            Content::Whole(_) => out.push((path.clone(), ty.clone())),
+            Content::Whole(t) => out.push((path.clone(), ty.clone(), *t)),
             Content::Opened(fs, _) => {
                 for (f, t, c) in fs {
                     path.push(f.clone());
@@ -493,6 +498,9 @@ pub struct JoinSig {
     pub listed: Vec<super::Listed>,
     pub params: Vec<(String, LogicalTy)>,
     pub base: State,
+    /// Names in the types of `params` and of the locals of `base` that are
+    /// not in scope at the statement. No jump may have bound one.
+    pub unscoped: Vec<String>,
 }
 
 /// `J`, innermost first. A loop contributes its head under its name and its

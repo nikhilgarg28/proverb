@@ -3,7 +3,49 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-02
+
+### Readable Rust output (RFC 0248, accepted)
+
+Proverb previously emitted source only for C. A checked package can now
+request a Cargo workspace with `proverb build --emit rust`. External
+declarations name their language. Write `extern "C"` for the former
+bare `extern`. A Rust entry can use Rust types and must protect proved
+facts against safe callers. A test unwind can expose a partial update.
+Memory safety still holds. See [chapter 248](spec/248-proposed-rust-output.md)
+for the rules. The compiler work and spelling migration follow separately.
+
 ## 2027-01-01
+
+### Blanket implementations by header (RFC 0244, accepted)
+
+An implementation may now use a bare type parameter as its receiver.
+Previously only a derived trait could supply one implementation for
+every type. Compare complete headers for overlap, ignoring bounds.
+Plain trait bounds may only be on the implemented parameter. A
+same-receiver step that needs the new allowance cannot be in a cycle.
+Core checks the chosen implementation and its premises even at an
+abstract receiver. `Lend` and `LendMut` now use blanket implementations.
+
+### Logic methods on the runtime type come first (RFC 0246, accepted)
+
+A plain or final dot receiver can now supply a snapshot when the selected
+method requires one. Previously it always supplied the model and could
+skip a trait method for the model's method. Ordinary arguments still
+require explicit snapshots. Logic methods now spell out the receiver
+unless `Self` is known to be logical. Inside a method taking
+`self: ModelOf<Self>`, dot syntax searches the model alone. Qualify a
+sibling call as `Self::other(self)`.
+
+### Functions in constants, with `const fn` (RFC 0243, accepted)
+
+- Constants and statics may call functions marked `const fn`, as in
+  `static NEXT: Atomic<u64> = Atomic::new(0);`, and `[const { e }; N]` makes
+  each element by itself (`const.fn`, `static.made`, `types.array.repeat.const`).
+- The core accepts such a run only if the function stands on its own
+  (`core.check.run`). That it returned what the compiler says is trusted
+  (`trusted.evaluator`). Other constants stay literals that the core checks.
+- It isn't built yet.
 
 ### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
 
@@ -11,6 +53,11 @@ only the current rules; the history lives here.
   a payload-free `!Discard` enum before the selected arm body runs
   (`values.match.move`). Match on `&x` to keep x available.
 - An irrefutable `let` naming the only variant consumes it too.
+
+### Rust's `std` without a crate (RFC 0249, accepted, not built)
+
+`std = true` in `[dependencies.rust]` lets a package use Rust's own library as `rust::std`, which was `rust::rust_std`, without listing
+a Rust crate. A package that lists a crate has it as before.
 
 ### More Rust functions cross (RFC 0232, accepted)
 

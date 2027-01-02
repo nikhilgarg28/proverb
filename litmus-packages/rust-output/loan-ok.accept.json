@@ -1,0 +1,16 @@
+{
+  "question": "Can the Rust client call this valid C entry with a shared loan?",
+  "spec": [
+    "rustout.rights"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/client.rs": "fn main() { demo::take(2); }\n",
+    "app/src/lib.prvb": "use std::perm::Heap;\npub extern \"C\" fn take(x: u32) -> u32 needs(&Heap) { x }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

@@ -58,6 +58,7 @@ mod fuel;
 mod holes;
 mod index_bound;
 mod laws;
+mod layouts;
 
 mod linear;
 mod live;
@@ -73,6 +74,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -194,6 +196,12 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+}
+
+/// The parameters a declaration bounds `Closed` (`gen.any.closed`).
+fn closed_params(params: &[t::TyParam]) -> Vec<String> {
+    let closed = params.iter().filter(|p| p.closed);
+    closed.map(|p| p.name.clone()).collect()
 }
 
 /// Whether the logical results of `f` are its whole result
@@ -331,6 +339,9 @@ pub struct Env {
     pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
+    /// std's function that the use of a shared static's name calls
+    /// (`static.shared`, [`SHARED`])
+    pub static_lenders: LayeredSet<String>,
     /// Each static, by path.
     #[serde(default)]
     pub statics: LayeredMap<String, Static>,
@@ -749,6 +760,7 @@ impl Env {
         self.element_projections.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
+        self.static_lenders.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
         self.contract_calls.freeze();
@@ -800,6 +812,11 @@ impl Env {
             .values_mut()
             .for_each(|r| r.ty.ids(m));
         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
+        self.statics.values_mut().for_each(|s| s.ty.ids(m));
+        for (params, values) in self.assoc_values.values_mut() {
+            params.iter_mut().for_each(|p| p.ids(m));
+            values.iter_mut().for_each(|(_, t)| t.ids(m));
+        }
         self.logical_args
             .values_mut()
             .flatten()
@@ -1654,6 +1671,7 @@ impl Env {
             element_projections: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
+            static_lenders: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
             ptr_addr: None,
@@ -1857,9 +1875,12 @@ impl Env {
                 _ => {}
             }
             match &d.kind {
-                t::DeclKind::Static { ty, mutable, init } => {
-                    statics.push((path, d, *ty, *mutable, init))
-                }
+                t::DeclKind::Static {
+                    ty,
+                    mutable,
+                    shared,
+                    init,
+                } => statics.push((path, d, *ty, *mutable, *shared, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -1879,6 +1900,9 @@ impl Env {
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
+                    }
+                    if f.attrs.lang.as_deref() == Some(SHARED) {
+                        env.static_lenders.insert(path.to_string());
                     }
                     env.declare(d, f);
                     if described(d, f) {
@@ -2705,15 +2729,18 @@ impl Env {
         in_order(
             &mut statics,
             |&(path, ..)| path,
-            |&(_, d, _, _, init)| {
+            |&(_, d, _, _, _, init)| {
                 let mut found = Vec::new();
                 handles(d, init, &mut found);
                 found
             },
         );
-        for (path, d, ty, mutable, init) in statics {
+        for (path, d, ty, mutable, shared, init) in statics {
             let tys = Types::new(&env, d);
-            let value = if mutable {
+            let value = if shared {
+                // nothing is known of it (`static.shared`)
+                None
+            } else if mutable {
                 tys.static_mut_value(d.node, ty, path)
             } else {
                 tys.static_value(init).ok()
@@ -3858,6 +3885,7 @@ fn elaborate_with_reads(
         t::DeclKind::Fn(_) if env.bound.contains_key(&name) => {
             unsupported(d.node, "a function bound to a prelude rule")
         }
+        t::DeclKind::Fn(f) if f.attrs.lang.as_deref() == Some(SHARED) => Ok(Elaborated::Nothing),
         t::DeclKind::Fn(f) => {
             let Bindings {
                 names,
@@ -4022,13 +4050,18 @@ fn elaborate_with_reads(
             out.push(definition);
             Ok(Elaborated::Definitions(out, pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => {
+        t::DeclKind::Static {
+            ty,
+            mutable,
+            shared,
+            init,
+        } => {
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
-                shared: false,
+                shared: *shared,
                 init: tys.datum(st, init, &mut placed)?,
             };
             Ok(Elaborated::Static(decl, placed))
@@ -4145,9 +4178,22 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let reading = |given| number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
+            }
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
+                closed: closed_params(&s.type_params),
                 c_abi: s.c_abi,
                 merged: s.merged,
                 model,
@@ -4163,6 +4209,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
@@ -4203,6 +4250,7 @@ fn elaborate_with_reads(
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             Ok(Elaborated::Enum(c::EnumDecl {
                 fixed_layout: e.fixed_layout,
+                closed: closed_params(&e.type_params),
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
@@ -4664,6 +4712,7 @@ fn elaborate_with_reads(
                 }
             }
             Ok(Elaborated::Impl(c::Impl {
+                closed: closed_params(&i.type_params),
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -10182,12 +10231,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
-            closed: f
-                .type_params
-                .iter()
-                .filter(|p| p.closed)
-                .map(|p| p.name.clone())
-                .collect(),
+            closed: closed_params(&f.type_params),
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
@@ -10860,6 +10904,9 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
+/// std's function that lends a shared static (`static.shared`). Core has a
+/// function for each static instead ([`static_lender`]).
+const SHARED: &str = "mem.static_shared";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -13631,8 +13678,13 @@ impl<'a> Body<'a> {
         if self.tys.d.ty(e.ty) == &t::Ty::Never {
             return unsupported(e.node, "an accessor that does not return");
         }
-        let indices = self.call_indices(e.node, callee, args, needs)?;
-        let f = self.target_at(e.node, callee, indices)?;
+        let lender = self.tys.path(callee.item);
+        let (f, args) = if self.tys.env.static_lenders.contains(lender.as_str()) {
+            (self.static_lender(e, args, needs)?, &[][..])
+        } else {
+            let indices = self.call_indices(e.node, callee, args, needs)?;
+            (self.target_at(e.node, callee, indices)?, args)
+        };
         let written = args;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
@@ -13743,6 +13795,61 @@ impl<'a> Body<'a> {
             proof.apply(self, &place)?;
         }
         Ok(place)
+    }
+
+    /// The function of Core that lends the shared static which `args` names
+    /// (`static.shared`): each static has one of its own.
+    fn static_lender(&mut self, e: &t::Expr, args: &[t::Expr], needs: &[t::Entry]) -> R<c::Target> {
+        let [t::Expr { kind, .. }] = args else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let t::ExprKind::Borrow { place, .. } = kind else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let (t::ExprKind::Static(x), Some(ty)) = (&place.kind, self.declared_ty(place)) else {
+            return bug(e.node, "a shared static lent without its name");
+        };
+        let x = self.tys.path(*x);
+        let mut params = vec![];
+        for (i, entry) in needs.iter().enumerate() {
+            let ty = match entry {
+                t::Entry::Perm { ty, .. } => *ty,
+                t::Entry::Passed(arg) => arg.ty,
+                _ => return bug(e.node, "a shared static lent for a proof"),
+            };
+            let ty = self.tys.ty(self.st, e.node, ty)?;
+            params.push((format!("x{i}"), (c::Mode::Shr, ty)));
+        }
+        let g = format!("$static.{x}");
+        let sig = c::FnSig {
+            type_params: vec![],
+            generic: vec![],
+            params,
+            needs: vec![],
+            ret: c::FnResult::Places {
+                components: vec![(false, ty)],
+            },
+            result: "result".into(),
+            gives: vec![],
+            results: 0,
+            c_abi: false,
+            drop_def: false,
+            erased: false,
+            intrinsic: Some(c::Intrinsic::Mem {
+                op: c::MemOp::SharedStatic {
+                    x: x.as_str().into(),
+                },
+            }),
+            closed: vec![],
+            module: None,
+        };
+        self.prims.insert(g.clone(), sig.into());
+        Ok(c::Target {
+            callee: c::Callee::Fn { g: g.into() },
+            types: List::new(),
+            indices: List::new(),
+            evidence: List::new(),
+        })
     }
 
     /// What the place wraps that a call of an accessor with the entry `w`
@@ -15039,6 +15146,32 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        // Only here is it known whether this path still owns the value.
+        // A plain value has already been discharged by drop_value.
+        if let t::DeclKind::Fn(f) = &self.tys.d.kind
+            && f.attrs.const_fn
+        {
+            let node = match &p {
+                c::Place::Loc { x } => self
+                    .names
+                    .iter()
+                    .zip(&f.locals)
+                    .find_map(|(name, local)| (name == x).then_some(local.node)),
+                _ => None,
+            };
+            return Err(Unsupported {
+                node: node.unwrap_or(self.at),
+                construct: "a drop in a constant function".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::CONST_DROP.0,
+                    message: SourceMessage::Plain("dropping this value may run code in a `const fn`"),
+                    help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
+                }),
+                internal: false,
+                file: None,
+            });
+        }
         if let Some(drop) = self.drop_of(ty)? {
             return self.drop_with(p, &drop, ty);
         }

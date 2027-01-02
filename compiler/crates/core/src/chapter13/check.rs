@@ -15,6 +15,7 @@
 
 mod readers;
 
+use super::conditions::SNAPSHOT;
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -1138,6 +1139,40 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         s.open_names().all(|x| !self.k.occurs_tm(self.st, x, t))
     }
 
+    /// `MarkedClosed`.
+    fn marked_closed(&mut self, s: &State, marked: &super::send::Marked) -> bool {
+        marked.types.iter().all(|t| Self::ty_closed(self.st, s, t))
+            && marked.terms.iter().all(|t| self.tm_closed(s, t))
+    }
+
+    /// The parameters that the implementations this evidence names bound
+    /// `Closed` are given what is closed (`core.any.witness`).
+    fn evidence_closed(&mut self, s: &State, evs: &[super::Ev]) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        for e in evs {
+            self.k.marked_evidence(self.st, e, &mut marked);
+        }
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "an implementation bounds a parameter Closed, and its argument is not closed"
+        );
+        Ok(())
+    }
+
+    /// A value is built of a type whose declaration bounds a parameter
+    /// `Closed` only with closed arguments (`Decls.markedArgs`).
+    fn closed_built(&mut self, s: &State, t: &Ty) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        self.k.marked_args(self.st, t, &mut marked);
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "a type bounds a parameter Closed, and its argument is not closed"
+        );
+        Ok(())
+    }
+
     /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
     fn closed_args(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
         need!(
@@ -1157,7 +1192,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AnyWitness,
             "the index for a Closed parameter is not closed"
         );
-        Ok(())
+        self.evidence_closed(s, &f.evidence)
     }
 
     /// `ClosedGives`: at a `return`, the term given for a result declared
@@ -3149,6 +3184,72 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         (d, moved, shaped)
     }
 
+    /// The names in scope at a jump from `s` that were bound after the
+    /// join statement at `base`, including closed variables.
+    fn path_names(s: &State, base: &State) -> Vec<String> {
+        let before: crate::intern::FxSet<&str> = base
+            .open_names()
+            .chain(base.logic.iter().map(|e| e.0.as_str()))
+            .collect();
+        s.open_params
+            .iter()
+            .map(|x| &**x)
+            .chain(s.opened.iter().map(|e| &*e.0))
+            .chain(s.logic.iter().map(|e| e.0.as_str()))
+            .filter(|x| !before.contains(x))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The names that a parameter's or a local's type mentions at a join
+    /// statement, but that are not in scope there. A parameter's type may
+    /// mention the listed variables and the earlier parameters.
+    ///
+    /// Such a name means nothing at the join point. A jump where the name is
+    /// bound is refused (`jumpScoped`), since the body may bind it to something
+    /// else, for example to a fresh variable of a partly moved local. The
+    /// names are found once, so that a jump doesn't read the types again.
+    fn unscoped(
+        &self,
+        base: &State,
+        listed: &[Listed],
+        params: &[(String, LogicalTy)],
+    ) -> Vec<String> {
+        // Most types name nothing, so the scope is gathered at the first name.
+        let scope = std::cell::OnceCell::new();
+        let in_scope = |x: &str| {
+            scope
+                .get_or_init(|| -> crate::intern::FxSet<&str> {
+                    base.open_names()
+                        .chain(base.logic.iter().map(|e| e.0.as_str()))
+                        .collect()
+                })
+                .contains(x)
+        };
+        let found = std::cell::RefCell::new(vec![]);
+        // never satisfied, so that every name is read
+        for (_, l) in &base.locals {
+            l.ty.any_name(self.st, &|x| {
+                if !in_scope(x) {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        for (i, (_, a)) in params.iter().enumerate() {
+            a.any_var(self.st, &|x| {
+                let bound = listed.iter().any(|l| l.var == x)
+                    || params[..i].iter().any(|(y, _)| y == x)
+                    || in_scope(x);
+                if !bound {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        erase_dups(found.into_inner())
+    }
+
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
@@ -3203,6 +3304,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
+        need!(
+            sig.unscoped.is_empty()
+                || !Self::path_names(s, &sig.base)
+                    .iter()
+                    .any(|x| sig.unscoped.contains(x)),
+            Rule::CheckJoin,
+            "the type of a parameter or a local of the join point mentions a name bound only on the way to it"
+        );
         self.listed_agree(s, &sig.listed, &sig.base)?;
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
@@ -3237,17 +3346,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 extra_names: if partly.is_empty() {
                     vec![]
                 } else {
-                    s.open_params
-                        .iter()
-                        .map(|x| &**x)
-                        .chain(s.opened.iter().map(|e| &*e.0))
-                        .chain(s.logic.iter().map(|e| e.0.as_str()))
-                        .filter(|x| {
-                            !sig.base.logic.iter().any(|e| e.0 == *x)
-                                && !sig.base.open_names().any(|y| y == *x)
-                        })
-                        .map(str::to_owned)
-                        .collect()
+                    Self::path_names(s, &sig.base)
                 },
                 partly,
                 edge,
@@ -3491,6 +3590,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         &mut self,
         ty: &Ty,
         target: &mut Content,
+        original: Option<(&Ty, &Content)>,
         arrivals: &[(&Content, &Jump)],
     ) -> Chk<()> {
         let Content::Opened(out, _) = target else {
@@ -3498,6 +3598,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         let Some(declared) = self.k.fields_of(self.st, ty) else {
             fail!(Rule::CheckJoin, "no fields for a partly moved local");
+        };
+        // Compare with the statement, never with a preferred arrival.
+        // Project a whole record once, or reuse its already-open fields.
+        let projected;
+        let originals = match original {
+            Some((t, Content::Whole(w))) => {
+                projected = self
+                    .k
+                    .fields_of(self.st, t)
+                    .map(|fs| self.opened_whole(w, t, &fs));
+                projected.as_ref()
+            }
+            Some((_, c)) => Some(c),
+            None => None,
         };
         let mut rows = vec![];
         for (c, jump) in arrivals {
@@ -3545,10 +3659,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } else {
                 fail!(Rule::CheckJoin, "no common field type at partial join");
             }
+            let old = match originals {
+                Some(Content::Opened(fs, _)) => fs.get(i).filter(|e| e.0 == out[i].0),
+                _ => None,
+            };
+            if let Some((_, original_ty, Content::Whole(term))) = old
+                && matches!(out[i].2, Content::Whole(_))
+                && *original_ty == out[i].1
+                && rows.iter().all(|(fs, _)| fs[i].2 == Content::Whole(*term))
+            {
+                out[i].2 = Content::Whole(*term);
+            }
             if matches!(out[i].2, Content::Opened(..)) {
                 let nested: Vec<_> = rows.iter().map(|(fs, l)| (&fs[i].2, *l)).collect();
                 let (_, t, c) = &mut out[i];
-                self.join_fields(t, c, &nested)?;
+                self.join_fields(t, c, old.map(|(_, t, c)| (t, c)), &nested)?;
             }
         }
         Ok(())
@@ -3579,7 +3704,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             let mut name = |p: &[String]| var(self.st, &Self::leaf_name(s, x, p));
             *c = c.rename_leaves(&mut name, &mut vec![]);
-            self.join_fields(&local.ty, c, &rows)?;
+            self.join_fields(&local.ty, c, Some((&local.ty, &local.content)), &rows)?;
         }
         Ok(())
     }
@@ -3599,11 +3724,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for e in shaped {
             let mut paths = vec![];
             e.1.whole_paths(&Ty::Bool, &mut vec![], &mut paths);
-            shape_vars.extend(
-                paths
-                    .into_iter()
-                    .map(|(p, t)| (Self::leaf_name(base, &e.0, &p), k.snap(self.st, &t))),
-            );
+            shape_vars.extend(paths.into_iter().filter_map(|(p, t, term)| {
+                let name = Self::leaf_name(base, &e.0, &p);
+                (term == var(self.st, &name)).then(|| (name, k.snap(self.st, &t)))
+            }));
         }
         need!(
             shaped.iter().all(|e| e.1.partly_moved()
@@ -3983,6 +4107,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckMerged,
                     "a type that is only lent has no values"
                 );
+                self.closed_built(&s, ty)?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -4090,6 +4215,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
                 };
+                self.closed_built(&s, ty)?;
                 let (types, terms, s1) = self.operands(s.clone(), fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                 let logic: Vec<&Ty> = us.iter().filter(|u| u.is_logical()).collect();
@@ -4331,6 +4457,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the value is not of the body's type at the witnesses"
                 );
                 self.evidence_ok(binders, cs, ts, evs)?;
+                self.evidence_closed(&s, evs)?;
                 self.witnesses_ok(&s, t, binders, ls, cs, ts)?;
                 let x = self.fresh(&s1)?;
                 let snap = k.snap(self.st, t);
@@ -5136,6 +5263,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckPack, "not a struct")
                 };
+                self.closed_built(&s, &t)?;
                 need!(
                     cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
                     Rule::CheckPack,
@@ -5480,6 +5608,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
@@ -5516,11 +5645,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 let exit = JoinSig {
                     listed: exit_listed.clone(),
                     params: exit_params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, exit_listed, exit_params),
                 };
                 let outer_head = self.take_jumps(l);
                 let outer_exit = self.take_jumps(&exit_name);
@@ -6450,6 +6581,18 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             let lead = super::kernel::lead(st, t);
+            // a call checks the member's marks of `Self`, the trait's
+            // parameters and its indices, not those of its default
+            let of_trait = (lead.iter().map(|q| q.name.as_str()))
+                .chain(t.indices.iter().map(|q| q.0.as_str()));
+            for x in of_trait {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || msig.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which {}::{m} does not",
+                    t.name
+                );
+            }
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -6489,6 +6632,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 })
                 && fs.generic.len() == n + msig.generic.len()
                 && fs.generic[..n] == t.indices[..]
+                && closed_marks(&fs, lead.len(), n) == closed_marks(msig, 0, 0)
                 && params(st, &fs) == params(st, msig)
                 && ret(st, &fs) == ret(st, msig)
                 && fs.erased == msig.erased;
@@ -6796,6 +6940,27 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     "the associated type {}::{n} requires {}, which its evidence does not prove", i.r#trait, b.r#trait);
             }
         }
+        // `core.any.witness`: the parameters that the implementations above
+        // bound `Closed` are given only what this one bounds `Closed`
+        {
+            let mut marked = super::send::Marked::default();
+            let assoc = i.assoc_evidence.iter().flat_map(|(_, es)| es);
+            for e in i.supers.iter().chain(&i.argument_evidence).chain(assoc) {
+                under.marked_evidence(st, e, &mut marked);
+            }
+            let unmarked = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()))
+                .filter(|x| !i.closed.iter().any(|c| c == x));
+            for x in unmarked {
+                need!(
+                    !marked.types.iter().any(|t| t.mentions(st, x))
+                        && !marked.terms.iter().any(|t| under.occurs_tm(st, x, t)),
+                    Rule::AnyWitness,
+                    "an implementation that {} uses bounds a parameter Closed, which it does not",
+                    i.name
+                );
+            }
+        }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters
         // and indices.
@@ -6889,6 +7054,17 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     "{f} does not take the parameters of its implementation first"
                 )
             }
+            // a call through the trait checks the implementation's marks, not
+            // those of the function that it runs
+            let lead = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()));
+            for x in lead {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || i.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which its implementation does not"
+                );
+            }
             fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());
             let mut types = vec![(Name::new("Self"), i.ty.clone())];
@@ -6928,7 +7104,14 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
-            let exp = under.subst_sig(
+            // The member as it declares itself: under the function's bounds a
+            // binding of the member would take the value the function gives it.
+            let mut asked = i.type_params.clone();
+            for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
+                let bounds = (u.bounds.iter()).map(|b| b.subst_all(st, &types, &[])).collect();
+                asked.push(TyParam { name: v.name, bounds, ..u.clone() });
+            }
+            let exp = k.scoped(asked).subst_sig(
                 st,
                 &types,
                 &lead,
@@ -6970,9 +7153,50 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         .map_err(|e| e.or_decl(impl_owner(i)))
 }
 
+/// Which of a signature's type parameters, generic parameters and `gives`
+/// entries are `Closed`, in order, after the first `types` type parameters
+/// and `generic` generic parameters. A call through a trait checks the marks
+/// of the member, not those of the function it runs (`closedMarks`).
+fn closed_marks(s: &FnSig, types: usize, generic: usize) -> Vec<bool> {
+    let names = (s.type_params.iter().skip(types).map(|q| q.name.as_str()))
+        .chain((s.generic.iter().skip(generic).chain(&s.gives)).map(|(x, _)| x.as_str()));
+    (names.map(|x| s.closed.iter().any(|y| y == x))).collect()
+}
+
+/// Every type that has the classes of `r` has those of `q`
+/// (`Kernel.asksNoMore`).
+fn asks_no_more(q: &TyParam, r: &TyParam) -> bool {
+    (!q.copy || r.copy)
+        && (!q.phantom || r.phantom)
+        && (q.maybe_linear || !r.maybe_linear)
+        && (q.maybe_local || !r.maybe_local)
+        && (q.maybe_foreign || !r.maybe_foreign)
+        && (q.any_level || !r.any_level)
+}
+
+/// Two bounds are the same up to conversion (`Kernel.sameBound`).
+fn same_bound(
+    k: &Kernel,
+    st: &mut Store,
+    l: &[(String, LogicalTy)],
+    b: &super::Bound,
+    c: &super::Bound,
+) -> bool {
+    b.r#trait == c.r#trait
+        && b.args.len() == c.args.len()
+        && b.indices.len() == c.indices.len()
+        && b.bindings.len() == c.bindings.len()
+        && (b.args.iter().zip(&c.args)).all(|(t, u)| k.conv_ty(st, l, t, u))
+        && (b.indices.iter().zip(&c.indices)).all(|(t, u)| k.same(st, l, t, u))
+        && b.bindings
+            .iter()
+            .all(|(n, t)| (c.bindings.iter()).any(|(m, u)| n == m && k.conv_ty(st, l, t, u)))
+}
+
 /// A signature's logical entries match another's (`core.check.trait`,
-/// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
-/// the `gives` entries pairwise, each convertible to the other's under what
+/// `Kernel.entriesConvert`): the type parameters by what they ask of
+/// their arguments, and the generic parameters, the `needs` entries and the
+/// `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
 fn entries_convert(
@@ -6986,6 +7210,9 @@ fn entries_convert(
         || sig.needs.len() != other.needs.len()
         || sig.gives.len() != other.gives.len()
     {
+        return Err(Cause::TraitSignature);
+    }
+    if closed_marks(sig, 0, 0) != closed_marks(other, 0, 0) {
         return Err(Cause::TraitSignature);
     }
     // the implementation's indices are in scope
@@ -7005,6 +7232,44 @@ fn entries_convert(
         }
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
+    }
+    // What meets the bounds of a call is passed by position, so the bounds
+    // are the same in the same order. The member fixes the type of a hidden
+    // parameter, which comes last: a function that needs nothing of it leaves
+    // out what the member asks, there and in each later one.
+    let mut left_out = false;
+    // Equal under what the member asks: under the function's own bounds, a
+    // binding would prove itself.
+    let own = k.scope.len() - sig.type_params.len();
+    let mut asked = k.scope[..own].to_vec();
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let bounds = (r.bounds.iter())
+            .map(|b| b.subst_all(st, &[], &rename))
+            .collect();
+        asked.push(TyParam {
+            name: q.name,
+            bounds,
+            ..r.clone()
+        });
+    }
+    let asked = k.scoped(asked);
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let fixed = r.name.starts_with("$where");
+        left_out |= fixed && q.bounds.is_empty() && !r.bounds.is_empty();
+        let bounds = match left_out {
+            true => q.bounds.is_empty(),
+            false => {
+                q.bounds.len() == r.bounds.len()
+                    && q.bounds.iter().zip(&r.bounds).all(|(b, c)| {
+                        // a bound may name the logical parameters
+                        let c = c.subst_all(st, &[], &rename);
+                        same_bound(&asked, st, &l, b, &c)
+                    })
+            }
+        };
+        if !bounds || !asks_no_more(q, r) || !fixed && !asks_no_more(r, q) {
+            return Err(Cause::TraitSignature);
+        }
     }
     // a parameter's type and the result's are compared up to conversion of
     // their logical parts, under the entries before them (`Logic.convTy`)
@@ -8931,6 +9196,89 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// `core.check.spare`: each condition on a number is proved of every snapshot
+/// of the struct.
+fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    if d.conditions.is_empty() {
+        return Ok(());
+    }
+    let under = k.scoped(d.type_params.clone());
+    let me = own_type(st, d);
+    let own = under.shape_of_ty(st, &me);
+    for condition in &d.conditions {
+        let fail = |detail: &str| {
+            let detail = format!("{}: {detail}", condition.field);
+            Err(CoreError::new(Rule::CheckSpare, detail).in_decl(&d.name))
+        };
+        let number = d.number_type(condition);
+        let Some(Ty::Int { width, signed, .. }) = number.map(|t| under.norm_ty(st, t)) else {
+            return fail("a condition is on a field that is no integer");
+        };
+        let shape = match &condition.given {
+            None => own,
+            Some(given) if same_but_for(d, &me, given, &condition.field) => {
+                under.shape_of_ty(st, given)
+            }
+            Some(_) => return fail("a condition is at a type that is not the struct"),
+        };
+        let Some(s) = shape else {
+            return fail("the struct has no snapshot type");
+        };
+        let value = mk::var(st, SNAPSHOT);
+        let value = mk::field(st, value, &condition.field);
+        let mut number = super::kernel::int_model_of(st, width, signed, value);
+        if !signed {
+            let f = super::kernel::c(st, "Int.ofNat", &[]);
+            number = super::kernel::apps(st, f, [number]);
+        }
+        let Some(goal) = condition.prop(st, number) else {
+            return fail("the count of a shift in a bound may be negative");
+        };
+        let l = [(SNAPSHOT.to_string(), LogicalTy::Snap { s })];
+        let goal = LogicalTy::Ty { r#type: goal };
+        if under.check(st, &l, &condition.proof, &goal).is_err() {
+            return fail("the proof does not show that the field meets the condition");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `given` is the struct `d` as it is at its own parameters, `me`, but for
+/// the one that is the type of the field `f`.
+fn same_but_for(d: &super::StructDecl, me: &Ty, given: &Ty, f: &str) -> bool {
+    let named = |t: &Ty| match t {
+        Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } => Some((*name, args.clone(), indices.clone())),
+        _ => None,
+    };
+    let (Some((n, own, is)), Some((m, args, js))) = (named(me), named(given)) else {
+        return false;
+    };
+    let field = (d.fields.iter().find(|(g, _)| g == f)).map(|(_, t)| t);
+    n == m
+        && *is == *js
+        && own.len() == args.len()
+        && (own.iter().zip(args.iter())).all(|(p, a)| a == p || field == Some(p))
+}
+
+/// A struct at its own parameters.
+fn own_type(st: &mut Store, d: &super::StructDecl) -> Ty {
+    Ty::Named {
+        name: d.name.clone().into(),
+        args: d.type_params.iter().map(TyParam::arg).collect(),
+        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+        evidence: super::Evidence(
+            (d.type_params.iter())
+                .flat_map(super::kernel::bound_evs)
+                .collect(),
+        ),
+    }
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -9033,6 +9381,7 @@ type Dropped<'p> = (
     &'p Option<String>,
     bool,
     bool,
+    &'p [String],
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
@@ -9043,6 +9392,7 @@ fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -9054,6 +9404,7 @@ fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -9066,7 +9417,7 @@ fn drop_ok(
     st: &mut Store,
     p: &Program,
     functions: &Functions,
-    (name, ps, indices, drop, plain, derived): Dropped<'_>,
+    (name, ps, indices, drop, plain, derived, closed): Dropped<'_>,
 ) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
@@ -9101,6 +9452,10 @@ fn drop_ok(
     }
     if sig.generic != indices {
         return bad("its drop does not take the type's own logical parameters");
+    }
+    // a drop is run without a call that would check what it marks
+    if !sig.closed.iter().all(|x| closed.contains(x)) {
+        return bad("its drop bounds a parameter Closed, which the type does not");
     }
     if !(sig.drop_def
         && sig.intrinsic.is_none()
@@ -10390,6 +10745,7 @@ fn declaration_checks(
         proved += usize::from(primitive_ok(k, st, row, stands)?);
     }
     p.structs.iter().try_for_each(|d| own_model_ok(k, st, d))?;
+    p.structs.iter().try_for_each(|d| conditions_ok(k, st, d))?;
     for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
@@ -10417,16 +10773,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         return fail("the model type names a model function");
     }
     let under = k.scoped(d.type_params.clone());
-    let me = Ty::Named {
-        name: d.name.clone().into(),
-        args: d.type_params.iter().map(TyParam::arg).collect(),
-        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
-        evidence: super::Evidence(
-            (d.type_params.iter())
-                .flat_map(super::kernel::bound_evs)
-                .collect(),
-        ),
-    };
+    let me = own_type(st, d);
     let Some(shape) = under.shape_of_ty(st, &me) else {
         return fail("the struct has no snapshot type");
     };
@@ -10473,7 +10820,8 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_order_ok(d)?;
     struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
-    own_model_ok(k, st, d)
+    own_model_ok(k, st, d)?;
+    conditions_ok(k, st, d)
 }
 
 /// The same for an enum.
@@ -11154,9 +11502,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static

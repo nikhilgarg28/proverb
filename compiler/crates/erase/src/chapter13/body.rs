@@ -13,6 +13,7 @@ use proverb_core::chapter13::{
 };
 use proverb_core::intern::{FxMap, Name};
 
+mod enum_layout;
 pub(crate) mod result;
 pub(crate) mod rust;
 mod shared;
@@ -23,7 +24,7 @@ use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 use shared::shared_sig;
-pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
+pub(crate) use shared::{Constraints, RECORD, byte_ptr, integer, thunk_abi, u64_const};
 
 // Recognize a checked body by its entire runtime shape, never its name.
 // Keep the erased arguments and gives out of this test. They have already
@@ -2791,20 +2792,26 @@ impl<'p> Fx<'_, 'p> {
                     return Ok(None);
                 }
                 c::Stmt::Join { j, body, rest, .. } => {
-                    let label = self.label(j);
+                    // `j` names this join in `rest` alone. In `body`, and
+                    // after the statement, it names an outer one again.
+                    let label = self.new_label();
                     let saved = self.names.clone();
                     let after = self.nested(0, body)?;
                     self.names = saved;
+                    let outer = self.bind_label(j, label);
                     let first = self.nested(1, rest)?;
+                    self.restore_label(j, outer);
                     let looped = self.emit(Stmt::Loop(label, first));
                     out.push(looped);
                     out.push(after);
                     return Ok(None);
                 }
                 c::Stmt::Loop { l, body, rest, .. } => {
-                    let label = self.label(l);
+                    let label = self.new_label();
                     let saved = self.names.clone();
+                    let outer = self.bind_label(l, label);
                     let inner = self.nested(0, body)?;
+                    self.restore_label(l, outer);
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
@@ -2855,12 +2862,23 @@ impl<'p> Fx<'_, 'p> {
         }
     }
 
-    fn label(&mut self, name: &str) -> usize {
+    fn new_label(&mut self) -> usize {
         let id = self.next_label;
         self.next_label += 1;
-        self.labels
-            .insert(name.to_string(), (id, self.opened_marks.len()));
         id
+    }
+
+    /// Makes `name` mean `id`, and returns what it meant before.
+    fn bind_label(&mut self, name: &str, id: usize) -> Option<(usize, usize)> {
+        self.labels
+            .insert(name.to_string(), (id, self.opened_marks.len()))
+    }
+
+    fn restore_label(&mut self, name: &str, outer: Option<(usize, usize)>) {
+        match outer {
+            Some(outer) => self.labels.insert(name.to_string(), outer),
+            None => self.labels.remove(name),
+        };
     }
 
     fn find_label(&self, name: &str) -> Result<(usize, usize)> {
@@ -3381,6 +3399,9 @@ pub(crate) struct RuntimeSig {
 /// may name its type parameters.
 pub(crate) struct SharedSig {
     pub type_params: Vec<c::TyParam>,
+    /// The enums among the types of the parameters and the result whose layout
+    /// depends on a type parameter. The caller passes what it knows of each.
+    pub enums: Vec<Ty>,
     pub params: Vec<(String, (CMode, Ty))>,
     pub ret: FnResult,
     pub intrinsic: Option<c::Intrinsic>,
@@ -3789,6 +3810,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         InstanceKey::RustUses { .. } => return rust::lower_use(cx, inst),
         InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
+        InstanceKey::EnumLayout => return Ok(enum_layout::lower(cx, inst)),
         InstanceKey::SharedNamedGlue(..)
         | InstanceKey::SharedTupleGlue(_)
         | InstanceKey::SharedArrayGlue(_) => {

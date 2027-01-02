@@ -148,6 +148,41 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
+    // RFC 0244 has both one-file examples and a client of a library.
+    // Fixture paths supply module membership to both type checkers.
+    // The driver tests load the same cases with the manifest loader.
+    for path in repo::files(&root.join("litmus-packages/blanket"), "json") {
+        let case: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut text = String::new();
+        let files = case["files"].as_object().unwrap();
+        let mut sources: Vec<_> = files.iter().filter(|(p, _)| p.ends_with(".prvb")).collect();
+        sources.sort_by_key(|(p, _)| (p.starts_with("app/"), !p.ends_with("/lib.prvb")));
+        for (p, source) in sources {
+            let (package, file) = p.split_once("/src/").unwrap();
+            let file = match file {
+                "lib.prvb" => "main.prvb".to_owned(),
+                file => format!("{}/{file}", file.trim_end_matches(".prvb")),
+            };
+            text.push_str(&format!("// file: {package}/{file}\n"));
+            for line in source.as_str().unwrap().lines() {
+                // A fixture declares modules by directory. A qualified
+                // import in its root starts with the package name.
+                if let Some(module) = line.strip_prefix("mod ").and_then(|m| m.strip_suffix(';')) {
+                    assert!(files.contains_key(&format!("{package}/src/{module}.prvb")));
+                } else if let Some(import) = line.strip_prefix("use self::") {
+                    text.push_str(&format!("use {package}::{import}"));
+                } else {
+                    text.push_str(line);
+                }
+                text.push('\n');
+            }
+        }
+        cases.push(Case {
+            pointer_bits: 64,
+            name: repo::rel(root, &path),
+            packages: PackageSource::from_example(&text),
+        });
+    }
     // the examples of these topics are packages of one crate
     for topic in [
         "bytes-class",

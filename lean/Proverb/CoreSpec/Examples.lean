@@ -188,7 +188,8 @@ example : FnChecks toy decls mainSig useOnce := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -375,6 +376,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   apply Checks.pack (ts := ["b.v", "b.own"])
   · exact PlaceOk.loc rfl
   · rfl
+  · exact ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
   · rfl
   · exact .cons (by simp; rfl) (.cons (by simp; rfl) .nil)
   · intro c hc U hU
@@ -444,7 +446,7 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
   cases h with
-  | pack hp _ _ hall _ _ _ _ =>
+  | pack hp _ _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
     simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
       RPlace.prefixOf] at hl
@@ -493,7 +495,8 @@ example : FnChecks toy decls pairSig takeApart := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -620,7 +623,8 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.mutElem (v := "x'")
@@ -718,5 +722,62 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
       rcases hpath.elems_inv with ⟨_, h⟩ | ⟨_, h⟩
       · cases h
       · cases h
+
+/-! RFC 0240. Isolate the cross-edge premise from per-edge typing.
+The parent starts whole, so the original component is a projection. -/
+namespace Retention
+private def base : State String LTy :=
+  { locals := [("p", { ty := pair, content := .whole "p" })] }
+
+private def parts (t : String) (T : Ty := cell) : Content String LTy :=
+  .opened [("a",cell,.moved), ("c",T,.whole t)] false
+
+private def edge (label t : String) : String × State String LTy :=
+  (label, { locals := [("p", { ty := pair, content := parts t })] })
+
+private theorem oneLeaf (j : String) (es : Transfers String LTy) (t : String) (T : Ty) :
+    Retains toy decls base j es [("p", parts t T)] ↔
+      (cell = T → (∀ e ∈ es, e.1 = j →
+        (fieldAt toy decls e.2 "p" ["c"]).map Prod.snd = some (.whole "p.c")) → t = "p.c") := by
+  have leaves : ((parts t T).wholePaths .bool []).zip ((parts t T).wholeLeaves .bool) =
+      [((["c"],T),(t,T))] := by simp [parts, Content.wholePaths, Content.wholeLeaves, List.zip]
+  simp only [Retains, List.forall_mem_cons, leaves]
+  exact ⟨fun h => h.1.1, fun h => ⟨⟨h, by simp⟩, by simp⟩⟩
+
+example : ¬ Retains toy decls base "j" [edge "j" "p.c", edge "j" "p.c"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by simp only [List.forall_mem_cons]; exact ⟨fun _ => rfl, fun _ => rfl, by simp⟩)
+  contradiction
+
+example : ¬ Retains toy decls base "l.exit" [edge "l.exit" "p.c", edge "l" "new"]
+    [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro h
+  have := h rfl (by
+    simp only [List.forall_mem_cons]
+    exact ⟨fun _ => rfl, fun bad => False.elim ((by decide : "l" ≠ "l.exit") bad), by simp⟩)
+  contradiction
+
+example (other : String) : Retains toy decls base "j" [edge "j" "new", edge "j" other] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.head _) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c", edge "j" "new"] [("p", parts "fresh")] := by
+  rw [oneLeaf]
+  intro _ h
+  have bad := h _ (.tail _ (.head _)) rfl
+  have : "new" = "p.c" := Content.whole.inj (Option.some.inj bad)
+  contradiction
+
+example : Retains toy decls base "j" [edge "j" "p.c"] [("p", parts "fresh" .bool)] := by
+  rw [oneLeaf]
+  intro bad
+  cases bad
+
+end Retention
 
 end Proverb.CoreSpec.Examples

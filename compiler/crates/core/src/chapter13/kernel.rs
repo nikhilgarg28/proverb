@@ -347,6 +347,7 @@ pub fn tuple_scope_impl(
         None => t.interface,
     };
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         type_params: (0..n)
             .map(|j| TyParam {
@@ -432,6 +433,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
     let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
     let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         ty: param.arg(),
         type_params: vec![param],
@@ -491,7 +493,20 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         r#const: false,
         bounds: vec![Bound {
             r#trait: t.name.clone().into(),
-            args: t.params.iter().map(|p| Ty::Param { name: (*p) }).collect(),
+            args: t
+                .params
+                .iter()
+                .enumerate()
+                .map(|(j, &name)| {
+                    if t.param_decls.get(j).is_some_and(|q| q.r#const) {
+                        Ty::Const {
+                            arg: super::Len::Param { name },
+                        }
+                    } else {
+                        Ty::Param { name }
+                    }
+                })
+                .collect(),
             indices: indices.into(),
             bindings: List::new(),
         }],
@@ -2402,7 +2417,7 @@ pub fn static_mut_value(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
-    founded: std::sync::OnceLock<super::check::Chk<()>>,
+    founded: std::sync::OnceLock<super::check::Chk<super::founded::Graph>>,
     body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
@@ -2477,16 +2492,30 @@ impl LibraryKernel {
     }
 
     pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
-        // Each termination judgment reads one implementation. Reuse
-        // only the decisions derived from this exact immutable prefix.
-        // The finite-type graph still needs the whole client program.
-        if !client.impls.starts_with(&self.prefix.impls) {
+        let base = &self.prefix;
+        if !client.impls.starts_with(&base.impls)
+            || !client.traits.starts_with(&base.traits)
+            || base.scope_trait != client.scope_trait
+            || base.scope_trait_mut != client.scope_trait_mut
+            || drop_trait(base).map(|t| &t.name) != drop_trait(client).map(|t| &t.name)
+        {
             return super::founded::founded_ok(st, client);
         }
-        self.founded
-            .get_or_init(|| super::founded::founded_ok(st, &self.prefix))
-            .clone()?;
-        super::founded::check_impls(st, client.impls.iter().skip(self.prefix.impls.len()))
+        let graph = self
+            .founded
+            .get_or_init(|| {
+                let mut graph = super::founded::Graph::default();
+                graph.extend(st, base, 0, 0)?;
+                Ok(graph)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if client.impls.len() == base.impls.len() && client.traits.len() == base.traits.len() {
+            return Ok(());
+        }
+        graph
+            .clone()
+            .extend(st, client, base.traits.len(), base.impls.len())
     }
 
     /// Only for an extension accepted by `prefix`. The index is derived
@@ -5059,7 +5088,7 @@ impl<'p> Impls<'p, '_> {
                 let Some(m) = self.impl_named(st, name) else {
                     return false;
                 };
-                if abstract_
+                if (abstract_ && !matches!(m.ty, Ty::Param { .. }))
                     || m.r#trait != b.r#trait
                     || !super::kinds_match(&m.type_params, types)
                     || idx.len() != m.indices.len()
@@ -7481,7 +7510,7 @@ impl<'p> Kernel<'p> {
 
     /// The level of a model argument while building the logical context.
     /// Calling kernel inference here would ask for that same context.
-    fn type_level(&self, st: &mut Store, t: Tm) -> Option<u32> {
+    pub fn type_level(&self, st: &mut Store, t: Tm) -> Option<u32> {
         let (head, _) = mk::spine(st, t);
         match st.tm_view(head) {
             View::Var { x } => {
@@ -7860,7 +7889,8 @@ impl<'p> Kernel<'p> {
                     let motive = mk::lam(st, here, result);
                     let s = super::terms::shift_shape(st, s, 1);
                     let value = mk::bound(st, 0);
-                    mk::cases(st, s, value, motive, 1, &arms)
+                    let level = self.type_level(st, model)?;
+                    mk::cases(st, s, value, motive, level, &arms)
                 } else {
                     let d = declared(&self.program.structs, name)?;
                     let model = self.model_at_args(st, at, &d.type_params, d.model?, args)?;
@@ -9772,7 +9802,10 @@ impl<'p> Kernel<'p> {
                 let r = mk::shape_ty(st, s);
                 let body = super::terms::shift(st, r, 1);
                 let family = mk::lam(st, r, body);
-                mk::cases(st, s, *t, family, 1, &arms)
+                let Some(level) = self.type_level(st, r) else {
+                    return mk::unrepresented(st, "a payload of a type of no known universe");
+                };
+                mk::cases(st, s, *t, family, level, &arms)
             }
             RProj::Fixed(width, _) => {
                 let Ty::Slice { elem } = ty else {
@@ -10021,9 +10054,13 @@ impl<'p> Kernel<'p> {
         match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
+                let Some(level) = self.type_level(st, a) else {
+                    return LogicalTy::None;
+                };
                 let w = mk::variant(st, s, v, &ys);
+                let equal = mk::c(st, "Eq", &[level]);
                 LogicalTy::Ty {
-                    r#type: eq(st, a, *t, w),
+                    r#type: mk::apps(st, equal, [a, *t, w]),
                 }
             }
             None => LogicalTy::None,

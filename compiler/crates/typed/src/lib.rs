@@ -108,6 +108,9 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
+        /// its type holds a cell (`static.shared`)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
         init: Expr,
     },
     Struct(StructDecl),
@@ -299,6 +302,9 @@ pub struct FnAttrs {
     /// body is runtime code, checked as erasable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub erase: bool,
+    /// Source cleanup must check implicit calls too (const.fn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub const_fn: bool,
     pub trusted: bool,
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
@@ -490,6 +496,11 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
+    /// The struct itself at each integer type that meets the bounds of a type
+    /// parameter, for each that is the type of a field beside a proof field
+    /// (`core.check.spare`), with the position of that parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at_integers: Vec<(usize, TyId)>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
     /// One local per index, in order, then, where a field's type names

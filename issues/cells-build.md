@@ -38,3 +38,9 @@ step that builds it: `mach.type`, `types.logical.held`, `corp.apart`, `mach.atom
   its size on 32-bit x86, pointers in an `Atomic`, `FrozenRight`, protocols of one's own, and `load` that also gives
   what lies with the value. `PrimitiveCell::new` gives the cell's id as a result of its own, because of
   [a limit of the compiler](result-parts-indexed-by-a-call.md).
+
+### 2027-01-01, an enum around a cell that holds a pointer
+
+Proofs and constants gave `Option<PrimitiveCell<Ptr<u8>>>` the size of a pointer, as for `Option<Ptr<u8>>`. But what lies in a cell gives no spare values
+(`cell.bytes`), so the program stores a tag and the value takes two words. A program without trusted code could prove something false this way. The notes for
+the build of spare values suspected it. The core, the constants and their Lean models now leave out the pointer in a cell.

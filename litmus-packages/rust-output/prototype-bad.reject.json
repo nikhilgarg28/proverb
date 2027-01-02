@@ -1,0 +1,19 @@
+{
+  "question": "Does this candidate Rust import preserve the checked C prototype?",
+  "spec": [
+    "rustout.native"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "import c \"answer.h\" { trusted \"returns a number\" fn answer() -> u32; }\npub fn read() -> u32 { answer() }\n",
+    "app/request.txt": "Judge the declaration in candidate.rs against the checked interface. The final host supplies answer.\n",
+    "app/src/answer.h": "#include <stdint.h>\nuint32_t answer(void);\n",
+    "app/candidate.rs": "unsafe extern \"C\" { fn answer() -> u64; }\n"
+  },
+  "error": {
+    "path": "app/candidate.rs",
+    "contains": "prototype"
+  }
+}

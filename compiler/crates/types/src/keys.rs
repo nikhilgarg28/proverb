@@ -33,6 +33,7 @@ pub enum Key {
     Body(Identity),
     /// what the module of the file with this identity brings into scope
     Imports(Identity),
+    Blanket(u32),
 }
 
 /// A numbered declaration is unique only within its kind. Never let
@@ -122,7 +123,7 @@ pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
-    impl_equalities: bool,
+    impl_conditions: bool,
     locations: Arc<LocationIndex>,
     files: Answers,
     imports: Answers,
@@ -178,7 +179,7 @@ impl<'a> Current<'a> {
         revisions: &'a Revisions,
         sigs: &'a Sigs,
         layouts: Revision,
-        impl_equalities: bool,
+        impl_conditions: bool,
         locations: Arc<LocationIndex>,
     ) -> Self {
         let derived: [OnceLock<Revision>; 6] = Default::default();
@@ -187,7 +188,7 @@ impl<'a> Current<'a> {
             resolved,
             revisions,
             sigs,
-            impl_equalities,
+            impl_conditions,
             locations,
             files: Answers::below(resolved.world.files.len()),
             imports: Answers::below(resolved.world.files.len()),
@@ -275,6 +276,7 @@ impl<'a> Current<'a> {
                 Place::Std => Key::Std,
             },
             Dep::Imports(file) => Key::Imports(identities.file(file)),
+            Dep::Blanket(k) => Key::Blanket(k),
         })
     }
 
@@ -397,6 +399,19 @@ impl<'a> Current<'a> {
             // The derived sets come from the sealed signature tables.
             Key::Derived(0..=5) => true,
             Key::Derived(_) => false,
+            Key::Blanket(k) => self
+                .sigs
+                .blanket_by_name
+                .get(k)
+                .into_iter()
+                .flatten()
+                .all(|id| {
+                    let d = &self.sigs.impls.unrecorded()[id.0 as usize];
+                    matches!(
+                        self.revisions.place(d.file, d.node),
+                        Some(Place::Unit(_) | Place::Std)
+                    )
+                }),
             Key::ImplsOf(id) | Key::ImplsOfTrait(id) => {
                 let Some(item) = self.identities().item_of(id) else {
                     return false;
@@ -438,6 +453,15 @@ impl<'a> Current<'a> {
                 let of = self.sigs.impls_of.unrecorded();
                 let answer = || self.implementations(of.get(&id).map(|v| &v[..]));
                 Some(self.impls_of.get(id.0, answer))
+            }
+            Key::Blanket(k) => {
+                // Most names have no blanket candidate. Empty answers
+                // share one revision, while the key still names the lookup.
+                static EMPTY: OnceLock<Revision> = OnceLock::new();
+                Some(match self.sigs.blanket_by_name.get(k) {
+                    Some(ids) if !ids.is_empty() => self.implementations(Some(ids)),
+                    _ => *EMPTY.get_or_init(|| self.implementations(None)),
+                })
             }
             Key::ImplsOfTrait(identity) => {
                 let id = identities.item_of(identity)?;
@@ -556,7 +580,7 @@ impl<'a> Current<'a> {
                 all.sort_unstable();
                 hash(&(3u8, all))
             }
-            4 => hash(&(4u8, self.impl_equalities)),
+            4 => hash(&(4u8, self.impl_conditions)),
             _ => {
                 let mut all: Vec<_> = self
                     .sigs

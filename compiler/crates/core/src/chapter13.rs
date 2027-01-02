@@ -2153,6 +2153,10 @@ pub struct EnumDecl {
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub fixed_layout: bool,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -2235,6 +2239,10 @@ pub struct StructDecl {
     /// Classified before substitution, even for a zero-size instantiation.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub coerce_field: Option<usize>,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     pub name: String,
@@ -2253,6 +2261,9 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
+    /// What its proof fields say of its numbers (`core.check.spare`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub conditions: Vec<conditions::Condition>,
     /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
     /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
@@ -2518,6 +2529,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Evidence of the bounds of the trait's arguments, in parameter order.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub argument_evidence: Vec<Ev>,
@@ -2725,7 +2740,7 @@ pub struct StaticDecl {
     /// `static X: T = c` where `T` holds a cell (`static.shared`): its value
     /// may change while it is lent with `&`. Only the function that gives its
     /// place names it ([`MemOp::SharedStatic`]), and no proof knows its value.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub shared: bool,
 }
 
@@ -3193,6 +3208,7 @@ pub mod any;
 pub mod check;
 pub mod coerce;
 mod common;
+pub mod conditions;
 mod consts;
 pub mod context;
 pub mod erase;

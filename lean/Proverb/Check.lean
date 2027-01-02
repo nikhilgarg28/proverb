@@ -1965,6 +1965,11 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   Generics.coherent prog.impls
   Generics.checkResolutionTermination prog
   Generics.Instantiation.check prog
+  -- This older calculus has neither RFC 0244's header graph nor its
+  -- evidence rules. Keep its restriction local to this entry point.
+  for d in prog.impls do
+    if let .param _ := d.application.receiver then
+      throw s!"{d.name}: a general blanket implementation is not permitted"
   Generics.checkDeclarations prog
   checkCharterGraph prog
   DeedSteps.checkMembers kernelEnvironment prog

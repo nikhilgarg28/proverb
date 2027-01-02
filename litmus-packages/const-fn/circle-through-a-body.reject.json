@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant refused if the function it calls names it?",
+  "spec": [
+    "const.fn.order"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn next() -> u32 { A / 2 }\nconst A: u32 = next();\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "depends on itself"
+  }
+}

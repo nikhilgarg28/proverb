@@ -1,0 +1,7 @@
+logic fn pick(x: bool, y: bool) -> bool {
+    x
+}
+
+logic fn leak_fact(a: bool, b: bool) -> @(pick(unfold!(pick(a, b)), b) === a) {
+    _
+}

@@ -1,0 +1,17 @@
+{
+  "question": "May another module of the same crate supply it?",
+  "spec": [
+    "gen.impl.no-blanket"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod inner;\nuse self::inner::Count;\nimpl<T> Count for T {}\n",
+    "app/src/inner.prvb": "pub trait Count {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "module"
+  }
+}

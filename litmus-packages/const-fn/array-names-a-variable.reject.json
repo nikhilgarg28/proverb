@@ -1,0 +1,19 @@
+{
+  "question": "May the block name a variable?",
+  "spec": [
+    "types.array.repeat.const"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Entry { key: u32 }\nfn table(k: u32) -> [Entry; 4] { [const { Entry { key: k } }; 4] }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "constant"
+  }
+}
