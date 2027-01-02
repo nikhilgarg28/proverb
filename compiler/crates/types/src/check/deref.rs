@@ -621,7 +621,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | Kind::Std(Std::Static, _)
                     | Kind::Var(_)
             );
-            if !leaves || self.has_method(here, name, true) {
+            if !leaves || self.has_method(n, here, name, true) {
                 return Dot::Of(self.go(n, recv, ty, &way, at));
             }
             let mut of = at + 1;
@@ -637,7 +637,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 break;
             }
         }
-        let unmet = (0..at).find(|&i| self.has_method(way.types[i], name, false));
+        let unmet = (0..at).find(|&i| self.has_method(n, way.types[i], name, false));
         if unmet.is_none() && self.no_end(n, recv, &way) {
             return Dot::Error;
         }

@@ -2314,11 +2314,18 @@ pub(crate) fn decode_body(
             signature,
             calls
                 .iter()
-                .map(|(&n, c)| (n, c.function, c.impls.as_deref())),
+                .map(|(n, c)| (*n, c.function, c.impls.as_deref())),
         )
     } else {
         Default::default()
     };
+    let between = chains
+        .into_iter()
+        .map(|(index, types)| {
+            let types = types.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            Some((node(index)?, types))
+        })
+        .collect::<Option<_>>()?;
     let generated_read = crate::declaring_calls::first_read(
         world,
         sigs,
@@ -2326,7 +2333,7 @@ pub(crate) fn decode_body(
         &into,
         calls
             .iter()
-            .map(|(&node, c)| (node, c.function, c.arguments.first().copied())),
+            .map(|(node, c)| (*node, c.function, c.arguments.first().copied())),
     )
     .or_else(|| {
         crate::declaring_calls::evidence_read(world, sigs, signature, &implementations, &dispatch)
@@ -2336,16 +2343,9 @@ pub(crate) fn decode_body(
         .and_then(|block| sigs.method_dependency(signature, block));
     let callees = calls
         .iter()
-        .map(|(&node, c)| (node, c.function))
+        .map(|(node, c)| (*node, c.function))
         .chain(producer)
         .collect();
-    let between = chains
-        .into_iter()
-        .map(|(index, types)| {
-            let types = types.into_iter().map(&mut ty).collect::<Option<_>>()?;
-            Some((node(index)?, types))
-        })
-        .collect::<Option<_>>()?;
     let (calls, chains) = crate::check::separate_chains(calls, between);
     let body = Some(Body {
         local: into.into_local(),

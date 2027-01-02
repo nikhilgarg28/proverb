@@ -1175,6 +1175,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-store",
  "proverb-syntax",

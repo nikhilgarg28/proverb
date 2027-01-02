@@ -154,6 +154,7 @@ impl Functions {
             locals: _,
             pats,
             calls,
+            chains,
             implementations,
             call_input_indices,
             passed_names,
@@ -179,6 +180,7 @@ impl Functions {
             || !handles.is_empty()
             || !pats.is_empty()
             || !calls.is_empty()
+            || !chains.is_empty()
             || !implementations.is_empty()
             || !call_input_indices.is_empty()
             || !passed_names.is_empty()

@@ -519,6 +519,7 @@ pub logic fn parts_each<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     rule(a)(b)
 }
 
+#[attr(Lang { item: "every.coerce" })]
 pub trait Coerce: ?Send {
     fn coerce<B: ?Discard + ?Send>(self) -> (b: B)
         needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
@@ -1704,7 +1705,7 @@ pub fn view_mut_as<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x.coerce_mut<B>() # (layout, valid, back)
 }
 
-derive impl<T: ?Discard + ?Send> Coerce for T {
+impl<T: ?Discard + ?Send> Coerce for T {
     fn coerce<B: ?Discard + ?Send>(self) -> (b: B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
@@ -10134,6 +10135,7 @@ pub logic fn common_len<U: ?Discard + ?Send, B: ?Discard + ?Send>(
     common_count<U>(u, o, layout_size<B>())
 }
 
+#[attr(Lang { item: "every.common" })]
 pub trait Common: ?Send {
     fn common<B: ?Send + TryFromBytes>(&self, o: usize) -> (b: B)
         needs(
@@ -10143,7 +10145,7 @@ pub trait Common: ?Send {
         gives(@(B::reads(common_bytes<Self>(snap!(self), o, layout_size<B>()), snap!(b))));
 }
 
-derive impl<U: ?Discard + ?Send> Common for U {
+impl<U: ?Discard + ?Send> Common for U {
     #[attr(Lang { item: "mem.common" })]
     fn common<B: ?Send + TryFromBytes>(&self, o: usize) -> (b: B)
         needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))

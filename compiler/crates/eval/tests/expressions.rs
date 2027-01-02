@@ -836,6 +836,7 @@ fn only_an_error_returned_by_the_entry_rejects_the_use() {
             linkage: Default::default(),
             untagged: false,
             tag: None,
+            tag_values: vec![],
             variants: ["Fail", "Done"]
                 .map(|name| Variant {
                     name: name.into(),
@@ -907,6 +908,7 @@ fn a_loop_builds_quotes_from_the_fields_of_a_declaration() {
         linkage: Default::default(),
         untagged: false,
         tag: None,
+        tag_values: vec![],
         variants: vec![
             Variant {
                 name: "Some".into(),

@@ -336,7 +336,7 @@ pub(crate) fn record_value(
                     .map(|v| record_value(sigs, option, elem, v))
                     .collect::<Option<_>>()?,
             )),
-            ConstValue::Repeat(v) => Some(RecordValue::Repeat(
+            ConstValue::Repeat(v, _) => Some(RecordValue::Repeat(
                 Box::new(record_value(sigs, option, elem, v)?),
                 n,
             )),
@@ -939,8 +939,7 @@ fn attribute_rows(
                                 sigs.declared(&reader, id)
                             }
                             Some(Def::Member) => {
-                                crate::items::path_const(&reader, sigs, file, path, None)
-                                    .map(|(imp, k)| sigs.impls[imp.0 as usize].consts[k].ty)
+                                crate::constants::member_ty(&reader, sigs, file, path)
                             }
                             _ => None,
                         }

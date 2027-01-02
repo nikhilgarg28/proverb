@@ -625,7 +625,7 @@ pub struct ImplSig {
     /// `impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
-    pub universal: bool,
+    pub derived: bool,
 }
 
 /// An associated constant (`items.impl.const`).
@@ -963,7 +963,7 @@ pub struct Sigs {
     /// the one implementation's function of each (`gen.impl.no-blanket`),
     /// which a call names directly, as there is nothing to select.
     #[serde(skip)]
-    pub(crate) universal_methods: FastMap<String, Vec<FnId>>,
+    pub(crate) derived_methods: FastMap<String, FnId>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -1114,14 +1114,14 @@ impl Sigs {
     }
 
     /// The method `name` of a derived trait, which every type has.
-    pub(crate) fn universal_candidates(&self, name: &str) -> &[FnId] {
+    pub(crate) fn derived_method(&self, name: &str) -> Option<FnId> {
         crate::record::record(crate::record::Dep::Derived(5));
-        self.universal_methods.get(name).map_or(&[], Vec::as_slice)
+        self.derived_methods.get(name).copied()
     }
-    pub(crate) fn universal_methods(&self) -> impl Iterator<Item = (&str, FnId)> {
-        self.universal_methods
+    pub(crate) fn derived_methods(&self) -> impl Iterator<Item = (&str, FnId)> {
+        self.derived_methods
             .iter()
-            .flat_map(|(name, ids)| ids.iter().map(move |&id| (name.as_str(), id)))
+            .map(|(name, id)| (name.as_str(), *id))
     }
 
     /// The type that the constant or static `id` is declared with, which is
@@ -4190,7 +4190,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }) else {
             return self.unknown();
         };
-        let ty = self.in_definition(file, target, &declared, Some(id));
+        let ty = self.in_definition(file, target, &generics, Some(id));
         // the alias's parameters are its arguments here
         self.interner.subst(ty, &args)
     }
@@ -7461,9 +7461,9 @@ impl Sigs {
         if let Kind::Adt(adt, _) = receiver {
             insert_impl(self.impls_of.entry(adt).or_default(), id);
         }
-        for &f in imp.methods.iter().filter(|_| imp.universal) {
+        for &f in imp.methods.iter().filter(|_| imp.derived) {
             let name = self.fns.name(f.0 as usize).to_owned();
-            self.universal_methods.entry(name).or_default().push(f);
+            self.derived_methods.insert(name, f);
         }
         let Some(GivenMethods { of, head, methods }) = self.given_methods(i) else {
             return;
@@ -7846,13 +7846,9 @@ fn implementation_with(
     {
         sigs.diags.push((file, error));
     }
-    let universal = matches!(sigs.interner.kind(self_ty), Kind::Param(_))
-        && matches!(&interface, Some((Def::Item(id), _))
-            if reader.module(reader.item(*id).file) == reader.module(file))
-        && matches!(generics.as_slice(), [g] if g.kind == GenericKind::Type && !g.copy
-            && !g.logical && !g.literal && !g.closed && g.bound_nodes.iter().all(|&at| reader.node(file, at).child(K::Question).is_some()))
-        && bounds.is_empty()
-        && equalities.is_empty();
+    // every type has the methods of these two, without an import
+    let derived = matches!(&interface, Some((Def::Item(id), _))
+        if reader.is_lang(*id, "every.coerce") || reader.is_lang(*id, "every.common"));
     let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
         file,
@@ -7870,7 +7866,7 @@ fn implementation_with(
         associated,
         inherited: Vec::new(),
         consts,
-        universal,
+        derived,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;

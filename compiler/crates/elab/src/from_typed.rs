@@ -8911,7 +8911,7 @@ impl Types<'_> {
                 if offset.exceeded {
                     return Err(Unsupported {
                         node: e.node,
-                        file: None,
+                        origin: None,
                         construct: "a field offset".into(),
                         internal: false,
                         diagnostic: Some(SourceError {
@@ -21132,7 +21132,7 @@ impl<'a> Body<'a> {
                 .any(|ty| c::layout::exceeds_limit(&mut env.layout_declarations(&|_| None), ty))
         {
             return Err(Unsupported {
-                node, file: None,
+                node, origin: None,
                 construct: "a byte view".into(), internal: false,
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
@@ -25029,7 +25029,7 @@ impl<'a> Body<'a> {
     fn unlike_payloads<T>(&self, node: t::NodeId) -> R<T> {
         Err(Unsupported {
             node,
-            file: None,
+            origin: None,
             internal: false,
             construct: "different ignored payloads in let alternatives".into(),
             diagnostic: Some(SourceError {

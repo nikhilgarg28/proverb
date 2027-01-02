@@ -189,7 +189,7 @@ fn nodes(v: &Val) -> u64 {
             vs.iter().map(nodes).fold(1, u64::saturating_add)
         }
         Val::Made { scalars, .. } => *scalars,
-        Val::Pack { len, .. } => u64::from(*len),
+        Val::Pack { len, .. } => 1 + u64::from(*len),
         Val::Diagnostic { .. } => 2,
         _ => 1,
     }

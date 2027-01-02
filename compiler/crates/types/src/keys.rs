@@ -623,7 +623,7 @@ impl<'a> Current<'a> {
             _ => {
                 let mut all: Vec<_> = self
                     .sigs
-                    .universal_methods()
+                    .derived_methods()
                     .filter_map(|(name, id)| {
                         let (file, node) = self.sigs.fns.original_location(id.0 as usize)?;
                         Some((name, identities.of(file, node)))

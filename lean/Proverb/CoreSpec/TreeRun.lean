@@ -141,7 +141,7 @@ def lay (P : IProgram) (t : IType) : M Layout :=
 inputs counts its whole range, and a made value itself and its parts. -/
 partial def nodes : Val → Nat
   | .struct vs | .enum _ vs | .array vs | .made _ vs => vs.foldl (fun n v => n + nodes v) 1
-  | .pack _ n _ => n
+  | .pack _ n _ => 1 + n
   | _ => 1
 
 /-- A value of a type before anything is written to it. Nothing is made

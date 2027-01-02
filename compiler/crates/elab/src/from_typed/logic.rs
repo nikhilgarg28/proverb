@@ -4227,6 +4227,7 @@ impl Types<'_> {
                 type_vars(a).map(|x| t_::var(&x)),
                 &iface.super_dicts_at(self.env, a),
             ));
+        }
         if let Some(extent) = self.extent_binding(a, n) {
             return Ok(extent);
         }

@@ -532,7 +532,7 @@ pub struct Rust {
 /// An instance of a generic Rust function. The C function takes the address of
 /// the place for the result, that of each argument, and for each of `own` the
 /// address of a pointer to the function that drops a value, or null.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustCall {
     /// The name of the C function.
     pub symbol: String,
@@ -551,7 +551,7 @@ pub struct RustCall {
 }
 
 /// A type argument of generic Rust code.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RustArgument {
     /// A type that is the same in both languages, by its name.
     Same(String),
@@ -562,7 +562,7 @@ pub enum RustArgument {
 }
 
 /// A type of the program that Rust code is used with.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustType {
     pub name: String,
     pub ty: TypeId,
@@ -574,7 +574,7 @@ pub struct RustType {
 
 /// The bytes of a value of a generic Rust type at these arguments, with the
 /// size and alignment that the program was erased with.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustRoom {
     /// The name of the instance in [`Rust::sizes`].
     pub shown: String,

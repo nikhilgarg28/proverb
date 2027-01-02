@@ -899,7 +899,11 @@ impl<'a> Emit<'a> {
                 {
                     fields.push((name, self.term(arg)?));
                 }
-                t::ExprKind::Struct { fields, base: None }
+                t::ExprKind::Struct {
+                    fields,
+                    base: None,
+                    definition: None,
+                }
             }
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),

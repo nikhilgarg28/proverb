@@ -164,8 +164,7 @@ fn erase_guest(
     let checked =
         Checked13::filling_after(&mut store, &mut program, &FactSearch, kernel).map_err(|err| {
             let source = crate::diagnostics::rejection(&err, &origins, |file| {
-                let f = resolved.world.files.get(file as usize)?;
-                Some((&f.parsed.tree, &f.text))
+                resolved.world.files.get(file as usize)
             })
             .ok()
             .map(Box::new);

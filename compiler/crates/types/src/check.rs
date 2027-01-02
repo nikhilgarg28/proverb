@@ -14845,10 +14845,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let reader = self.cx.reader;
         let out_of_scope = !self.trait_nameable(trait_id)
             || reader.organized(self.file)
-                && !reader.trait_in_scope(self.file, at.span(), trait_id)
-                // A universal library method (Lend, LendMut) belongs to
-                // every receiver, including when no trait was imported.
-                && !reader.universal(trait_id);
+                && !reader.trait_in_scope(self.file, at.span(), trait_id);
         out_of_scope
             && !self
                 .f

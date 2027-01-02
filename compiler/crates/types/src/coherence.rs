@@ -499,7 +499,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };
-        if let Some(error) = orphan(reader, sigs, imp, *trait_id) {
+        if let Some(error) = orphan(reader, sigs, index, imp, *trait_id) {
             out.push((imp.file, error));
             continue;
         }

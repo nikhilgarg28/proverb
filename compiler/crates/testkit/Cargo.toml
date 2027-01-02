@@ -23,4 +23,5 @@ proverb-sysroot = { path = "../sysroot" }
 
 [dev-dependencies]
 proverb-codegen = { path = "../codegen" }
+proverb-eval = { path = "../eval" }
 tempfile = "3"

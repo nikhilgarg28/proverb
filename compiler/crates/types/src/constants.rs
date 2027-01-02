@@ -261,10 +261,10 @@ pub(crate) fn macro_constant_source<'r>(
     if arg.kind() == K::Lit {
         return true;
     }
-    let mut pending = vec![(file, arg, None)];
+    let mut pending = vec![(file, arg)];
     let mut seen = std::collections::HashSet::new();
-    let eval = Eval::new(reader, sigs);
-    while let Some((file, e, owner)) = pending.pop() {
+    let eval = Eval::new(ConstCx::of_body(reader, sigs));
+    while let Some((file, e)) = pending.pop() {
         match e.kind() {
             K::Lit => continue,
             K::ParenExpr | K::TupleExpr => {}
@@ -295,7 +295,7 @@ pub(crate) fn macro_constant_source<'r>(
                 pending.extend(
                     e.children()
                         .filter(|n| n.kind() == K::FieldInit)
-                        .map(|n| (file, n, owner)),
+                        .map(|n| (file, n)),
                 );
                 continue;
             }
@@ -304,7 +304,7 @@ pub(crate) fn macro_constant_source<'r>(
                 let Some(callee) = e.child(K::PathExpr) else {
                     return false;
                 };
-                match last_name(callee).and_then(|n| reader.def(file, n.index())) {
+                match name_of(callee).and_then(|n| reader.def(file, n.index())) {
                     Some(Def::Variant(..)) => {}
                     Some(Def::Item(id)) if sigs.adts.get(&id).is_some_and(|a| a.tuple) => {}
                     _ => return false,
@@ -315,7 +315,7 @@ pub(crate) fn macro_constant_source<'r>(
                 pending.extend(
                     args.children()
                         .filter(|n| !n.is_token())
-                        .map(|n| (file, n, owner)),
+                        .map(|n| (file, n)),
                 );
                 continue;
             }
@@ -329,19 +329,18 @@ pub(crate) fn macro_constant_source<'r>(
                 if aggregate && matches!(def, Def::Variant(..)) {
                     continue;
                 }
-                let Some((source, node, scope)) =
-                    initializer_site(reader, sigs, file, e, owner, def)
+                let Some((source, node, member)) = initializer_site(reader, sigs, file, e, def)
                 else {
                     return false;
                 };
-                if !aggregate && scope.is_some() {
+                if !aggregate && member {
                     return false;
                 }
                 if seen.insert((source, node)) {
                     let Some(init) = initializer(reader.node(source, node)) else {
                         return false;
                     };
-                    pending.push((source, init, scope));
+                    pending.push((source, init));
                 }
                 continue;
             }
@@ -350,7 +349,7 @@ pub(crate) fn macro_constant_source<'r>(
         pending.extend(
             e.children()
                 .filter(|n| crate::check::is_expr(n.kind()))
-                .map(|n| (file, n, owner)),
+                .map(|n| (file, n)),
         );
     }
     true
@@ -360,7 +359,7 @@ pub(crate) fn macro_constant_source<'r>(
 // Resolve the same dependencies for admission and diagnostic tracing.
 fn constant_path(reader: &Reader<'_>, file: FileId, e: Node<'_>) -> Option<Def> {
     let name = match e.kind() {
-        K::PathExpr => last_name(e)?,
+        K::PathExpr => name_of(e)?,
         K::FieldInit if e.children().all(|n| n.is_token()) => e.child(K::Ident)?,
         _ => return None,
     };
@@ -372,21 +371,32 @@ fn initializer_site(
     sigs: &Sigs,
     file: FileId,
     e: Node<'_>,
-    owner: Option<ImplId>,
     def: Def,
-) -> Option<(FileId, u32, Option<ImplId>)> {
+) -> Option<(FileId, u32, bool)> {
     match def {
         Def::Member => {
-            let (imp, k) = crate::items::path_const(reader, sigs, file, e, owner)?;
-            let i = &sigs.impls[imp.0 as usize];
-            Some((i.file, i.consts[k].node, Some(imp)))
+            let c = ConstCx::of_body(reader, sigs).member(file, e)?;
+            Some((c.file, c.decl.index(), true))
         }
         Def::Item(id) => {
             let item = reader.item(id);
-            (item.kind == ItemKind::Const).then_some((item.file, item.node, None))
+            (item.kind == ItemKind::Const).then_some((item.file, item.node, false))
         }
         _ => None,
     }
+}
+
+/// The type an implementation's constant, `Type::NAME`, is declared with.
+pub(crate) fn member_ty(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<Ty> {
+    let of = ConstCx::of_body(reader, sigs).member(file, path)?;
+    let imp = (sigs.impls.iter()).find(|i| i.file == of.file && i.node == of.owner.index())?;
+    let found = imp.consts.iter().find(|c| c.node == of.decl.index())?;
+    Some(found.ty)
 }
 
 /// Explain a rejected macro input in terms of the forbidden dependency it
@@ -405,16 +415,16 @@ pub(crate) fn argument_restriction<'r>(
         (std.lang_item("layout.size"), "layout_size"),
         (std.lang_item("layout.align"), "layout_align"),
     ];
-    let mut pending = vec![(file, arg, None)];
+    let mut pending = vec![(file, arg)];
     let mut seen = std::collections::HashSet::new();
-    while let Some((file, node, owner)) = pending.pop() {
+    while let Some((file, node)) = pending.pop() {
         if matches!(node.kind(), K::FnItem | K::MacroItem | K::TemplateExpr) {
             continue;
         }
         pending.extend(
             node.children()
                 .filter(|n| !n.is_token())
-                .map(|n| (file, n, owner)),
+                .map(|n| (file, n)),
         );
         let Some(def) = constant_path(reader, file, node) else {
             continue;
@@ -427,12 +437,11 @@ pub(crate) fn argument_restriction<'r>(
                 reader.item(id).name
             ));
         }
-        if let Some((source, index, scope)) = initializer_site(reader, sigs, file, node, owner, def)
-        {
+        if let Some((source, index, _)) = initializer_site(reader, sigs, file, node, def) {
             if seen.insert((source, index))
                 && let Some(body) = initializer(reader.node(source, index))
             {
-                pending.push((source, body, scope));
+                pending.push((source, body));
             }
             continue;
         }
@@ -448,7 +457,7 @@ pub(crate) fn argument_restriction<'r>(
             return Some(format!("does not use {name}"));
         }
         if let Some(body) = reader.node(item.file, item.node).child(K::Block) {
-            pending.push((item.file, body, None));
+            pending.push((item.file, body));
         }
     }
     None
@@ -465,24 +474,21 @@ pub(crate) fn attribute_value<'r>(
     declaration: ItemId,
 ) -> R<ConstValue> {
     if !macro_constant_source(reader, sigs, file, arg, true) {
-        return Err(NoValue::NotConstant(
-            file,
-            arg.span(),
-            "a nonconstant attribute",
-        ));
+        let label = "an attribute holds a constant";
+        return Err(not_constant(file, arg, "compute an attribute", label));
     }
     let mut types = crate::ty::Types::new(&sigs.interner);
     let expected = sigs
         .adts
         .get(&declaration)
         .filter(|a| a.generics.is_empty() && a.indices.is_empty())
-        .map(|_| {
+        .map_or(Want::Unknown, |_| {
             let empty = types.mk_list(&[]);
             Want::Type(types.mk(Kind::Adt(declaration, empty)))
         });
-    let mut eval = Eval::new(reader, sigs);
-    eval.types = types.view();
-    eval.expr(file, arg, expected)
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.types = Some(types.view());
+    eval.expr(file, arg, &expected)
 }
 
 pub(crate) fn macro_scalar(
@@ -492,7 +498,10 @@ pub(crate) fn macro_scalar(
     arg: Node<'_>,
     ty: Ty,
 ) -> R<ConstValue> {
-    Eval::new(reader, sigs).expr(file, arg, Some(Want::Type(ty)))
+    let types = crate::ty::Types::new(&sigs.interner);
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.types = Some(types.view());
+    eval.expr(file, arg, &Want::Type(ty))
 }
 
 /// The value the constant or static `id` is declared with.

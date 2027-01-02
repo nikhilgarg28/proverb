@@ -223,8 +223,7 @@ pub fn rejection_with_derives(
     sites: &proverb_types::items::DeriveSites,
 ) -> Result<(u32, Diagnostic), Failure> {
     let (file, diagnostic) = rejection(e, origins, |index| {
-        let f = files.get(index as usize)?.borrow();
-        Some((&f.parsed.tree, &f.text))
+        files.get(index as usize).map(|f| f.borrow())
     })?;
     let decl = rejected_decl(e);
     let path = origins

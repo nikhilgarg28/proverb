@@ -528,9 +528,9 @@ pub struct Expansion {
 /// inputs within a package. Only the caller knows the read dependencies.
 pub struct Expressions {
     program: Program,
-    plan: OnceLock<Run<Plan>>,
     supplied: Vec<Option<Supplied>>,
-    entries: Vec<OnceLock<Run<BTreeSet<usize>>>>,
+    /// What each used root reaches, and the layouts of only that code.
+    entries: Vec<OnceLock<Run<(BTreeSet<usize>, Plan)>>>,
 }
 
 /// One checked root. Sharing a program does not grant access to another
@@ -616,7 +616,6 @@ impl Expressions {
         Ok(Self {
             entries: (0..p.functions.len()).map(|_| OnceLock::new()).collect(),
             program: p,
-            plan: OnceLock::new(),
             supplied: operations,
         })
     }
@@ -633,13 +632,13 @@ impl Expressions {
         }
         let inputs = u32::try_from(f.params.len())
             .map_err(|_| Stop::Stuck("too many expression inputs".into()))?;
-        let allowed = self.entries[entry]
-            .get_or_init(|| prepare::admit(p, entry, |g| self.supplied[g].is_some()))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let plan = self
-            .plan
-            .get_or_init(|| Plan::new(p))
+        let (allowed, plan) = self.entries[entry]
+            .get_or_init(|| {
+                let mut supplied = |g: usize| self.supplied[g].is_some();
+                let reach = prepare::admit(p, entry, Some(&mut supplied))?;
+                let plan = Plan::new(p, &reach)?;
+                Ok((reach.functions, plan))
+            })
             .as_ref()
             .map_err(Clone::clone)?;
         Ok(Entry {
@@ -1946,7 +1945,7 @@ mod tests {
             (&rev, vec![10, 8]),
             (&tail, vec![8]),
         ] {
-            assert_eq!(super::super::weight(xs), expected.len() as u64);
+            assert_eq!(super::super::nodes(xs), 1 + expected.len() as u64);
             assert_eq!(
                 ArrayOp::Len.call(std::slice::from_ref(xs)),
                 Ok(Val::Int(expected.len() as u128))
@@ -2006,7 +2005,7 @@ mod tests {
                 reversed: false,
             };
             let reverse = ArrayOp::Rev.call(std::slice::from_ref(&pack)).unwrap();
-            assert_eq!(super::super::weight(&reverse), u64::from(len));
+            assert_eq!(super::super::nodes(&reverse), 1 + u64::from(len));
             assert_eq!(ArrayOp::Rev.call(std::slice::from_ref(&reverse)), Ok(pack));
             let get = ArrayOp::Get { some: 1, none: 0 };
             for i in 0..len {
@@ -2060,7 +2059,7 @@ mod tests {
                         }]
                     ))
                 );
-                assert_eq!(super::super::weight(&cursor), (3 - n) as u64);
+                assert_eq!(super::super::nodes(&cursor), (4 - n) as u64);
                 cursor = ArrayOp::Tail.call(&[cursor]).unwrap();
             }
             assert_eq!(
@@ -2240,6 +2239,7 @@ mod tests {
         let mut p = Program::default();
         p.enums.push(Enum {
             tag: None,
+            tag_values: vec![],
             name: "Case".into(),
             linkage: Default::default(),
             untagged: false,
@@ -2296,6 +2296,7 @@ mod tests {
         });
         p.enums.push(Enum {
             tag: None,
+            tag_values: vec![],
             name: "Option".into(),
             linkage: Default::default(),
             untagged: false,

@@ -268,6 +268,10 @@ fn whole(ir: &proverb_erase::Program, v: &proverb_eval::Val) -> String {
         Val::Struct(vs) => format!("({})", fields(vs)),
         Val::Enum(tag, vs) => format!("#{tag}({})", fields(vs)),
         Val::Array(vs) => format!("[{}]", fields(vs)),
+        // only a macro's own run makes these, and it has no output here
+        Val::Name(_) | Val::Made { .. } | Val::Pack { .. } | Val::Diagnostic { .. } => {
+            "code".into()
+        }
     }
 }
 
