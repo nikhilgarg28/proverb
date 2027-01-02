@@ -1,0 +1,19 @@
+{
+  "question": "How does an integration test call bounded across crates?",
+  "spec": [
+    "rustout.cross"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\n",
+    "app/request.txt": "The call has been checked with the literal 3.\n",
+    "app/candidate.txt": "Export a hidden safe fn relying on x < 5.\n",
+    "app/tests/client.prvb": "#[test]\nfn from_client() { let _ = demo::bounded(3); }\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "unsafe"
+  }
+}

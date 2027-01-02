@@ -189,6 +189,8 @@ when it is out of date.
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [An exported function may take `Heap`, `Abort`, `Spawn` or `Globals` by value, and each call gets a new one](exported-functions-may-take-their-own-roots.md) | 2026-12-25 22:49Z | ch11 trust and C, `foreign.roots`, `foreign.roots.import`, `foreign.caller`, `fn.entry.roots` | — |
+| [The language after `extern` is case insensitive](extern-language-ignores-case.md) | 2027-01-01 21:24Z | `rustout.case` | — |
+| [Require a language after `extern` when neither C nor Rust covers the other](extern-names-the-language.md) | 2027-01-01 21:24Z | `rustout.language`, `trust.abi`, `fn.pointer.extern` | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [A fact that every path out of a construct has is known after it, and no other](facts-every-exit-has-are-known-after.md) | 2026-12-26 07:02Z, 07:07Z | `logic.facts.exits`, `logic.facts.loop-exit`, `ops.loop.named`, `ops.match.while-let`, `elab.join` | — |
 | [A failed pattern may leave an enum to end implicitly when neither the enum nor any remaining payload requires explicit use](failed-patterns-exclude-impossible-variants.md) | 2027-01-01 07:03Z | `ops.pat.linear` | — |
@@ -362,6 +364,7 @@ when it is out of date.
 | [The fibers of a pool may move between its threads, and those of `fiber::run` stay on theirs](pool-fibers-may-move.md) | 2026-12-26 00:30Z | `fiber.pool` (proposed) | — |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |
 | [Primitive operations take an explicit proof `(a+b) by h`, else search; `+` on non-primitives → `std::ops::Add`](primitive-ops-take-explicit-proof.md) | 2026-12-09 | ch06, 37 | D13 |
+| [Accept RFC 0248 for readable Rust output](print-checked-crates-as-rust.md) | 2027-01-02 03:21Z | `rustout.*`, `trust.abi`, `rust.toolchain` | — |
 | [Printing lists `&mut Suspend`, like all other I/O, so it is refused in the block of a lock](printing-may-wait.md) | 2026-12-26 06:17Z | `std.io.print` (proposed) | — |
 | [An implementation may be bounded on an associated type, with a limit on the search instead of a rule on its form](projected-bounds-in-implementations.md) | 2026-12-23 02:12Z | `core.check.impl.founded` (RFC 0099) | — |
 | [Where two places fix one parameter of a logic call differently, that they agree is an obligation discharged as a hole, as for permission indices](proof-argument-inference-agreement-obligation.md) | 2026-12-19 16:44Z | `logic.call.infer.agree` (RFC 0088, Q4) | — |
@@ -374,6 +377,7 @@ when it is out of date.
 | [A proof of a declared proposition is used only to prove propositions, never to compute a value](proofs-only-prove-propositions.md) | 2026-12-13 02:41Z | core.decl.prop, logic.prop.match.proof | — |
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
+| [A Proverb package and its Proverb dependencies print as one Rust crate, with the dependencies as modules](proverb-dependencies-are-rust-modules.md) (superseded by [One Rust crate per Proverb crate](rust-keeps-crate-boundaries.md)) | 2027-01-01 20:18Z | `rustout.modules` | — |
 | [Each release of Proverb works with one fixed version of Rust, which its bridge to Rust crates uses](proverb-fixes-the-rust-version.md) | 2026-12-31 19:35Z | `rust.package` (proposed) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
 | [Generics and Proverb types that implement Rust traits are designed before either is built](proverb-types-in-rust-first.md) | 2027-01-01 00:45Z | RFC 0234, which is a draft | — |
@@ -481,10 +485,26 @@ when it is out of date.
 | [The root permission `Heap` and the Heap Corp are one type: the root's meaning (may obtain blocks from the system allocator) is the Corp's](root-heap-is-the-heap-corp.md) | 2026-12-18 21:26Z | `heap.grant` | D169 |
 | [`Abort`, `Heap` and the other roots are not `Copy`: a new thread gets its own by `duplicate(&mut self)`, or borrows one until it is joined](roots-are-duplicated-or-lent.md) | 2026-12-25 21:42Z | `perm.root.duplicate`, `thread.scoped` (proposed) | — |
 | [The rules for Rust crates may change so that more of Rust can cross](rust-and-proverb-values-have-the-same-bytes.md) | 2027-01-01 00:57Z | RFC 0228, RFC 0234, which is a draft | — |
+| [Generated Rust keeps the safe function and puts the C entry in a separate module behind the opt-in `c-api` feature](rust-c-entries-use-c-api.md) | 2027-01-01 21:42Z | `rustout.symbol`, `rustout.projection`, `trust.abi.export` | — |
 | [Rust code that calls a Proverb function that waits comes later; Proverb calling async Rust comes first](rust-calls-waiting-proverb-later.md) | 2026-12-31 20:35Z | `rust.async` (proposed) | — |
 | [Rust crates are listed in Proverb.toml, in the scopes of other dependencies; Cargo resolves them, the bridge is generated at build time, and Proverb downloads its own Rust](rust-crates-are-listed-in-the-manifest.md) | 2026-12-31 21:19Z | `rust.package`, `rust.resolve`, `rust.toolchain`, `rust.bridge` (proposed) | — |
 | [What any Rust crate states in `#[proverb::needs(..)]` is trusted](rust-crates-are-trusted-with-what-they-declare.md) | 2026-12-31 23:39Z | `rust.rights.stated` | — |
+| [Rust can supply a fresh Malloc when it drops a value](rust-drops-may-use-malloc.md) | 2027-01-02 03:21Z | `rustout.drop`, `rustout.rights`, `rustout.allocator` | — |
+| [A Rust caller lends `&Rust` or parts of it in either direction](rust-entries-borrow-rust.md) | 2027-01-01 21:22Z | `rustout.rights`, `rust.rights`, `foreign.roots` | — |
+| [In printed Rust a function needing a proof is `pub(crate)` and one needing only roots C can supply is public](rust-exports-take-foreign-roots.md) (superseded by [Rust callers lend shared rights](rust-entries-borrow-rust.md)) | 2027-01-01 20:18Z | `rustout.public`, `foreign.roots` | — |
+| [Keep one Rust crate per Proverb crate and share a dependency through its own library crate](rust-keeps-crate-boundaries.md) | 2027-01-01 22:42Z | `rustout.modules`, `rustout.identity`, `pkg.target` | — |
+| [Libraries generated together re-export one implementation with a module per package](rust-libraries-reexport-one-implementation.md) (superseded by [One Rust crate per Proverb crate](rust-keeps-crate-boundaries.md)) | 2027-01-01 21:22Z | `rustout.modules` | — |
+| [Write `pub extern "Rust" fn` to offer a safe Rust entry including a method](rust-only-external-functions.md) | 2027-01-01 21:22Z | `rustout.rustabi`, `trust.abi.foreign` | — |
+| [Only crates calling Rust crates or caller closures or traits check for unwind, refusing normal unwind builds while allowing plain `cargo test`](rust-output-guards-calls-into-rust.md) | 2027-01-01 20:18Z | `rustout.panic`, `rustout.tests` | — |
+| [The Rust printer refuses unknown operations and the tests compare with C, leaving full operation correspondence for later](rust-printer-refuses-unknown-operations.md) | 2027-01-01 20:18Z | `rustout.operation` | — |
+| [Examples in the common subset must print byte for byte as themselves](rust-programs-print-as-themselves.md) | 2027-01-01 21:22Z | `rustout.self` | — |
+| [Calls between generated crates that need proofs use hidden `pub unsafe fn` entries](rust-proof-calls-between-crates.md) | 2027-01-01 22:44Z | `rustout.public`, `rustout.cross`, `rustout.unsafe` | — |
+| [Only unrestricted `pub extern` entries become public Rust functions](rust-public-entries-are-external.md) (superseded by [Hidden calls between crates](rust-proof-calls-between-crates.md)) | 2027-01-01 21:22Z | `rustout.public`, `trust.abi.export` | — |
+| [Safe Rust must never receive a `!Discard` value](rust-results-must-be-discardable.md) | 2027-01-01 22:28Z | `rustout.forget` | — |
 | [A package turns on Rust's `std` in its manifest, or by listing a Rust crate](rust-std-is-turned-on-in-the-manifest.md) | 2027-01-01 19:35Z | `rust.std` (proposed) | — |
+| [Print plain calls and allow a test unwind to break a proved fact while preserving memory safety](rust-test-unwind-exception.md) | 2027-01-02 03:21Z | `rustout.safe`, `rustout.unwind-safety`, `rustout.reentry`, `rustout.feature` | — |
+| [Generated Rust tests use a panic hook to stop unexpected panics](rust-tests-use-a-hook.md) | 2027-01-01 21:22Z | `rustout.hook`, `rustout.callback` | — |
+| [Outside Rust must use `unsafe` to break anything Proverb proved about generated code](safe-rust-preserves-proofs.md) (superseded by [The test unwind exception](rust-test-unwind-exception.md) for unwinding in the test configuration only.) | 2027-01-01 22:44Z | `rustout.safe`, `rustout.barrier`, `rustout.construct` | — |
 | [Character snapshots preserve the full Unicode scalar invariant](scalar-validity.md) | 2026-12-19 06:05Z | text.char, types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim | — |
 | [Nikhil: `Scope`'s associated type `Deed<k>`, the permission held while inside a `using` block, is renamed `Held<k>`, since RFC 0080's build renamed Deed to Share](scope-deed-renamed-held.md) | 2026-12-19 03:20Z | RFC 0030 `ops.using.deed`, `gen.scope.tuple`; ch06, ch10; `std::lifetime::Scope` | — |
 | [PROVISIONAL (agent): `std::lifetime::Scope`'s `Held<k>` is `?Discard + Fungible`, and `Alive<k>` implements `Fungible`, so what a scope holds can be the permission `enter` gives under RFC 0080](scope-held-is-fungible.md) | 2026-12-19 | ch10 `life.lend`, `perm.fungible`; RFC 0030 `ops.using.deed` | — |
@@ -579,6 +599,7 @@ when it is out of date.
 | [Values may change behind `&` inside a cell, a type known to the compiler whose snapshot is an opaque id and whose content is only used with a right that names it](values-may-change-in-a-cell.md) | 2026-12-31 02:30Z | `types.borrow.still`, `values.modes.meaning`, `Atomic<T>`, `Mutex<T>` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
 | [Bytes can be viewed as a slice of larger elements, and as a header and the rest, with a proof or a run-time test of length and address](views-may-join-elements.md) | 2026-12-26 08:58Z | `transmute.view`, `transmute.view.try` | — |
+| [Get Rust output working before making the whole printer incremental](working-rust-output-first.md) | 2027-01-01 21:23Z | `rustout.stable`, `rustout.update` | — |
 | [Write the model or snapshot receiver on a logic fn unless Self is known to be logical](write-runtime-logic-receivers.md) | 2027-01-01 19:20Z | `logic.fn.signature`, `logic.method.lookup` | — |
 | [An arm that the facts rule out is written `unreachable(_)`; `_` alone doesn't close it from `!(a === a)`](write-unreachable-in-an-impossible-arm.md) | 2026-12-26 08:11Z | `logic.hole.fact`, `logic.unreachable.logic` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
