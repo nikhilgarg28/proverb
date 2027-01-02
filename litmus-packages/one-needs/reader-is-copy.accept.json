@@ -1,0 +1,16 @@
+{
+  "question": "Does a type that only borrows with `&` meet a bound that asks for it?",
+  "spec": [
+    "perm.borrows"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Source {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\npub struct Reader;\nimpl Source for Reader {\n    type Needs<'a> = &'a Journal;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>) { 1 }\n}\n\nfn reads<S: Source>(s: &mut S) -> u32 needs(S::Needs<'_>) where S::Needs<'_>: Copy { s.next() }\npub fn client(r: &mut Reader) -> u32 needs(&Journal) { reads(r) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
