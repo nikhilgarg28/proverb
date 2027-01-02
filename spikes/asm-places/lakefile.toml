@@ -1,0 +1,5 @@
+name = "asm-places"
+defaultTargets = ["AsmPlaces"]
+
+[[lean_lib]]
+name = "AsmPlaces"

@@ -1,0 +1,17 @@
+// Registers as `needs`: the instruction names one operand and fixes the rest.
+mod cpu {
+    pub struct Rax { pub(crate) n: Nat }
+    pub struct Rbx { pub(crate) n: Nat }
+    pub struct Rdx { pub(crate) n: Nat }
+    pub struct Flags { pub(crate) cf: Nat }
+    pub struct Cpu { pub rax: Rax, pub rbx: Rbx, pub rdx: Rdx, pub flags: Flags }
+
+    pub fn inc(d: &mut Rax) needs(f: &mut Flags) { loop {} }
+    pub fn mul(s: &Rbx) needs(a: &mut Rax, d: &mut Rdx, f: &mut Flags) { loop {} }
+    pub fn run<R>(f: |&mut Rax, &mut Flags| -> R) -> R { loop {} }
+}
+use self::cpu::{Rax, Rbx, Rdx, mul};
+
+fn test(b: &Rbx) needs(a: &mut Rax, d: &mut Rdx) { mul(&b); }
+
+fn main() {}
