@@ -1,6 +1,6 @@
 # Proof search misses equalities with written openings
 
-- **Kind:** compiler bug
+- **Kind:** task
 - **Status:** open
 - **Blocks:** nothing
 - **Rules:** `logic.unfold.scope`, `logic.unfold.open`

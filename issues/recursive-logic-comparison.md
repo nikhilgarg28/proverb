@@ -1,6 +1,6 @@
 # Recursion through two matches and opening one layer of a recursive call
 
-- **Kind:** compiler bug
+- **Kind:** task
 - **Status:** open
 - **Blocks:** nothing
 - **Rules:** `logic.fn.total`, `logic.fn.total.nested`, `logic.unfold.scope`, `logic.hole.fact`
