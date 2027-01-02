@@ -3922,11 +3922,13 @@ private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty
   let cx ← read
   let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
   let carrier ← zonk carrier
-  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
-    | return .ok none
-  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
-    | return .ok none
-  return .ok (some (out, res))
+  let sc ← scope
+  let bs ← bounds
+  let member := (Queries.protocolMember cx.w sc bs key · carrier)
+  return do
+    let some out ← member "Output" | return none
+    let some res ← member "Residual" | return none
+    return some (out, res)
 
 /-- Whether nothing more is to be said of a type: not known here, or an
 error already reported. -/
