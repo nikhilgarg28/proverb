@@ -49,6 +49,13 @@ const HASHES: [(&str, [&str; 2]); 4] = [
 /// The same of `rust-std`, for every platform that it exists for.
 const STD: &str = include_str!("rust_std.txt");
 
+/// Some rust-std distributions include core and alloc alone.
+pub(crate) fn supports_std(target: &str) -> bool {
+    !target
+        .split('-')
+        .any(|part| matches!(part, "none" | "cuda"))
+}
+
 fn std_hash(platform: &str) -> Option<&'static str> {
     let mut lines = STD.lines().filter_map(|line| line.split_once(' '));
     lines

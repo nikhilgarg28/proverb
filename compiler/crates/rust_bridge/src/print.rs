@@ -167,7 +167,10 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
                 }
             })
             .collect();
-        let parts: Vec<_> = path.split("::").collect();
+        // The view re-exports these under their public names. In this
+        // package std must still refer to Proverb's own standard library.
+        let internal = format!("rust_{path}");
+        let parts: Vec<_> = internal.split("::").collect();
         for i in 0..parts.len() {
             let file = format!("src/{}/mod.prvb", parts[..=i].join("/"));
             let line = format!("pub mod {};\n", parts[i]);
@@ -186,6 +189,9 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
                 text.push_str(&uses);
             }
         }
+    }
+    if let Some(prelude) = files.get_mut("src/rust_prelude/mod.prvb") {
+        prelude.push_str("pub use crate::Rust;\n");
     }
     let any = !(out.generic.is_empty() && out.generic_imports.is_empty());
     if any {

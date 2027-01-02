@@ -42,6 +42,7 @@ pub struct Bridge {
     target: Option<&'static str>,
     /// Whether the program may run in memory.
     in_memory: bool,
+    offline: bool,
     /// What rustc calls the static library there.
     library: &'static str,
     flags: String,
@@ -119,6 +120,7 @@ impl Bridge {
         }
         Self {
             folder,
+            offline: options.offline,
             target: (!ours).then_some(triple),
             in_memory: ours && options.jit && options.mode == Mode::Run,
             library: if triple.ends_with("-msvc") {
@@ -140,6 +142,7 @@ impl Bridge {
         if let Some(made) = self.made.get() {
             return Ok(made.as_ref());
         }
+        self.toolchain()?;
         let used = self.used()?;
         let made = used.any.then(|| self.make(&used)).transpose()?;
         Ok(self.made.get_or_init(|| made).as_ref())
@@ -197,7 +200,16 @@ impl Bridge {
 
     /// The crate that rustc is asked about, and the workspace with the library.
     fn name(&self, used: &Used) -> Result<()> {
-        let mut text = String::from("// Made by the Proverb compiler. Do not edit.\n");
+        let target = self
+            .target
+            .unwrap_or_else(|| proverb_target::Platform::host().triple());
+        // Keep Rust's normal prelude so rustc prints the public std paths
+        // (e.g. std::io::Error) in the signatures used to build the shim.
+        let mut text = if crate::manifest::rust_toolchain::supports_std(target) {
+            String::from("pub use ::std;\n")
+        } else {
+            String::from("#![no_std]\n")
+        };
         for name in self.crates.listed.keys() {
             writeln!(text, "pub extern crate {name};").unwrap();
         }
@@ -210,7 +222,7 @@ impl Bridge {
         let asks = proverb_package::sha256(self.asked(used).as_bytes());
         write!(
             text,
-            "pub extern crate std as rust_std;\npub fn from_value<P, T: Into<P>>(value: T) -> P {{ value.into() }}\n// {asks} {}\n",
+            "pub fn from_value<P, T: Into<P>>(value: T) -> P {{ value.into() }}\n// {asks} {}\n",
             stamp(&program()?)
         )
         .unwrap();
@@ -239,7 +251,11 @@ impl Bridge {
             }
         }
         // Start from the program's versions. Cargo adds these two packages.
-        let lock = self.crates.lock.to_string();
+        let lock = if self.crates.lock.is_empty() {
+            "version = 4\n".into()
+        } else {
+            self.crates.lock.to_string()
+        };
         let from = self.folder.join("from.lock");
         let ours = self.folder.join("Cargo.lock");
         if !ours.exists() || fs::read(&from).ok().as_deref() != Some(lock.as_bytes()) {
@@ -313,8 +329,22 @@ impl Bridge {
             .collect()
     }
 
-    fn cargo(&self, package: &str) -> Command {
-        let mut command = rust_crates::command(&self.crates.toolchain.join("bin/cargo"));
+    // A std-only program did not need Cargo during version resolution.
+    fn toolchain(&self) -> Result<&Path> {
+        let cell = &self.crates.toolchain;
+        if let Some(folder) = cell.get() {
+            return Ok(folder);
+        }
+        let target = self
+            .target
+            .unwrap_or_else(|| proverb_target::Platform::host().triple());
+        let (folder, _) =
+            crate::manifest::rust_toolchain::find(&self.packages[0].0, target, self.offline)?;
+        Ok(cell.get_or_init(|| folder))
+    }
+
+    fn cargo(&self, package: &str) -> Result<Command> {
+        let mut command = rust_crates::command(&self.toolchain()?.join("bin/cargo"));
         command
             .args(["rustc", "--quiet", "--release", "--offline", "--lib", "-p"])
             .arg(package)
@@ -330,12 +360,18 @@ impl Bridge {
                 command.env(format!("CARGO_TARGET_{name}_RUSTFLAGS"), &self.flags);
             }
         }
-        command
+        Ok(command)
     }
 
     /// Cargo's own command, on the workspace that has the program's Rust crates.
     pub fn run_cargo(&self, arguments: &[String]) -> Result<std::process::ExitStatus> {
-        rust_crates::command(&self.crates.toolchain.join("bin/cargo"))
+        if self.crates.listed.is_empty() {
+            return Err(bad(
+                &self.packages[0].0,
+                "this package has no Rust crates for Cargo",
+            ));
+        }
+        rust_crates::command(&self.toolchain()?.join("bin/cargo"))
             .args(arguments)
             .current_dir(&self.crates.folder)
             .status()
@@ -357,6 +393,9 @@ impl Bridge {
 
     /// A line for each Rust crate that a package lists.
     pub fn status(&self) -> Result<String> {
+        if self.crates.listed.is_empty() {
+            return Ok(String::new());
+        }
         let used = Used {
             count: self.crates.listed.keys().cloned().collect(),
             ..Used::default()
@@ -383,8 +422,8 @@ impl Bridge {
 
     /// Runs the bridge in the place of rustc on a crate that is made for it.
     fn by_bridge(&self, package: &str) -> Result<std::process::Output> {
-        let libraries = self.crates.toolchain.join("lib");
-        self.cargo(package)
+        let libraries = self.toolchain()?.join("lib");
+        self.cargo(package)?
             .env("RUSTC_WORKSPACE_WRAPPER", program()?)
             .env("RUSTC_BOOTSTRAP", "1")
             .env("PROVERB_BRIDGE_USED", self.folder.join("used.txt"))
@@ -460,7 +499,7 @@ impl Bridge {
         write(&path, manifest.to_string().as_bytes())?;
         let native = folder.join("native.txt");
         let output = self
-            .cargo("proverb-rust-shim")
+            .cargo("proverb-rust-shim")?
             // only in this crate (`CALLS`)
             .env("RUSTC_BOOTSTRAP", "proverb_rust_shim")
             .arg("--crate-type")
@@ -765,17 +804,31 @@ impl Made {
         for name in &self.items {
             writeln!(text, "pub use {ALL}::{name};").unwrap();
         }
-        for name in &self.modules {
-            if name == "rust_std"
-                || crates.contains(name.trim_end_matches('_'))
-                || crates.contains(name)
-            {
-                writeln!(text, "pub use {ALL}::{name};").unwrap();
+        // Only the view calls the module std. The package behind it still
+        // needs Proverb's std for its own signatures.
+        for module in &self.modules {
+            let Some(name) = module.strip_prefix("rust_") else {
+                continue;
+            };
+            if crates.contains(name.trim_end_matches('_')) || crates.contains(name) {
+                writeln!(text, "pub use {ALL}::{module} as {name};").unwrap();
             }
         }
         let names: Vec<_> = crates.iter().map(String::as_str).collect();
         let hash = proverb_package::sha256(names.join(" ").as_bytes());
         let folder = self.folder.join("views").join(&hash[..16]);
+        if !crates.contains("prelude") || !self.modules.iter().any(|m| m == "rust_prelude") {
+            text.push_str("pub mod prelude;\n");
+            write(
+                &folder.join("src/prelude.prvb"),
+                format!("pub use {ALL}::Rust;\n").as_bytes(),
+            )?;
+        }
+        if crates.contains("std") && !self.modules.iter().any(|m| m == "rust_std") {
+            // Importing the module alone asks rustc for no individual item.
+            text.push_str("pub mod std;\n");
+            write(&folder.join("src/std.prvb"), b"")?;
+        }
         write(&folder.join("src/lib.prvb"), text.as_bytes())?;
         let manifest = folder.join("Proverb.toml");
         write(&manifest, HEAD.as_bytes())?;
@@ -1502,7 +1555,7 @@ impl Used {
         }
         for (path, i) in found {
             // `rust::Rust` or `rust::HashMap_String_u32`: the bridge has it, or not
-            if path.len() > 1 {
+            if path.len() > 1 && path != ["prelude", "Rust"] {
                 let place = || Place {
                     file: file.clone(),
                     line: line(i),
@@ -1601,6 +1654,17 @@ mod tests {
             BTreeSet::from(["semver::Version::parse".into()])
         );
         assert!(used.called.contains("parse") && !used.called.contains("f"));
+    }
+
+    #[test]
+    fn the_prelude_is_proverbs_and_std_is_rusts() {
+        let used = read(
+            "use rust::prelude::Rust; use rust::std as rstd; use rust::std::vec::Vec; fn f() needs(&rust::prelude::Rust) { rstd::mem::drop(3); }",
+        );
+        let asks = used.text(&BTreeSet::new());
+        assert!(!asks.contains("use prelude::Rust"), "{asks}");
+        assert!(asks.contains("use std::vec::Vec"), "{asks}");
+        assert!(asks.contains("maybe std::mem::drop"), "{asks}");
     }
 
     #[test]

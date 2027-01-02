@@ -2153,6 +2153,18 @@ impl<'w> R<'w> {
         let Some(first) = names.first().copied() else {
             return Def::Unresolved;
         };
+        if names.len() > 1
+            && self.text(first) == "rust"
+            && self.text(names[1]) == "std"
+            && self.w.package_named_from(self.f.module, "rust").is_none()
+            && (absolute || self.existing("rust", true).is_none())
+        {
+            self.error(crate::imports::rust_std_off(
+                codes::UNRESOLVED,
+                first.span(),
+            ));
+            return Def::Unresolved;
+        }
         let final_namespace = self.type_namespace;
         self.type_namespace = final_namespace || names.len() > 1;
         let mut parent_path = false;

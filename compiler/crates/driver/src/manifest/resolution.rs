@@ -110,6 +110,7 @@ impl Metadata {
             &manifest,
             lib.map(|t| (t, "lib", "")),
             &configuration,
+            options.platform.triple(),
             &path,
             scope,
             workspace.as_ref(),
@@ -120,6 +121,7 @@ impl Metadata {
                     &manifest,
                     Some(target),
                     &configuration,
+                    options.platform.triple(),
                     &path,
                     scope,
                     workspace.as_ref(),
@@ -139,12 +141,14 @@ impl Metadata {
         } else {
             let mut normalized = manifest.clone();
             normalized.remove("patch");
+            rust_crates::without_std(&mut normalized);
             let mut input = normalized.to_string();
             if let Some(workspace) = &workspace
                 && workspace.manifest != path
             {
                 let (_, mut root_manifest) = edit::read(&workspace.manifest, edit)?;
                 root_manifest.remove("patch");
+                rust_crates::without_std(&mut root_manifest);
                 input.push('\0');
                 input.push_str(&root_manifest.to_string());
             }
@@ -373,7 +377,10 @@ impl Resolution {
                 updated: options.cargo_updated,
             },
         )?;
-        let cargo_lock = cargo.as_ref().map(|crates| crates.lock.clone());
+        let cargo_lock = cargo
+            .as_ref()
+            .filter(|crates| !crates.lock.is_empty())
+            .map(|crates| crates.lock.clone());
         let lock_update = lock.update(packages, cargo_lock, options.locked)?;
         if publish {
             if let Some(edit) = edit {

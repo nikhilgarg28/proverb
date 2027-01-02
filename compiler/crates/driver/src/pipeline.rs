@@ -1059,7 +1059,11 @@ fn read_manifest_sources(
         if index == 0 {
             source = bridged.source;
         }
-        trusted.push(bridged.trusted);
+        trusted.push(
+            bridged
+                .trusted
+                .or_else(|| crate::dependency_trust::Declaration::rust(selected)),
+        );
         inputs.files.push(bridged.files.clone());
         inputs
             .paths

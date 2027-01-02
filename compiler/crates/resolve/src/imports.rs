@@ -1818,6 +1818,16 @@ fn trait_id(world: &World, def: Def) -> Option<ItemId> {
     }
 }
 
+pub(crate) fn rust_std_off(code: proverb_syntax::Code, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        code,
+        "Rust's `std` isn't turned on here",
+        span,
+        "this package has no Rust standard library in this build",
+    )
+    .help("Add `std = true` to `[dependencies.rust]` in Proverb.toml. For tests alone, use `[dev-dependencies.rust]`.")
+}
+
 impl ImportError {
     /// The name the leaf would have bound, when what was not found is that
     /// name itself rather than a module on the way to it.
@@ -1835,6 +1845,14 @@ impl ImportError {
     fn diagnostic(self, world: &World, leaf: &Leaf<'_>) -> Diagnostic {
         let source = &world.file(leaf.file).text;
         match self {
+            Self::Missing(span)
+                if leaf.path.len() >= 2
+                    && span == leaf.path[0].span()
+                    && leaf.text(world, leaf.path[0]) == "rust"
+                    && leaf.text(world, leaf.path[1]) == "std" =>
+            {
+                rust_std_off(codes::BAD_IMPORT, span)
+            }
             Self::Missing(span) => Diagnostic::new(
                 codes::BAD_IMPORT,
                 format!(
